@@ -287,8 +287,9 @@ class Callback:
     def close(self) -> None:
         """Retire the callback and release its cell."""
         if self._value is not None:
-            _ffi.library().rssn_callback_free(ctypes.c_void_p(self._session.ptr),
-                                              self._value.cell)
+            cell = self._value.detach()
+            if cell and self._session._ptr:
+                _ffi.library().rssn_callback_free(ctypes.c_void_p(self._session._ptr), cell)
             self._value = None
 
     def __enter__(self) -> "Callback":

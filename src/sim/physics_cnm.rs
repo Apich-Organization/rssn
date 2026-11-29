@@ -39,7 +39,8 @@ pub(crate) fn solve_tridiagonal_system_complex(
 ) -> Vec<Complex<f64>> {
     let n = b.len();
 
-    let mut c_prime = vec![Complex::new(0.0, 0.0); n];
+    let mut c_prime = crate::kernels::reuse::global_pool().scratch_complex64(n);
+    c_prime.resize(n, Complex::new(0.0, 0.0));
 
     let mut x = vec![Complex::new(0.0, 0.0); n];
 

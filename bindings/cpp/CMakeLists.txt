@@ -38,7 +38,7 @@ if(NOT RSSN_LIBRARY)
         if(MSVC)
             set(rssn_link_names rssn.dll.lib rssn.lib)
         else()
-            set(rssn_link_names librssn.dll.a librssn.a)
+            set(rssn_link_names librssn.dll.a librssn.a rssn.dll librssn.dll)
         endif()
     elseif(APPLE)
         set(rssn_link_names librssn.dylib librssn.a)
@@ -90,10 +90,12 @@ if(NOT RSSN_LIBRARY OR NOT EXISTS "${RSSN_LIBRARY}" OR IS_DIRECTORY "${RSSN_LIBR
 endif()
 message(STATUS "RSSN link library: ${RSSN_LIBRARY}")
 
+include(GNUInstallDirs)
 add_library(rssn_client INTERFACE)
 target_include_directories(rssn_client INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${RSSN_ROOT}"
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${RSSN_ROOT}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_compile_features(rssn_client INTERFACE cxx_std_17)
 get_filename_component(rssn_library_extension "${RSSN_LIBRARY}" LAST_EXT)
@@ -111,7 +113,17 @@ else()
     target_link_libraries(rssn_client INTERFACE "${RSSN_LIBRARY}")
 endif()
 
-option(RSSN_CPP_BUILD_TESTS "Build the RSSN C++ SDK tests and examples" ON)
+install(FILES "${RSSN_ROOT}/rssn.h"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(RSSN_CPP_BUILD_TESTS_DEFAULT ON)
+else()
+    set(RSSN_CPP_BUILD_TESTS_DEFAULT OFF)
+endif()
+option(RSSN_CPP_BUILD_TESTS "Build the RSSN C++ SDK tests and examples" ${RSSN_CPP_BUILD_TESTS_DEFAULT})
 if(NOT RSSN_CPP_BUILD_TESTS)
     return()
 endif()
@@ -137,7 +149,11 @@ target_link_libraries(rssn_exact_tensor PRIVATE rssn_client)
 get_filename_component(RSSN_LIBRARY_DIR "${RSSN_LIBRARY}" DIRECTORY)
 if(WIN32)
     if(NOT rssn_dll)
-        set(rssn_dll "${RSSN_LIBRARY_DIR}/rssn.dll")
+        if(rssn_library_extension STREQUAL ".dll")
+            set(rssn_dll "${RSSN_LIBRARY}")
+        else()
+            set(rssn_dll "${RSSN_LIBRARY_DIR}/rssn.dll")
+        endif()
     endif()
     if(EXISTS "${rssn_dll}")
         foreach(target rssn_smoke rssn_conformance rssn_callbacks rssn_workflow rssn_exact_tensor)

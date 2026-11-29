@@ -44,7 +44,7 @@ end
 
 
 function finalize_value(value::Value)
-    if value.cell != 0 && value.owned
+    if value.cell != 0 && value.owned && value.session.ptr != C_NULL
         value_free(value.session.ptr, value.cell)
     end
     value.cell = 0

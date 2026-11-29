@@ -51,6 +51,12 @@ public:
   Value(SessionHandle session, std::uint32_t cell, bool owned = true)
       : session_(session), cell_(cell), owned_(owned) {}
 
+  /// A cell `session` minted, tied to a session liveness flag.
+  Value(SessionHandle session, std::uint32_t cell,
+        std::shared_ptr<const bool> alive, bool owned = true)
+      : session_(session), cell_(cell), owned_(owned),
+        alive_(std::move(alive)) {}
+
   /// A view of a cell the caller does not own — what a host callback receives
   /// for its arguments. Destroying it does not free the cell.
   static Value borrowed(SessionHandle session, std::uint32_t cell) {
@@ -63,7 +69,8 @@ public:
   Value &operator=(const Value &) = delete;
 
   Value(Value &&other) noexcept
-      : session_(other.session_), cell_(other.cell_), owned_(other.owned_) {
+      : session_(other.session_), cell_(other.cell_), owned_(other.owned_),
+        alive_(std::move(other.alive_)) {
     other.session_ = nullptr;
     other.cell_ = 0;
   }
@@ -74,6 +81,7 @@ public:
       session_ = other.session_;
       cell_ = other.cell_;
       owned_ = other.owned_;
+      alive_ = std::move(other.alive_);
       other.session_ = nullptr;
       other.cell_ = 0;
     }
@@ -81,17 +89,26 @@ public:
   }
 
   /// Whether this value names a live cell.
-  bool valid() const noexcept { return session_ != nullptr && cell_ != 0; }
+  bool valid() const noexcept {
+    return session_ != nullptr && cell_ != 0 && (!alive_ || *alive_);
+  }
 
   /// Whether this wrapper owns the cell.
   bool owns_cell() const noexcept { return owned_ && valid(); }
 
+  /// Attach a session liveness flag to this value.
+  Value with_liveness(std::shared_ptr<const bool> alive) && noexcept {
+    alive_ = std::move(alive);
+    return std::move(*this);
+  }
+
   /// A separate cell which can be released or transferred independently.
   Value clone() const {
+    require_live();
     // Both entry points are available in earlier shared libraries.
     std::uint32_t holder_cell = 0;
     detail::check(rssn_value_new_list(session_, &cell_, 1, &holder_cell));
-    Value holder(session_, holder_cell);
+    Value holder(session_, holder_cell, alive_);
     return holder.at(0);
   }
 
@@ -100,6 +117,11 @@ public:
 
   /// The session that owns the cell.
   SessionHandle session() const noexcept { return session_; }
+
+  /// Shared liveness flag of the owning session, if tracked.
+  const std::shared_ptr<const bool> &liveness() const noexcept {
+    return alive_;
+  }
 
   /// The value's kind: `"float"`, `"tensor"`, `"opaque"`, ...
   std::string kind() const;
@@ -147,17 +169,25 @@ public:
   }
 
 private:
+  void require_live() const {
+    if (!valid()) {
+      detail::fail(Status::NoValue, "value or its session is no longer live");
+    }
+  }
+
   void release() noexcept {
     if (valid() && owned_) {
       rssn_value_free(session_, cell_);
     }
     session_ = nullptr;
     cell_ = 0;
+    alive_.reset();
   }
 
   SessionHandle session_ = nullptr;
   std::uint32_t cell_ = 0;
   bool owned_ = true;
+  std::shared_ptr<const bool> alive_;
 };
 
 namespace detail {
@@ -331,24 +361,28 @@ inline const char *value_kind_name(std::uint8_t code) {
 }
 
 inline std::string Value::kind() const {
+  require_live();
   std::uint8_t code = 0;
   detail::check(rssn_value_kind(session_, cell_, &code));
   return value_kind_name(code);
 }
 
 inline double Value::as_f64() const {
+  require_live();
   double out = 0.0;
   detail::check(rssn_value_to_f64(session_, cell_, &out));
   return out;
 }
 
 inline std::string Value::text() const {
+  require_live();
   char *out = nullptr;
   detail::check(rssn_value_to_text(session_, cell_, &out));
   return detail::take_string(out);
 }
 
 inline std::string Value::json() const {
+  require_live();
   char *out = nullptr;
   detail::check(rssn_value_json(session_, cell_, &out));
   return detail::take_string(out);
@@ -356,15 +390,17 @@ inline std::string Value::json() const {
 
 inline Value
 Value::with_coherent_dimension(std::string_view dimension_json) const {
+  require_live();
   std::uint32_t out = 0;
   const char *bytes = dimension_json.empty() ? "" : dimension_json.data();
   detail::check(rssn_value_with_coherent_dimension(
       session_, cell_, reinterpret_cast<const std::uint8_t *>(bytes),
       dimension_json.size(), &out));
-  return Value(session_, out);
+  return Value(session_, out, alive_);
 }
 
 inline Term Value::to_term() const {
+  require_live();
   std::uint32_t handle = 0;
   detail::check(rssn_value_to_term(session_, cell_, &handle));
   return Term(session_, handle);
@@ -372,6 +408,7 @@ inline Term Value::to_term() const {
 
 inline std::vector<double>
 Value::tensor(std::vector<std::size_t> *shape) const {
+  require_live();
   RssnTensor raw{};
   detail::check(rssn_value_to_tensor(session_, cell_, &raw));
   const std::unique_ptr<RssnTensor, decltype(&rssn_tensor_free)> release(
@@ -391,18 +428,21 @@ Value::tensor(std::vector<std::size_t> *shape) const {
 }
 
 inline std::size_t Value::size() const {
+  require_live();
   std::size_t out = 0;
   detail::check(rssn_value_len(session_, cell_, &out));
   return out;
 }
 
 inline Value Value::at(std::size_t index) const {
+  require_live();
   std::uint32_t cell = 0;
   detail::check(rssn_value_at(session_, cell_, index, &cell));
-  return Value(session_, cell);
+  return Value(session_, cell, alive_);
 }
 
 inline std::string Value::field_name(std::size_t index) const {
+  require_live();
   char *name = nullptr;
   detail::check(rssn_value_field_name(session_, cell_, index, &name));
   return detail::take_string(name);
@@ -474,35 +514,35 @@ inline Value as_value(SessionHandle session,
 } // namespace detail
 
 inline Value Session::value(const Term &term) const {
-  return detail::as_value(pointer_, term);
+  return detail::as_value(pointer_, term).with_liveness(alive_);
 }
 inline Value Session::value(double number) const {
-  return detail::as_value(pointer_, number);
+  return detail::as_value(pointer_, number).with_liveness(alive_);
 }
 inline Value Session::value(bool flag) const {
-  return detail::as_value(pointer_, flag);
+  return detail::as_value(pointer_, flag).with_liveness(alive_);
 }
 inline Value Session::value(std::complex<double> number) const {
-  return detail::as_value(pointer_, number);
+  return detail::as_value(pointer_, number).with_liveness(alive_);
 }
 inline Value Session::value(long long number) const {
-  return detail::as_value(pointer_, number);
+  return detail::as_value(pointer_, number).with_liveness(alive_);
 }
 inline Value Session::value(int number) const {
-  return detail::as_value(pointer_, number);
+  return detail::as_value(pointer_, number).with_liveness(alive_);
 }
 template <class Integer, std::enable_if_t<std::is_integral_v<Integer>, int>>
 inline Value Session::value(Integer number) const {
-  return detail::as_value(pointer_, number);
+  return detail::as_value(pointer_, number).with_liveness(alive_);
 }
 inline Value Session::value(const std::string &text) const {
-  return detail::as_value(pointer_, text);
+  return detail::as_value(pointer_, text).with_liveness(alive_);
 }
 inline Value Session::value(const char *text) const {
-  return detail::as_value(pointer_, text);
+  return detail::as_value(pointer_, text).with_liveness(alive_);
 }
 inline Value Session::value(const std::vector<double> &numbers) const {
-  return detail::as_value(pointer_, numbers);
+  return detail::as_value(pointer_, numbers).with_liveness(alive_);
 }
 
 /// Call `op` through the value ABI with `count` prepared values.
@@ -519,7 +559,7 @@ inline Value Session::call_values(const char *op, const Value *args,
   std::uint32_t cell = 0;
   detail::check(rssn_value_call(
       pointer_, op, cells.empty() ? nullptr : cells.data(), count, &cell));
-  return Value(pointer_, cell);
+  return Value(pointer_, cell, alive_);
 }
 
 /// Call `op` with no arguments.
@@ -589,24 +629,42 @@ template <class T> inline SessionHandle value_owner(const T &argument) {
   }
 }
 
+template <class T>
+inline std::shared_ptr<const bool> value_liveness(const T &argument) {
+  if constexpr (std::is_same_v<T, Value>) {
+    return argument.liveness();
+  } else {
+    return {};
+  }
+}
+
 template <class... Args>
 inline Value call_inferred(const char *op, Args &&...args) {
   SessionHandle session = nullptr;
+  std::shared_ptr<const bool> alive;
   const auto use_owner = [&](auto const &argument) {
-    if (session == nullptr)
+    if (session == nullptr) {
       session = value_owner(argument);
+      if (session != nullptr) {
+        alive = value_liveness(argument);
+      }
+    }
   };
   (use_owner(args), ...);
-  if (session == nullptr)
+  if (session == nullptr) {
     session = default_session().raw();
-  return call_value_in(session, op, std::forward<Args>(args)...);
+    alive = default_session().liveness();
+  }
+  return call_value_in(session, op, std::forward<Args>(args)...)
+      .with_liveness(std::move(alive));
 }
 
 } // namespace detail
 
 template <class... Args>
 inline Value Session::call_value(const char *op, Args &&...args) const {
-  return detail::call_value_in(pointer_, op, std::forward<Args>(args)...);
+  return detail::call_value_in(pointer_, op, std::forward<Args>(args)...)
+      .with_liveness(alive_);
 }
 
 template <class... Args>
@@ -617,13 +675,15 @@ inline Value Session::call_key(const OpKey &key, Args &&...args) const {
                  "operator key contains an embedded NUL");
   }
   return detail::call_with_cells(
-      pointer_,
-      [&](const std::uint32_t *cells, std::size_t count, std::uint32_t *out) {
-        return rssn_value_call_key(pointer_, key.rule_set.c_str(),
-                                   key.name.c_str(), key.signature_hash.data(),
-                                   cells, count, out);
-      },
-      std::forward<Args>(args)...);
+             pointer_,
+             [&](const std::uint32_t *cells, std::size_t count,
+                 std::uint32_t *out) {
+               return rssn_value_call_key(
+                   pointer_, key.rule_set.c_str(), key.name.c_str(),
+                   key.signature_hash.data(), cells, count, out);
+             },
+             std::forward<Args>(args)...)
+      .with_liveness(alive_);
 }
 
 inline std::vector<std::string> Session::available_backends() const {
@@ -745,7 +805,8 @@ Session::decode_npy(const std::vector<std::uint8_t> &payload) const {
     }
     shape.push_back(extent);
   }
-  return value_tensor(pointer_, record.field("data").tensor(), shape);
+  return value_tensor(pointer_, record.field("data").tensor(), shape)
+      .with_liveness(alive_);
 }
 
 } // namespace client

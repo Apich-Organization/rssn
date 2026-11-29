@@ -82,8 +82,8 @@ Default features are `jit`, `npy`, and `gpu-wgpu`. Use `--no-default-features` f
 | `npy` | NumPy `.npy` import/export in `rssn::io` |
 | `plugin-cdylib` | Dynamic shared-library plugins (runs native code in host process) |
 | `dev-headers` | Regenerating `rssn.h`/`rssn.hpp` with cbindgen (requires `DEV=1`) |
-| `gpu-wgpu` | wgpu GPU device (`rssn::backend::device`, `f32` and double-single `f64`; not in `full`) |
-| `full` | `npy`, `jit`, and `plugin-cdylib` |
+| `gpu-wgpu` | wgpu GPU device (`rssn::backend::device`, `f32` and double-single `f64`) |
+| `full` | `jit`, `npy`, `gpu-wgpu`, and `plugin-cdylib` |
 
 ---
 
@@ -111,8 +111,10 @@ Full unit and `sim` suites are compute-intensive (~19–25 min); use `--test_arg
 | [docs/DIMENSIONS.md](docs/DIMENSIONS.md) | Dimension and unit layer |
 | [docs/CALLBACKS.md](docs/CALLBACKS.md) · [docs/NUMERICAL_CALLBACKS.md](docs/NUMERICAL_CALLBACKS.md) | Host callbacks and numerical callback operators |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building Rust and C artifacts |
+| [docs/BAZEL.md](docs/BAZEL.md) | Bazel targets, profiles, and distribution builds |
 | [docs/BACKENDS.md](docs/BACKENDS.md) | Execution backends: CPU, wgpu, double-single `f64`, launch fusion |
 | [docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md) | Numerical conventions, coverage, and known gaps |
+| [bindings/README.md](bindings/README.md) | Language bindings for Python, Julia, C++, and R |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [API reference](https://docs.rs/rssn) | Generated rustdoc |
 

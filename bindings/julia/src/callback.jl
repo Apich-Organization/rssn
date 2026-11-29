@@ -198,7 +198,9 @@ Retire the callback and release its cell. Safe to call twice.
 """
 function Base.close(callback::Callback)
     if callback.value.cell != 0
-        callback_free(callback.session.ptr, callback.value.cell)
+        if callback.session.ptr != C_NULL
+            callback_free(callback.session.ptr, callback.value.cell)
+        end
         callback.value.cell = 0
     end
     delete!(_CALLBACKS, callback.id)

@@ -273,11 +273,8 @@ impl Mat {
         row: usize,
         x: &[f64],
     ) -> f64 {
-        self.data[row * self.cols..(row + 1) * self.cols]
-            .iter()
-            .zip(x)
-            .map(|(a, b)| a * b)
-            .sum()
+        let start = row * self.cols;
+        super::simd::dot_f64(&self.data[start..start + self.cols], x)
     }
 
     /// Matrix product.

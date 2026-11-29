@@ -37,16 +37,23 @@ class RssnError(Exception):
 
     Attributes:
         status: the :class:`Status` code of the failure.
+        raw_status: the exact integer status code returned by rssn.
         message: the message rssn reported, verbatim.
     """
 
-    def __init__(self, status: Status, message: str) -> None:
+    def __init__(self, status: Status, message: str, raw_status: int | None = None) -> None:
         self.status = status
+        self.raw_status = int(status) if raw_status is None else int(raw_status)
         self.message = message
-        super().__init__(f"{status.name.lower()}: {message}" if message else status.name.lower())
+        label = (
+            f"unknown({self.raw_status})"
+            if self.raw_status != int(status)
+            else status.name.lower()
+        )
+        super().__init__(f"{label}: {message}" if message else label)
 
     def __reduce__(self):  # keep pickling working
-        return (type(self), (self.status, self.message))
+        return (type(self), (self.status, self.message, self.raw_status))
 
 
 _STATUS_BY_CODE = {int(status): status for status in Status}
@@ -56,10 +63,11 @@ def error_for_status(code: int, message: str | None = None) -> RssnError:
     """The exception for a numeric status code, reading the message when omitted."""
     from . import _ffi
 
-    status = _STATUS_BY_CODE.get(int(code), Status.INVALID_ARGUMENT)
+    raw_code = int(code)
+    status = _STATUS_BY_CODE.get(raw_code, Status.INVALID_ARGUMENT)
     if message is None:
         message = _ffi.last_error()
-    return RssnError(status, message)
+    return RssnError(status, message, raw_status=raw_code)
 
 
 def check(code: int) -> None:

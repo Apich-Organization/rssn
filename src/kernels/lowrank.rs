@@ -864,9 +864,7 @@ fn axpy(
     coefficient: f64,
     source: &[f64],
 ) {
-    for (out, value) in target.iter_mut().zip(source) {
-        *out += coefficient * value;
-    }
+    super::simd::axpy_f64(coefficient, source, target);
 }
 
 fn generalized_candidate(

@@ -137,7 +137,7 @@ fn dot(
     a: &[f64],
     b: &[f64],
 ) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    crate::kernels::simd::dot_f64(a, b)
 }
 
 /// Checks the design matrix and survival data and returns the covariate count.

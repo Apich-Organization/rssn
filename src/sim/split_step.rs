@@ -624,13 +624,16 @@ impl SplitStep {
             .iter()
             .map(|w| self.kinetic_factors(w * dt, false))
             .collect();
+        let mut vv = crate::kernels::reuse::global_pool().scratch_f64(psi.len());
+        vv.resize(psi.len(), 0.0);
         let mut t = t0;
         for _ in 0..steps {
             let mut tt = t;
             for (w, kin) in weights.iter().zip(&kins) {
-                let vv: Vec<f64> = (0..psi.len())
-                    .map(|p| v(tt + 0.5 * w * dt, self.x(p)))
-                    .collect();
+                let t_mid = tt + 0.5 * w * dt;
+                for (p, slot) in vv.iter_mut().enumerate() {
+                    *slot = v(t_mid, self.x(p));
+                }
                 self.strang(&mut psi, &vv, g, w * dt, false, kin, None);
                 tt += w * dt;
             }
@@ -653,8 +656,11 @@ impl SplitStep {
         let n = self.grid.n;
         let stride = [1, n[0], n[0] * n[1]];
         let len = n[a];
-        let mut line = vec![Complex::new(0.0, 0.0); len];
-        let phases_k: Vec<f64> = (0..len).map(|j| self.grid.wavenumber(a, j)).collect();
+        let pool = crate::kernels::reuse::global_pool();
+        let mut line = pool.scratch_complex64(len);
+        line.resize(len, Complex::new(0.0, 0.0));
+        let mut phases_k = pool.scratch_f64(len);
+        phases_k.extend((0..len).map(|j| self.grid.wavenumber(a, j)));
         for p in 0..psi.len() {
             let idx = [p % n[0], (p / n[0]) % n[1], p / (n[0] * n[1])];
             if idx[a] != 0 {
@@ -665,7 +671,7 @@ impl SplitStep {
                 *l = psi[p + j * stride[a]];
             }
             fft_slice(&mut line);
-            for (l, k) in line.iter_mut().zip(&phases_k) {
+            for (l, k) in line.iter_mut().zip(&*phases_k) {
                 *l *= Complex::new(0.0, k * shift * xb).exp();
             }
             ifft_slice(&mut line);

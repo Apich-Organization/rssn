@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::kernels::par;
 use crate::kernels::reuse::Scratch;
-use crate::kernels::reuse::ScratchPool;
+use crate::kernels::reuse::global_pool;
 use crate::sim::sph::Grid;
 
 /// A 2D vector.
@@ -255,7 +255,6 @@ impl Neighbors {
         force_radius: Option<f64>,
     ) -> Option<Self> {
         const MAX_RECORDS: usize = 512 * 1024;
-        static WORK: ScratchPool<usize> = ScratchPool::new(4, 4 * 1024 * 1024);
 
         let n = particles.len();
         let min_particles = if force_radius.is_some() {
@@ -277,8 +276,9 @@ impl Neighbors {
         let reach = density_radius_sq.sqrt().max(force_radius);
         let points: Vec<[f64; 2]> = particles.iter().map(|p| [p.pos.x, p.pos.y]).collect();
         let grid = Grid::for_reach(&points, reach)?;
-        let mut offsets = WORK.checkout_for(n + 1);
-        let mut indices = WORK.checkout_for(n.saturating_mul(8).min(MAX_RECORDS));
+        let pool = global_pool();
+        let mut offsets = pool.scratch_usize(n + 1);
+        let mut indices = pool.scratch_usize(n.saturating_mul(8).min(MAX_RECORDS));
         offsets.push(0);
         for (i, point) in points.iter().enumerate() {
             let start = indices.len();

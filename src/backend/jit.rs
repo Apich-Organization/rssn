@@ -26,6 +26,7 @@
 //! convention of the generated code and the shims it calls.
 
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::RwLock;
@@ -1209,8 +1210,18 @@ impl CompiledMulti for Handle {
     }
 }
 
+const MAX_CACHED_PROGRAMS: usize = 512;
+
 type CompileCell = Arc<OnceLock<Result<Arc<JitFunction>, BackendError>>>;
-type CompilationCache = RwLock<crate::graph::id::FastMap<u64, Vec<(ProgramKey, CompileCell)>>>;
+
+#[derive(Default)]
+struct CompilationCacheState {
+    buckets: crate::graph::id::FastMap<u64, Vec<(u64, ProgramKey, CompileCell)>>,
+    order: VecDeque<(u64, u64)>,
+    next_id: u64,
+}
+
+type CompilationCache = RwLock<CompilationCacheState>;
 
 /// The Cranelift backend, with exact program identity and a context key.
 ///
@@ -1273,7 +1284,9 @@ impl CraneliftBackend {
     ) {
         self.key_extra = key_extra;
         if let Ok(mut cache) = self.cache.write() {
-            cache.clear();
+            cache.buckets.clear();
+            cache.order.clear();
+            cache.next_id = 0;
         }
     }
 
@@ -1313,11 +1326,11 @@ impl CraneliftBackend {
         }
         let bucket_key = self.cache_key(tape);
         let hit = if let Ok(cache) = self.cache.read() {
-            let found = cache.get(&bucket_key).and_then(|entries| {
+            let found = cache.buckets.get(&bucket_key).and_then(|entries| {
                 entries
                     .iter()
-                    .find(|(program, _)| program.matches(tape))
-                    .map(|(_, cell)| Arc::clone(cell))
+                    .find(|(_, program, _)| program.matches(tape))
+                    .map(|(_, _, cell)| Arc::clone(cell))
             });
             drop(cache);
             found
@@ -1327,14 +1340,35 @@ impl CraneliftBackend {
         let cell = if let Some(cell) = hit {
             cell
         } else if let Ok(mut cache) = self.cache.write() {
-            let entries = cache.entry(bucket_key).or_default();
-            let resolved = if let Some((_, existing)) =
-                entries.iter().find(|(program, _)| program.matches(tape))
+            let resolved = if let Some((_, _, existing)) = cache
+                .buckets
+                .get(&bucket_key)
+                .and_then(|entries| entries.iter().find(|(_, program, _)| program.matches(tape)))
             {
                 Arc::clone(existing)
             } else {
+                while cache.order.len() >= MAX_CACHED_PROGRAMS {
+                    let Some((victim_bucket, victim_id)) = cache.order.pop_front() else {
+                        break;
+                    };
+                    if let Some(bucket) = cache.buckets.get_mut(&victim_bucket) {
+                        if let Some(pos) = bucket.iter().position(|(id, _, _)| *id == victim_id) {
+                            bucket.swap_remove(pos);
+                        }
+                        if bucket.is_empty() {
+                            cache.buckets.remove(&victim_bucket);
+                        }
+                    }
+                }
+                cache.next_id = cache.next_id.saturating_add(1);
+                let entry_id = cache.next_id;
                 let new_cell = Arc::new(OnceLock::new());
-                entries.push((tape.program_key(), Arc::clone(&new_cell)));
+                cache.buckets.entry(bucket_key).or_default().push((
+                    entry_id,
+                    tape.program_key(),
+                    Arc::clone(&new_cell),
+                ));
+                cache.order.push_back((bucket_key, entry_id));
                 new_cell
             };
             drop(cache);
@@ -1353,9 +1387,10 @@ impl CraneliftBackend {
     pub fn cached(&self) -> usize {
         self.cache.read().map_or(0, |cache| {
             cache
+                .buckets
                 .values()
                 .flat_map(|entries| entries.iter())
-                .filter(|(_, cell)| cell.get().is_some_and(Result::is_ok))
+                .filter(|(_, _, cell)| cell.get().is_some_and(Result::is_ok))
                 .count()
         })
     }

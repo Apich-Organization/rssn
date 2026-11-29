@@ -263,7 +263,8 @@ impl<const D: usize> BhTree<D> {
         skip: usize,
     ) -> [f64; D] {
         let mut out = [0.0; D];
-        let mut stack = vec![0usize];
+        let mut stack = crate::kernels::reuse::global_pool().scratch_usize(64);
+        stack.push(0);
         while let Some(ni) = stack.pop() {
             let n = &self.nodes[ni];
             let is_leaf = n.children.iter().all(|&c| c == NONE);

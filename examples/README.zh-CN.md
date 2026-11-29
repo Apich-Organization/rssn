@@ -17,7 +17,11 @@
 | [engine_timing](engine_timing.rs)、[backend_timing](backend_timing.rs) | 符号负载与 CPU 后端计时 |
 | [io_formats](io_formats.rs) | HDF5（分块/过滤/变长/软链接）、Parquet（Brotli/Bloom/PageIndex）、VTK、WAV、PNG、GIF 与 CSV |
 | [sim_postprocess_vis](sim_postprocess_vis.rs) | 2D 仿真结果后处理导出为 HDF5、VTK、PNG、SVG、GIF 与 WAV |
+| [timeseries_and_control](timeseries_and_control.rs) | 时间序列滤波、频谱分析与控制系统设计 |
 | [C 冒烟示例](c/smoke.c) | C ABI 会话句柄与所有权管理 |
+| [C 后端选择](c/backend_selection.c) | 通过 C ABI 查询和选择执行后端 |
+| [C NPY 编解码](c/npy_codec.c) | 通过 C ABI 编解码 `.npy` 负载 |
+| [C 算子契约](c/operator_contract.c) | 在 C 中检查算子清单条目与签名 |
 
 计时示例需使用 `tools` 配置，后端对比还需启用 `jit`：
 

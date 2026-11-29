@@ -577,20 +577,30 @@ pub fn etdrk4(
             hl,
         ) * h;
     }
+    let mut a = crate::kernels::reuse::global_pool().scratch_complex64(n);
+    a.resize(n, Complex::new(0.0, 0.0));
+    let mut b = crate::kernels::reuse::global_pool().scratch_complex64(n);
+    b.resize(n, Complex::new(0.0, 0.0));
+    let mut c = crate::kernels::reuse::global_pool().scratch_complex64(n);
+    c.resize(n, Complex::new(0.0, 0.0));
     let mut t = 0.0;
     for _ in 0..steps {
         let nv = nonlinear(t, &uh);
-        let a: Vec<_> = (0..n).map(|p| e2[p] * uh[p] + q[p] * nv[p]).collect();
+        for p in 0..n {
+            a[p] = e2[p] * uh[p] + q[p] * nv[p];
+        }
         let na = nonlinear(t + 0.5 * h, &a);
-        let b: Vec<_> = (0..n).map(|p| e2[p] * uh[p] + q[p] * na[p]).collect();
+        for p in 0..n {
+            b[p] = e2[p] * uh[p] + q[p] * na[p];
+        }
         let nb = nonlinear(t + 0.5 * h, &b);
-        let c: Vec<_> = (0..n)
-            .map(|p| e2[p] * a[p] + q[p] * (nb[p] * 2.0 - nv[p]))
-            .collect();
+        for p in 0..n {
+            c[p] = e2[p] * a[p] + q[p] * (nb[p] * 2.0 - nv[p]);
+        }
         let nc = nonlinear(t + h, &c);
-        uh = (0..n)
-            .map(|p| e[p] * uh[p] + f1[p] * nv[p] + f2[p] * (na[p] + nb[p]) * 2.0 + f3[p] * nc[p])
-            .collect();
+        for p in 0..n {
+            uh[p] = e[p] * uh[p] + f1[p] * nv[p] + f2[p] * (na[p] + nb[p]) * 2.0 + f3[p] * nc[p];
+        }
         t += h;
     }
     uh

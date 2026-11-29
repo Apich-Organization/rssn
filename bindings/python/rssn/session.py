@@ -14,7 +14,7 @@ from typing import Any, Iterable, cast
 from . import _ffi
 from .answer import Answer
 from .config import Config
-from .errors import RssnError, Status, check
+from .errors import RssnError, Status, check, error_for_status
 from .term import Term, coerce
 
 __all__ = [
@@ -448,7 +448,7 @@ class Session:
                     out.append(self._answer(answers[index], dimension, codes))
                 else:
                     message = batch_error if row is None else row.take("message")
-                    error = RssnError(Status(status), message)
+                    error = error_for_status(status, message)
                     first_error = first_error or error
                     out.append(error if errors == "collect" else None)
         finally:

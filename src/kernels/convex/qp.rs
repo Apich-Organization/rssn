@@ -550,7 +550,7 @@ fn dot(
     a: &[f64],
     b: &[f64],
 ) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    crate::kernels::simd::dot_f64(a, b)
 }
 
 /// Validates shapes and finiteness, returning the number of variables.

@@ -82,8 +82,8 @@ fn main() -> Result<(), ComputeError> {
 | `npy` | `rssn::io` 中的 NumPy `.npy` 读写 |
 | `plugin-cdylib` | 从共享库加载插件（在宿主进程内运行本地代码） |
 | `dev-headers` | 使用 cbindgen 重新生成 `rssn.h`/`rssn.hpp`（需 `DEV=1`） |
-| `gpu-wgpu` | wgpu GPU 设备（`rssn::backend::device`，支持 `f32` 与双单精度 `f64`；不包含在 `full` 中） |
-| `full` | `npy`、`jit` 与 `plugin-cdylib` |
+| `gpu-wgpu` | wgpu GPU 设备（`rssn::backend::device`，支持 `f32` 与双单精度 `f64`） |
+| `full` | `jit`、`npy`、`gpu-wgpu` 与 `plugin-cdylib` |
 
 ---
 
@@ -111,8 +111,10 @@ bazel run //:check -- --lib --tests   # 快速编译检查（约 2 分钟）
 | [docs/DIMENSIONS.zh.md](docs/DIMENSIONS.zh.md) | 量纲与单位层 |
 | [docs/CALLBACKS.zh.md](docs/CALLBACKS.zh.md) · [docs/NUMERICAL_CALLBACKS.zh.md](docs/NUMERICAL_CALLBACKS.zh.md) | 宿主回调与数值回调算子 |
 | [docs/BUILDING.zh.md](docs/BUILDING.zh.md) | 构建 Rust 与 C 产物 |
+| [docs/BAZEL.zh.md](docs/BAZEL.zh.md) | Bazel 目标、配置与分发构建 |
 | [docs/BACKENDS.zh.md](docs/BACKENDS.zh.md) | 执行后端：CPU、wgpu、双单精度 `f64` 与启动融合 |
 | [docs/MATH_COVERAGE.zh.md](docs/MATH_COVERAGE.zh.md) | 数值约定、覆盖范围与已知边界 |
+| [bindings/README.zh-CN.md](bindings/README.zh-CN.md) | Python、Julia、C++ 与 R 语言绑定 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更日志 |
 | [API 参考](https://docs.rs/rssn) | rustdoc 文档 |
 

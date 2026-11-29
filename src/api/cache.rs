@@ -32,15 +32,15 @@
 //! node ids, so its cache stays valid.
 //!
 //! Capacity is a bound on the number of answers and on the number of lemmas,
-//! enforced first-in first-out; `capacity = 0` disables storing altogether.
+//! enforced by LRU (answers) and second-chance clock eviction (lemmas);
+//! `capacity = 0` disables storing altogether.
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
-use std::hash::Hash;
-use std::hash::Hasher;
-use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use crate::api::ComputeError;
 use crate::api::Config;
@@ -139,36 +139,69 @@ struct LemmaKey {
     heavy: NodeId,
 }
 
+#[derive(Debug)]
+struct LemmaEntry {
+    closed: NodeId,
+    stamp: AtomicU64,
+}
+
+impl Clone for LemmaEntry {
+    fn clone(&self) -> Self {
+        Self {
+            closed: self.closed,
+            stamp: AtomicU64::new(self.stamp.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct AtomicCounter(AtomicU64);
+
+impl AtomicCounter {
+    fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed).saturating_add(1)
+    }
+}
+
+impl Clone for AtomicCounter {
+    fn clone(&self) -> Self {
+        Self(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
 /// The two tables and their counters.
 #[derive(Clone, Debug, Default)]
 pub struct ComputeCache {
     pub policy: CachePolicy,
-    answers: HashMap<AnswerKey, Result<StoredAnswer, ComputeError>>,
-    answer_order: VecDeque<AnswerKey>,
-    lemmas: HashMap<LemmaKey, NodeId>,
-    lemma_order: VecDeque<LemmaKey>,
+    answers: HashMap<AnswerKey, (Result<StoredAnswer, ComputeError>, u64)>,
+    answer_order: VecDeque<(AnswerKey, u64)>,
+    answer_stamp: u64,
+    lemmas: HashMap<LemmaKey, LemmaEntry>,
+    lemma_order: VecDeque<(LemmaKey, u64)>,
+    lemma_stamp: AtomicCounter,
     stats: CacheStats,
 }
 
 /// Shared by all cache entries and lookups for one batch configuration.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Fingerprint {
-    digest: u64,
-    text: Arc<str>,
+    bytes: [u8; 32],
 }
 
-impl Hash for Fingerprint {
-    fn hash<H: Hasher>(
-        &self,
-        state: &mut H,
-    ) {
-        self.digest.hash(state);
+struct Blake3Fmt<'a>(&'a mut blake3::Hasher);
+
+impl std::fmt::Write for Blake3Fmt<'_> {
+    fn write_str(
+        &mut self,
+        s: &str,
+    ) -> std::fmt::Result {
+        self.0.update(s.as_bytes());
+        Ok(())
     }
 }
 
-/// Encodes every field that can change an answer. Rule sets select the
-/// template, which is keyed separately. Lemmas only depend on the context.
-pub(super) fn fingerprint(
+#[allow(clippy::single_call_fn)]
+fn compute_fingerprint(
     config: &Config,
     with_budget: bool,
 ) -> Fingerprint {
@@ -184,40 +217,86 @@ pub(super) fn fingerprint(
         base_dimensions,
         bypass_dimensions,
     } = config;
-    let mut text = String::new();
+    let mut hasher = blake3::Hasher::new();
     match target {
-        | Target::Symbolic => text.push_str("symbolic;"),
+        | Target::Symbolic => {
+            hasher.update(b"S");
+        },
         | Target::Numeric { tolerance } => {
-            let _ = write!(text, "numeric={};", tolerance.to_bits());
+            hasher.update(b"N");
+            hasher.update(&tolerance.to_le_bytes());
         },
     }
-    let _ = write!(text, "m={dimension_mode:?};by={bypass_dimensions};");
-    // User-supplied names and dimensions can contain the separators.
-    // Prefix each raw string with its byte length to retain its boundaries.
+    hasher.update(&[u8::from(*bypass_dimensions)]);
+    {
+        let mut sink = Blake3Fmt(&mut hasher);
+        let _ = write!(sink, "m={dimension_mode:?};");
+    }
+    // User-supplied names and dimensions can contain separators.
+    // Prefix each raw string with its byte length to retain boundaries.
     for (name, value) in bindings {
-        let _ = write!(text, "b:{}:{name}={};", name.len(), value.to_bits());
+        hasher.update(b"b");
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update(&value.to_le_bytes());
     }
     for (name, facts) in assumptions {
-        let _ = write!(text, "a:{}:{name}={facts:?};", name.len());
+        hasher.update(b"a");
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        let mut sink = Blake3Fmt(&mut hasher);
+        let _ = write!(sink, "{facts:?}");
     }
     for (name, dim) in dimension_assumptions {
-        let _ = write!(text, "d:{}:{name}={}:{dim};", name.len(), dim.len());
+        hasher.update(b"d");
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update(&(dim.len() as u64).to_le_bytes());
+        hasher.update(dim.as_bytes());
     }
     for (name, dim) in dimension_terms {
-        let _ = write!(text, "D:{}:{name}={dim:?};", name.len());
+        hasher.update(b"D");
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        let mut sink = Blake3Fmt(&mut hasher);
+        let _ = write!(sink, "{dim:?}");
     }
     for name in base_dimensions {
-        let _ = write!(text, "B:{}:{name};", name.len());
+        hasher.update(b"B");
+        hasher.update(&(name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
     }
     if with_budget {
-        let _ = write!(text, "u={budget:?};");
+        let mut sink = Blake3Fmt(&mut hasher);
+        let _ = write!(sink, "u={budget:?};");
     }
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
     Fingerprint {
-        digest: hasher.finish(),
-        text: text.into(),
+        bytes: *hasher.finalize().as_bytes(),
     }
+}
+
+/// Encodes every field that can change an answer. Rule sets select the
+/// template, which is keyed separately. Lemmas only depend on the context.
+pub(super) fn fingerprint(
+    config: &Config,
+    with_budget: bool,
+) -> Fingerprint {
+    static DEFAULT_NO_BUDGET: OnceLock<Fingerprint> = OnceLock::new();
+    let is_default_no_budget = !with_budget
+        && config.bindings.is_empty()
+        && config.assumptions.is_empty()
+        && config.dimension_assumptions.is_empty()
+        && config.dimension_terms.is_empty()
+        && config.base_dimensions.is_empty()
+        && matches!(config.target, Target::Symbolic)
+        && config.dimension_mode == crate::graph::DimensionMode::Advisory
+        && !config.bypass_dimensions;
+    if is_default_no_budget {
+        return DEFAULT_NO_BUDGET
+            .get_or_init(|| compute_fingerprint(config, false))
+            .clone();
+    }
+    compute_fingerprint(config, with_budget)
 }
 
 impl ComputeCache {
@@ -255,13 +334,22 @@ impl ComputeCache {
             root,
             config: config.clone(),
         };
-        let found = self.answers.get(&key).cloned();
-        if found.is_some() {
+        if let Some((stored, stamp)) = self.answers.get_mut(&key) {
             self.stats.answer_hits = self.stats.answer_hits.saturating_add(1);
-        } else {
-            self.stats.answer_misses = self.stats.answer_misses.saturating_add(1);
+            self.answer_stamp = self.answer_stamp.saturating_add(1);
+            let new_stamp = self.answer_stamp;
+            *stamp = new_stamp;
+            let result = stored.clone();
+            self.answer_order.push_back((key, new_stamp));
+            if self.answer_order.len() > self.policy.capacity.saturating_mul(2) {
+                let answers = &self.answers;
+                self.answer_order
+                    .retain(|(k, s)| answers.get(k).is_some_and(|(_, cur)| cur == s));
+            }
+            return Some(result);
         }
-        found
+        self.stats.answer_misses = self.stats.answer_misses.saturating_add(1);
+        None
     }
 
     /// Stores an answer unless the run's outcome depended on the clock.
@@ -288,14 +376,25 @@ impl ComputeCache {
             root,
             config,
         };
-        if self.answers.insert(key.clone(), answer).is_none() {
-            self.answer_order.push_back(key);
+        self.answer_stamp = self.answer_stamp.saturating_add(1);
+        let stamp = self.answer_stamp;
+        self.answers.insert(key.clone(), (answer, stamp));
+        self.answer_order.push_back((key, stamp));
+        if self.answer_order.len() > self.policy.capacity.saturating_mul(2) {
+            let answers = &self.answers;
+            self.answer_order
+                .retain(|(k, s)| answers.get(k).is_some_and(|(_, cur)| cur == s));
         }
         while self.answers.len() > self.policy.capacity {
-            let Some(oldest) = self.answer_order.pop_front() else {
+            let Some((oldest, recorded_stamp)) = self.answer_order.pop_front() else {
                 break;
             };
-            if self.answers.remove(&oldest).is_some() {
+            if self
+                .answers
+                .get(&oldest)
+                .is_some_and(|(_, cur)| *cur == recorded_stamp)
+            {
+                self.answers.remove(&oldest);
                 self.stats.evictions = self.stats.evictions.saturating_add(1);
             }
         }
@@ -311,13 +410,14 @@ impl ComputeCache {
         if !self.policy.lemmas {
             return None;
         }
-        self.lemmas
-            .get(&LemmaKey {
-                template,
-                context: context.clone(),
-                heavy,
-            })
-            .copied()
+        let entry = self.lemmas.get(&LemmaKey {
+            template,
+            context: context.clone(),
+            heavy,
+        })?;
+        let stamp = self.lemma_stamp.next();
+        entry.stamp.store(stamp, Ordering::Relaxed);
+        Some(entry.closed)
     }
 
     pub const fn note_lemma_hits(
@@ -343,16 +443,37 @@ impl ComputeCache {
             context: context.clone(),
             heavy,
         };
-        if self.lemmas.insert(key.clone(), closed).is_none() {
-            self.lemma_order.push_back(key);
-        }
-        while self.lemmas.len() > self.policy.capacity {
-            let Some(oldest) = self.lemma_order.pop_front() else {
-                break;
-            };
-            if self.lemmas.remove(&oldest).is_some() {
-                self.stats.evictions = self.stats.evictions.saturating_add(1);
+        let stamp = self.lemma_stamp.next();
+        if let Some(existing) = self.lemmas.get_mut(&key) {
+            existing.closed = closed;
+            existing.stamp.store(stamp, Ordering::Relaxed);
+        } else {
+            let mut remaining = self.lemma_order.len();
+            while self.lemmas.len() >= self.policy.capacity {
+                let Some((oldest, recorded_stamp)) = self.lemma_order.pop_front() else {
+                    break;
+                };
+                let Some(entry) = self.lemmas.get(&oldest) else {
+                    continue;
+                };
+                let current_stamp = entry.stamp.load(Ordering::Relaxed);
+                if current_stamp != recorded_stamp && remaining > 0 {
+                    remaining = remaining.saturating_sub(1);
+                    self.lemma_order.push_back((oldest, current_stamp));
+                    continue;
+                }
+                if self.lemmas.remove(&oldest).is_some() {
+                    self.stats.evictions = self.stats.evictions.saturating_add(1);
+                }
             }
+            self.lemmas.insert(
+                key.clone(),
+                LemmaEntry {
+                    closed,
+                    stamp: AtomicU64::new(stamp),
+                },
+            );
+            self.lemma_order.push_back((key, stamp));
         }
     }
 }
@@ -599,5 +720,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(s.cache_stats().lemma_hits, 0);
+    }
+
+    #[test]
+    fn store_lemma_does_not_evict_new_entry_when_existing_was_touched() {
+        use crate::graph::id::NodeId;
+        let mut policy = CachePolicy::full();
+        policy.capacity = 1;
+        let mut cache = super::ComputeCache::default();
+        cache.policy = policy;
+        let ctx = super::Fingerprint { bytes: [0; 32] };
+
+        cache.store_lemma(1, &ctx, NodeId(10), NodeId(100));
+        assert_eq!(cache.lemma(1, &ctx, NodeId(10)), Some(NodeId(100)));
+
+        // Second insert at capacity=1 gives A a second chance, then must evict A rather than B.
+        cache.store_lemma(2, &ctx, NodeId(20), NodeId(200));
+        assert_eq!(cache.lemma(2, &ctx, NodeId(20)), Some(NodeId(200)));
+        assert_eq!(cache.lemma(1, &ctx, NodeId(10)), None);
     }
 }

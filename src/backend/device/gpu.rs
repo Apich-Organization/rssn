@@ -24,6 +24,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
 use wgpu::DeviceType;
@@ -50,6 +51,14 @@ use super::wgsl::emit_wgsl;
 
 const WORKGROUP: u32 = 64;
 const MAX_GROUPS_X: u32 = 65_535;
+const MAX_CACHED_KERNELS: usize = 64;
+
+#[derive(Default)]
+struct KernelLruCache {
+    entries: HashMap<u64, (Arc<GpuKernel>, u64)>,
+    order: VecDeque<(u64, u64)>,
+    next_tick: u64,
+}
 
 struct GpuStorage {
     buffer: wgpu::Buffer,
@@ -91,7 +100,7 @@ pub struct WgpuDevice {
     queue: wgpu::Queue,
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
-    cache: Mutex<HashMap<u64, Arc<GpuKernel>>>,
+    cache: Mutex<KernelLruCache>,
     late_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -234,7 +243,7 @@ impl WgpuDevice {
             queue,
             layout,
             pipeline_layout,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::default(),
             late_error,
         })
     }
@@ -514,14 +523,36 @@ impl Device for WgpuDevice {
         ir: &KernelIr,
     ) -> Result<Arc<dyn CompiledKernel>, DeviceError> {
         let key = ir.structural_hash();
-        {
-            let cache = self
+        let hit = {
+            let mut cache = self
                 .cache
                 .lock()
                 .map_err(|_| DeviceError::Backend("kernel cache poisoned".into()))?;
-            if let Some(k) = cache.get(&key).filter(|k| k.ir.same_program(ir)) {
-                return Ok(k.clone());
-            }
+            let KernelLruCache {
+                entries,
+                order,
+                next_tick,
+            } = &mut *cache;
+            let found = if let Some((k, tick)) = entries.get_mut(&key)
+                && k.ir.same_program(ir)
+            {
+                *next_tick = next_tick.saturating_add(1);
+                let stamp = *next_tick;
+                *tick = stamp;
+                let k = k.clone();
+                order.push_back((key, stamp));
+                if order.len() > MAX_CACHED_KERNELS.saturating_mul(2) {
+                    order.retain(|(id, s)| entries.get(id).is_some_and(|(_, cur)| cur == s));
+                }
+                Some(k)
+            } else {
+                None
+            };
+            drop(cache);
+            found
+        };
+        if let Some(k) = hit {
+            return Ok(k);
         }
         let options = WgslOptions {
             workgroup_size: WORKGROUP,
@@ -557,10 +588,31 @@ impl Device for WgpuDevice {
             .cache
             .lock()
             .map_err(|_| DeviceError::Backend("kernel cache poisoned".into()))?;
-        if cache.len() >= 8 {
-            cache.clear();
+        if !cache.entries.contains_key(&key) {
+            while cache.entries.len() >= MAX_CACHED_KERNELS {
+                let Some((victim, stamp)) = cache.order.pop_front() else {
+                    break;
+                };
+                if cache
+                    .entries
+                    .get(&victim)
+                    .is_some_and(|(_, cur)| *cur == stamp)
+                {
+                    cache.entries.remove(&victim);
+                }
+            }
         }
-        cache.insert(key, k.clone());
+        cache.next_tick = cache.next_tick.saturating_add(1);
+        let stamp = cache.next_tick;
+        cache.entries.insert(key, (k.clone(), stamp));
+        cache.order.push_back((key, stamp));
+        if cache.order.len() > MAX_CACHED_KERNELS.saturating_mul(2) {
+            let cache_ref = &mut *cache;
+            let entries = &cache_ref.entries;
+            cache_ref
+                .order
+                .retain(|(id, st)| entries.get(id).is_some_and(|(_, cur)| cur == st));
+        }
         drop(cache);
         Ok(k)
     }

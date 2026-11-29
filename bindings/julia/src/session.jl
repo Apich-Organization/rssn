@@ -11,7 +11,9 @@ struct RssnError <: Exception
 end
 
 function Base.showerror(io::IO, error::RssnError)
-    print(io, "RssnError(", _STATUS_NAMES[error.status + 1], "): ", error.message)
+    idx = Int(error.status) + 1
+    name = 1 <= idx <= length(_STATUS_NAMES) ? _STATUS_NAMES[idx] : "UNKNOWN($(error.status))"
+    print(io, "RssnError(", name, "): ", error.message)
 end
 
 const _STATUS_NAMES = [
@@ -72,6 +74,22 @@ This extends `Base.close`, so no import is needed.
 function Base.close(session::Session)
     finalize_session(session)
     return nothing
+end
+
+Base.isopen(session::Session) = session.ptr != C_NULL
+
+"""
+    Session(f::Function)
+
+Open a [`Session`](@ref), pass it to `f`, and close it when `f` returns or throws.
+"""
+function Session(f::Function)
+    session = Session()
+    try
+        return f(session)
+    finally
+        close(session)
+    end
 end
 
 Base.show(io::IO, session::Session) =

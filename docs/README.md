@@ -8,6 +8,7 @@ Start with [../ARCHITECTURE.md](../ARCHITECTURE.md) for the overall design and
 | Document | Subject |
 |---|---|
 | [BACKENDS.md](BACKENDS.md) · [中文](BACKENDS.zh.md) | Execution backends and devices: tape, JIT, CPU and wgpu devices, source emitters, double-single `f64` on the GPU, launch fusion, how to add a backend, known gaps |
+| [BAZEL.md](BAZEL.md) · [中文](BAZEL.zh.md) | Bazel build, test, profile, and distribution targets |
 | [BUILDING.md](BUILDING.md) · [中文](BUILDING.zh.md) | Building the Rust library and the C artifacts, generated headers, required source files (`signatures.overlay.json`, `signatures.witnessed.json`), build metadata |
 | [CALLBACKS.md](CALLBACKS.md) · [中文](CALLBACKS.zh.md) | Checked host callbacks through the dynamic ABI |
 | [Dimensions and units](DIMENSIONS.md) · [中文](DIMENSIONS.zh.md) | Dimension algebra, conversion, inference and embedding contracts |
@@ -17,5 +18,6 @@ Start with [../ARCHITECTURE.md](../ARCHITECTURE.md) for the overall design and
 
 Outside this directory: [../CONTRIBUTING.md](../CONTRIBUTING.md) (workflow and
 checks), [../CHANGELOG.md](../CHANGELOG.md), [../SECURITY.md](../SECURITY.md),
+[../bindings/README.md](../bindings/README.md) (Python, Julia, C++, and R bindings),
 and the generator documentation in
 [../tools/rssn-api-gen/README.md](../tools/rssn-api-gen/README.md).

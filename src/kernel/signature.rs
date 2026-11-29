@@ -130,13 +130,8 @@ const fn gcd(
     a: i64,
     b: i64,
 ) -> i64 {
-    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
-    while b != 0 {
-        let t = a % b;
-        a = b;
-        b = t;
-    }
-    if a == 0 { 1 } else { a.cast_signed() }
+    let g = crate::kernels::number_theory::gcd(a.unsigned_abs(), b.unsigned_abs());
+    if g == 0 { 1 } else { g.cast_signed() }
 }
 
 /// An exponent in a dimension expression: a rational, or a symbol standing

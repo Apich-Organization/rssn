@@ -106,8 +106,9 @@ pub fn solve_advection_diffusion_1d(
 
     fft(&mut u_hat);
 
+    let parallel = crate::execution::should_split(n, 4096);
     for _ in 0..steps {
-        u_hat.par_iter_mut().enumerate().for_each(|(i, val)| {
+        let update = |(i, val): (usize, &mut Complex<f64>)| {
             let ki = k[i];
 
             let advection_term = Complex::new(0.0, -c * ki);
@@ -117,7 +118,12 @@ pub fn solve_advection_diffusion_1d(
             let rhs = (advection_term + diffusion_term) * *val;
 
             *val += rhs * dt;
-        });
+        };
+        if parallel {
+            u_hat.par_iter_mut().enumerate().for_each(update);
+        } else {
+            u_hat.iter_mut().enumerate().for_each(update);
+        }
     }
 
     ifft(&mut u_hat);
@@ -182,8 +188,9 @@ pub fn solve_advection_diffusion_2d(
 
     fft2d(&mut u_hat, config.width, config.height);
 
+    let parallel = crate::execution::should_split(u_hat.len(), 4096);
     for _ in 0..config.steps {
-        u_hat.par_iter_mut().enumerate().for_each(|(idx, val)| {
+        let update = |(idx, val): (usize, &mut Complex<f64>)| {
             let i = idx % config.width;
 
             let j = idx / config.width;
@@ -199,7 +206,12 @@ pub fn solve_advection_diffusion_2d(
             let rhs = (advection_term + diffusion_term) * *val;
 
             *val += rhs * config.dt;
-        });
+        };
+        if parallel {
+            u_hat.par_iter_mut().enumerate().for_each(update);
+        } else {
+            u_hat.iter_mut().enumerate().for_each(update);
+        }
     }
 
     ifft2d(&mut u_hat, config.width, config.height);

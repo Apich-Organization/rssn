@@ -87,16 +87,18 @@ pub fn solve_rk4<S: OdeSystem + Sync>(
     history.push((t, y.clone()));
 
     let dim = system.dim();
-
-    let mut k1 = vec![0.0; dim];
-
-    let mut k2 = vec![0.0; dim];
-
-    let mut k3 = vec![0.0; dim];
-
-    let mut k4 = vec![0.0; dim];
-
-    let mut y_temp = vec![0.0; dim];
+    let pool = crate::kernels::reuse::global_pool();
+    let mut k1 = pool.scratch_f64(dim);
+    k1.resize(dim, 0.0);
+    let mut k2 = pool.scratch_f64(dim);
+    k2.resize(dim, 0.0);
+    let mut k3 = pool.scratch_f64(dim);
+    k3.resize(dim, 0.0);
+    let mut k4 = pool.scratch_f64(dim);
+    k4.resize(dim, 0.0);
+    let mut y_temp = pool.scratch_f64(dim);
+    y_temp.resize(dim, 0.0);
+    let parallel = crate::execution::should_split(dim, 4096);
 
     for _ in 0..steps {
         let mut current_dt = dt;
@@ -112,47 +114,75 @@ pub fn solve_rk4<S: OdeSystem + Sync>(
         system.eval(t, &y, &mut k1);
 
         // y_temp = y + 0.5 * current_dt * k1
-        y_temp
-            .par_iter_mut()
-            .zip(&y)
-            .zip(&k1)
-            .for_each(|((yt, &yi), &k1i)| {
-                *yt = (0.5 * current_dt).mul_add(k1i, yi);
-            });
+        if parallel {
+            y_temp
+                .par_iter_mut()
+                .zip(&y)
+                .zip(&*k1)
+                .for_each(|((yt, &yi), &k1i)| {
+                    *yt = (0.5 * current_dt).mul_add(k1i, yi);
+                });
+        } else {
+            let n = dim.min(y.len());
+            y_temp[..n].copy_from_slice(&y[..n]);
+            crate::kernels::simd::axpy_f64(0.5 * current_dt, &k1, &mut y_temp);
+        }
 
         system.eval(0.5f64.mul_add(current_dt, t), &y_temp, &mut k2);
 
         // y_temp = y + 0.5 * current_dt * k2
-        y_temp
-            .par_iter_mut()
-            .zip(&y)
-            .zip(&k2)
-            .for_each(|((yt, &yi), &k2i)| {
-                *yt = (0.5 * current_dt).mul_add(k2i, yi);
-            });
+        if parallel {
+            y_temp
+                .par_iter_mut()
+                .zip(&y)
+                .zip(&*k2)
+                .for_each(|((yt, &yi), &k2i)| {
+                    *yt = (0.5 * current_dt).mul_add(k2i, yi);
+                });
+        } else {
+            let n = dim.min(y.len());
+            y_temp[..n].copy_from_slice(&y[..n]);
+            crate::kernels::simd::axpy_f64(0.5 * current_dt, &k2, &mut y_temp);
+        }
 
         system.eval(0.5f64.mul_add(current_dt, t), &y_temp, &mut k3);
 
         // y_temp = y + current_dt * k3
-        y_temp
-            .par_iter_mut()
-            .zip(&y)
-            .zip(&k3)
-            .for_each(|((yt, &yi), &k3i)| {
-                *yt = current_dt.mul_add(k3i, yi);
-            });
+        if parallel {
+            y_temp
+                .par_iter_mut()
+                .zip(&y)
+                .zip(&*k3)
+                .for_each(|((yt, &yi), &k3i)| {
+                    *yt = current_dt.mul_add(k3i, yi);
+                });
+        } else {
+            let n = dim.min(y.len());
+            y_temp[..n].copy_from_slice(&y[..n]);
+            crate::kernels::simd::axpy_f64(current_dt, &k3, &mut y_temp);
+        }
 
         system.eval(t + current_dt, &y_temp, &mut k4);
 
         // y = y + (current_dt / 6.0) * (k1 + 2*k2 + 2*k3 + k4)
-        y.par_iter_mut()
-            .zip(&k1)
-            .zip(&k2)
-            .zip(&k3)
-            .zip(&k4)
-            .for_each(|((((yi, &k1i), &k2i), &k3i), &k4i)| {
-                *yi += (current_dt / 6.0) * (2.0f64.mul_add(k3i, 2.0f64.mul_add(k2i, k1i)) + k4i);
-            });
+        if parallel {
+            y.par_iter_mut()
+                .zip(&*k1)
+                .zip(&*k2)
+                .zip(&*k3)
+                .zip(&*k4)
+                .for_each(|((((yi, &k1i), &k2i), &k3i), &k4i)| {
+                    *yi +=
+                        (current_dt / 6.0) * (2.0f64.mul_add(k3i, 2.0f64.mul_add(k2i, k1i)) + k4i);
+                });
+        } else {
+            let step_scale = current_dt / 6.0;
+            for ((((yi, &k1i), &k2i), &k3i), &k4i) in
+                y.iter_mut().zip(&*k1).zip(&*k2).zip(&*k3).zip(&*k4)
+            {
+                *yi += step_scale * (2.0f64.mul_add(k3i, 2.0f64.mul_add(k2i, k1i)) + k4i);
+            }
+        }
 
         t += current_dt;
 
@@ -516,6 +546,9 @@ impl CashKarp45 {
         let dim = system.dim();
 
         let mut k = vec![vec![0.0; dim]; 6];
+        let parallel = crate::execution::should_split(dim, 4096);
+        let mut y_temp = crate::kernels::reuse::global_pool().scratch_f64(dim);
+        y_temp.resize(dim, 0.0);
 
         loop {
             if (t_end - t).abs() <= 1e-15 {
@@ -529,15 +562,20 @@ impl CashKarp45 {
             system.eval(t, &y, &mut k[0]);
 
             for i in 1..6 {
-                let mut y_temp = y.clone();
+                let n = y_temp.len().min(y.len());
+                y_temp[..n].copy_from_slice(&y[..n]);
 
                 for (j, kj) in k.iter().enumerate().take(i) {
                     let a_val = self.a[i - 1][j];
 
                     if a_val != 0.0 {
-                        y_temp.par_iter_mut().zip(kj).for_each(|(yt, &kj_i)| {
-                            *yt += dt * a_val * kj_i;
-                        });
+                        if parallel {
+                            y_temp.par_iter_mut().zip(kj).for_each(|(yt, &kj_i)| {
+                                *yt += dt * a_val * kj_i;
+                            });
+                        } else {
+                            crate::kernels::simd::axpy_f64(dt * a_val, kj, &mut y_temp);
+                        }
                     }
                 }
 
@@ -575,11 +613,19 @@ impl CashKarp45 {
             if error <= 1.0 {
                 t += dt;
 
-                y.par_iter_mut().enumerate().for_each(|(i, yi)| {
-                    for (j, kj) in k.iter().enumerate().take(6) {
-                        *yi += dt * kj[i] * self.b5[j];
+                if parallel {
+                    y.par_iter_mut().enumerate().for_each(|(i, yi)| {
+                        for (j, kj) in k.iter().enumerate().take(6) {
+                            *yi += dt * kj[i] * self.b5[j];
+                        }
+                    });
+                } else {
+                    for (i, yi) in y.iter_mut().enumerate() {
+                        for (j, kj) in k.iter().enumerate().take(6) {
+                            *yi += dt * kj[i] * self.b5[j];
+                        }
                     }
-                });
+                }
 
                 history.push((t, y.clone()));
             }
@@ -642,6 +688,9 @@ impl BogackiShampine23 {
         let dim = system.dim();
 
         let mut k = vec![vec![0.0; dim]; 4];
+        let parallel = crate::execution::should_split(dim, 4096);
+        let mut y_temp = crate::kernels::reuse::global_pool().scratch_f64(dim);
+        y_temp.resize(dim, 0.0);
 
         loop {
             if (t_end - t).abs() <= 1e-15 {
@@ -655,15 +704,20 @@ impl BogackiShampine23 {
             system.eval(t, &y, &mut k[0]);
 
             for i in 1..4 {
-                let mut y_temp = y.clone();
+                let n = y_temp.len().min(y.len());
+                y_temp[..n].copy_from_slice(&y[..n]);
 
                 for (j, kj) in k.iter().enumerate().take(i) {
                     let a_val = self.a[i - 1][j];
 
                     if a_val != 0.0 {
-                        y_temp.par_iter_mut().zip(kj).for_each(|(yt, &kj_i)| {
-                            *yt += dt * a_val * kj_i;
-                        });
+                        if parallel {
+                            y_temp.par_iter_mut().zip(kj).for_each(|(yt, &kj_i)| {
+                                *yt += dt * a_val * kj_i;
+                            });
+                        } else {
+                            crate::kernels::simd::axpy_f64(dt * a_val, kj, &mut y_temp);
+                        }
                     }
                 }
 
@@ -701,11 +755,19 @@ impl BogackiShampine23 {
             if error <= 1.0 {
                 t += dt;
 
-                y.par_iter_mut().enumerate().for_each(|(i, yi)| {
-                    for (j, kj) in k.iter().enumerate().take(4) {
-                        *yi += dt * kj[i] * self.b3[j];
+                if parallel {
+                    y.par_iter_mut().enumerate().for_each(|(i, yi)| {
+                        for (j, kj) in k.iter().enumerate().take(4) {
+                            *yi += dt * kj[i] * self.b3[j];
+                        }
+                    });
+                } else {
+                    for (i, yi) in y.iter_mut().enumerate() {
+                        for (j, kj) in k.iter().enumerate().take(4) {
+                            *yi += dt * kj[i] * self.b3[j];
+                        }
                     }
-                });
+                }
 
                 history.push((t, y.clone()));
             }

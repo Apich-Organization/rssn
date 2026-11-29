@@ -108,7 +108,7 @@ public:
 
   Callback(Callback &&other) noexcept
       : session_(other.session_), cell_(other.cell_),
-        state_(std::move(other.state_)) {
+        state_(std::move(other.state_)), alive_(std::move(other.alive_)) {
     other.session_ = nullptr;
     other.cell_ = 0;
   }
@@ -119,6 +119,7 @@ public:
       session_ = other.session_;
       cell_ = other.cell_;
       state_ = std::move(other.state_);
+      alive_ = std::move(other.alive_);
       other.session_ = nullptr;
       other.cell_ = 0;
     }
@@ -140,6 +141,14 @@ public:
     return callback;
   }
 
+  /// Registers `body` with an explicit signature, tracking `session` liveness.
+  static Callback create(const Session &session, CallbackBody body,
+                         const char *signature) {
+    Callback callback = create(session.raw(), std::move(body), signature);
+    callback.alive_ = session.liveness();
+    return callback;
+  }
+
   /// Registers `body` as the callback for argument `index` of operator `op`,
   /// taking the signature from the operator's own declaration.
   static Callback for_argument(SessionHandle session, const char *op,
@@ -156,14 +165,28 @@ public:
     return callback;
   }
 
+  /// Registers `body` for argument `index` of operator `op`, tracking `session`
+  /// liveness.
+  static Callback for_argument(const Session &session, const char *op,
+                               std::size_t index, CallbackBody body) {
+    Callback callback =
+        for_argument(session.raw(), op, index, std::move(body));
+    callback.alive_ = session.liveness();
+    return callback;
+  }
+
   /// Whether this callback names a live registration.
-  bool valid() const noexcept { return session_ != nullptr && cell_ != 0; }
+  bool valid() const noexcept {
+    return session_ != nullptr && cell_ != 0 && (!alive_ || *alive_);
+  }
 
   /// The raw cell id.
   std::uint32_t cell() const noexcept { return cell_; }
 
   /// The callback as a value, to pass to `Session::call_value`.
-  Value value() const { return Value::borrowed(session_, cell_); }
+  Value value() const {
+    return Value::borrowed(session_, cell_).with_liveness(alive_);
+  }
 
   /// Implicit conversion, so a `Callback` can be passed where a value is
   /// expected.
@@ -174,17 +197,19 @@ public:
 
 private:
   void release() noexcept {
-    if (session_ != nullptr && cell_ != 0) {
+    if (session_ != nullptr && cell_ != 0 && (!alive_ || *alive_)) {
       rssn_callback_free(session_, cell_);
     }
     session_ = nullptr;
     cell_ = 0;
     state_.reset();
+    alive_.reset();
   }
 
   SessionHandle session_ = nullptr;
   std::uint32_t cell_ = 0;
   std::shared_ptr<detail::CallbackState> state_;
+  std::shared_ptr<const bool> alive_;
 };
 
 } // namespace client

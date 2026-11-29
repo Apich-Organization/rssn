@@ -138,8 +138,8 @@ class Value:
 
     def close(self) -> None:
         """Release the cell. The session releases the rest with itself."""
-        if self._cell and self._owned:
-            _ffi.library().rssn_value_free(ctypes.c_void_p(self._session.ptr), self._cell)
+        if self._cell and self._owned and self._session._ptr:
+            _ffi.library().rssn_value_free(ctypes.c_void_p(self._session._ptr), self._cell)
         self._cell = 0
 
     def clone(self) -> "Value":

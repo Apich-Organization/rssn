@@ -113,12 +113,6 @@
     // Time-stepping loops advance a floating-point clock to a final time.
     clippy::while_float
 )]
-#![doc(
-    html_logo_url = "https://raw.githubusercontent.com/Apich-Organization/rssn/refs/heads/dev/doc/logo.png"
-)]
-#![doc(
-    html_favicon_url = "https://raw.githubusercontent.com/Apich-Organization/rssn/refs/heads/dev/doc/favicon.ico"
-)]
 
 pub mod api;
 pub mod backend;

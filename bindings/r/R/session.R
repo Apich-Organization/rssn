@@ -32,7 +32,10 @@
 #' @export
 rssn_session <- function() {
     .rssn_require()
-    structure(list(ptr = .Call(C_rssn_session_new)), class = "rssn_session")
+    session <- new.env(parent = emptyenv())
+    session$ptr <- .Call(C_rssn_session_new)
+    class(session) <- "rssn_session"
+    session
 }
 
 #' The raw external pointer of a session

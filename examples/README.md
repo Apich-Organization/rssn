@@ -17,7 +17,11 @@ Run a Rust example from the repository root with `bazel run //:example -- NAME`.
 | [engine_timing](engine_timing.rs), [backend_timing](backend_timing.rs) | Symbolic workload and CPU backend timing |
 | [io_formats](io_formats.rs) | HDF5 (chunked/filters/vlen/soft-links), Parquet (Brotli/Bloom/PageIndex), VTK, WAV, PNG, GIF & CSV |
 | [sim_postprocess_vis](sim_postprocess_vis.rs) | 2D simulation post-processing to HDF5, VTK, PNG, SVG, GIF & WAV |
+| [timeseries_and_control](timeseries_and_control.rs) | Time-series filtering, spectral analysis, and control-system design |
 | [C smoke example](c/smoke.c) | Session handles and ownership across the C ABI |
+| [C backend selection](c/backend_selection.c) | Querying and selecting execution backends over the C ABI |
+| [C NPY codec](c/npy_codec.c) | Encoding and decoding `.npy` payloads over the C ABI |
+| [C operator contract](c/operator_contract.c) | Inspecting operator manifest entries and signatures in C |
 
 Use the `tools` profile for timing; backend comparison also requires `jit`:
 

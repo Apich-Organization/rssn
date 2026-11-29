@@ -850,5 +850,31 @@ class StructTests(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(rssn._ffi.RssnTensor), 32)
 
 
+class LifecycleSafetyTests(unittest.TestCase):
+    def test_close_value_and_callback_after_session_close(self) -> None:
+        session = rssn.Session()
+        val = rssn.Value.of(session, 42)
+        cb = session.callback(lambda x: x, signature="(float) -> float")
+        session.close()
+        val.close()
+        cb.close()
+        self.assertEqual(val.cell, 0)
+
+    def test_callback_close_detaches_internal_value(self) -> None:
+        with rssn.Session() as session:
+            cb = session.callback(lambda x: x, signature="(float) -> float")
+            internal_value = cb.value
+            cb.close()
+            self.assertEqual(internal_value.cell, 0)
+            self.assertEqual(session.value_count(), 0)
+            self.assertEqual(session.callback_count(), 0)
+
+    def test_unknown_status_error_preserves_raw_code(self) -> None:
+        err = rssn.errors.error_for_status(999, "future error")
+        self.assertEqual(err.raw_status, 999)
+        self.assertEqual(err.status, rssn.Status.INVALID_ARGUMENT)
+        self.assertIn("unknown(999)", str(err))
+
+
 if __name__ == "__main__":
     unittest.main()

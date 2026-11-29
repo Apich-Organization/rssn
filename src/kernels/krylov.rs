@@ -751,9 +751,7 @@ impl Preconditioner<'_> {
                 z.copy_from_slice(r);
             },
             | Self::Jacobi(inv) => {
-                for ((zi, ri), di) in z.iter_mut().zip(r).zip(inv) {
-                    *zi = ri * di;
-                }
+                super::simd::hadamard_mul_into_f64(r, inv, z);
             },
             | Self::Ilu0(f) => f.apply(r, z),
             | Self::Ic0(f) => f.apply(r, z),

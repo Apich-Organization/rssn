@@ -443,7 +443,8 @@ public:
   Session(const Session &) = delete;
   Session &operator=(const Session &) = delete;
 
-  Session(Session &&other) noexcept : pointer_(other.pointer_) {
+  Session(Session &&other) noexcept
+      : pointer_(other.pointer_), alive_(std::move(other.alive_)) {
     other.pointer_ = nullptr;
   }
 
@@ -451,6 +452,7 @@ public:
     if (this != &other) {
       release();
       pointer_ = other.pointer_;
+      alive_ = std::move(other.alive_);
       other.pointer_ = nullptr;
     }
     return *this;
@@ -461,6 +463,9 @@ public:
 
   /// Whether the session is alive.
   bool valid() const noexcept { return pointer_ != nullptr; }
+
+  /// Shared liveness flag cleared when this session is released.
+  std::shared_ptr<const bool> liveness() const noexcept { return alive_; }
 
   /// The symbol `name`.
   Term sym(std::string_view name) const {
@@ -679,6 +684,9 @@ private:
   }
 
   void release() noexcept {
+    if (alive_) {
+      *alive_ = false;
+    }
     if (pointer_ != nullptr) {
       rssn_session_free(pointer_);
       pointer_ = nullptr;
@@ -686,6 +694,7 @@ private:
   }
 
   RssnSession *pointer_ = nullptr;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 /// The calling thread's session, created on first use.

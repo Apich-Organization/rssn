@@ -48,7 +48,25 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 typedef HMODULE rssn_lib_handle;
-static rssn_lib_handle lib_open(const char *path) { return LoadLibraryA(path); }
+static wchar_t *utf8_to_wide(const char *path) {
+    if (path == NULL) return NULL;
+    int len = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    if (len <= 0) return NULL;
+    wchar_t *wpath = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
+    if (wpath == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, len) <= 0) {
+        free(wpath);
+        return NULL;
+    }
+    return wpath;
+}
+static rssn_lib_handle lib_open(const char *path) {
+    wchar_t *wpath = utf8_to_wide(path);
+    if (wpath == NULL) return NULL;
+    rssn_lib_handle handle = LoadLibraryW(wpath);
+    free(wpath);
+    return handle;
+}
 static void *lib_sym(rssn_lib_handle handle, const char *name) {
     return (void *)GetProcAddress(handle, name);
 }
@@ -332,7 +350,10 @@ static const char *LIB_NAMES[] = {
 
 static int file_exists(const char *path) {
 #ifdef _WIN32
-    DWORD attributes = GetFileAttributesA(path);
+    wchar_t *wpath = utf8_to_wide(path);
+    if (wpath == NULL) return 0;
+    DWORD attributes = GetFileAttributesW(wpath);
+    free(wpath);
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 #else
     struct stat metadata;

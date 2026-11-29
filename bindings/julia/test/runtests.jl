@@ -570,5 +570,12 @@ end
     @test failure isa RssnError
     @test occursin("no thanks", failure.message)
 
+    # Closing a Value or Callback after its Session is closed is a safe no-op.
+    val_after = value(session, 42)
+    cb_after = Callback(session, x -> x; signature = "(float) -> float")
     close(session)
+    close(val_after)
+    close(cb_after)
+    @test val_after.cell == 0
+    @test cb_after.value.cell == 0
 end

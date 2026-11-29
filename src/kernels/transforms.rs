@@ -12,7 +12,6 @@
 //! use a half-length transform. Odd lengths use one full complex transform.
 
 use std::alloc::Layout;
-use std::f64::consts::PI;
 use std::sync::Arc;
 
 use num_complex::Complex;
@@ -20,7 +19,6 @@ use num_complex::Complex64;
 
 use super::fft::Norm;
 use super::fft::transform_in_place;
-use super::reuse::PlanCache;
 use super::reuse::fft_scratch_for;
 
 /// Computes the Fast Fourier Transform (FFT) of a sequence of complex numbers.
@@ -440,18 +438,7 @@ fn inverse_real_scale(
 
 /// Forward twiddles for the interior bins of an even real FFT.
 fn real_twiddles(half_len: usize) -> Arc<[Complex64]> {
-    static TWIDDLES: PlanCache<usize, [Complex64]> = PlanCache::new(16);
-    let build = || {
-        let scale = -PI / half_len as f64;
-        (1..half_len)
-            .map(|bin| Complex64::from_polar(1.0, scale * bin as f64))
-            .collect()
-    };
-    if half_len <= 32_768 {
-        TWIDDLES.get_or_insert_with(half_len, build)
-    } else {
-        build()
-    }
+    crate::kernels::reuse::global_pool().real_fft_twiddles(half_len)
 }
 
 /// Computes the Forward FFT for a slice.

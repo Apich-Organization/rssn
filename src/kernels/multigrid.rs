@@ -274,7 +274,7 @@ fn prolong_axis(
 }
 
 fn norm2(v: &[f64]) -> f64 {
-    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+    super::simd::norm2_sq_f64(v).sqrt()
 }
 
 const fn ordinary_square_sum(sum: f64) -> bool {

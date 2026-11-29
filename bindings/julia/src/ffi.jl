@@ -203,7 +203,7 @@ end
 function take_bytes(ptr::Ptr{UInt8}, length::Integer)
     ptr == C_NULL && return UInt8[]
     bytes = Vector{UInt8}(undef, length)
-    unsafe_copyto!(ptr, Base.pointer(bytes), length)
+    GC.@preserve bytes unsafe_copyto!(Base.pointer(bytes), ptr, length)
     ccall(_sym(:rssn_bytes_free), Cvoid, (Ptr{UInt8}, Csize_t), ptr, length)
     return bytes
 end
