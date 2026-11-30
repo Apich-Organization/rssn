@@ -352,10 +352,16 @@ assert rssn.manifest()["features"]["jit"]
                                project / libdir / shared],
                               cwd=root, env={"RSSN_LIB": ""})
             if binding == "r" and shutil.which("Rscript", path=build.env.get("PATH")):
-                installed_r = root / "r-library"
-                installed_r.mkdir()
-                build.run(["R", "CMD", "INSTALL", f"--library={installed_r}", archive], cwd=root)
-                build.run(["Rscript", "-e", """
+                r_arch = build.run(
+                    ["Rscript", "-e", "cat(R.version$arch)"],
+                    cwd=root, capture_output=True, text=True,
+                ).stdout.strip()
+                target_arch = build.target.split("-", 1)[0]
+                if r_arch == target_arch or (r_arch == "arm64" and target_arch == "aarch64"):
+                    installed_r = root / "r-library"
+                    installed_r.mkdir()
+                    build.run(["R", "CMD", "INSTALL", f"--library={installed_r}", archive], cwd=root)
+                    build.run(["Rscript", "-e", """
 library(rssn)
 rssn_load()
 expected <- file.path(system.file("lib", package = "rssn"), commandArgs(TRUE)[1])
