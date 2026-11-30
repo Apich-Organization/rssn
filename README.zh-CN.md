@@ -4,9 +4,13 @@
 
 [![Crates.io](https://img.shields.io/crates/v/rssn.svg)](https://crates.io/crates/rssn)
 [![Docs.rs](https://docs.rs/rssn/badge.svg)](https://docs.rs/rssn)
-[![License](https://img.shields.io/crates/l/rssn)](LICENSE)
 [![Discord Server](https://img.shields.io/discord/1459399539403522074.svg?label=Discord&logo=discord&color=blue)](https://discord.gg/D5e2czMTT9)
+[![Zulip Chat](https://img.shields.io/badge/chat-on%20Zulip-5e7ce2?logo=zulip&logoColor=white)](https://apich.zulipchat.com/)
+[![License](https://img.shields.io/crates/l/rssn)](https://opensource.org/license/apache-2.0)
+[![Scc Count Badge Code](https://sloc.xyz/github/Apich-Organization/rssn/?category=code)](https://github.com/Apich-Organization/rssn/)
 [![DOI](https://zenodo.org/badge/DOI/10.6084/m9.figshare.31044715.svg)](https://doi.org/10.6084/m9.figshare.31044715)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17314/badge)](https://www.bestpractices.dev/projects/17314)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Apich-Organization/rssn/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Apich-Organization/rssn)
 
 RSSN 集成了符号表达式引擎、数值内核与物理仿真。一个 Rust 会话可以对公式求导、代入数值，也可以编译表达式以供反复求值。Python、Julia、C++ 和 R 通过同一套原生库执行计算。[语言绑定指南](bindings/README.zh-CN.md)
 
