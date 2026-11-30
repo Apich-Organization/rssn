@@ -337,14 +337,20 @@ assert rssn.manifest()["features"]["jit"]
             write_tar(archive, stage, archive_root)
             distributions.append(archive)
             if binding == "julia" and shutil.which("julia", path=build.env.get("PATH")):
-                extracted = root / "julia-check"
-                with tarfile.open(archive, "r:gz") as package:
-                    package.extractall(extracted, filter="data")
-                project = extracted / archive_root
-                build.run(["julia", "--startup-file=no", f"--project={project}", "-e",
-                           'using RSSN; @assert realpath(RSSN.libpath()) == realpath(ARGS[1])',
-                           project / libdir / shared],
-                          cwd=root, env={"RSSN_LIB": ""})
+                julia_arch = build.run(
+                    ["julia", "--startup-file=no", "-e", "print(Sys.ARCH)"],
+                    cwd=root, capture_output=True, text=True,
+                ).stdout.strip()
+                target_arch = build.target.split("-", 1)[0]
+                if julia_arch == target_arch or (julia_arch == "arm64" and target_arch == "aarch64"):
+                    extracted = root / "julia-check"
+                    with tarfile.open(archive, "r:gz") as package:
+                        package.extractall(extracted, filter="data")
+                    project = extracted / archive_root
+                    build.run(["julia", "--startup-file=no", f"--project={project}", "-e",
+                               'using RSSN; @assert realpath(RSSN.libpath()) == realpath(ARGS[1])',
+                               project / libdir / shared],
+                              cwd=root, env={"RSSN_LIB": ""})
             if binding == "r" and shutil.which("Rscript", path=build.env.get("PATH")):
                 installed_r = root / "r-library"
                 installed_r.mkdir()

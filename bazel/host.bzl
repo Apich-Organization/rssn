@@ -34,7 +34,8 @@ def _release_sdk(ctx, llvm_version):
     platform, sha256 = asset
     filename = "LLVM-%s-%s.tar.zst" % (llvm_version, platform)
     tar = ctx.which("tar")
-    if not tar or not ctx.which("zstd"):
+    zstd = ctx.which("zstd")
+    if not tar or not zstd:
         fail("Install tar and zstd to fetch the LLVM SDK, or set RSSN_LLVM_CONFIG")
     archive = ctx.path(filename)
     ctx.download(
@@ -44,7 +45,10 @@ def _release_sdk(ctx, llvm_version):
     )
     root = ctx.path("sdk")
     ctx.file("sdk/.bazel-sdk")
-    extract = ctx.execute([str(tar), "--use-compress-program=zstd --long=30", "-xf", str(archive), "-C", str(root)], timeout = 900)
+    extract = ctx.execute(
+        ["sh", "-c", '"$1" -dc --long=30 "$2" | "$3" -xf - -C "$4"', "_", str(zstd), str(archive), str(tar), str(root)],
+        timeout = 900,
+    )
     if extract.return_code:
         fail("Could not extract %s: %s" % (filename, extract.stderr))
     ctx.delete(archive)

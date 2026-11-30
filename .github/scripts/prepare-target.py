@@ -80,7 +80,11 @@ remaining = iter(sys.argv[1:])
 for arg in remaining:
     if arg in ("--target", "-target"):
         next(remaining)
-    elif arg != "-mfix-cortex-a53-843419" and not arg.startswith(("--target=", "-target=")):
+    elif arg.startswith("-Wl,"):
+        flags = [f for f in arg[4:].split(",") if f not in ("--fix-cortex-a53-843419", "-fix-cortex-a53-843419")]
+        if flags:
+            args.append("-Wl," + ",".join(flags))
+    elif arg not in ("-mfix-cortex-a53-843419", "--fix-cortex-a53-843419") and not arg.startswith(("--target=", "-target=")):
         args.append(arg)
 os.execv({str(zig)!r}, [{str(zig)!r}, {tool!r}, "-target", {zig_target!r}, *args])
 """
