@@ -16,7 +16,7 @@ name: Release
         options: [versioned, nightly]
         default: versioned
       version:
-        description: "Release version (e.g. 3.0.0-beta.1); defaults to Cargo.toml version if empty"
+        description: "Release version (e.g. 0.3.0); defaults to Cargo.toml version if empty"
         type: string
         required: false
         default: ""
@@ -68,7 +68,11 @@ jobs:
             tag="v$version"
             distribution="$version"
             case "$version" in *-*) pre=true ;; *) pre=false ;; esac
-            python3 scripts/extract_changelog.py --required --version "$version" >/dev/null
+            for changelog in CHANGELOG.md CHANGELOG.zh-CN.md; do
+              python3 scripts/extract_changelog.py --required --version "$version" \
+                --changelog "$changelog" \
+                --source-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/" >/dev/null
+            done
           fi
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
             echo "::error::The pushed tag must match $tag"
@@ -209,7 +213,10 @@ jobs:
             printf 'Daily build from commit `%s`.\n' "$GITHUB_SHA" > release_notes.md
           else
             python3 scripts/extract_changelog.py --required \
-              --version "$RELEASE_VERSION" --output release_notes.md
+              --version "$RELEASE_VERSION" --output release_notes.md \
+              --source-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/"
+            printf '\n[简体中文](%s/%s/blob/%s/CHANGELOG.zh-CN.md)\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> release_notes.md
           fi
       - name: Create the draft release
         if: ${{ !inputs.dry_run }}

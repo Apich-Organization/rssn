@@ -107,85 +107,25 @@ def rust_examples(build):
             build.run([directory / (source.stem + suffix)])
 
 
+def abelian_certificates(build):
+    build.assert_native()
+    result = build.cargo(
+        ["test", "--profile", "dev", "-p", "rssn", "--test", "abelian_reduction",
+         "--", "--nocapture", "--test-threads=1"],
+        stdout=subprocess.PIPE, check=False,
+    )
+    if result.returncode:
+        print(result.stdout.decode("utf-8", errors="replace"), flush=True)
+        result.check_returncode()
+    with tempfile.TemporaryDirectory(prefix="rssn-abelian-") as directory:
+        log = Path(directory) / "certificates.log"
+        log.write_bytes(result.stdout)
+        build.python("tests/abelian_oracle.py", log)
+
+
 def generate_contracts(build, mode):
     for family in ("contracts", "structured", "bindings", "codecs"):
         build.tool("rssn-api-gen", f"--{family}-{mode}", project="rssn")
-
-
-def bounded_rust_tests(build, options, batch_size):
-    """Run the full workspace with bounded test-executable storage."""
-    if options != ["--workspace", "--all-features"] or build.release:
-        raise ValueError("--batches is available on //:rust_all_features_test in the test profile")
-    if not 1 <= batch_size <= 16:
-        raise ValueError("--batches must be between 1 and 16")
-    build.need_rust()
-    graph = build.run(
-        [build.cargo_exe, "metadata", "--locked", "--no-deps", "--format-version", "1"],
-        capture_output=True, text=True, env={"RUSTC": str(build.rustc_exe)},
-    )
-    metadata = json.loads(graph.stdout)
-    members = set(metadata["workspace_members"])
-    targets = [target for package in metadata["packages"] if package["id"] in members
-               for target in package["targets"]]
-    integration = sorted({target["name"] for target in targets
-                          if target["kind"] == ["test"] and target["test"]})
-    examples = sorted({target["name"] for target in targets if target["kind"] == ["example"]})
-    unit_binaries = sorted({target["name"] for target in targets
-                            if target["kind"] == ["bin"] and target["test"]})
-    successful = True
-    target_dir = build.target_dir.resolve()
-
-    def run(subcommand, flags, *, discard_example=False):
-        nonlocal successful
-        result = build.cargo(
-            [subcommand, *options, "--message-format=json-render-diagnostics", *flags],
-            stdout=subprocess.PIPE, text=True, check=False,
-        )
-        for line in result.stdout.splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                print(line)
-                continue
-            if not isinstance(event, dict):
-                continue
-            if event.get("reason") == "compiler-message":
-                if rendered := event["message"].get("rendered"):
-                    print(rendered, end="")
-                continue
-            if event.get("reason") != "compiler-artifact":
-                continue
-            executable = event.get("executable")
-            if not executable:
-                continue
-            if not (event["profile"]["test"] or discard_example and event["target"]["kind"] == ["example"]):
-                # One of the integration tests may run a normal package binary.
-                continue
-            # The compiler can leave both its hashed output and a hard link
-            # named after the target. Remove only the exact executable inode.
-            installed = Path(executable).resolve()
-            if not installed.is_relative_to(target_dir):
-                raise ValueError(f"Unexpected test executable outside the Bazel cache: {installed}")
-            if installed.is_file():
-                for name in set(event["filenames"]) | {executable}:
-                    path = Path(name).resolve()
-                    if (path != installed and path.is_relative_to(target_dir)
-                            and path.exists() and path.samefile(installed)):
-                        path.unlink()
-                installed.unlink()
-        successful = result.returncode == 0 and successful
-
-    for start in range(0, len(integration), batch_size):
-        tests = integration[start:start + batch_size]
-        run("test", ["--no-fail-fast", *[arg for name in tests for arg in ("--test", name)]])
-    run("test", ["--no-fail-fast", "--lib", *[arg for name in unit_binaries for arg in ("--bin", name)]])
-    run("test", ["--no-fail-fast", "--doc"])
-    for start in range(0, len(examples), batch_size):
-        group = examples[start:start + batch_size]
-        run("build", ["--profile", "test", *[arg for name in group for arg in ("--example", name)]],
-            discard_example=True)
-    if not successful:
-        raise subprocess.CalledProcessError(1, "RSSN Rust test batches")
 
 
 def library_names(target):
@@ -227,31 +167,31 @@ def ffi(build, kind, profile=None):
 # Portable SDK sources and their examples. Native binaries are already
 # shipped at the archive root, so local build and install output paths stay out.
 SDK_PACKAGE_FILES = (
-    "bindings/README.md",
+    "bindings/README*.md",
     "bindings/api/*.md",
     "bindings/api/*.txt",
     "bindings/cpp/CMakeLists.txt",
-    "bindings/cpp/README.md",
+    "bindings/cpp/README*.md",
     "bindings/cpp/include/**/*.hpp",
     "bindings/cpp/tests/*.cpp",
-    "bindings/examples/README.md",
+    "bindings/examples/README*.md",
     "bindings/examples/cpp/*.cpp",
     "bindings/examples/julia/*.jl",
     "bindings/examples/python/*.py",
     "bindings/examples/r/*.R",
     "bindings/julia/Project.toml",
-    "bindings/julia/README.md",
+    "bindings/julia/README*.md",
     "bindings/julia/src/*.jl",
     "bindings/julia/test/*.jl",
     "bindings/python/pyproject.toml",
-    "bindings/python/README.md",
+    "bindings/python/README*.md",
     "bindings/python/setup.py",
     "bindings/python/rssn/*.py",
     "bindings/python/rssn/py.typed",
     "bindings/python/tests/*.py",
     "bindings/r/DESCRIPTION",
     "bindings/r/NAMESPACE",
-    "bindings/r/README.md",
+    "bindings/r/README*.md",
     "bindings/r/R/*.R",
     "bindings/r/inst/examples/*.R",
     "bindings/r/man/*.Rd",
@@ -298,8 +238,32 @@ def wheel_platform(target):
     return platform
 
 
+def verify_sdk_versions(root):
+    def read_toml(relative):
+        return tomllib.loads((root / relative).read_text(encoding="utf-8"))
+
+    cargo = read_toml("Cargo.toml")
+    version = cargo["package"]["version"]
+    versions = {
+        "Cargo workspace": cargo["workspace"]["package"]["version"],
+        "Julia Project.toml": read_toml("bindings/julia/Project.toml")["version"],
+    }
+    # Python and R have distinct prerelease version conventions. The three
+    # package managers use the same dotted triple for a stable release.
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        versions["Python pyproject.toml"] = read_toml("bindings/python/pyproject.toml")["project"]["version"]
+        description = (root / "bindings/r/DESCRIPTION").read_text(encoding="utf-8")
+        versions["R DESCRIPTION"] = next((line.removeprefix("Version:").strip()
+                                          for line in description.splitlines() if line.startswith("Version:")), None)
+    for source, declared in versions.items():
+        if declared != version:
+            raise ValueError(f"{source} declares {declared!r}, expected RSSN {version}")
+    return version
+
+
 def package_bindings(build, directory, sources, entries, name):
     shared, static, imports = library_names(build.target)
+    version = verify_sdk_versions(sources)
     native = entries[shared]
     with tempfile.TemporaryDirectory(prefix="bindings-", dir=directory) as temporary:
         root = Path(temporary)
@@ -336,8 +300,9 @@ os.environ.pop("RSSN_LIB", None)
 sys.path.insert(0, sys.argv[1])
 import rssn
 assert Path(rssn.library_path()).resolve() == Path(sys.argv[1], "rssn", "_lib", sys.argv[2]).resolve()
+assert rssn.version() == sys.argv[3]
 assert rssn.manifest()["features"]["jit"]
-""", installed, shared], cwd=root)
+""", installed, shared, version], cwd=root)
         distributions = wheels
         for binding, archive_root, libdir in (
             ("julia", "RSSN", "lib"),
@@ -416,13 +381,13 @@ def package_ffi(build, args, *, artifacts=None, headers=None, from_binaries=Fals
     entries.update({header.name: header for header in headers})
     release_distribution = build.settings["build"] == ["validate"]
     names = (
-        "LICENSE", "ARCHITECTURE.md", "ATTRIBUTIONS.md",
-        "CHANGELOG.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md",
-        "examples/README.md",
+        "LICENSE", "ARCHITECTURE.md", "ARCHITECTURE.zh-CN.md", "ATTRIBUTIONS.md",
+        "CHANGELOG.md", "CHANGELOG.zh-CN.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md",
+        "CONTRIBUTING.zh-CN.md", "SECURITY.zh-CN.md", "examples/README.md", "examples/README.zh-CN.md",
     )
     entries.update({entry: sources / entry for entry in names})
     entries.update({p.name: p for p in sources.glob("scripts/ffi-package/README*.md")})
-    for pattern in ("docs/*.md", "examples/*.rs", "examples/c/*.c", *SDK_PACKAGE_FILES):
+    for pattern in ("docs/*.md", "docs/figures/*.png", "examples/*.rs", "examples/c/*.c", *SDK_PACKAGE_FILES):
         entries.update({p.relative_to(sources).as_posix(): p for p in sources.glob(pattern) if p.is_file()})
     checkout = build.checkout("rssn")
     source_ref = "v0.3"
@@ -442,9 +407,8 @@ def package_ffi(build, args, *, artifacts=None, headers=None, from_binaries=Fals
             if source.suffix == ".md":
                 text = source.read_text(encoding="utf-8")
                 text = text.replace("@RSSN_SOURCE@", f"{repo}/tree/{source_ref}")
-                text = re.sub(r"(\]\()(?:\.\./)?((?:src|tools)/[^\s)]+)",
+                text = re.sub(r"(\]\()(?:\.\./)?((?:src|tests|tools)/[^\s)]+)",
                               lambda m: f"{m[1]}{repo}/blob/{source_ref}/{m[2]}", text)
-                text = text.replace("](README.md#testing)", f"]({repo}/blob/{source_ref}/README.md#testing)")
                 destination.write_text(text, encoding="utf-8", newline="\n")
             else:
                 shutil.copyfile(source, destination)
@@ -1017,7 +981,7 @@ def binding_suites(build, root, env):
     build.run(["cmake", "-S", "bindings/cpp", "-B", cmake_root, "-U", "RSSN_LIBRARY"], cwd=root, env=env)
     build.run(["cmake", "--build", cmake_root, "--config", "Release"], cwd=root, env=env)
     build.run(["ctest", "--test-dir", cmake_root, "-C", "Release", "--output-on-failure"], cwd=root, env=env)
-    build.python("bindings/tests/run_readme_examples.py", "python", "julia", "r", cwd=root, env=env)
+    build.python("bindings/tests/run_readme_examples.py", "all", cwd=root, env=env)
     print("all four language suites passed")
 
 
@@ -1090,8 +1054,11 @@ def dispatch(build, workflow, args):
         rustdoc(build)
         if workflow == "docs":
             rust_examples(build)
+            build.cargo(["test", "--doc", "--profile", "dev", "-p", "rssn"])
     elif workflow == "rust-examples":
         rust_examples(build)
+    elif workflow == "abelian-certificates":
+        abelian_certificates(build)
     elif workflow == "publish-crate":
         parser = argparse.ArgumentParser(description="Publish the checked-out RSSN crate")
         parser.add_argument("--dry-run", action="store_true")
@@ -1164,16 +1131,24 @@ def dispatch(build, workflow, args):
     elif workflow == "gpu-test":
         build.assert_native()
         result = build.cargo([
-            "test", "--workspace", "--all-features", "--lib", "gpu_", "--", "--nocapture",
+            "test", "--workspace", "--all-features", "--lib", "gpu_", "--", "--nocapture", "--test-threads=1",
         ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         print(result.stdout, end="")
         if result.returncode:
             raise subprocess.CalledProcessError(result.returncode, result.args)
         if "no wgpu adapter; skipping" in result.stdout or "gpu test device:" not in result.stdout:
             raise ValueError("the GPU test did not execute on a wgpu adapter")
+        simulation_paths = (
+            "heat", "resident field", "explicit grid", "fixed wave", "dimensional transport",
+            "structured wave", "periodic Yee", "transverse FDTD", "finite-volume Burgers",
+        )
+        missing = [name for name in simulation_paths if f"gpu {name} test device:" not in result.stdout]
+        if missing:
+            raise ValueError(f"simulation tests did not execute on a wgpu adapter: {', '.join(missing)}")
     elif workflow == "generated-sources-check":
         generate_contracts(build, "check")
     elif workflow == "contracts":
+        verify_sdk_versions(build.root)
         build.assert_native()
         generate_contracts(build, "check")
         build.tool("signature-audit", binary=True)

@@ -366,26 +366,33 @@ class Build:
             raise ValueError("Pass --batches once")
         batch = batches[0]
         flags.remove(batch)
-        self.bounded_rust_tests(flags, int(batch.removeprefix("--batches=")))
+        self.bounded_rust_tests(flags, int(batch.removeprefix("--batches=")), env=env)
 
-    def bounded_rust_tests(self, options, batch_size):
+    def bounded_rust_tests(self, options, batch_size, *, env=None):
         """Run the full workspace with bounded test-executable storage."""
-        if options != ["--workspace", "--all-features"] or self.release:
-            raise ValueError("--batches is available on //:rust_all_features_test in the test profile")
+        separator = options.index("--") if "--" in options else len(options)
+        options, test_args = options[:separator], options[separator:]
+        profiles = (["--workspace"], ["--workspace", "--all-features"], ["--workspace", "--no-default-features"])
+        if options not in profiles or self.release:
+            raise ValueError("--batches requires a workspace test in the test profile")
         if not 1 <= batch_size <= 16:
             raise ValueError("--batches must be between 1 and 16")
         self.need_rust()
         graph = self.run(
-            [self.cargo_exe, "metadata", "--locked", "--no-deps", "--format-version", "1"],
+            [self.cargo_exe, "metadata", "--locked", "--format-version", "1", "--filter-platform", self.target,
+             *options[1:]],
             capture_output=True, text=True, env={"RUSTC": str(self.rustc_exe)},
         )
         metadata = json.loads(graph.stdout)
         members = set(metadata["workspace_members"])
+        enabled = {node["id"]: set(node["features"]) for node in metadata["resolve"]["nodes"]}
         targets = [target for package in metadata["packages"] if package["id"] in members
-                   for target in package["targets"]]
+                   for target in package["targets"]
+                   if enabled[package["id"]].issuperset(target.get("required-features", []))]
         integration = sorted({target["name"] for target in targets
                               if target["kind"] == ["test"] and target["test"]})
-        examples = sorted({target["name"] for target in targets if target["kind"] == ["example"]})
+        examples = sorted({target["name"] for target in targets if target["kind"] == ["example"] and not target["test"]})
+        example_tests = sorted({target["name"] for target in targets if target["kind"] == ["example"] and target["test"]})
         unit_binaries = sorted({target["name"] for target in targets
                                 if target["kind"] == ["bin"] and target["test"]})
         successful = True
@@ -394,9 +401,10 @@ class Build:
         def run(subcommand, flags, *, discard_example=False):
             nonlocal successful
             result = self.cargo(
-                [subcommand, *options, "--message-format=json-render-diagnostics", *flags],
+                [subcommand, *options, "--message-format=json-render-diagnostics", *flags,
+                 *(test_args if subcommand == "test" else [])],
                 stdout=subprocess.PIPE, text=True, check=False,
-                env={"CARGO_INCREMENTAL": "0"},
+                env={**(env or {}), "CARGO_INCREMENTAL": "0"},
             )
             for line in result.stdout.splitlines():
                 try:
@@ -437,6 +445,9 @@ class Build:
             run("test", ["--no-fail-fast", *[arg for name in tests for arg in ("--test", name)]])
         run("test", ["--no-fail-fast", "--lib", *[arg for name in unit_binaries for arg in ("--bin", name)]])
         run("test", ["--no-fail-fast", "--doc"])
+        for start in range(0, len(example_tests), batch_size):
+            group = example_tests[start:start + batch_size]
+            run("test", ["--no-fail-fast", *[arg for name in group for arg in ("--example", name)]])
         for start in range(0, len(examples), batch_size):
             group = examples[start:start + batch_size]
             run("build", ["--profile", "test", *[arg for name in group for arg in ("--example", name)]],

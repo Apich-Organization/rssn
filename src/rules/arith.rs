@@ -101,7 +101,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
                  prints as `a - b`.",
         )
         .category("arith")
-        .since("3.0")
+        .since("0.3.0")
         .signature(Signature::scalars(2, TypeExpr::Real))
         .signature(Signature::new(vec![term(); 2], term())))?;
     i.dim(sub, DimRule::Sum);
@@ -118,7 +118,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
         })
         .doc("`neg(a)`: the negation `-a`.\n\nRewritten to `mul(-1, a)` and printed as `-a`.")
         .category("arith")
-        .since("3.0")
+        .since("0.3.0")
         .signature(Signature::scalars(1, TypeExpr::Real))
         .signature(Signature::new(vec![term()], term())))?;
     i.dim(neg, DimRule::Same(0));
@@ -139,7 +139,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
                  of a vector field.",
         )
         .category("arith")
-        .since("3.0")
+        .since("0.3.0")
         .signature(Signature::scalars(2, TypeExpr::Real))
         .signature(Signature::new(vec![term(); 2], term())))?;
     i.dim(divide, DimRule::Quotient);

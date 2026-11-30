@@ -30,6 +30,8 @@ filegroup(
         ],
         exclude = [
             "**/.git/**",
+            "bindings/api/manifest.json",
+            "bindings/api/rssn_api.json",
             "**/__pycache__/**",
             "**/target/**",
             "**/*.pyc",
@@ -332,6 +334,7 @@ scientific_test(
             "docs": "docs",
             "rustdoc": "docs",
             "rust-examples": "docs",
+            "abelian-certificates": "docs",
         }.get(
             workflow,
             "llvm-tests" if workflow.startswith("llvm-test") else "",
@@ -357,6 +360,13 @@ scientific_test(
         (
             "docs_test",
             "docs",
+            ":sources",
+            [],
+            ["manual"],
+        ),
+        (
+            "abelian_certificates_test",
+            "abelian-certificates",
             ":sources",
             [],
             ["manual"],

@@ -98,7 +98,7 @@ const MAX_PAIR_MODES: usize = 67_108_864;
 /// The SDE-noise rule set.
 #[must_use]
 pub fn sde() -> RuleSet {
-    RuleSet::new("sde", install).about(env!("CARGO_PKG_VERSION"), "3.0.0", &["sde", "stochastic"])
+    RuleSet::new("sde", install).about(env!("CARGO_PKG_VERSION"), "0.3.0", &["sde", "stochastic"])
 }
 
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
@@ -106,7 +106,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::HEAVY)
         .cost(100)
         .category("sde")
-        .since("3.0.0")
+        .since("0.3.0")
         .doc(
             "`sde_wiener(seed, m, steps, h)`: the `steps x m` matrix of seeded Brownian \
                  increments `dW[k][j] ~ N(0, h)`, reproducible bit for bit from `seed`.",
@@ -115,7 +115,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::HEAVY)
         .cost(100)
         .category("sde")
-        .since("3.0.0")
+        .since("0.3.0")
         .doc(
             "`sde_levy_areas(seed, h, dw, terms)`: the `m*m` row-major iterated Ito \
                  integrals over one step, conditioned on the `m` increments `dw`, with a \
@@ -133,7 +133,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::HEAVY)
         .cost(10)
         .category("sde")
-        .since("3.0.0")
+        .since("0.3.0")
         .doc(
             "`sde_scheme_info(name)`: the metadata of one stochastic scheme as \
                  `list(strong_order, ito, commutative_only, adaptive, levy_areas)` — the \
@@ -443,7 +443,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} is not in the manifest"));
             assert_eq!(op.arity.min, arity, "{name}");
             assert_eq!(op.category, "sde", "{name}");
-            assert_eq!(op.since, "3.0.0", "{name}");
+            assert_eq!(op.since, "0.3.0", "{name}");
             assert!(!op.doc.is_empty(), "{name} has no documentation");
             let (overloads, source) = signatures(
                 graph.ops().get(
