@@ -35,15 +35,15 @@ function _artifact_candidates()
     toml === nothing && return candidates
     meta = Artifacts.artifact_meta("rssn", toml)
     meta === nothing && return candidates
-    try
-        root = Artifacts.ensure_artifact_installed("rssn", toml)
-        push!(candidates,
-              joinpath(root, "RSSN", "lib", libname()),
-              joinpath(root, "lib", libname()),
-              joinpath(root, libname()))
-    catch
-        # Fall back to the platform loader path if artifact download is unavailable.
-    end
+    hash_hex = get(meta, "git-tree-sha1", nothing)
+    hash_hex isa AbstractString || return candidates
+    hash = Base.SHA1(hash_hex)
+    Artifacts.artifact_exists(hash) || return candidates
+    root = Artifacts.artifact_path(hash)
+    push!(candidates,
+          joinpath(root, "RSSN", "lib", libname()),
+          joinpath(root, "lib", libname()),
+          joinpath(root, libname()))
     return candidates
 end
 
