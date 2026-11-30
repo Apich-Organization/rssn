@@ -37,7 +37,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
-  # Workspace `rust-version`; the toolchain every gate below uses.
+  # Workspace `rust-version`; the MSRV lane.
   RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
@@ -76,44 +76,93 @@ jobs:
       - run: bazel test //:clippy_test
 
   test:
-    name: test (${{ matrix.os }}, ${{ matrix.features }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    name: Rust (${{ matrix.platform.target }}, ${{ matrix.channel }}, ${{ matrix.features }})
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
     env:
-      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_TARGET: ${{ matrix.platform.target }}
+      CARGO_BUILD_JOBS: ${{ matrix.platform.os == 'macos-15' && '1' || '2' }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTFLAGS: '-C target-cpu=generic'
+      RUSTDOCFLAGS: '-C target-cpu=generic'
+      RUST_TEST_THREADS: '2'
+      RAYON_NUM_THREADS: '2'
+      RUST_MIN_STACK: '8388608'
+      RSSN_TEST_CC: ${{ contains(matrix.platform.target, 'windows') && 'clang' || 'cc' }}
+      _LINK_: ${{ contains(matrix.platform.target, 'windows') && '/DEBUG:NONE' || '' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, features: full, test_target: "//:rust_all_features_test" }
-          - { os: windows-latest, features: full, test_target: "//:rust_all_features_test" }
-          - { os: macos-latest, features: full, test_target: "//:rust_all_features_test" }
-          - { os: ubuntu-latest, features: minimal, test_target: "//:rust_minimal_test" }
-          - { os: windows-latest, features: minimal, test_target: "//:rust_minimal_test" }
-          - { os: macos-latest, features: minimal, test_target: "//:rust_minimal_test" }
-          - { os: ubuntu-latest, features: default, test_target: "//:rust_tests" }
-          - { os: windows-latest, features: default, test_target: "//:rust_tests" }
-          - { os: macos-latest, features: default, test_target: "//:rust_tests" }
+        channel: [nightly, stable, msrv]
+        features: [minimal, default, all]
+        # glibc and musl apply to Linux. Windows uses MSVC and macOS uses Darwin.
+        platform:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-24.04, target: riscv64gc-unknown-linux-gnu }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: ubuntu-24.04, target: riscv64gc-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-15, target: aarch64-apple-darwin }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: ${{ matrix.channel == 'msrv' && env.RUST_TOOLCHAIN || matrix.channel }}
+          targets: ${{ matrix.platform.target }}
+      - name: Use a short Cargo build path
+        run: printf 'CARGO_TARGET_DIR=%s/cargo-matrix\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install Linux target compiler and runtime
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/linux-target.sh "$RUST_TARGET"
+      - name: Verify that target binaries and their children execute
+        run: bash .github/scripts/verify-target.sh "$RUST_TARGET"
+      - name: Test, document and build the workspace
+        run: |
+          flags=(--compile-example backend_timing --compile-example engine_timing)
+          if [[ "$RUST_TARGET" == x86_64-unknown-linux-gnu && "${{ matrix.channel }}" == stable && "${{ matrix.features }}" == all ]]; then
+            flags+=(--include-ignored)
+          fi
+          python .github/scripts/cargo-matrix.py "$RUST_TARGET" "${{ matrix.features }}" "${flags[@]}"
+      - name: Assemble and compile the crates.io package
+        if: matrix.channel == 'stable' && matrix.features == 'all'
+        run: cargo package --locked --target "$RUST_TARGET" --all-features -p rssn
+
+  gpu:
+    name: Software Vulkan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
-      - name: System dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fontconfig libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
       - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3 # 0.19.1
         with:
           bazelisk-cache: true
           repository-cache: true
-      - name: Run the workspace tests
-        env:
-          # MSVC otherwise writes a large PDB for every linked test.
-          _LINK_: ${{ runner.os == 'Windows' && '/DEBUG:NONE' || '' }}
-        run: bazel test --test_env=_LINK_ --test_arg=--batches=4 ${{ matrix.test_target }}
+      - name: Install software Vulkan
+        run: sudo apt-get update && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
       - name: Require wgpu compute execution on software Vulkan
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           export VK_DRIVER_FILES
@@ -122,9 +171,6 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/rssn-vulkan"
           install -d -m 700 "$XDG_RUNTIME_DIR"
           bazel test --test_env=VK_DRIVER_FILES --test_env=XDG_RUNTIME_DIR //:gpu_test
-      - name: Run long numerical regressions
-        if: runner.os == 'Linux' && github.event_name == 'schedule' && github.event.schedule == '17 7 * * 1'
-        run: bazel test --test_arg=--batches=4 //:rust_ignored_test
 
   contracts:
     name: contracts (signature audit, generated bindings)
@@ -145,9 +191,8 @@ jobs:
       - name: C++ formatter
         run: python3 -m pip install clang-format==23.1.5
       - name: Verify operator contracts, generated bindings and headers
-        run: bazel test //:api_generator_test //:contracts_test //:headers_check_test
+        run: bazel test //:api_generator_test //:contracts_test //:generated_sources_check_test //:headers_check_test
       - name: Replay the shipped overload witnesses for releases and scheduled checks
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || github.workflow == 'Release'
         run: bazel test //:witness_test
       - name: Install cargo-about
         run: cargo install --locked cargo-about@0.9.3
@@ -183,9 +228,11 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          $component = if ($arch -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
+          $vs = & $vswhere -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -property installationPath
           if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio C++ tools were not found' }
-          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch $arch -HostArch $arch -SkipAutomaticLocation
           bazel test //:ffi_native_clients_test
           exit $LASTEXITCODE
 
@@ -343,6 +390,12 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3 # 0.19.1
       - run: bazel test --config=release-max //:release_policy_test
+      - name: Check and test the standalone benchmark packages
+        run: |
+          for manifest in tools/llvm-optimizer/bench/{Cargo.toml,de/Cargo.toml,zstd-io/Cargo.toml}; do
+            cargo test --locked --all-targets --manifest-path "$manifest"
+            cargo doc --locked --no-deps --manifest-path "$manifest"
+          done
       - name: Install optimizer build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ zstd
       - name: Verify the release optimizer with the matching LLVM SDK
@@ -356,10 +409,31 @@ jobs:
           done
           bazel test "${flags[@]}" //:llvm_optimizer_test
 
+  security:
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+
+  workflow-lint:
+    name: GitHub Actions syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Validate workflows
+        run: |
+          "$(go env GOPATH)/bin/actionlint"
+
   ci-success:
     name: CI success
     if: always()
-    needs: [fmt, clippy, test, contracts, ffi, bindings, docs, release-policy, benchmarks, llvm-benchmarks]
+    needs: [fmt, clippy, test, gpu, contracts, ffi, bindings, docs, release-policy, benchmarks, llvm-benchmarks, security, workflow-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to have succeeded

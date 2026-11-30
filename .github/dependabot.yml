@@ -15,3 +15,12 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # Standalone research packages have their own lockfiles.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/tools/llvm-optimizer/bench"
+      - "/tools/llvm-optimizer/bench/de"
+      - "/tools/llvm-optimizer/bench/zstd-io"
+    schedule:
+      interval: "weekly"

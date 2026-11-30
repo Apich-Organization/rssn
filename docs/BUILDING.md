@@ -190,13 +190,20 @@ bazel test --config=release-max --define=rust_target=x86_64-pc-windows-msvc --de
 bazel run --config=release-max --define=rust_target=x86_64-pc-windows-msvc --define=rssn_llvm_standalone=1 //:release_ffi -- --dist-dir dist
 ```
 
+CI runs nightly, stable, and the workspace MSRV on Linux x86-64, Arm64, and
+RISC-V 64 with glibc and musl, Windows x86-64 and Arm64 with MSVC, and macOS
+Intel and Apple Silicon. The release workflow packages the C/C++ SDK and the
+Python, Julia, and R bindings for these ten targets. It uses the portable
+release build for Linux musl and RISC-V, and runs RISC-V binaries under QEMU.
+The musl wheels use musllinux tags.
+
 Release CI takes SDK and compiler paths from the JSON maps
 `RSSN_RELEASE_LLVM_CONFIGS`, `RSSN_RELEASE_LLVM_IMPORT_LIBRARIES`,
 `RSSN_RELEASE_RUSTCS` and `RSSN_RELEASE_CARGOS`, keyed by Rust target triple, and
 enables `--repo_env=RSSN_FETCH_LLVM_SDK=1` on Unix. With LLVM 23.1.5, Bazel can
 fetch a checksum-pinned SDK on Linux x86-64, Linux Arm64 and macOS Arm64. Intel
-macOS and Windows need a supplied SDK; `RSSN_RELEASE_RUNNERS` selects prepared
-runners for those triples. An explicit `RSSN_LLVM_CONFIG` takes precedence over
+macOS and Windows use the portable build when an optimized SDK is unavailable.
+`RSSN_RELEASE_RUNNERS` selects prepared runners for optimized builds. An explicit `RSSN_LLVM_CONFIG` takes precedence over
 the download. CI also accepts the shared `RSSN_RUSTC` and `RSSN_CARGO` paths.
 
 ### Cross-compilation

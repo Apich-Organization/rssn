@@ -11,7 +11,8 @@
 //! test should do.
 //!
 //! The plugin is compiled at test time with `cc`, so the test is skipped (not
-//! failed) when no C compiler is available.
+//! failed) when no C compiler is available. Cross-target CI supplies the
+//! compiler via RSSN_TEST_CC and requires it to build the fixture.
 
 #![cfg(feature = "plugin-cdylib")]
 
@@ -49,7 +50,7 @@ fn build_plugin(
 ) -> Option<PathBuf> {
     let dir = scratch();
     let source = dir.join(format!("{name}.c"));
-    let library = dir.join(format!("lib{name}.so"));
+    let library = dir.join(format!("lib{name}{}", std::env::consts::DLL_SUFFIX));
     let text = format!(
         r#"
 #include <stdint.h>
@@ -110,6 +111,9 @@ static const RssnPluginDesc DESC = {{
     free_buf
 }};
 
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
 const RssnPluginDesc *rssn_plugin_v1(const RssnHost *host) {{
     (void)host;
     return &DESC;
@@ -119,16 +123,38 @@ const RssnPluginDesc *rssn_plugin_v1(const RssnHost *host) {{
         answer = c_array(answer_bytes),
     );
     std::fs::write(&source, text).ok()?;
-    let status = Command::new("cc")
-        .args(["-shared", "-fPIC", "-O1", "-o"])
+    let compiler = std::env::var_os("RSSN_TEST_CC");
+    let fallback = if cfg!(windows) {
+        "clang"
+    } else {
+        "cc"
+    };
+    let mut command = Command::new(
+        compiler
+            .as_deref()
+            .unwrap_or_else(|| std::ffi::OsStr::new(fallback)),
+    );
+    if cfg!(windows) {
+        let target = if cfg!(target_arch = "aarch64") {
+            "--target=aarch64-pc-windows-msvc"
+        } else {
+            "--target=x86_64-pc-windows-msvc"
+        };
+        command.arg(target);
+    } else {
+        command.arg("-fPIC");
+    }
+    let status = command
+        .args(["-shared", "-O1", "-o"])
         .arg(&library)
         .arg(&source)
-        .status()
-        .ok()?;
-    if !status.success() {
-        return None;
-    }
-    Some(library)
+        .status();
+    let compiled = status.as_ref().is_ok_and(std::process::ExitStatus::success);
+    assert!(
+        compiler.is_none() || compiled,
+        "RSSN_TEST_CC could not compile the target plugin: {status:?}"
+    );
+    compiled.then_some(library)
 }
 
 #[test]

@@ -88,53 +88,84 @@ jobs:
 
   quality:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
 
   ffi:
     name: Native SDK and four bindings (${{ matrix.target }})
     needs: verify
     runs-on: ${{ fromJSON(vars.RSSN_RELEASE_RUNNERS || '{}')[matrix.rust_target] || matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, target: linux-x86_64, rust_target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: linux-aarch64, rust_target: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-24.04, target: linux-riscv64, rust_target: riscv64gc-unknown-linux-gnu }
+          - { os: ubuntu-24.04, target: linux-x86_64-musl, rust_target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: linux-aarch64-musl, rust_target: aarch64-unknown-linux-musl }
+          - { os: ubuntu-24.04, target: linux-riscv64-musl, rust_target: riscv64gc-unknown-linux-musl }
           - { os: windows-latest, target: windows-x86_64, rust_target: x86_64-pc-windows-msvc }
           - { os: windows-11-arm, target: windows-aarch64, rust_target: aarch64-pc-windows-msvc }
           - { os: macos-15-intel, target: macos-x86_64, rust_target: x86_64-apple-darwin }
-          - { os: macos-latest, target: macos-aarch64, rust_target: aarch64-apple-darwin }
+          - { os: macos-15, target: macos-aarch64, rust_target: aarch64-apple-darwin }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the release build
+        id: build-mode
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          RSSN_LLVM_CONFIG: ${{ fromJSON(vars.RSSN_RELEASE_LLVM_CONFIGS || '{}')[matrix.rust_target] || vars.RSSN_LLVM_CONFIG }}
+          RSSN_LLVM_IMPORT_LIBRARY: ${{ fromJSON(vars.RSSN_RELEASE_LLVM_IMPORT_LIBRARIES || '{}')[matrix.rust_target] || vars.RSSN_LLVM_IMPORT_LIBRARY }}
+        run: |
+          mode=portable
+          case "$RUST_TARGET" in
+            x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|aarch64-apple-darwin) mode=optimized ;;
+            x86_64-apple-darwin)
+              if [[ -n "$RSSN_LLVM_CONFIG" ]]; then mode=optimized; fi
+              ;;
+            *-pc-windows-msvc)
+              if [[ -n "$RSSN_LLVM_CONFIG" && -n "$RSSN_LLVM_IMPORT_LIBRARY" ]]; then mode=optimized; fi
+              ;;
+          esac
+          printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.rust_target }}
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         with:
           python-version: '3.13'
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - name: Python wheel tooling
+        if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         run: python -m pip install "setuptools>=77" wheel clang-format==23.1.5
       - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3 # 0.19.1
+        if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         with:
           bazelisk-cache: true
           repository-cache: true
       - name: System dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')
         run: sudo apt-get update && sudo apt-get install -y fontconfig libfontconfig1-dev zstd
       - name: LLVM SDK decompressor
         if: runner.os == 'macOS'
         run: command -v zstd || brew install zstd
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
-        if: matrix.target == 'linux-x86_64'
+        if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         with:
           version: '1.10.14'
       - name: R binding build tools
-        if: matrix.target == 'linux-x86_64'
+        if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         run: sudo apt-get install -y r-base-core r-base-dev
       - name: Build and verify the FFI package (Unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.build-mode.outputs.mode == 'optimized'
         env:
           RSSN_TARGET_ENV: ${{ vars.RSSN_TARGET_ENV }}
           RUSTC: ${{ fromJSON(vars.RSSN_RELEASE_RUSTCS || '{}')[matrix.rust_target] || vars.RSSN_RUSTC }}
@@ -148,7 +179,7 @@ jobs:
           done
           bazel run "${flags[@]}" //:release_ffi -- --dist-name 'rssn-${{ needs.verify.outputs.distribution }}-${{ matrix.target }}'
       - name: Build and verify the FFI package (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.build-mode.outputs.mode == 'optimized'
         env:
           RSSN_TARGET_ENV: ${{ vars.RSSN_TARGET_ENV }}
           RUSTC: ${{ fromJSON(vars.RSSN_RELEASE_RUSTCS || '{}')[matrix.rust_target] || vars.RSSN_RUSTC }}
@@ -164,6 +195,40 @@ jobs:
           }
           bazel run @BazelFlags //:release_ffi -- --dist-name 'rssn-${{ needs.verify.outputs.distribution }}-${{ matrix.target }}'
           exit $LASTEXITCODE
+      - name: Install the portable Linux toolchain
+        if: contains(matrix.target, 'musl') || contains(matrix.target, 'riscv64')
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: bash .github/scripts/linux-target.sh "$RUST_TARGET"
+      - name: Build the Linux SDK and verify it inside the target userspace
+        if: contains(matrix.target, 'musl') || contains(matrix.target, 'riscv64')
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          DIST_NAME: rssn-${{ needs.verify.outputs.distribution }}-${{ matrix.target }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-release
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_FFI_LTO: thin
+          CARGO_PROFILE_FFI_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_FFI_INCREMENTAL: 'false'
+        run: bash .github/scripts/release-linux-sdk.sh "$RUST_TARGET" "$DIST_NAME"
+      - name: Build and verify the portable native SDK
+        if: runner.os != 'Linux' && steps.build-mode.outputs.mode == 'portable'
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+          DIST_NAME: rssn-${{ needs.verify.outputs.distribution }}-${{ matrix.target }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-release
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_FFI_LTO: thin
+          CARGO_PROFILE_FFI_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_FFI_INCREMENTAL: 'false'
+          RUSTFLAGS: '-C target-cpu=generic'
+        run: |
+          bash .github/scripts/verify-target.sh "$RUST_TARGET"
+          cargo rustc --locked --target "$RUST_TARGET" --profile ffi --all-features --lib --crate-type staticlib,cdylib
+          python .github/scripts/package-sdk.py "$RUST_TARGET" "$DIST_NAME" "$CARGO_TARGET_DIR/$RUST_TARGET/ffi" dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rssn-${{ matrix.target }}
@@ -197,20 +262,26 @@ jobs:
           shopt -s nullglob
           for asset in *.tar.gz *.whl; do test -f "$asset.sha256"; done
           sha256sum --check --strict ./*.sha256
-          for target in linux-{x86_64,aarch64} windows-{x86_64,aarch64} macos-{x86_64,aarch64}; do
+          for target in linux-{x86_64,aarch64,riscv64}{,-musl} windows-{x86_64,aarch64} macos-{x86_64,aarch64}; do
             stem="rssn-${DISTRIBUTION}-${target}"
             for suffix in '' -cpp -julia -r; do test -f "${stem}${suffix}.tar.gz"; done
           done
           shopt -s nullglob
           wheels=(rssn-*.whl)
-          test "${#wheels[@]}" -eq 6
+          test "${#wheels[@]}" -eq 10
+          for arch in x86_64 aarch64 riscv64; do
+            linux=(rssn-*-"linux_$arch.whl")
+            musl=(rssn-*-"musllinux_1_2_$arch.whl")
+            test "${#linux[@]}" -eq 1
+            test "${#musl[@]}" -eq 1
+          done
       - name: Prepare release notes
         env:
           NIGHTLY: ${{ needs.verify.outputs.nightly }}
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
         run: |
           if [[ "$NIGHTLY" == true ]]; then
-            printf 'Daily build from commit `%s`.\n' "$GITHUB_SHA" > release_notes.md
+            printf '%s\n' "Daily build from commit \`$GITHUB_SHA\`." > release_notes.md
           else
             python3 scripts/extract_changelog.py --required \
               --version "$RELEASE_VERSION" --output release_notes.md \

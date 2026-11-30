@@ -226,6 +226,11 @@ def write_tar(artifact, contents, name):
 
 
 def wheel_platform(target):
+    if target.endswith("-linux-musl"):
+        # Alpine's sysconfig reports linux_*, which would accept the wheel
+        # on glibc too. Tag the actual libc and target architecture.
+        arch = target.split("-", 1)[0].removesuffix("gc")
+        return f"musllinux_1_2_{arch}"
     platform = sysconfig.get_platform()
     if target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
         # A universal Python interpreter can build either native release. Its
@@ -415,10 +420,12 @@ def package_ffi(build, args, *, artifacts=None, headers=None, from_binaries=Fals
 
         compressed = Path(temporary) / archive.name
         if release_distribution:
-            baseline = {
-                "x86_64": "x86-64-v3 (AVX2/FMA)",
-                "aarch64": "AArch64 Advanced SIMD (NEON)",
-            }.get(build.target.split("-", 1)[0], "Rust target baseline")
+            baseline = "Rust target baseline"
+            if build.cpu_baseline == "distribution":
+                baseline = {
+                    "x86_64": "x86-64-v3 (AVX2/FMA)",
+                    "aarch64": "AArch64 Advanced SIMD (NEON)",
+                }.get(build.target.split("-", 1)[0], baseline)
             (stage / "CPU-BASELINE").write_text(f"{build.target}: {baseline}\n", encoding="ascii")
         write_tar(compressed, stage, name)
         checksum = archive_checksum(compressed)
