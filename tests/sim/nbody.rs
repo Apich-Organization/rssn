@@ -426,3 +426,34 @@ fn fmm_2d_is_adaptive_on_strongly_clustered_points() {
     let f = fmm2d_field(&pos, &src, 20, 16).unwrap();
     assert!(rel_error(&f, &exact) < 1e-7);
 }
+
+#[test]
+fn direct_target_blocks_keep_source_order_and_range_fallback() {
+    let mut pos = random_points::<3>(29, 712);
+    let src: Vec<_> = (0..pos.len()).map(|i| (i as f64 * 0.7).cos()).collect();
+    for (extreme, eps) in [(false, 0.02), (true, 0.0)] {
+        if extreme {
+            pos[4] = pos[2];
+            pos[19][0] = f64::MAX;
+        }
+        let computed = direct_field(&pos, &src, eps);
+        let mut into = vec![[0.0; 3]; pos.len()];
+        direct_field_into(&pos, &src, eps, &mut into).unwrap();
+        for (i, &point) in pos.iter().enumerate() {
+            let mut expected = [0.0; 3];
+            for (j, &other) in pos.iter().enumerate() {
+                if i != j {
+                    let pair = direct_field(&[point, other], &[0.0, src[j]], eps);
+                    for axis in 0..3 {
+                        expected[axis] += pair[0][axis];
+                    }
+                }
+            }
+            for row in [&computed[i], &into[i]] {
+                for (&got, &want) in row.iter().zip(&expected) {
+                    assert!(got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan());
+                }
+            }
+        }
+    }
+}

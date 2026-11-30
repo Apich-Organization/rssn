@@ -417,3 +417,59 @@ fn stiff_solver_budgets_include_rejected_attempts() {
         );
     }
 }
+
+#[test]
+fn dopri_vector_stages_match_scalar_trajectories_and_dense_output() {
+    let decay = |_: f64, y: &[f64], dy: &mut [f64]| {
+        for (rate, value) in dy.iter_mut().zip(y) {
+            *rate = -3.0 * value;
+        }
+    };
+    let opts = OdeOptions {
+        h0: Some(0.9),
+        rtol: 1e-10,
+        atol: 1e-12,
+        ..OdeOptions::default()
+    };
+    let seed = 1.25;
+    let scalar = ode_adaptive::dopri5(decay, 0.0, 1.0, &[seed], &opts, &[]).unwrap();
+    assert!(scalar.rejected > 0);
+    let scalar_fixed = ode_adaptive::dopri5_fixed(decay, 1.0, 0.0, &[seed], 24, &[]).unwrap();
+    for width in [3, 16, 35] {
+        let y0 = vec![seed; width];
+        let adaptive = ode_adaptive::dopri5(decay, 0.0, 1.0, &y0, &opts, &[]).unwrap();
+        let fixed = ode_adaptive::dopri5_fixed(decay, 1.0, 0.0, &y0, 24, &[]).unwrap();
+        for (result, reference) in [(&adaptive, &scalar), (&fixed, &scalar_fixed)] {
+            assert_eq!(result.t, reference.t);
+            assert_eq!(
+                (result.rejected, result.nfev),
+                (reference.rejected, reference.nfev)
+            );
+            for (state, expected) in result.y.iter().zip(&reference.y) {
+                assert!(state.iter().all(|x| x.to_bits() == expected[0].to_bits()));
+            }
+            let value = reference.eval(0.53125).unwrap()[0];
+            assert!(
+                result
+                    .eval(0.53125)
+                    .unwrap()
+                    .iter()
+                    .all(|x| x.to_bits() == value.to_bits())
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_dopri_rejects_an_unwritten_final_fsal_derivative() {
+    let calls = Cell::new(0);
+    let rhs = |_: f64, _: &[f64], out: &mut [f64]| {
+        calls.set(calls.get() + 1);
+        if calls.get() != 7 {
+            out.fill(1.0);
+        }
+    };
+    let result = ode_adaptive::dopri5_fixed(rhs, 0.0, 1.0, &[0.0; 19], 1, &[]);
+    assert!(matches!(result, Err(OdeError::NonFinite)));
+    assert_eq!(calls.get(), 7);
+}

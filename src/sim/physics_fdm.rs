@@ -31,6 +31,9 @@
 //! leapfrog waves with Mur absorbing faces and Newton–Krylov nonlinear diffusion.
 //! Boundary descriptions are shared through [`crate::sim::boundary`].
 
+mod heat;
+mod wave;
+
 use std::ops::Index;
 use std::ops::IndexMut;
 
@@ -298,6 +301,11 @@ pub struct PoissonSolverConfig2D {
 // ============================================================================
 
 /// Solves a 2D heat equation `u_t = alpha * ∇²u` using the finite difference method.
+///
+/// The outer cells keep their initial values. A selected GPU executes sufficiently
+/// large stable solves with two resident grids. On WGPU, emulated double precision
+/// uses pairs of floats. Unsupported shapes, coefficients or device errors select
+/// the CPU stencil, which retains IEEE double precision.
 pub fn solve_heat_equation_2d<F>(
     config: &FdmSolverConfig2D,
     alpha: f64,
@@ -306,64 +314,28 @@ pub fn solve_heat_equation_2d<F>(
 where
     F: Fn(usize, usize) -> f64 + Sync,
 {
-    let width = config.width;
-
-    let height = config.height;
-
-    let dx = config.dx;
-
-    let dy = config.dy;
-
-    let dt = config.dt;
-
-    let steps = config.steps;
-
-    let dims = Dimensions::D2(width, height);
-
-    let mut grid = FdmGrid::new(dims);
-
-    let mut next_grid = grid.clone();
-
-    grid.as_mut_slice()
-        .par_iter_mut()
-        .enumerate()
-        .for_each(|(i, val)| {
-            let x = i % width;
-
-            let y = i / width;
-
-            *val = initial_conditions(x, y);
-        });
-
-    let r_x = alpha * dt / dx.powi(2);
-
-    let r_y = alpha * dt / dy.powi(2);
-
-    for _ in 0..steps {
-        next_grid
-            .as_mut_slice()
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(i, next_val)| {
-                let x = i % width;
-
-                let y = i / width;
-
-                if x == 0 || x == width - 1 || y == 0 || y == height - 1 {
-                    *next_val = grid[i]; // Boundary remains constant
-                    return;
-                }
-
-                let lap_x = 2.0f64.mul_add(-grid[(x, y)], grid[(x + 1, y)]) + grid[(x - 1, y)];
-
-                let lap_y = 2.0f64.mul_add(-grid[(x, y)], grid[(x, y + 1)]) + grid[(x, y - 1)];
-
-                *next_val = grid[i] + r_x * lap_x + r_y * lap_y;
-            });
-
-        std::mem::swap(&mut grid, &mut next_grid);
+    let (width, height) = (config.width, config.height);
+    let mut grid = FdmGrid::new(Dimensions::D2(width, height));
+    if width == 0 || height == 0 {
+        return grid;
     }
-
+    crate::kernels::par::for_chunks_mut(&mut grid.data, width, (4096 / width).max(1), |y, row| {
+        for (x, cell) in row.iter_mut().enumerate() {
+            *cell = initial_conditions(x, y);
+        }
+    });
+    let rx = alpha * config.dt / config.dx.powi(2);
+    let ry = alpha * config.dt / config.dy.powi(2);
+    let backend = crate::backend::current();
+    heat::advance(
+        &mut grid.data,
+        width,
+        height,
+        rx,
+        ry,
+        config.steps,
+        backend.compute_device(),
+    );
     grid
 }
 
@@ -439,6 +411,18 @@ impl<const VOLUME: bool> WaveBox<VOLUME> {
         destination: &mut [f64],
         value: impl Fn(usize, f64) -> f64 + Sync,
     ) {
+        self.update_rows(destination, |start, row| {
+            for x in 1..row.len() - 1 {
+                row[x] = value(start + x, row[x]);
+            }
+        });
+    }
+
+    fn update_rows(
+        self,
+        destination: &mut [f64],
+        update: impl Fn(usize, &mut [f64]) + Sync,
+    ) {
         if !self.has_interior() {
             return;
         }
@@ -453,10 +437,7 @@ impl<const VOLUME: bool> WaveBox<VOLUME> {
                 for (row_index, row) in (chunk * rows_per_chunk..).zip(rows) {
                     let (y, z) = (row_index % ny, row_index / ny);
                     if y > 0 && y + 1 < ny && (!VOLUME || (z > 0 && z + 1 < nz)) {
-                        let offset = row_index * nx;
-                        for x in 1..nx - 1 {
-                            row[x] = value(offset + x, row[x]);
-                        }
+                        update(row_index * nx, row);
                     }
                 }
             },
@@ -522,10 +503,8 @@ impl<const VOLUME: bool> DirichletWave<VOLUME> {
         let grid = self.grid;
         // Each update needs only its own previous value, so the older
         // buffer is also the output. Boundary entries stay zero in both.
-        grid.update_interior(&mut self.previous, |p, previous| {
-            let [x, y, z] = grid.terms(current, p);
-            let next = 2.0_f64.mul_add(current[p], -previous) + x + y;
-            if VOLUME { next + z } else { next }
+        grid.update_rows(&mut self.previous, |start, row| {
+            wave::advance_row(grid, current, start, row);
         });
         std::mem::swap(&mut self.current, &mut *self.previous);
     }
@@ -536,6 +515,8 @@ impl<const VOLUME: bool> DirichletWave<VOLUME> {
 /// Positive step counts impose homogeneous Dirichlet values from the
 /// initial time. With zero steps the function returns the raw initial samples.
 /// Use time steps satisfying `(c dt / dx)^2 + (c dt / dy)^2 <= 1`.
+/// Large stable solves can keep both time levels on the selected GPU. Devices
+/// using emulated double precision may round differently from the CPU.
 pub fn solve_wave_equation_2d<F>(
     config: &FdmSolverConfig2D,
     c: f64,
@@ -562,7 +543,8 @@ where
 ///
 /// Uses a second-order start and homogeneous Dirichlet faces for positive
 /// step counts. With zero steps the function returns the raw initial samples.
-/// Use time steps satisfying `Σ_a (c dt / h_a)^2 <= 1`.
+/// Use time steps satisfying `Σ_a (c dt / h_a)^2 <= 1`. The same resident
+/// two-level GPU path and CPU fallback as in [`solve_wave_equation_2d`] apply.
 pub fn solve_wave_equation_3d<F>(
     config: &FdmSolverConfig3D,
     c: f64,
@@ -599,6 +581,15 @@ fn evolve_dirichlet<const VOLUME: bool>(
         return data;
     }
     let mut solver = DirichletWave::new(grid, data, None, dt);
+    if solver.current.len() >= 16_384 && steps >= 4 {
+        let backend = crate::backend::current();
+        if let Some(device) = backend.compute_device()
+            && crate::backend::device::field::eligible(device, solver.current.len(), 2, steps)
+            && let Some(result) = wave::device_displacement(&solver, device, steps)
+        {
+            return result;
+        }
+    }
     for _ in 0..steps {
         solver.advance();
     }

@@ -101,6 +101,9 @@ Large optimized `f64` matrix products pass row-major slices directly to
 `faer` and use the active Rayon pool. Small products run on the calling thread.
 [Optimized dense kernels](../src/kernels/dense/optimized.rs)
 
+The simulation solvers share resident GPU buffers and architecture-specific CPU
+kernels. [Supported solvers and device selection](SIM_ACCELERATION.md)
+
 Compiled CPU batches lease exclusive temporary `f64` buffers. Numerical
 kernels can use the same reuse module for typed scratch and shared immutable
 plans. Sized scratch requests can reuse an idle allocation that already fits.
@@ -178,6 +181,7 @@ fn evaluate(
     let ir = KernelIr::from_tape(tape)?;
     device::map_columns(dev.as_ref(), &ir, columns, params)
 }
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 For repeated launches, retain the compiled kernel and buffers. Allocate the
@@ -227,12 +231,14 @@ devices and entry points. [Array kernels and drivers](../src/backend/device/arra
 
 `ensemble_rk4` runs a fixed number of classical fourth-order Runge–Kutta
 steps. `rk4_step` inlines four right-hand-side evaluations into one kernel
-launch per step. `ensemble_dopri5` integrates forward with adaptive
-Dormand–Prince 5(4), keeping time and step size on the device for each
-trajectory. The host reduces the time column to its minimum every four
-step launches and downloads the final state columns. The return value
-includes the number of step launches. An ensemble that fails to finish
-within its launch budget reports `DeviceError::Backend`.
+launch per step. Autonomous systems reuse the same bindings across step
+batches. For a time-dependent right-hand side, the host computes each
+step's time from its index while state stays on the device. `ensemble_dopri5`
+integrates forward with adaptive Dormand–Prince 5(4), keeping time and step
+size on the device for each trajectory. The host checks the minimum time after
+each batch of up to four attempts, respecting the launch budget even in the
+last batch. The return value includes the number of attempts and the final
+state columns. An ensemble that exceeds its budget reports `DeviceError::Backend`.
 [Fixed-step driver](../src/backend/device/mod.rs) · [Adaptive driver](../src/backend/device/array.rs)
 
 ## CPU execution and LIR

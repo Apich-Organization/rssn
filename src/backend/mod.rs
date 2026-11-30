@@ -439,6 +439,11 @@ pub trait Backend: Send + Sync {
         self.name()
     }
 
+    /// The selected array device, if this backend supports resident array kernels.
+    fn compute_device(&self) -> Option<&dyn device::Device> {
+        None
+    }
+
     /// Whether this backend may execute on a GPU.
     ///
     /// Unclassified host backends are treated conservatively. Implementations

@@ -52,6 +52,8 @@ use super::wgsl::emit_wgsl;
 const WORKGROUP: u32 = 64;
 const MAX_GROUPS_X: u32 = 65_535;
 const MAX_CACHED_KERNELS: usize = 64;
+const DISPATCHES_PER_SUBMISSION: usize = 32;
+const MAX_QUEUED_SUBMISSIONS: usize = 8;
 
 #[derive(Default)]
 struct KernelLruCache {
@@ -88,6 +90,30 @@ impl CompiledKernel for GpuKernel {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+struct Dispatch {
+    pipeline: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    dims: wgpu::Buffer,
+    columns: wgpu::Buffer,
+    groups: [u32; 2],
+}
+
+impl Dispatch {
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        bind: &wgpu::BindGroup,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind, &[]);
+        pass.dispatch_workgroups(self.groups[0], self.groups[1], 1);
     }
 }
 
@@ -290,6 +316,89 @@ impl WgpuDevice {
         *slot = Some(pipeline.clone());
         drop(slot);
         Ok(pipeline)
+    }
+
+    fn prepare_dispatch(
+        &self,
+        kernel: &dyn CompiledKernel,
+        rows: usize,
+        lens: &[usize],
+        params: &[f64],
+        dtype: Dtype,
+    ) -> Result<Dispatch, DeviceError> {
+        let ir = kernel.ir();
+        let k = kernel
+            .as_any()
+            .downcast_ref::<GpuKernel>()
+            .ok_or_else(|| DeviceError::Mismatch("kernel compiled by another device".into()))?;
+        let pipeline = match dtype {
+            | Dtype::F32 => k.pipeline.clone(),
+            | Dtype::F64 => self.pair_pipeline(k)?,
+        };
+        let rows32 = u32::try_from(rows)
+            .map_err(|_| DeviceError::Unsupported("more than 2^32 rows".into()))?;
+        let p = to_device(params, dtype);
+        let pbuf = self.small(wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&p));
+        let dims: [u32; 4] = [
+            rows32,
+            u32::try_from(ir.inputs).unwrap_or(u32::MAX),
+            u32::try_from(ir.outputs.len()).unwrap_or(u32::MAX),
+            0,
+        ];
+        let dbuf = self.small(wgpu::BufferUsages::UNIFORM, bytemuck::cast_slice(&dims));
+        // `check_launch_cols` bounded every length by 2^31 - 1.
+        let mut table: Vec<u32> = Vec::with_capacity(lens.len() * 2);
+        let mut at = 0_u32;
+        for &len in lens {
+            let len = u32::try_from(len).unwrap_or(u32::MAX);
+            table.extend([at, len]);
+            at = at.saturating_add(len);
+        }
+        let cbuf = self.small(wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&table));
+        let groups = rows32.div_ceil(WORKGROUP);
+        let gx = groups.clamp(1, MAX_GROUPS_X);
+        let gy = groups.div_ceil(gx).max(1);
+        Ok(Dispatch {
+            pipeline,
+            params: pbuf,
+            dims: dbuf,
+            columns: cbuf,
+            groups: [gx, gy],
+        })
+    }
+
+    fn bind_dispatch(
+        &self,
+        dispatch: &Dispatch,
+        input: &Buffer,
+        output: &Buffer,
+    ) -> Result<wgpu::BindGroup, DeviceError> {
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rssn"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.gpu_buffer(input)?.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: dispatch.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.gpu_buffer(output)?.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: dispatch.dims.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: dispatch.columns.as_entire_binding(),
+                },
+            ],
+        }))
     }
 
     fn take_late_error(&self) -> Result<(), DeviceError> {
@@ -640,10 +749,6 @@ impl Device for WgpuDevice {
     ) -> Result<(), DeviceError> {
         let ir = kernel.ir();
         check_launch_cols(self.uid, ir, rows, input, lens, output)?;
-        let k = kernel
-            .as_any()
-            .downcast_ref::<GpuKernel>()
-            .ok_or_else(|| DeviceError::Mismatch("kernel compiled by another device".into()))?;
         if rows == 0 {
             return Ok(());
         }
@@ -653,72 +758,66 @@ impl Device for WgpuDevice {
                 "input and output buffers have different element types".into(),
             ));
         }
-        let pipeline = match dtype {
-            | Dtype::F32 => k.pipeline.clone(),
-            | Dtype::F64 => self.pair_pipeline(k)?,
-        };
-        let rows32 = u32::try_from(rows)
-            .map_err(|_| DeviceError::Unsupported("more than 2^32 rows".into()))?;
-        let p = to_device(params, dtype);
-        let pbuf = self.small(wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&p));
-        let dims: [u32; 4] = [
-            rows32,
-            u32::try_from(ir.inputs).unwrap_or(u32::MAX),
-            u32::try_from(ir.outputs.len()).unwrap_or(u32::MAX),
-            0,
-        ];
-        let dbuf = self.small(wgpu::BufferUsages::UNIFORM, bytemuck::cast_slice(&dims));
-        // `check_launch_cols` bounded every length by 2^31 - 1.
-        let mut table: Vec<u32> = Vec::with_capacity(lens.len() * 2);
-        let mut at = 0_u32;
-        for &len in lens {
-            let len = u32::try_from(len).unwrap_or(u32::MAX);
-            table.extend([at, len]);
-            at = at.saturating_add(len);
-        }
-        let cbuf = self.small(wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&table));
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rssn"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.gpu_buffer(input)?.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: pbuf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.gpu_buffer(output)?.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: dbuf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: cbuf.as_entire_binding(),
-                },
-            ],
-        });
-        let groups = rows32.div_ceil(WORKGROUP);
-        let gx = groups.clamp(1, MAX_GROUPS_X);
-        let gy = groups.div_ceil(gx).max(1);
-        let mut enc = self
+        let dispatch = self.prepare_dispatch(kernel, rows, lens, params, dtype)?;
+        let bind = self.bind_dispatch(&dispatch, input, output)?;
+        let mut encoder = self
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: None,
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(gx, gy, 1);
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        dispatch.encode(&mut encoder, &bind);
+        self.queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    fn launch_repeated(
+        &self,
+        kernel: &dyn CompiledKernel,
+        rows: usize,
+        buffers: [&mut Buffer; 2],
+        params: &[f64],
+        steps: usize,
+    ) -> Result<(), DeviceError> {
+        let [a, b] = buffers;
+        let ir = kernel.ir();
+        let lens = vec![rows; ir.inputs];
+        check_launch_cols(self.uid, ir, rows, a, &lens, b)?;
+        check_launch_cols(self.uid, ir, rows, b, &lens, a)?;
+        if a.dtype() != b.dtype() {
+            return Err(DeviceError::Mismatch(
+                "input and output buffers have different element types".into(),
+            ));
         }
-        self.queue.submit([enc.finish()]);
+        if steps == 0 || rows == 0 {
+            return Ok(());
+        }
+        let dispatch = self.prepare_dispatch(kernel, rows, &lens, params, a.dtype())?;
+        if steps == 1 {
+            let bind = self.bind_dispatch(&dispatch, a, b)?;
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            dispatch.encode(&mut encoder, &bind);
+            self.queue.submit([encoder.finish()]);
+            return Ok(());
+        }
+        let binds = [
+            self.bind_dispatch(&dispatch, a, b)?,
+            self.bind_dispatch(&dispatch, b, a)?,
+        ];
+        for (submission, start) in (0..steps).step_by(DISPATCHES_PER_SUBMISSION).enumerate() {
+            let count = (steps - start).min(DISPATCHES_PER_SUBMISSION);
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            for step in start..start + count {
+                // Each pass makes its writes visible to the next pass, which reads
+                // the same buffer and writes into the other one.
+                dispatch.encode(&mut encoder, &binds[step % 2]);
+            }
+            self.queue.submit([encoder.finish()]);
+            if submission % MAX_QUEUED_SUBMISSIONS == MAX_QUEUED_SUBMISSIONS - 1 {
+                self.synchronize()?;
+            }
+        }
         Ok(())
     }
 

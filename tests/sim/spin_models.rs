@@ -1060,3 +1060,62 @@ fn square_lattice_is_neel_below_and_striped_above_the_j2_critical_ratio() {
     assert!(e_low < -1.4, "energy at J2/J1 = 0.2 is {e_low}");
     assert!(e_high < -1.4, "energy at J2/J1 = 0.8 is {e_high}");
 }
+
+#[test]
+fn exact_dos_counts_domain_walls_across_parallel_block_boundaries() {
+    // An open chain has arbitrary wall locations. Closing the chain permits
+    // only even wall counts. Either choice of the first spin gives one state.
+    for periodic in [false, true] {
+        let n = 19;
+        let bonds = if periodic { n } else { n - 1 };
+        let mut choose = 1usize;
+        let mut expected = Vec::new();
+        for walls in 0..=bonds {
+            if !periodic || walls % 2 == 0 {
+                expected.push((2 * walls as i64 - bonds as i64, (2 * choose) as f64));
+            }
+            choose = choose * (bonds - walls) / (walls + 1);
+        }
+        for threads in [1, 2] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let actual = pool.install(|| enumerate_ising_dos([n], periodic)).unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
+fn exact_dos_matches_direct_bond_counts_on_asymmetric_lattices() {
+    fn compare<const D: usize>(
+        dims: [usize; D],
+        periodic: bool,
+    ) {
+        let lat = Lattice::new(dims, periodic).unwrap();
+        let n = lat.sites();
+        let mut direct = std::collections::BTreeMap::new();
+        for state in 0usize..1 << n {
+            let spin = |i| 2 * ((state >> i) & 1usize) as i64 - 1;
+            let mut e = 0i64;
+            for i in 0..n {
+                for &j in lat.neighbours(i).iter().step_by(2) {
+                    if j != usize::MAX {
+                        e -= spin(i) * spin(j);
+                    }
+                }
+            }
+            *direct.entry(e).or_insert(0.0) += 1.0;
+        }
+        assert_eq!(
+            enumerate_ising_dos(dims, periodic).unwrap(),
+            direct.into_iter().collect::<Vec<_>>()
+        );
+    }
+    compare([1], false);
+    compare([1, 2, 4], false);
+    compare([2, 3, 2], false);
+    compare([3, 4], true);
+    assert!(enumerate_ising_dos([usize::MAX, 2], false).is_err());
+}

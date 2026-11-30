@@ -406,3 +406,36 @@ fn pic_cost_grows_with_the_stencil_width() {
     assert_eq!(Shape::Linear.cells(), 2);
     assert_eq!(Shape::Cubic.cells(), 4);
 }
+
+#[test]
+fn successive_half_kicks_match_recomputed_mesh_with_variable_steps() {
+    for shape in [Shape::Linear, Shape::Cubic] {
+        let cfg = PicConfig::new(32, 1.0, shape).unwrap();
+        let grid = Grid::new(32, 1.0).unwrap();
+        let mut x: Vec<_> = (0..19).map(|i| i as f64 / 19.0).collect();
+        let mut v: Vec<_> = x.iter().map(|x| 2.0 * x - 1.0).collect();
+        let q: Vec<_> = x.iter().map(|x| 0.25 - x).collect();
+        let m: Vec<_> = x.iter().map(|x| 0.5 + x).collect();
+        let mut pic = Pic::new(&cfg, x.clone(), v.clone(), q.clone(), m.clone()).unwrap();
+        let kick = |x: &[f64], v: &mut [f64], dt: f64| {
+            let rho = grid.deposit(x, &q, shape);
+            let e = grid.solve(&rho, shape).unwrap().e;
+            let gathered = grid.gather(&e, x, shape).unwrap();
+            for i in 0..v.len() {
+                v[i] += q[i] / m[i] * gathered[i] * dt;
+            }
+            e
+        };
+        for dt in [0.025, 0.013, 0.02] {
+            kick(&x, &mut v, dt * 0.5);
+            for (value, &velocity) in x.iter_mut().zip(&v) {
+                *value = (*value + velocity * dt).rem_euclid(1.0);
+            }
+            let expected = kick(&x, &mut v, dt * 0.5);
+            pic.step(dt).unwrap();
+            assert_eq!(pic.positions(), x);
+            assert_eq!(pic.velocities(), v);
+            assert_eq!(pic.field(), expected);
+        }
+    }
+}

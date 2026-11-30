@@ -627,3 +627,17 @@ fn bdf_with_a_mass_matrix_solves_a_coupled_linear_dae_and_an_ode_with_invertible
     };
     assert!(bdf_with(g, 0.0, 1.0, &[1.0, 1.0], &opts, &bo).is_err());
 }
+
+#[test]
+fn band_factor_clamps_redundant_bandwidth_and_rejects_nonfinite_entries() {
+    // The zero leading diagonal requires an interchange before elimination.
+    let coefficients = [(0, 1, 2.0), (1, 0, 1.0), (1, 1, 3.0)];
+    let lu = BandLu::factor(2, usize::MAX, usize::MAX, &coefficients).unwrap();
+    assert_eq!(lu.solve(&[4.0, 7.0]), [1.0, 2.0]);
+    assert!(BandLu::factor(2, 0, 1, &[(0, 0, 1.0), (1, 1, 1.0), (0, 1, f64::NAN)]).is_none());
+    // The diagonal is finite, but an overflow in an upper-diagonal entry
+    // would otherwise leave a factor that silently produces invalid solutions.
+    let overflow = [(0, 0, 1.0), (1, 1, 1.0), (0, 1, f64::MAX), (0, 1, f64::MAX)];
+    assert!(BandLu::factor(2, 0, 1, &overflow).is_none());
+    assert!(BandLu::factor(usize::MAX, 1, 1, &[]).is_none());
+}

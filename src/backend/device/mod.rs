@@ -20,7 +20,7 @@
 //!    [`Tape`](super::tape::Tape). Everything a device compiles, whether Rust
 //!    loops, WGSL ([`wgsl`]) or a future PTX/SPIR-V/MSL emitter, starts here.
 //! 4. [`ensemble_rk4`]: "the same program over many initial conditions",
-//!    expressed *only* through `launch`, so any device gets it for free.
+//!    expressed through the same launch operations as grid steps.
 //!
 //! ## Data layout
 //!
@@ -74,12 +74,14 @@ pub mod array;
 pub mod cpu;
 pub mod ds;
 pub mod emit;
+pub(crate) mod field;
 #[cfg(feature = "gpu-wgpu")]
 pub mod gpu;
 pub mod kernel;
 #[cfg(feature = "jit")]
 pub mod native;
 pub mod plan;
+pub(crate) mod stencil;
 pub mod wgsl;
 
 #[cfg(test)]
@@ -492,6 +494,35 @@ pub trait Device: Send + Sync {
         params: &[f64],
         output: &mut Buffer,
     ) -> Result<(), DeviceError>;
+
+    /// Repeats one square kernel, alternating the read and write buffers.
+    /// The first buffer holds the initial state. The final state is in the
+    /// second buffer after an odd step count and the first after an even count.
+    ///
+    /// # Errors
+    /// Rejects incompatible field buffers and propagates launch failures.
+    /// A failure can leave the buffers partially updated.
+    fn launch_repeated(
+        &self,
+        kernel: &dyn CompiledKernel,
+        rows: usize,
+        buffers: [&mut Buffer; 2],
+        params: &[f64],
+        steps: usize,
+    ) -> Result<(), DeviceError> {
+        let [a, b] = buffers;
+        check_launch(self.uid(), kernel.ir(), rows, a, b)?;
+        check_launch(self.uid(), kernel.ir(), rows, b, a)?;
+        for step in 0..steps {
+            let (source, target) = if step % 2 == 0 {
+                (&*a, &mut *b)
+            } else {
+                (&*b, &mut *a)
+            };
+            self.launch(kernel, rows, source, params, target)?;
+        }
+        Ok(())
+    }
 
     /// Runs `kernel` for `rows` rows over input columns of independent
     /// lengths: `input` holds the columns concatenated, column `i` having
@@ -951,7 +982,11 @@ pub fn ensemble_rk4(
     }
     let n = y0.len();
     let step = rk4_step(rhs, n)?;
-    let total = y0.first().map_or(0, |c| c.len()) * n;
+    let total = y0
+        .first()
+        .map_or(0, |c| c.len())
+        .checked_mul(n)
+        .ok_or_else(|| DeviceError::Mismatch("RK4 ensemble state size overflows".into()))?;
     let mut buf = crate::kernels::reuse::f64_scratch(total);
     let rows = pack_columns_into(y0, &mut buf)?;
     let dtype = preferred_dtype(device.info());
@@ -962,13 +997,19 @@ pub fn ensemble_rk4(
     let mut p = params.to_vec();
     p.extend([t0, h]);
     let (t_at, h_at) = (params.len(), params.len() + 1);
-    for s in 0..steps {
-        // t is recomputed from the step number, not accumulated, so the
-        // schedule does not drift with the number of steps.
-        p[t_at] = t0 + h * s as f64;
-        p[h_at] = h;
-        device.launch(&*kernel, rows, &a, &p, &mut b)?;
-        std::mem::swap(&mut a, &mut b);
+    if rhs.inputs == n {
+        device.launch_repeated(&*kernel, rows, [&mut a, &mut b], &p, steps)?;
+        if !steps.is_multiple_of(2) {
+            std::mem::swap(&mut a, &mut b);
+        }
+    } else {
+        for s in 0..steps {
+            // Recompute time from the step number to avoid accumulated drift.
+            p[t_at] = t0 + h * s as f64;
+            p[h_at] = h;
+            device.launch(&*kernel, rows, &a, &p, &mut b)?;
+            std::mem::swap(&mut a, &mut b);
+        }
     }
     buf.resize(n * rows, 0.0);
     device.download(&a, &mut buf)?;
@@ -1182,6 +1223,10 @@ impl Compiled for SingleOutput {
 }
 
 impl Backend for DeviceBackend {
+    fn compute_device(&self) -> Option<&dyn Device> {
+        Some(self.device.as_ref())
+    }
+
     fn uses_gpu(&self) -> bool {
         !matches!(
             self.device.info().kind,

@@ -1315,20 +1315,114 @@ pub fn wave_leapfrog(
         .collect();
     mur_update(&op, prob.c, dt, &prev, &mut cur);
     op.set_dirichlet(&mut cur, dt);
+    if steps > 1
+        && let Some(mut field) = resident_structured_wave(prob, [&prev, &cur], dt, steps - 1)
+    {
+        op.set_dirichlet(&mut field, t_end);
+        return Ok(field);
+    }
+    let mut next = vec![0.0; nn];
     for k in 1..steps {
         let t = k as f64 * dt;
         op.apply(&cur, &mut lu);
         let f = op.forcing(t);
         let s = source_vec(g, prob.source, t);
-        let mut next: Vec<f64> = (0..nn)
-            .map(|p| 2.0 * cur[p] - prev[p] + dt * dt * (c2 * (lu[p] + f[p]) + s[p]))
-            .collect();
+        for p in 0..nn {
+            next[p] = 2.0 * cur[p] - prev[p] + dt * dt * (c2 * (lu[p] + f[p]) + s[p]);
+        }
         mur_update(&op, prob.c, dt, &cur, &mut next);
         op.set_dirichlet(&mut next, t + dt);
-        prev = cur;
-        cur = next;
+        std::mem::swap(&mut prev, &mut cur);
+        std::mem::swap(&mut cur, &mut next);
     }
     Ok(cur)
+}
+
+fn resident_structured_wave(
+    problem: &WaveProblem<'_>,
+    initial: [&[f64]; 2],
+    dt: f64,
+    steps: usize,
+) -> Option<Vec<f64>> {
+    use crate::backend::device::stencil::Edges;
+
+    let backend = crate::backend::current();
+    let device = backend.compute_device()?;
+    if problem.source.is_some()
+        || !dt.is_normal()
+        || (problem.c != 0.0 && !(problem.c * problem.c).is_normal())
+    {
+        return None;
+    }
+    let grid = problem.grid;
+    let mut shape = Vec::with_capacity(grid.dim);
+    let mut weights = Vec::with_capacity(grid.dim);
+    for axis in 0..grid.dim {
+        let left = problem.bcs.get(Face::of_axis(axis, false));
+        let right = problem.bcs.get(Face::of_axis(axis, true));
+        let edge = match (left, right) {
+            | (BoundaryCondition::Periodic, BoundaryCondition::Periodic) => Edges::Periodic,
+            | (BoundaryCondition::Symmetry, BoundaryCondition::Symmetry) => Edges::Reflected,
+            | (BoundaryCondition::Dirichlet(a), BoundaryCondition::Dirichlet(b))
+                if a.constant_value().is_some() && b.constant_value().is_some() =>
+            {
+                Edges::Fixed
+            },
+            | _ => return None,
+        };
+        shape.push((grid.n[axis], edge));
+        weights.push((problem.c * dt / grid.h(axis)).powi(2));
+    }
+    let (ir, mut fields) =
+        super::dimensional::device::wave_fields(device, &shape, initial, &weights, steps)?;
+    fields.advance(&ir, &weights, steps).ok()?;
+    let mut result = fields.read().ok()?;
+    result.drain(..initial[1].len());
+    result.iter().all(|x| x.is_finite()).then_some(result)
+}
+
+#[cfg(all(test, feature = "gpu-wgpu"))]
+#[test]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test setup requires a valid fixture"
+)]
+fn gpu_structured_wave_combines_periodic_reflected_and_prescribed_axes() {
+    use crate::backend::device::DeviceBackend;
+    use crate::backend::{
+        self,
+    };
+
+    let devices = backend::device::gpu::probe();
+    let Some(device) = devices.first() else {
+        eprintln!("no wgpu adapter; skipping structured wave test");
+        return;
+    };
+    let bcs = FaceBcs::uniform(&BoundaryCondition::dirichlet(-0.25))
+        .with_axis(1, &BoundaryCondition::Periodic)
+        .with_axis(2, &BoundaryCondition::Symmetry);
+    let grid = Grid::unit(3, 27, &bcs).unwrap();
+    let problem = WaveProblem {
+        grid: &grid,
+        bcs: &bcs,
+        c: 0.75,
+        u0: &|[x, y, z]| x * y + z,
+        v0: &|[x, y, z]| x - y * z,
+        source: None,
+    };
+    let expected = backend::with_backend(backend::named("cpu").unwrap(), || {
+        wave_leapfrog(&problem, 0.08, 8).unwrap()
+    });
+    let gpu = Arc::new(DeviceBackend::new(device.clone()));
+    let actual = backend::with_backend(gpu, || wave_leapfrog(&problem, 0.08, 8).unwrap());
+    for (p, (actual, expected)) in actual.into_iter().zip(expected).enumerate() {
+        assert!((actual - expected).abs() < 2e-11);
+        if matches!(grid.ijk(p)[0], 0 | 26) {
+            assert_eq!(actual.to_bits(), (-0.25_f64).to_bits());
+        }
+    }
+    println!("gpu structured wave test device: {}", device.info().name);
 }
 
 /// First-order Mur radiation update of the absorbing boundary nodes.

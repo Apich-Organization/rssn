@@ -353,42 +353,97 @@ struct Csr {
     values: Vec<f64>,
 }
 
-impl Csr {
-    fn from_triplets(
-        n: usize,
-        triplets: &HashMap<(usize, usize), f64>,
+/// Sorted column indices for each interior row. Coefficients change between
+/// solves, whereas the P1/P2 connectivity and the set of boundary rows do not.
+#[derive(Clone, Debug)]
+struct TrianglePattern {
+    starts: Vec<usize>,
+    columns: Vec<usize>,
+}
+
+impl TrianglePattern {
+    fn new(
+        elements: &[PreparedElement],
+        count: usize,
+        boundary: &[bool],
     ) -> Self {
-        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        for (&(i, j), &v) in triplets {
-            rows[i].push((j, v));
+        let mut rows = vec![Vec::new(); boundary.len()];
+        for element in elements {
+            let dofs = &element.dofs[..count];
+            for &i in dofs {
+                if !boundary[i] {
+                    rows[i].extend_from_slice(dofs);
+                }
+            }
         }
-        let mut starts = Vec::with_capacity(n + 1);
-        let (mut columns, mut values) = (Vec::new(), Vec::new());
+        let mut starts = Vec::with_capacity(rows.len() + 1);
+        let mut columns = Vec::new();
         starts.push(0);
         for mut row in rows {
-            row.sort_unstable_by_key(|e| e.0);
-            for (j, v) in row {
-                columns.push(j);
-                values.push(v);
+            row.sort_unstable();
+            row.dedup();
+            columns.extend(row);
+            starts.push(columns.len());
+        }
+        Self { starts, columns }
+    }
+
+    fn eliminate(
+        &self,
+        values: &[f64],
+        fixed: &[Option<f64>],
+        load: &mut [f64],
+    ) -> Csr {
+        let mut starts = Vec::with_capacity(fixed.len() + 1);
+        let mut columns = Vec::with_capacity(self.columns.len());
+        let mut reduced = Vec::with_capacity(values.len());
+        starts.push(0);
+        for (i, &boundary) in fixed.iter().enumerate() {
+            if let Some(g) = boundary {
+                columns.push(i);
+                reduced.push(1.0);
+                load[i] = g;
+            } else {
+                let row = self.starts[i]..self.starts[i + 1];
+                for (&j, &value) in self.columns[row.clone()].iter().zip(&values[row]) {
+                    if let Some(g) = fixed[j] {
+                        load[i] -= value * g;
+                    } else {
+                        columns.push(j);
+                        reduced.push(value);
+                    }
+                }
             }
             starts.push(columns.len());
         }
-        Self {
+        Csr {
             starts,
             columns,
-            values,
+            values: reduced,
         }
     }
+}
 
+impl Csr {
     fn apply(
         &self,
         x: &[f64],
         out: &mut [f64],
     ) {
-        for (i, yi) in out.iter_mut().enumerate() {
-            *yi = (self.starts[i]..self.starts[i + 1])
-                .map(|k| self.values[k] * x[self.columns[k]])
-                .sum();
+        const BLOCK: usize = 1024;
+        let rows = |start: usize, values: &mut [f64]| {
+            for (i, yi) in (start..).zip(values) {
+                *yi = (self.starts[i]..self.starts[i + 1])
+                    .map(|k| self.values[k] * x[self.columns[k]])
+                    .sum();
+            }
+        };
+        if out.len() < 32 * BLOCK {
+            rows(0, out);
+        } else {
+            crate::kernels::par::for_chunks_mut(out, BLOCK, 32, |block, values| {
+                rows(block * BLOCK, values);
+            });
         }
     }
 
@@ -458,24 +513,25 @@ fn pcg_flat(
     tolerance: f64,
     max_iterations: usize,
 ) -> crate::kernels::krylov::IterResult {
+    use crate::kernels::simd;
     let n = b.len();
     let inv_diag: Vec<_> = diagonal.iter().map(|d| 1.0 / d).collect();
     let mut x = vec![0.0; n];
     let mut r = b.to_vec();
     let mut z: Vec<f64> = r.iter().zip(&inv_diag).map(|(r, d)| r * d).collect();
     let mut p = z.clone();
-    let mut rz: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
-    let b_norm = b.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let mut rz: f64 = simd::dot_f64(&r, &z);
+    let b_norm = simd::norm2_sq_f64(b).sqrt();
     let target = tolerance * b_norm;
     let mut ap = vec![0.0; n];
     let mut iterations = 0;
     while iterations < max_iterations
         && rz.is_finite()
         && rz > 0.0
-        && r.iter().map(|v| v * v).sum::<f64>().sqrt() > target
+        && simd::norm2_sq_f64(&r).sqrt() > target
     {
         a.apply(&p, &mut ap);
-        let curvature: f64 = p.iter().zip(&ap).map(|(a, b)| a * b).sum();
+        let curvature: f64 = simd::dot_f64(&p, &ap);
         if !curvature.is_finite() || curvature <= 0.0 {
             break;
         }
@@ -490,7 +546,7 @@ fn pcg_flat(
         for ((z, r), d) in z.iter_mut().zip(&r).zip(&inv_diag) {
             *z = r * d;
         }
-        let rz_next: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
+        let rz_next: f64 = simd::dot_f64(&r, &z);
         let beta = rz_next / rz;
         rz = rz_next;
         for i in 0..n {
@@ -620,6 +676,7 @@ pub struct PreparedTriangles {
     points: Vec<[f64; 2]>,
     boundary: Vec<bool>,
     elements: Vec<PreparedElement>,
+    pattern: TrianglePattern,
     rule: [ReferenceSample; 7],
     degree: Degree,
 }
@@ -686,10 +743,12 @@ impl PreparedTriangles {
                 gradients,
             }
         });
+        let pattern = TrianglePattern::new(&elements, degree.element_dofs(), &boundary);
         Ok(Self {
             points,
             boundary,
             elements,
+            pattern,
             rule,
             degree,
         })
@@ -708,6 +767,18 @@ impl PreparedTriangles {
 
         size_of::<Self>()
             .saturating_add(self.points.capacity().saturating_mul(size_of::<[f64; 2]>()))
+            .saturating_add(
+                self.pattern
+                    .starts
+                    .capacity()
+                    .saturating_mul(size_of::<usize>()),
+            )
+            .saturating_add(
+                self.pattern
+                    .columns
+                    .capacity()
+                    .saturating_mul(size_of::<usize>()),
+            )
             .saturating_add(self.boundary.capacity().saturating_mul(size_of::<bool>()))
             .saturating_add(
                 self.elements
@@ -748,7 +819,7 @@ impl PreparedTriangles {
     ) -> Result<(Vec<f64>, usize), String> {
         let n = self.points.len();
         let count = self.degree.element_dofs();
-        let mut triplets: HashMap<(usize, usize), f64> = HashMap::new();
+        let mut coefficients = vec![0.0; self.pattern.columns.len()];
         let mut load = vec![0.0; n];
         for element in &self.elements {
             let [i, j, k, ..] = element.dofs;
@@ -797,11 +868,18 @@ impl PreparedTriangles {
                     }
                 }
             }
-            for i in 0..count {
-                for j in 0..count {
-                    *triplets
-                        .entry((element.dofs[i], element.dofs[j]))
-                        .or_insert(0.0) += local[i][j];
+            for (local_row, &i) in local.iter().zip(&element.dofs[..count]) {
+                if self.boundary[i] {
+                    continue;
+                }
+                let start = self.pattern.starts[i];
+                let columns = &self.pattern.columns[start..self.pattern.starts[i + 1]];
+                for (&entry, &j) in local_row.iter().zip(&element.dofs[..count]) {
+                    // Both the pattern and this element use the same prepared DOFs.
+                    let offset = columns
+                        .binary_search(&j)
+                        .expect("missing prepared triangle entry");
+                    coefficients[start + offset] += entry;
                 }
             }
         }
@@ -815,23 +893,7 @@ impl PreparedTriangles {
         if fixed.iter().flatten().any(|value| !value.is_finite()) {
             return Err("triangle Dirichlet data must be finite".into());
         }
-        let mut reduced = HashMap::with_capacity(triplets.len());
-        for ((i, j), v) in triplets {
-            match (fixed[i], fixed[j]) {
-                | (Some(_), _) => {},
-                | (None, Some(gj)) => load[i] -= v * gj,
-                | (None, None) => {
-                    reduced.insert((i, j), v);
-                },
-            }
-        }
-        for (i, &g) in fixed.iter().enumerate() {
-            if let Some(g) = g {
-                reduced.insert((i, i), 1.0);
-                load[i] = g;
-            }
-        }
-        let matrix = Csr::from_triplets(n, &reduced);
+        let matrix = self.pattern.eliminate(&coefficients, &fixed, &mut load);
         if load
             .iter()
             .chain(&matrix.values)

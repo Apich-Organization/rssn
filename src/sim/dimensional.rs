@@ -20,6 +20,8 @@
 //! Every axis needs at least three nodes. All schemes reduce, for a single
 //! axis, to the corresponding 1D routine of the legacy modules.
 
+pub(crate) mod device;
+
 use num_complex::Complex;
 use std::num::NonZeroUsize;
 use std::ops::Div;
@@ -329,18 +331,8 @@ pub fn solve_transport_sampled_nd(
     steps: usize,
     save_every: usize,
 ) -> Result<Vec<Vec<f64>>, String> {
-    let count = transport_snapshot_count(steps, save_every)?;
-    let mut history = Vec::new();
-    history
-        .try_reserve_exact(count)
-        .map_err(|_| "too many transport snapshots")?;
-    let final_state = run_transport(u0, dims, h, eq, dt, steps, |step, field| {
-        if step < steps && step.is_multiple_of(save_every) {
-            history.push(field.to_vec());
-        }
-    })?;
-    history.push(final_state);
-    Ok(history)
+    transport_snapshot_count(steps, save_every)?;
+    run_transport(u0, dims, h, eq, dt, steps, Some(save_every))
 }
 
 pub(crate) fn transport_snapshot_count(
@@ -364,7 +356,9 @@ pub fn advance_transport_nd(
     dt: f64,
     steps: usize,
 ) -> Result<Vec<f64>, String> {
-    run_transport(u0, dims, h, eq, dt, steps, |_, _| {})
+    run_transport(u0, dims, h, eq, dt, steps, None)?
+        .pop()
+        .ok_or_else(|| "transport produced no final state".into())
 }
 
 fn run_transport(
@@ -374,8 +368,8 @@ fn run_transport(
     eq: &Transport,
     dt: f64,
     steps: usize,
-    mut snapshot: impl FnMut(usize, &[f64]),
-) -> Result<Vec<f64>, String> {
+    cadence: Option<usize>,
+) -> Result<Vec<Vec<f64>>, String> {
     let l = lay(dims, h)?;
     if u0.len() != l.len {
         return Err("array length does not match the grid".to_owned());
@@ -388,11 +382,22 @@ fn run_transport(
     {
         return Err("one velocity component per axis is required".to_owned());
     }
+    if steps == 0 {
+        return Ok(vec![u0.to_vec()]);
+    }
+    let count = cadence.map_or(Ok(1), |every| transport_snapshot_count(steps, every))?;
+    let mut history = Vec::new();
+    history
+        .try_reserve_exact(count)
+        .map_err(|_| "too many transport snapshots")?;
+    if device::transport(&l, h, eq, u0, dt, steps, cadence, &mut history)? {
+        return Ok(history);
+    }
+    history.clear();
     let periodic = matches!(eq, Transport::Advection { .. });
     let mut u = u0.to_vec();
-    snapshot(0, &u);
-    if steps == 0 {
-        return Ok(u);
+    if cadence.is_some() {
+        history.push(u.clone());
     }
     let mut next = u.clone();
     let spacing_squared: Vec<_> = h.iter().map(|spacing| spacing * spacing).collect();
@@ -442,9 +447,12 @@ fn run_transport(
             l.fill_periodic_ghosts(&mut next);
         }
         std::mem::swap(&mut u, &mut next);
-        snapshot(step, &u);
+        if step != steps && cadence.is_some_and(|every| step.is_multiple_of(every)) {
+            history.push(u.clone());
+        }
     }
-    Ok(u)
+    history.push(u);
+    Ok(history)
 }
 
 // ---------------------------------------------------------------------------
@@ -709,20 +717,30 @@ pub fn solve_wave_leapfrog_nd(
     out.try_reserve_exact(steps.checked_add(1).ok_or("too many wave snapshots")?)
         .map_err(|_| "too many wave snapshots")?;
     out.push(initial);
-    for step in 1..=steps {
+    if steps == 0 {
+        return Ok(out);
+    }
+    crate::cancellation::checkpoint().map_err(|error| error.to_string())?;
+    let mut first = vec![0.0; l.len];
+    let current = &out[0];
+    l.update_interior(&mut first, |p| {
+        current[p] + dt * ut0[p] + 0.5 * stencil(current, p)
+    });
+    out.push(first);
+    let shape =
+        l.n.map(|n| (n, crate::backend::device::stencil::Edges::Fixed));
+    if device::wave_snapshots(&shape[..l.dim], &weights[..l.dim], steps - 1, &mut out)? {
+        return Ok(out);
+    }
+    out.truncate(2);
+    for step in 2..=steps {
         crate::cancellation::checkpoint().map_err(|error| error.to_string())?;
         let current = &out[step - 1];
+        let prior = &out[step - 2];
         let mut next = vec![0.0; l.len];
-        if step == 1 {
-            l.update_interior(&mut next, |p| {
-                current[p] + dt * ut0[p] + 0.5 * stencil(current, p)
-            });
-        } else {
-            let prior = &out[step - 2];
-            l.update_interior(&mut next, |p| {
-                2.0 * current[p] - prior[p] + stencil(current, p)
-            });
-        }
+        l.update_interior(&mut next, |p| {
+            2.0 * current[p] - prior[p] + stencil(current, p)
+        });
         out.push(next);
     }
     Ok(out)

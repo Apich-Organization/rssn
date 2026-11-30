@@ -770,14 +770,15 @@ pub fn solve_wave_equation_1d(
         ));
     }
 
-    let mut u_prev = initial_u.to_owned();
-
+    let dx2 = dx * dx;
+    let cdt2 = (c * c) * (dt * dt);
     let mut u_curr = vec![0.0; n];
 
     for i in 1..(n - 1) {
-        let u_xx = (2.0f64.mul_add(-u_prev[i], u_prev[i - 1]) + u_prev[i + 1]) / (dx * dx);
+        let u_xx = (2.0f64.mul_add(-initial_u[i], initial_u[i - 1]) + initial_u[i + 1]) / dx2;
 
-        u_curr[i] = (0.5 * (c * c) * (dt * dt)).mul_add(u_xx, dt.mul_add(initial_ut[i], u_prev[i]));
+        u_curr[i] =
+            (0.5 * (c * c) * (dt * dt)).mul_add(u_xx, dt.mul_add(initial_ut[i], initial_u[i]));
     }
 
     u_curr[0] = 0.0;
@@ -786,28 +787,30 @@ pub fn solve_wave_equation_1d(
 
     let mut snapshots: Vec<Vec<f64>> = Vec::with_capacity(num_steps + 1);
 
-    snapshots.push(u_prev.clone());
-
-    snapshots.push(u_curr.clone());
-
-    for _step in 2..=num_steps {
-        let mut u_next = vec![0.0; n];
-
-        for i in 1..(n - 1) {
-            let u_xx = (2.0f64.mul_add(-u_curr[i], u_curr[i - 1]) + u_curr[i + 1]) / (dx * dx);
-
-            u_next[i] = ((c * c) * (dt * dt)).mul_add(u_xx, 2.0f64.mul_add(u_curr[i], -u_prev[i]));
+    snapshots.push(initial_u.to_vec());
+    snapshots.push(u_curr);
+    if dx2.is_normal() && cdt2.is_finite() && cfl.is_finite() {
+        let shape = [(n, crate::backend::device::stencil::Edges::Fixed)];
+        if super::dimensional::device::wave_snapshots(
+            &shape,
+            &[cdt2 / dx2],
+            num_steps.saturating_sub(1),
+            &mut snapshots,
+        )? {
+            return Ok(snapshots);
         }
-
-        u_next[0] = 0.0;
-
-        u_next[n - 1] = 0.0;
-
-        snapshots.push(u_next.clone());
-
-        u_prev = u_curr;
-
-        u_curr = u_next;
+    }
+    snapshots.truncate(2);
+    for step in 2..=num_steps {
+        let mut next = vec![0.0; n];
+        crate::kernels::simd::stencil::wave_row_1d(
+            &mut next,
+            &snapshots[step - 2],
+            &snapshots[step - 1],
+            dx2,
+            cdt2,
+        );
+        snapshots.push(next);
     }
 
     Ok(snapshots)

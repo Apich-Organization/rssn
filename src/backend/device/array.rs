@@ -897,7 +897,10 @@ pub fn ensemble_dopri5(
         .first_step
         .filter(|h| *h > 0.0)
         .unwrap_or((t1 - t0) / 64.0);
-    let mut buf = crate::kernels::reuse::f64_scratch((n + 2) * rows);
+    let total = (n + 2).checked_mul(rows).ok_or_else(|| {
+        DeviceError::Mismatch("Dormand-Prince ensemble state size overflows".into())
+    })?;
+    let mut buf = crate::kernels::reuse::f64_scratch(total);
     for c in y0 {
         buf.extend_from_slice(c);
     }
@@ -907,7 +910,7 @@ pub fn ensemble_dopri5(
     p.extend([t1, t_done, tolerance.rtol, tolerance.atol]);
     let kernel = device.compile(&step)?;
     let mut a = device.upload(&buf, dtype)?;
-    let mut b = device.alloc((n + 2) * rows, dtype)?;
+    let mut b = device.alloc(total, dtype)?;
     let lens_stack = [rows; 16];
     let mut lens_heap = Vec::new();
     let lens: &[usize] = if n + 2 <= lens_stack.len() {
@@ -917,27 +920,31 @@ pub fn ensemble_dopri5(
         &lens_heap
     };
     let mut launches = 0_usize;
-    // Checking costs a few tiny launches and one download; do it rarely
-    // while far from the end and never more than every fourth step.
+    // A convergence check needs a reduction and one download. Check between
+    // batches of up to four attempts, including the last permitted attempt.
     let check_every = 4_usize;
-    loop {
-        for _ in 0..check_every {
-            device.launch(&*kernel, rows, &a, &p, &mut b)?;
+    let mut slowest = t0;
+    let mut finished = false;
+    while launches < tolerance.max_launches {
+        let attempts = check_every.min(tolerance.max_launches - launches);
+        device.launch_repeated(&*kernel, rows, [&mut a, &mut b], &p, attempts)?;
+        if !attempts.is_multiple_of(2) {
             std::mem::swap(&mut a, &mut b);
-            launches += 1;
         }
-        let slowest = reduce_column(device, ReduceOp::Min, &a, lens, n)?;
-        if slowest >= t_done {
+        launches += attempts;
+        slowest = reduce_column(device, ReduceOp::Min, &a, lens, n)?;
+        finished = slowest >= t_done;
+        if finished || slowest.is_nan() {
             break;
         }
-        if launches >= tolerance.max_launches || slowest.is_nan() {
-            return Err(DeviceError::Backend(format!(
-                "ensemble_dopri5: after {launches} launches the slowest trajectory is at t = \
-                 {slowest}, short of {t1}"
-            )));
-        }
     }
-    buf.resize((n + 2) * rows, 0.0);
+    if !finished {
+        return Err(DeviceError::Backend(format!(
+            "ensemble_dopri5: after {launches} launches the slowest trajectory is at t = \
+             {slowest}, short of {t1}"
+        )));
+    }
+    buf.resize(total, 0.0);
     device.download(&a, &mut buf)?;
     Ok(Ensemble {
         y: buf.chunks(rows).take(n).map(<[f64]>::to_vec).collect(),

@@ -907,6 +907,8 @@ impl Ctx<'_> {
         let ne = m.elements();
         let mut r = vec![0.0; q.len()];
         let mut fbuf = vec![0.0; nv];
+        let mut qo = vec![0.0; nv];
+        let mut fstar = vec![0.0; nv];
         let mut flux = vec![0.0; np * nv];
         let at = |e: usize, nd: usize| -> &[f64] {
             let o = (e * np + nd) * nv;
@@ -978,7 +980,7 @@ impl Ctx<'_> {
                         };
                         let qi = at(e, nd);
                         let nb = nbr(e, a, max);
-                        let mut qo = vec![0.0; nv];
+
                         if let Some(en) = nb {
                             {
                                 let ond = if a == 0 {
@@ -1009,12 +1011,15 @@ impl Ctx<'_> {
                                 match bc {
                                     | DgBc::Fixed(f) => qo.copy_from_slice(&f(t, xpos())),
                                     | DgBc::Custom(f) => qo.copy_from_slice(&f(t, xpos(), qi)),
-                                    | DgBc::Wall => self.law.wall_state(qi, a, &mut qo),
+                                    | DgBc::Wall => {
+                                        qo.fill(0.0);
+                                        self.law.wall_state(qi, a, &mut qo);
+                                    },
                                     | _ => qo.copy_from_slice(qi),
                                 }
                             }
                         }
-                        let mut fstar = vec![0.0; nv];
+                        fstar.fill(0.0);
                         match (max, self.es) {
                             | (true, false) => self.law.numerical_flux(qi, &qo, a, &mut fstar),
                             | (false, false) => self.law.numerical_flux(&qo, qi, a, &mut fstar),
@@ -2289,14 +2294,46 @@ impl DgAdvection1dPlan {
         rhs: &mut [f64],
         flux: &mut [f64],
     ) {
-        let n = self.nodes;
+        // Keep a row of fluxes per worker and the same left-to-right sum
+        // within each node. Common element degrees get fixed-size dot products.
+        let apply = |first, rhs: &mut [f64], flux: &mut [f64]| {
+            match self.nodes {
+                | 2 => self.rhs_elements::<2>(state, first, rhs, flux),
+                | 3 => self.rhs_elements::<3>(state, first, rhs, flux),
+                | 4 => self.rhs_elements::<4>(state, first, rhs, flux),
+                | _ => self.rhs_elements::<0>(state, first, rhs, flux),
+            }
+        };
+        let block_elements = (2048 / self.nodes).max(1);
+        let block_size = block_elements * self.nodes;
+        if crate::execution::should_split(self.state_len.div_ceil(block_size), 8) {
+            crate::kernels::par::for_chunks_mut(rhs, block_size, 8, |chunk, values| {
+                let mut local = f64_scratch(self.nodes);
+                local.resize(self.nodes, 0.0);
+                apply(chunk * block_elements, values, &mut local);
+            });
+        } else {
+            apply(0, rhs, flux);
+        }
+    }
+
+    fn rhs_elements<const N: usize>(
+        &self,
+        state: &[f64],
+        first: usize,
+        rhs: &mut [f64],
+        flux: &mut [f64],
+    ) {
+        let n = if N == 0 { self.nodes } else { N };
+        let flux = &mut flux[..n];
         let last = n - 1;
         let speed = self.velocity.abs();
-        for (element, (u, r)) in state
+        for (offset, (u, r)) in state[first * n..]
             .chunks_exact(n)
             .zip(rhs.chunks_exact_mut(n))
             .enumerate()
         {
+            let element = first + offset;
             for (flux, value) in flux.iter_mut().zip(u) {
                 *flux = self.velocity * value;
             }

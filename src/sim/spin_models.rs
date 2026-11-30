@@ -1692,8 +1692,11 @@ pub fn wang_landau_on<const D: usize, const N: usize>(
 // Density of states, reweighting
 // ---------------------------------------------------------------------------
 
-/// Brute-force density of states of the Ising model `E = -sum s_i s_j` by enumerating all
-/// `2^N` states (`N <= 26`). Returns `(energy, count)` pairs sorted by energy.
+/// Exact zero-field Ising density of states for at most 26 sites.
+///
+/// Returns sorted `(energy, count)` pairs for `E = -sum s_i s_j`. Spin inversion pairs the
+/// configurations. Independent blocks traverse one representative of each pair
+/// in Gray-code order, updating only the bonds of the flipped spin.
 ///
 /// # Errors
 /// Fails for lattices larger than 26 sites or invalid geometry.
@@ -1701,24 +1704,71 @@ pub fn enumerate_ising_dos<const D: usize>(
     dims: [usize; D],
     periodic: bool,
 ) -> Result<Vec<(i64, f64)>, String> {
-    let lat = Lattice::new(dims, periodic)?;
-    let n = lat.sites();
-    if n > 26 {
+    const BLOCK: usize = 8192;
+    // Check the enumeration limit before allocating the lattice neighbor tables.
+    if dims.iter().all(|&d| d >= if periodic { 3 } else { 1 })
+        && dims
+            .iter()
+            .try_fold(1usize, |n, &d| n.checked_mul(d))
+            .is_none_or(|n| n > 26)
+    {
         return Err("enumeration limited to 26 sites".into());
     }
-    let mut bonds = Vec::new();
-    lat.for_each_bond(|i, j| bonds.push((i, j)));
-    let mut map = std::collections::BTreeMap::new();
-    for state in 0u64..(1u64 << n) {
-        let mut e = 0i64;
-        for &(i, j) in &bonds {
-            let si = ((state >> i) & 1) as i64 * 2 - 1;
-            let sj = ((state >> j) & 1) as i64 * 2 - 1;
-            e -= si * sj;
+    let lat = Lattice::new(dims, periodic)?;
+    let neighbors: Vec<_> = (0..lat.sites())
+        .map(|site| {
+            let mask = lat
+                .neighbours(site)
+                .iter()
+                .filter(|&&j| j != usize::MAX)
+                .fold(0u32, |mask, &j| mask | (1u32 << j));
+            (mask, mask.count_ones() as usize)
+        })
+        .collect();
+    let bonds = neighbors.iter().map(|(_, degree)| degree).sum::<usize>() / 2;
+    // Hold the highest spin down. Its inverted partner has identical energy.
+    let states = 1usize << (lat.sites() - 1);
+    let histograms = crate::kernels::par::map_indexed(states.div_ceil(BLOCK), 4, |block| {
+        let start = block * BLOCK;
+        let end = states.min(start + BLOCK);
+        let mut spins = (start ^ (start >> 1)) as u32;
+        // Count each unlike bond at its up-spin endpoint.
+        let mut walls: usize = neighbors
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| spins & (1 << i) != 0)
+            .map(|(_, (mask, _))| (mask & !spins).count_ones() as usize)
+            .sum();
+        let mut histogram = vec![0u32; bonds + 1];
+        histogram[walls] = 2;
+        for ordinal in start + 1..end {
+            let site = ordinal.trailing_zeros() as usize;
+            let bit = 1u32 << site;
+            let (mask, degree) = neighbors[site];
+            let unlike = if spins & bit == 0 {
+                spins
+            } else {
+                !spins
+            };
+            let old_walls = (mask & unlike).count_ones() as usize;
+            walls = walls + degree - 2 * old_walls;
+            spins ^= bit;
+            histogram[walls] += 2;
         }
-        *map.entry(e).or_insert(0.0) += 1.0;
+        histogram
+    });
+    let mut counts = vec![0u32; bonds + 1];
+    for partial in histograms {
+        for (total, count) in counts.iter_mut().zip(partial) {
+            *total += count;
+        }
     }
-    Ok(map.into_iter().collect())
+    Ok(counts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, count)| *count != 0)
+        .map(|(walls, count)| (2 * walls as i64 - bonds as i64, f64::from(count)))
+        .collect())
 }
 
 /// Wang-Landau estimate of the Ising density of states, normalised to `sum g = 2^N`.

@@ -2,6 +2,11 @@
 //! with Dirichlet, Neumann, Robin, and periodic boundary conditions, plus
 //! explicit, Crank-Nicolson, and ADI time-stepping.
 
+mod explicit_device;
+
+use explicit_device::ExplicitGrid;
+use explicit_device::Stencil;
+
 /// Error returned by 1D/2D/3D finite-difference PDE solvers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FdmError {
@@ -83,25 +88,6 @@ pub struct Field {
     pub grid: Grid,
     /// The samples, row-major.
     pub values: Vec<f64>,
-}
-
-/// The Laplacian of a field with zero boundary data, five-point stencil.
-fn laplacian(
-    grid: Grid,
-    values: &[f64],
-) -> Vec<f64> {
-    let (nx, ny, h) = (grid.nx, grid.ny, grid.h);
-    let mut out = vec![0.0; values.len()];
-    for y in 1..ny - 1 {
-        for x in 1..nx - 1 {
-            let index = y * nx + x;
-            out[index] =
-                (values[index + 1] + values[index - 1] + values[index + nx] + values[index - nx]
-                    - 4.0 * values[index])
-                    / (h * h);
-        }
-    }
-    out
 }
 
 /// A Poisson problem `∇²u = f` with zero boundary data.
@@ -200,20 +186,38 @@ pub fn solve_heat(spec: &HeatSpec) -> Result<Vec<Field>, FdmError> {
             "the explicit heat scheme needs `alpha*dt/h^2 <= 0.25`, found {ratio}"
         )));
     }
-    let mut field = spec.initial.clone();
-    let mut out = vec![Field {
-        grid: spec.grid,
-        values: field.clone(),
-    }];
+    let grid = spec.grid;
+    let make_frame = |values| Field { grid, values };
+    let scale = spec.alpha * spec.dt;
+    if let Some(history) = (ExplicitGrid {
+        dims: &[grid.nx, grid.ny],
+        periodic: &[false; 2],
+        stencil: Stencil::LegacyPlane,
+        params: &[spacing_squared, scale],
+    })
+    .history(&spec.initial, spec.steps, make_frame)
+    {
+        return Ok(history);
+    }
+    let mut out = vec![make_frame(spec.initial.clone())];
     for _ in 0..spec.steps {
-        let lap = laplacian(spec.grid, &field);
-        for index in 0..field.len() {
-            field[index] += spec.alpha * spec.dt * lap[index];
+        let prior = &out
+            .last()
+            .expect("the history includes its initial field")
+            .values;
+        let mut next = prior.clone();
+        for y in 1..grid.ny - 1 {
+            let above = &prior[(y - 1) * grid.nx..y * grid.nx];
+            let row = &prior[y * grid.nx..(y + 1) * grid.nx];
+            let below = &prior[(y + 1) * grid.nx..(y + 2) * grid.nx];
+            let dst = &mut next[y * grid.nx..(y + 1) * grid.nx];
+            for x in 1..grid.nx - 1 {
+                let lap = (row[x + 1] + row[x - 1] + below[x] + above[x] - 4.0 * row[x])
+                    / spacing_squared;
+                dst[x] = row[x] + scale * lap;
+            }
         }
-        out.push(Field {
-            grid: spec.grid,
-            values: field.clone(),
-        });
+        out.push(make_frame(next));
     }
     Ok(out)
 }
@@ -313,6 +317,20 @@ pub fn solve_advection(spec: &AdvectionSpec) -> Result<Vec<Field>, FdmError> {
             "the upwind scheme needs `(|vx|+|vy|)*dt/h <= 1`, found {}",
             cx.abs() + cy.abs()
         )));
+    }
+    if let Some(history) = (ExplicitGrid {
+        dims: &[nx, ny],
+        periodic: &[false, false],
+        stencil: Stencil::Upwind,
+        params: &[cx, cy],
+    })
+    .history(&spec.initial, spec.steps, |values| {
+        Field {
+            grid: spec.grid,
+            values,
+        }
+    }) {
+        return Ok(history);
     }
     let mut field = spec.initial.clone();
     let mut out = vec![Field {
@@ -676,6 +694,14 @@ impl Grid3D {
                 "a 3D PDE grid needs a positive finite spacing".into(),
             ));
         }
+        if self
+            .nx
+            .checked_mul(self.ny)
+            .and_then(|n| n.checked_mul(self.nz))
+            .is_none()
+        {
+            return Err(FdmError::Domain("grid size is too large".into()));
+        }
         Ok(())
     }
 
@@ -803,17 +829,13 @@ fn line_second_diff(
     let inv_h2 = 1.0 / (h * h);
     let mut out = vec![0.0; n];
 
-    if matches!(left, BoundaryCondition::Periodic) {
-        for i in 0..n {
-            let im1 = if i == 0 { n - 1 } else { i - 1 };
-            let ip1 = if i + 1 == n { 0 } else { i + 1 };
-            out[i] = (u[im1] - 2.0 * u[i] + u[ip1]) * inv_h2;
-        }
-        return out;
-    }
-
     for i in 1..n - 1 {
         out[i] = (u[i - 1] - 2.0 * u[i] + u[i + 1]) * inv_h2;
+    }
+    if matches!(left, BoundaryCondition::Periodic) {
+        out[0] = (u[n - 1] - 2.0 * u[0] + u[1]) * inv_h2;
+        out[n - 1] = (u[n - 2] - 2.0 * u[n - 1] + u[0]) * inv_h2;
+        return out;
     }
 
     // Left endpoint i = 0
@@ -1317,11 +1339,41 @@ fn enforce_dirichlet_3d(
     grid: Grid3D,
     bc: &Boundary3D,
 ) {
+    let fixed = |face: &BoundaryCondition| {
+        match face {
+            | BoundaryCondition::Dirichlet(_) | BoundaryCondition::DirichletProfile(_) => true,
+            | BoundaryCondition::Robin { beta, .. } => beta.abs() < 1e-15,
+            | _ => false,
+        }
+    };
+    let [xmin, xmax, ymin, ymax, zmin, zmax] = [
+        &bc.x_min, &bc.x_max, &bc.y_min, &bc.y_max, &bc.z_min, &bc.z_max,
+    ]
+    .map(fixed);
+    if !(xmin || xmax || ymin || ymax || zmin || zmax) {
+        return;
+    }
     for z in 0..grid.nz {
         for y in 0..grid.ny {
-            for x in 0..grid.nx {
+            let mut apply = |x| {
                 if let Some(value) = fixed_value_3d(grid, bc, x, y, z) {
                     u[grid.index(x, y, z)] = value;
+                }
+            };
+            if (y == 0 && ymin)
+                || (y + 1 == grid.ny && ymax)
+                || (z == 0 && zmin)
+                || (z + 1 == grid.nz && zmax)
+            {
+                for x in 0..grid.nx {
+                    apply(x);
+                }
+            } else {
+                if xmin {
+                    apply(0);
+                }
+                if xmax {
+                    apply(grid.nx - 1);
                 }
             }
         }
@@ -1375,21 +1427,82 @@ fn laplacian_3d(
     axis: Option<usize>,
 ) -> Vec<f64> {
     let mut output = vec![0.0; u.len()];
+    let h2 = grid.h * grid.h;
+    // Within an x row, y/z neighbors are contiguous slices. Resolve periodic
+    // wrap once per row so the interior stencil vectorizes on every backend.
+    let neighbors = |i: usize, n: usize, face: &BoundaryCondition| {
+        if i > 0 && i + 1 < n {
+            Some((i - 1, i + 1))
+        } else if matches!(face, BoundaryCondition::Periodic) {
+            Some((
+                if i == 0 { n - 1 } else { i - 1 },
+                if i + 1 == n { 0 } else { i + 1 },
+            ))
+        } else {
+            None
+        }
+    };
+    let row = |y, z| {
+        let start = grid.index(0, y, z);
+        &u[start..start + grid.nx]
+    };
     for z in 0..grid.nz {
+        let zs = neighbors(z, grid.nz, &bc.z_min);
         for y in 0..grid.ny {
-            for x in 0..grid.nx {
+            let start = grid.index(0, y, z);
+            let dst = &mut output[start..start + grid.nx];
+            let boundary_cell = |x| {
                 if fixed_value_3d(grid, bc, x, y, z).is_some() {
-                    continue;
+                    return 0.0;
                 }
-                let index = grid.index(x, y, z);
                 let mut sum = 0.0;
                 for a in 0..3 {
                     if axis.is_none() || axis == Some(a) {
-                        let (neighbors, diagonal) = axis_stencil_3d(u, grid, bc, [x, y, z], a);
-                        sum += neighbors - diagonal * u[index];
+                        let (pair, diagonal) = axis_stencil_3d(u, grid, bc, [x, y, z], a);
+                        sum += pair - diagonal * u[start + x];
                     }
                 }
-                output[index] = sum / (grid.h * grid.h);
+                sum / h2
+            };
+            if grid.nx >= 3
+                && let (Some((ym, yp)), Some((zm, zp))) = (neighbors(y, grid.ny, &bc.y_min), zs)
+            {
+                let center = row(y, z);
+                let (south, north) = (row(ym, z), row(yp, z));
+                let (back, front) = (row(y, zm), row(y, zp));
+                dst[0] = boundary_cell(0);
+                dst[grid.nx - 1] = boundary_cell(grid.nx - 1);
+                let n = grid.nx - 2;
+                let left = &center[..n];
+                let right = &center[2..2 + n];
+                let center = &center[1..=n];
+                let south = &south[1..=n];
+                let north = &north[1..=n];
+                let back = &back[1..=n];
+                let front = &front[1..=n];
+                let dst = &mut dst[1..=n];
+                if let Some(axis) = axis {
+                    let (lo, hi) = match axis {
+                        | 0 => (left, right),
+                        | 1 => (south, north),
+                        | _ => (back, front),
+                    };
+                    for i in 0..n {
+                        dst[i] = (0.0 + (lo[i] + hi[i] - 2.0 * center[i])) / h2;
+                    }
+                } else {
+                    for i in 0..n {
+                        let twice = 2.0 * center[i];
+                        let dx = left[i] + right[i] - twice;
+                        let dy = south[i] + north[i] - twice;
+                        let dz = back[i] + front[i] - twice;
+                        dst[i] = (0.0 + dx + dy + dz) / h2;
+                    }
+                }
+            } else {
+                for (x, value) in dst.iter_mut().enumerate() {
+                    *value = boundary_cell(x);
+                }
             }
         }
     }
@@ -1553,7 +1666,25 @@ pub fn solve_heat_1d(
 
     let mut u = initial.to_vec();
     enforce_dirichlet_1d(&mut u, bc);
-    let mut out = Vec::with_capacity(steps + 1);
+    if stepping == TimeStepping::Explicit
+        && let Some(wrap) = explicit_device::periodic(&bc.left, &bc.right)
+        && let Some(history) = (ExplicitGrid {
+            dims: &[grid.nx],
+            periodic: &[wrap],
+            stencil: Stencil::Line,
+            params: &[spacing_squared.recip(), alpha * dt],
+        })
+        .history(&u, steps, |values| Field1D { grid, values })
+    {
+        return Ok(history);
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(
+        steps
+            .checked_add(1)
+            .ok_or_else(|| FdmError::Domain("too many heat snapshots".into()))?,
+    )
+    .map_err(|_| FdmError::Domain("too many heat snapshots".into()))?;
     out.push(Field1D {
         grid,
         values: u.clone(),
@@ -1646,6 +1777,24 @@ pub fn solve_heat_with_bc(
     };
     let mut u = spec.initial.clone();
     enforce_dirichlet_2d(&mut u, spec.grid, bc);
+    if stepping == TimeStepping::Explicit
+        && let (Some(px), Some(py)) = (
+            explicit_device::periodic(&bc.left, &bc.right),
+            explicit_device::periodic(&bc.bottom, &bc.top),
+        )
+        // Initial 2D data prioritize y at conflicting Dirichlet corners, while
+        // the later Cartesian steps prioritize x. Keep that transition on CPU.
+        && [0, grid.ny - 1].into_iter().all(|y| [0, grid.nx - 1].into_iter().all(|x| {
+            fixed_value_3d(grid, &boundary, x, y, 0)
+                .is_none_or(|v| v.to_bits() == u[y * grid.nx + x].to_bits())
+        }))
+        && let Some(history) = (ExplicitGrid {
+            dims: &[grid.nx, grid.ny], periodic: &[px, py], stencil: Stencil::Cartesian,
+            params: &[spacing_squared, spec.alpha * spec.dt],
+        }).history(&u, spec.steps, |values| Field { grid: spec.grid, values })
+    {
+        return Ok(history);
+    }
     let mut out = vec![Field {
         grid: spec.grid,
         values: u.clone(),
@@ -1703,12 +1852,35 @@ pub fn solve_heat_3d(
     }
     let mut u = initial.to_vec();
     enforce_dirichlet_3d(&mut u, grid, bc);
+    if stepping == TimeStepping::Explicit
+        && let (Some(px), Some(py), Some(pz)) = (
+            explicit_device::periodic(&bc.x_min, &bc.x_max),
+            explicit_device::periodic(&bc.y_min, &bc.y_max),
+            explicit_device::periodic(&bc.z_min, &bc.z_max),
+        )
+        && let Some(history) = (ExplicitGrid {
+            dims: &[grid.nx, grid.ny, grid.nz],
+            periodic: &[px, py, pz],
+            stencil: Stencil::Cartesian,
+            params: &[spacing_squared, alpha * dt],
+        })
+        .history(&u, steps, |values| Field3D { grid, values })
+    {
+        return Ok(history);
+    }
     let mut output = vec![Field3D {
         grid,
         values: u.clone(),
     }];
     let homogeneous = homogeneous_3d(bc);
-    let boundary_source = laplacian_3d(&vec![0.0; u.len()], grid, bc, None);
+    let boundary_source = if matches!(
+        stepping,
+        TimeStepping::BackwardEuler | TimeStepping::CrankNicolson
+    ) {
+        laplacian_3d(&vec![0.0; u.len()], grid, bc, None)
+    } else {
+        Vec::new()
+    };
     for _ in 0..steps {
         let lap = laplacian_3d(&u, grid, bc, None);
         match stepping {
@@ -2148,6 +2320,17 @@ pub fn solve_advection_1d(
     if !periodic {
         enforce_dirichlet_1d(&mut u, bc);
     }
+    if let Some(wrap) = explicit_device::periodic(&bc.left, &bc.right)
+        && let Some(history) = (ExplicitGrid {
+            dims: &[n],
+            periodic: &[wrap],
+            stencil: Stencil::Upwind,
+            params: &[cfl],
+        })
+        .history(&u, steps, |values| Field1D { grid, values })
+    {
+        return Ok(history);
+    }
     let mut out = Vec::with_capacity(steps + 1);
     out.push(Field1D {
         grid,
@@ -2237,6 +2420,23 @@ pub fn solve_advection_with_bc(
     }
     let mut u = spec.initial.clone();
     enforce_dirichlet_3d(&mut u, grid, &b3);
+    if let (Some(px), Some(py)) = (
+        explicit_device::periodic(&bc.left, &bc.right),
+        explicit_device::periodic(&bc.bottom, &bc.top),
+    ) && let Some(history) = (ExplicitGrid {
+        dims: &[grid.nx, grid.ny],
+        periodic: &[px, py],
+        stencil: Stencil::Upwind,
+        params: &c,
+    })
+    .history(&u, spec.steps, |values| {
+        Field {
+            grid: spec.grid,
+            values,
+        }
+    }) {
+        return Ok(history);
+    }
     let mut output = vec![Field {
         grid: spec.grid,
         values: u.clone(),
@@ -2302,6 +2502,20 @@ pub fn solve_advection_3d(
     }
     let mut u = initial.to_vec();
     enforce_dirichlet_3d(&mut u, grid, bc);
+    if let (Some(px), Some(py), Some(pz)) = (
+        explicit_device::periodic(&bc.x_min, &bc.x_max),
+        explicit_device::periodic(&bc.y_min, &bc.y_max),
+        explicit_device::periodic(&bc.z_min, &bc.z_max),
+    ) && let Some(history) = (ExplicitGrid {
+        dims: &[grid.nx, grid.ny, grid.nz],
+        periodic: &[px, py, pz],
+        stencil: Stencil::Upwind,
+        params: &c,
+    })
+    .history(&u, steps, |values| Field3D { grid, values })
+    {
+        return Ok(history);
+    }
     let mut output = vec![Field3D {
         grid,
         values: u.clone(),

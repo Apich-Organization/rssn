@@ -26,7 +26,13 @@ pub type SpaceTimeFn = dyn Fn(f64, [f64; 3]) -> f64 + Send + Sync;
 
 /// Boundary datum `g(t, x)`, possibly time and space dependent.
 #[derive(Clone)]
-pub struct BcValue(Arc<SpaceTimeFn>);
+pub struct BcValue(BcData);
+
+#[derive(Clone)]
+enum BcData {
+    Constant(f64),
+    Callback(Arc<SpaceTimeFn>),
+}
 
 impl fmt::Debug for BcValue {
     fn fmt(
@@ -40,23 +46,23 @@ impl fmt::Debug for BcValue {
 impl BcValue {
     /// Constant datum.
     #[must_use]
-    pub fn constant(v: f64) -> Self {
-        Self(Arc::new(move |_, _| v))
+    pub const fn constant(v: f64) -> Self {
+        Self(BcData::Constant(v))
     }
 
     /// Time-dependent datum `g(t)`.
     pub fn time(g: impl Fn(f64) -> f64 + Send + Sync + 'static) -> Self {
-        Self(Arc::new(move |t, _| g(t)))
+        Self::spacetime(move |t, _| g(t))
     }
 
     /// Space-dependent datum `g(x)`.
     pub fn space(g: impl Fn([f64; 3]) -> f64 + Send + Sync + 'static) -> Self {
-        Self(Arc::new(move |_, x| g(x)))
+        Self::spacetime(move |_, x| g(x))
     }
 
     /// Space-time datum `g(t, x)`.
     pub fn spacetime(g: impl Fn(f64, [f64; 3]) -> f64 + Send + Sync + 'static) -> Self {
-        Self(Arc::new(g))
+        Self(BcData::Callback(Arc::new(g)))
     }
 
     /// Evaluates the datum.
@@ -66,7 +72,17 @@ impl BcValue {
         t: f64,
         x: [f64; 3],
     ) -> f64 {
-        (self.0)(t, x)
+        match &self.0 {
+            | BcData::Constant(v) => *v,
+            | BcData::Callback(g) => g(t, x),
+        }
+    }
+
+    pub(crate) const fn constant_value(&self) -> Option<f64> {
+        match self.0 {
+            | BcData::Constant(v) => Some(v),
+            | BcData::Callback(_) => None,
+        }
     }
 }
 
@@ -98,19 +114,19 @@ pub enum BoundaryCondition {
 impl BoundaryCondition {
     /// Homogeneous or constant Dirichlet condition.
     #[must_use]
-    pub fn dirichlet(v: f64) -> Self {
+    pub const fn dirichlet(v: f64) -> Self {
         Self::Dirichlet(BcValue::constant(v))
     }
 
     /// Homogeneous or constant Neumann condition.
     #[must_use]
-    pub fn neumann(v: f64) -> Self {
+    pub const fn neumann(v: f64) -> Self {
         Self::Neumann(BcValue::constant(v))
     }
 
     /// Robin condition with constant data.
     #[must_use]
-    pub fn robin(
+    pub const fn robin(
         alpha: f64,
         beta: f64,
         g: f64,
@@ -358,7 +374,7 @@ pub enum FluidBoundary {
 impl FluidBoundary {
     /// Fixed no-slip wall.
     #[must_use]
-    pub fn wall() -> Self {
+    pub const fn wall() -> Self {
         Self::NoSlip([
             BcValue::constant(0.0),
             BcValue::constant(0.0),
@@ -380,7 +396,7 @@ impl FluidBoundary {
 
     /// Outflow at zero pressure.
     #[must_use]
-    pub fn outflow() -> Self {
+    pub const fn outflow() -> Self {
         Self::Outflow(BcValue::constant(0.0))
     }
 }
@@ -448,7 +464,7 @@ pub enum ElasticBoundary {
 impl ElasticBoundary {
     /// Fully clamped boundary.
     #[must_use]
-    pub fn clamped() -> Self {
+    pub const fn clamped() -> Self {
         Self::Displacement([
             Some(BcValue::constant(0.0)),
             Some(BcValue::constant(0.0)),

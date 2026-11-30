@@ -532,10 +532,47 @@ pub type BorrowedNonlinearTerm<'a> = dyn Fn(f64, &[Complex<f64>]) -> Vec<Complex
 
 /// Fourth-order ETDRK4 time stepping of `u_t = L u + N(u, t)` in the spectral domain.
 ///
+/// Dimensionless Cox–Matthews coefficients (Q, f1, f2, f3) for one mode.
+fn etd_coefficients(
+    z: Complex<f64>,
+    exp_z: Complex<f64>,
+    exp_half: Complex<f64>,
+) -> [Complex<f64>; 4] {
+    if z.norm() <= 1.0 {
+        // The functions are entire. Their degree-k Taylor coefficients for
+        // f1, f2 and f3 are (k+1)^2, k+1 and 1-k, divided by (k+3)!.
+        let mut term = Complex::new(1.0 / 6.0, 0.0);
+        let mut half_term = Complex::new(0.5, 0.0);
+        let (mut q, mut f1, mut f2, mut f3) = (half_term, term, term, term);
+        for k in 1..=20 {
+            let k = f64::from(k);
+            term *= z / (k + 3.0);
+            half_term *= z * (0.5 / (k + 1.0));
+            q += half_term;
+            f1 += term * (k + 1.0).powi(2);
+            f2 += term * (k + 1.0);
+            f3 += term * (1.0 - k);
+        }
+        return [q, f1, f2, f3];
+    }
+    // Factoring out inverse powers avoids forming z^3 for a stiff mode.
+    let inv = crate::kernels::complex_scalar::Complex::new(z.re, z.im).recip();
+    let r = Complex::new(inv.re, inv.im);
+    let rr = r * r;
+    let er = exp_z * r;
+    [
+        (exp_half - 1.0) * r,
+        er * (1.0 - 3.0 * r + 4.0 * rr) - rr * (1.0 + 4.0 * r),
+        rr * (1.0 + 2.0 * r) + er * r * (1.0 - 2.0 * r),
+        er * r * (4.0 * r - 1.0) - r * (1.0 + 3.0 * r + 4.0 * rr),
+    ]
+}
+
 /// Integrates `u_t = L u + N(u, t)` in the spectral domain with the
 /// fourth-order exponential time differencing Runge–Kutta scheme of
-/// Cox and Matthews (contour-integral coefficients of Kassam and Trefethen).
+/// Cox and Matthews.
 ///
+/// The mode coefficients use their Taylor series near zero.
 /// `lin[p]` is the (diagonal) linear symbol; `nonlinear(t, uh)` returns the
 /// spectral transform of `N`.
 pub fn etdrk4(
@@ -545,17 +582,11 @@ pub fn etdrk4(
     t_end: f64,
     steps: usize,
 ) -> Vec<Complex<f64>> {
+    if steps == 0 {
+        return uh;
+    }
     let h = t_end / steps as f64;
     let n = uh.len();
-    let m = 32;
-    let mean = |f: &dyn Fn(Complex<f64>) -> Complex<f64>, hl: Complex<f64>| -> Complex<f64> {
-        let mut s = Complex::new(0.0, 0.0);
-        for j in 0..m {
-            let r = Complex::new(0.0, PI * (f64::from(j) + 0.5) / f64::from(m)).exp();
-            s += f(hl + r);
-        }
-        s / f64::from(m)
-    };
     let mut e = vec![Complex::new(0.0, 0.0); n];
     let mut e2 = e.clone();
     let mut q = e.clone();
@@ -566,16 +597,7 @@ pub fn etdrk4(
         let hl = lin[p] * h;
         e[p] = hl.exp();
         e2[p] = (hl * 0.5).exp();
-        q[p] = mean(&|z| ((z * 0.5).exp() - 1.0) / z, hl) * h;
-        f1[p] = mean(
-            &|z| (-4.0 - z + z.exp() * (4.0 - 3.0 * z + z * z)) / (z * z * z),
-            hl,
-        ) * h;
-        f2[p] = mean(&|z| (2.0 + z + z.exp() * (-2.0 + z)) / (z * z * z), hl) * h;
-        f3[p] = mean(
-            &|z| (-4.0 - 3.0 * z - z * z + z.exp() * (4.0 - z)) / (z * z * z),
-            hl,
-        ) * h;
+        [q[p], f1[p], f2[p], f3[p]] = etd_coefficients(hl, e[p], e2[p]).map(|value| value * h);
     }
     let mut a = crate::kernels::reuse::global_pool().scratch_complex64(n);
     a.resize(n, Complex::new(0.0, 0.0));

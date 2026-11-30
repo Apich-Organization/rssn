@@ -2039,9 +2039,7 @@ where
                     "jump_coeff returned non-finite value".into(),
                 ));
             }
-            for i in 0..n {
-                y_cont[i] += delta_jump[i];
-            }
+            crate::kernels::simd::axpy_f64(1.0, &delta_jump, &mut y_cont);
         }
 
         if !y_cont.iter().all(|v| v.is_finite()) {

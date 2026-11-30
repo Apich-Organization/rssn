@@ -29,6 +29,7 @@ use std::sync::OnceLock;
 
 use crate::kernels::numeric_common::trajectory_sample_count;
 use crate::kernels::reuse::f64_scratch;
+use crate::kernels::simd::time_step::add_scaled;
 
 const VERLET: [(f64, f64); 2] = [(0.5, 1.0), (0.5, 0.0)];
 const YOSHIDA_SIX: [f64; 3] = [-1.17767998417887, 0.235573213359357, 0.784513610477560];
@@ -252,18 +253,12 @@ fn advance_stages(
 ) -> bool {
     let p = &mut p[..q.len()];
     for &(drift, kick) in stages {
-        let drift_step = drift * h;
-        for (position, momentum) in q.iter_mut().zip(&*p) {
-            *position += drift_step * momentum;
-        }
+        add_scaled(q, p, drift * h);
         if kick != 0.0 {
             if !acc(q, a) {
                 return false;
             }
-            let kick_step = kick * h;
-            for (momentum, acceleration) in p.iter_mut().zip(&*a) {
-                *momentum += kick_step * acceleration;
-            }
+            add_scaled(p, a, kick * h);
         }
     }
     true

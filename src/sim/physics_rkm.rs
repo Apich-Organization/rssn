@@ -38,6 +38,9 @@ use serde::Serialize;
 use crate::kernels::par::for_chunks_mut;
 use crate::kernels::reuse::Scratch;
 use crate::kernels::reuse::f64_scratch;
+use crate::kernels::simd::time_step::add_scaled;
+use crate::kernels::simd::time_step::fused_stage;
+use crate::kernels::simd::time_step::rk4_finish;
 
 /// Defines the interface for a system of first-order ODEs: dy/dt = f(t, y).
 pub trait OdeSystem: Sync + Send {
@@ -98,7 +101,27 @@ pub fn solve_rk4<S: OdeSystem + Sync>(
     k4.resize(dim, 0.0);
     let mut y_temp = pool.scratch_f64(dim);
     y_temp.resize(dim, 0.0);
-    let parallel = crate::execution::should_split(dim, 4096);
+    let n = dim.min(y.len());
+    let chunk = 2048;
+    let grain = if crate::execution::should_split(dim, 4096) {
+        2
+    } else {
+        usize::MAX
+    };
+    let form_stage = |out: &mut [f64], state: &[f64], rate: &[f64], h: f64| {
+        // Preserve the legacy serial update on a zero or underflowed stage
+        // and the scratch tail when the stated dimension exceeds the slice.
+        if (n != dim || h == 0.0) && grain == usize::MAX {
+            out[..n].copy_from_slice(&state[..n]);
+            crate::kernels::simd::axpy_f64(h, rate, out);
+        } else {
+            for_chunks_mut(&mut out[..n], chunk, grain, |block, out| {
+                let start = block * chunk;
+                let range = start..start + out.len();
+                fused_stage(out, &state[range.clone()], &rate[range], h);
+            });
+        }
+    };
 
     for _ in 0..steps {
         let mut current_dt = dt;
@@ -113,76 +136,27 @@ pub fn solve_rk4<S: OdeSystem + Sync>(
 
         system.eval(t, &y, &mut k1);
 
-        // y_temp = y + 0.5 * current_dt * k1
-        if parallel {
-            y_temp
-                .par_iter_mut()
-                .zip(&y)
-                .zip(&*k1)
-                .for_each(|((yt, &yi), &k1i)| {
-                    *yt = (0.5 * current_dt).mul_add(k1i, yi);
-                });
-        } else {
-            let n = dim.min(y.len());
-            y_temp[..n].copy_from_slice(&y[..n]);
-            crate::kernels::simd::axpy_f64(0.5 * current_dt, &k1, &mut y_temp);
-        }
-
+        form_stage(&mut y_temp, &y, &k1, 0.5 * current_dt);
         system.eval(0.5f64.mul_add(current_dt, t), &y_temp, &mut k2);
-
-        // y_temp = y + 0.5 * current_dt * k2
-        if parallel {
-            y_temp
-                .par_iter_mut()
-                .zip(&y)
-                .zip(&*k2)
-                .for_each(|((yt, &yi), &k2i)| {
-                    *yt = (0.5 * current_dt).mul_add(k2i, yi);
-                });
-        } else {
-            let n = dim.min(y.len());
-            y_temp[..n].copy_from_slice(&y[..n]);
-            crate::kernels::simd::axpy_f64(0.5 * current_dt, &k2, &mut y_temp);
-        }
-
+        form_stage(&mut y_temp, &y, &k2, 0.5 * current_dt);
         system.eval(0.5f64.mul_add(current_dt, t), &y_temp, &mut k3);
-
-        // y_temp = y + current_dt * k3
-        if parallel {
-            y_temp
-                .par_iter_mut()
-                .zip(&y)
-                .zip(&*k3)
-                .for_each(|((yt, &yi), &k3i)| {
-                    *yt = current_dt.mul_add(k3i, yi);
-                });
-        } else {
-            let n = dim.min(y.len());
-            y_temp[..n].copy_from_slice(&y[..n]);
-            crate::kernels::simd::axpy_f64(current_dt, &k3, &mut y_temp);
-        }
-
+        form_stage(&mut y_temp, &y, &k3, current_dt);
         system.eval(t + current_dt, &y_temp, &mut k4);
 
-        // y = y + (current_dt / 6.0) * (k1 + 2*k2 + 2*k3 + k4)
-        if parallel {
-            y.par_iter_mut()
-                .zip(&*k1)
-                .zip(&*k2)
-                .zip(&*k3)
-                .zip(&*k4)
-                .for_each(|((((yi, &k1i), &k2i), &k3i), &k4i)| {
-                    *yi +=
-                        (current_dt / 6.0) * (2.0f64.mul_add(k3i, 2.0f64.mul_add(k2i, k1i)) + k4i);
-                });
-        } else {
-            let step_scale = current_dt / 6.0;
-            for ((((yi, &k1i), &k2i), &k3i), &k4i) in
-                y.iter_mut().zip(&*k1).zip(&*k2).zip(&*k3).zip(&*k4)
-            {
-                *yi += step_scale * (2.0f64.mul_add(k3i, 2.0f64.mul_add(k2i, k1i)) + k4i);
-            }
-        }
+        for_chunks_mut(&mut y[..n], chunk, grain, |block, out| {
+            let start = block * chunk;
+            let range = start..start + out.len();
+            rk4_finish(
+                out,
+                [
+                    &k1[range.clone()],
+                    &k2[range.clone()],
+                    &k3[range.clone()],
+                    &k4[range],
+                ],
+                current_dt / 6.0,
+            );
+        });
 
         t += current_dt;
 
@@ -388,9 +362,7 @@ impl DormandWorkspace {
                         }
                         let rate = &rate[start..end];
                         if w.is_normal() {
-                            for (v, &k) in out.iter_mut().zip(rate) {
-                                *v += w * k;
-                            }
+                            add_scaled(out, rate, w);
                         } else {
                             for (v, &k) in out.iter_mut().zip(rate) {
                                 *v += (dt * k) * a;

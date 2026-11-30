@@ -129,6 +129,30 @@ struct VelocitySlab<'a> {
 }
 
 impl VelocitySlab<'_> {
+    // Across x every face has its own CPML coefficient. Walk the whole
+    // interior row so adjacent velocity and memory updates can vectorize.
+    fn advance_x_layer(
+        velocity: &mut [f64],
+        density: &[f64],
+        memory: &mut [f64],
+        pressure: &[f64],
+        coefficients: &[(f64, f64)],
+        spacing: f64,
+        dt: f64,
+    ) {
+        let n = pressure.len();
+        let gradients = face_gradients(&pressure[..n - 1], &pressure[1..], spacing);
+        let faces = velocity[1..n].iter_mut().zip(&density[1..n]);
+        for ((((v, &density), psi), &(b, a)), gradient) in faces
+            .zip(&mut memory[1..n])
+            .zip(&coefficients[1..n])
+            .zip(gradients)
+        {
+            *psi = b * *psi + a * gradient;
+            *v -= dt * (gradient + *psi) / density;
+        }
+    }
+
     #[inline]
     fn advance(
         &mut self,
@@ -549,7 +573,20 @@ impl Acoustics {
                     faces.advance(0..stride, dt, damping(0), low);
                 }
 
-                if let Some(coefficients) = coefficients {
+                if let Some(coefficients) = coefficients
+                    && axis == 0
+                    && let Some(memory) = faces.memory.as_deref_mut()
+                {
+                    VelocitySlab::advance_x_layer(
+                        faces.velocity,
+                        faces.density,
+                        memory,
+                        pressure,
+                        coefficients,
+                        spacing,
+                        dt,
+                    );
+                } else if let Some(coefficients) = coefficients {
                     // The PML coefficient is constant across each plane.
                     for (plane, &damping) in coefficients.iter().enumerate().take(planes).skip(1) {
                         let start = plane * stride;
@@ -789,6 +826,47 @@ fn advance_pressure_row<const DIM: usize>(
         } else {
             let xyz = xy.zip(dz).map(|(xy, z)| xy + z);
             kick(pressure, bulk, dt, xyz);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VelocitySlab;
+    use super::face_gradients;
+
+    #[test]
+    fn contiguous_cpml_x_faces_match_plane_updates_with_inherited_memory() {
+        for n in [4, 7, 19, 34] {
+            let pressure: Vec<_> = (0..n).map(|x| (0.17 * x as f64).cos()).collect();
+            let density: Vec<_> = (0..=n).map(|x| 0.8 + 0.001 * x as f64).collect();
+            let damping: Vec<_> = (0..=n)
+                .map(|x| (0.95 - 0.007 * x as f64, -0.002 * x as f64))
+                .collect();
+            let mut actual = vec![0.131; n + 1];
+            let mut actual_memory = vec![-0.021; n + 1];
+            let mut expected = actual.clone();
+            let mut expected_memory = actual_memory.clone();
+            let mut scalar = VelocitySlab {
+                velocity: &mut expected,
+                density: &density,
+                memory: Some(&mut expected_memory),
+            };
+            for x in 1..n {
+                let gradient = face_gradients(&pressure[x - 1..x], &pressure[x..=x], 0.45);
+                scalar.advance(x..x + 1, 0.14, Some(damping[x]), gradient);
+            }
+            VelocitySlab::advance_x_layer(
+                &mut actual,
+                &density,
+                &mut actual_memory,
+                &pressure,
+                &damping,
+                0.45,
+                0.14,
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(actual_memory, expected_memory);
         }
     }
 }

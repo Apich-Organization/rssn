@@ -486,6 +486,8 @@ fn rk4_is_fourth_order_and_rows_are_independent() {
     let alone = ensemble_rk4(&dev, &decay(), &[1.0], &[&[0.7]], 0.0, 1.0, 20).unwrap();
     let batch = ensemble_rk4(&dev, &decay(), &[1.0], &[&[0.1, 0.7, 5.0]], 0.0, 1.0, 20).unwrap();
     assert!(same(alone[0][0], batch[0][1]));
+    let odd = ensemble_rk4(&dev, &decay(), &[1.0], &[&[1.0]], 0.0, 1.0, 101).unwrap();
+    assert!((odd[0][0] - (-1.0f64).exp()).abs() < 4e-11);
 }
 
 #[test]
@@ -1165,6 +1167,23 @@ fn adaptive_ensemble_gives_each_row_its_own_step() {
         array::ensemble_dopri5(&dev, &blow, &[], &[&[1.0]], 0.0, 2.0, &limited),
         Err(DeviceError::Backend(_))
     ));
+    let timed = KernelIr::from_tape(&tape(vec![Inst::Input(0)], 2, 0, vec![0])).unwrap();
+    let only_once = array::Tolerance {
+        first_step: Some(1.0),
+        max_launches: 1,
+        ..tol
+    };
+    let completed =
+        array::ensemble_dopri5(&dev, &timed, &[], &[&[2.0]], 0.0, 1.0, &only_once).unwrap();
+    assert_eq!(completed.launches, 1);
+    assert!((completed.y[0][0] - 2.5).abs() < 1e-14);
+    let limited = array::Tolerance {
+        first_step: Some(0.01),
+        ..only_once
+    };
+    let error =
+        array::ensemble_dopri5(&dev, &timed, &[], &[&[2.0]], 0.0, 1.0, &limited).unwrap_err();
+    assert!(matches!(error, DeviceError::Backend(message) if message.contains("after 1 launches")));
 }
 
 // --- golden tests of the emitters -----------------------------------------------
@@ -1665,25 +1684,40 @@ mod gpu_tests {
             worst(&single)
         );
         // Elementary functions on their natural domains.
+        let mut logarithms = vec![
+            3.569_976_931_166_309_4e-29,
+            1.0e-20,
+            0.013,
+            0.5,
+            1.0 - 2.0_f64.powi(-24),
+            1.0,
+            1.0 + 2.0_f64.powi(-24),
+            2.0,
+            5.656_853_675_842_285,
+            77.7,
+            1.0e20,
+            1.0e30,
+        ];
+        // Compare the logarithm of the value actually represented by the pair.
+        // Sweep both sides of the sqrt(2) reduction boundary at every exponent,
+        // including a subnormal high or low component.
+        let reduction_boundary = f64::from(std::f32::consts::SQRT_2);
+        for exponent in -149..=127 {
+            for mantissa in [
+                1.0,
+                1.000_000_008,
+                1.234_567_890_123,
+                reduction_boundary - 4.0e-8,
+                reduction_boundary + 1.0e-7,
+                1.786_023_58,
+            ] {
+                let x = mantissa * 2.0_f64.powi(exponent);
+                logarithms.push(ds::join(ds::split(x)));
+            }
+        }
         let cases: Vec<(Intrinsic, Vec<f64>)> = vec![
             (Intrinsic::Exp, vec![-20.0, -3.3, -0.4, 0.0, 0.7, 5.5, 40.0]),
-            (
-                Intrinsic::Ln,
-                vec![
-                    3.569_976_931_166_309_4e-29,
-                    1.0e-20,
-                    0.013,
-                    0.5,
-                    1.0 - 2.0_f64.powi(-24),
-                    1.0,
-                    1.0 + 2.0_f64.powi(-24),
-                    2.0,
-                    5.656_853_675_842_285,
-                    77.7,
-                    1.0e20,
-                    1.0e30,
-                ],
-            ),
+            (Intrinsic::Ln, logarithms),
             (
                 Intrinsic::Sin,
                 vec![-100.0, -3.0, -0.5, 0.0, 0.3, 1.5, 3.2, 1000.0],
@@ -1749,7 +1783,7 @@ mod gpu_tests {
         check_compile_cache_constants(&**dev);
         let ir = decay();
         let y0: Vec<f64> = (0..3000).map(|i| 0.5 + f64::from(i) * 1e-3).collect();
-        let r = ensemble_rk4(&**dev, &ir, &[2.0], &[&y0], 0.0, 1.0, 100).unwrap();
+        let r = ensemble_rk4(&**dev, &ir, &[2.0], &[&y0], 0.0, 1.0, 101).unwrap();
         let e = (-2.0f64).exp();
         for (got, y) in r[0].iter().zip(&y0) {
             assert!(

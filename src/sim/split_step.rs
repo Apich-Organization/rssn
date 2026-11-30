@@ -263,9 +263,7 @@ impl LinearSplitPlan {
         psi: &mut [Complex<f64>],
         phases: &[Complex<f64>],
     ) {
-        for (value, &phase) in psi.iter_mut().zip(phases) {
-            *value *= phase;
-        }
+        crate::kernels::simd::complex_mul_in_place(psi, phases);
     }
 
     fn apply_kinetic(
@@ -335,9 +333,7 @@ impl LinearSplitPlan {
             Self::apply_phase(&mut psi, following);
         }
         if let Some(scale) = scale {
-            for value in &mut psi {
-                *value *= scale;
-            }
+            crate::kernels::simd::complex_scale_in_place(scale, &mut psi);
         }
         if psi
             .iter()
@@ -576,9 +572,7 @@ impl SplitStep {
         };
         half(psi);
         let mut ph = self.grid.to_spec_c(psi);
-        for (a, k) in ph.iter_mut().zip(kin) {
-            *a *= k;
-        }
+        crate::kernels::simd::complex_mul_in_place(&mut ph, kin);
         let back = self.grid.to_phys_c(&ph);
         psi.copy_from_slice(&back);
         half(psi);

@@ -92,6 +92,8 @@
 //! with the oblique TF/SF source. The auxiliary-grid plane wave and the
 //! analytic oblique wave assume a vacuum incident medium.
 
+mod periodic;
+
 use crate::sim::boundary::BoundaryCondition;
 use crate::sim::boundary::Face;
 use crate::sim::boundary::FaceBcs;
@@ -1512,11 +1514,22 @@ impl Yee {
         self.t = t_next;
     }
 
-    /// Runs `steps` steps.
+    /// Runs `steps` steps. Large, fully periodic vacuum grids without sources
+    /// can keep all six fields on the selected GPU between the magnetic and
+    /// electric half steps. Other configurations advance on the CPU.
     pub fn run(
         &mut self,
         steps: usize,
     ) {
+        if self.f[0].len() >= 16_384 && steps >= 4 && periodic::supports(self) {
+            let backend = crate::backend::current();
+            if let Some(device) = backend.compute_device()
+                && crate::backend::device::field::eligible(device, self.f[0].len(), 6, steps)
+                && periodic::advance(self, device, steps).is_some()
+            {
+                return;
+            }
+        }
         for _ in 0..steps {
             self.step();
         }

@@ -165,33 +165,54 @@ fn library() -> String {
         ln2 = lit(ln2),
         poly = horner("r", &exp_coefficients),
     );
-    // Reduce the pair around 1 using the f32 mantissa bits of sqrt(2).
-    // Two normal powers of two can scale the full f32 exponent range.
+    // Factor x = 2^k m with 1/sqrt(2) <= m <= sqrt(2). Rebuild both
+    // components from their bits so the shader cannot fuse the scaling or
+    // flush a subnormal low component before it reaches the normal range.
+    // With z = (m - 1)/(m + 1), |z| <= 0.172. The first omitted term of
+    // 2*atanh(z) is 2*z^21/21; the remaining tail is below 9e-18.
+    let ln_coefficients: Vec<f64> = (0..10).map(|n| 2.0 / f64::from(2 * n + 1)).collect();
     let _ = write!(
         s,
-        "fn ds_ln(x: vec2<f32>) -> vec2<f32> {{\n    if (x.x != x.x || x.x < 0.0) {{ return \
-         vec2<f32>(bitcast<f32>(0x7fc00000u), bitcast<f32>(0x7fc00000u)); }}\n    if (x.x == 0.0) {{ \
-         return vec2<f32>(bitcast<f32>(0xff800000u), 0.0); }}\n    if (x.x > 1.0e38) {{ return \
-         vec2<f32>(log(x.x), 0.0); }}\n    \
-         // Normalize both parts before evaluating the residual and division.\n    \
-         var xs = x;\n    \
-         var subnormal_shift = 0;\n    \
-         if ((bitcast<u32>(xs.x) & 0x7f800000u) == 0u) {{\n    \
-             xs = xs * 16777216.0;\n    \
-             subnormal_shift = 24;\n    \
-         }}\n    \
-         let bits = bitcast<u32>(xs.x);\n    \
-         let exponent = i32((bits >> 23u) & 0xffu) - 127;\n    \
-         let k = exponent + select(0, 1, (bits & 0x007fffffu) >= 0x003504f3u);\n    \
-         let first = clamp(k, -64, 64);\n    \
-         xs = xs * ds_pow2(f32(-first));\n    \
-         xs = xs * ds_pow2(f32(first - k));\n    \
-         let y0 = log(xs.x);\n    \
-         let e = \
-         ds_exp(vec2<f32>(y0, 0.0));\n    let d = ds_div(ds_sub(xs, e), ds_add(xs, e));\n    let y = \
-         ds_add(vec2<f32>(y0, 0.0), ds_mulf(d, 2.0));\n    return ds_add(y, ds_mulf({ln2}, \
-         f32(k - subnormal_shift)));\n}}\n",
+        r"fn ds_ln_parts(bits: u32) -> vec2<i32> {{
+    let fraction = bits & 0x007fffffu;
+    let biased = (bits >> 23u) & 0xffu;
+    if (biased == 0u) {{
+        let shift = countLeadingZeros(fraction) - 8u;
+        return vec2<i32>(i32((fraction << shift) & 0x007fffffu), -126 - i32(shift));
+    }}
+    return vec2<i32>(i32(fraction), i32(biased) - 127);
+}}
+fn ds_ln(x: vec2<f32>) -> vec2<f32> {{
+    let bits = bitcast<u32>(x.x);
+    let magnitude = bits & 0x7fffffffu;
+    if (magnitude == 0u) {{ return vec2<f32>(bitcast<f32>(0xff800000u), 0.0); }}
+    if (bits >= 0x80000000u || magnitude > 0x7f800000u) {{
+        return vec2<f32>(bitcast<f32>(0x7fc00000u), 0.0);
+    }}
+    if (magnitude == 0x7f800000u) {{ return vec2<f32>(x.x, 0.0); }}
+    let hi = ds_ln_parts(bits);
+    let upper = select(0, 1, hi.x >= 0x003504f3);
+    let k = hi.y + upper;
+    let mh = bitcast<f32>(u32(hi.x) | (u32(127 - upper) << 23u));
+    let low_bits = bitcast<u32>(x.y);
+    var ml = 0.0;
+    if ((low_bits & 0x7fffffffu) != 0u) {{
+        let lo = ds_ln_parts(low_bits);
+        let biased = lo.y - k + 127;
+        if (biased > 0) {{
+            ml = bitcast<f32>((low_bits & 0x80000000u) | (u32(biased) << 23u) | u32(lo.x));
+        }}
+    }}
+    let m = vec2<f32>(mh, ml);
+    let one = vec2<f32>(1.0, 0.0);
+    let z = ds_div(ds_sub(m, one), ds_add(m, one));
+    let z2 = ds_mul(z, z);
+    let y = ds_mul(z, {poly});
+    return ds_add(y, ds_mulf({ln2}, f32(k)));
+}}
+",
         ln2 = lit(ln2),
+        poly = horner("z2", &ln_coefficients),
     );
     // sin and cos on |r| <= pi / 4.
     let sin_coefficients: Vec<f64> = (0..=8)

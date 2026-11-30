@@ -31,6 +31,7 @@
 
 use crate::kernels::exact_eq;
 use crate::kernels::numeric_common::scale_product;
+use crate::kernels::simd::time_step::add_scaled;
 
 /// Solves `a x = b` by Gaussian elimination with partial pivoting;
 /// `None` for a (numerically) singular matrix.
@@ -69,9 +70,7 @@ fn verlet_kick(
     let half_dt = 0.5 * dt;
     let coefficient = half_dt * mass;
     if (half_dt.is_normal() && coefficient.is_normal()) || !valid_step_scales(mass, dt) {
-        for (pi, ai) in p.iter_mut().zip(a) {
-            *pi += coefficient * ai;
-        }
+        add_scaled(p, a, coefficient);
     } else {
         let factors = [0.5, dt.abs(), mass];
         for (pi, &ai) in p.iter_mut().zip(a) {
@@ -93,9 +92,7 @@ fn verlet_drift(
 ) {
     let (p, _) = p.split_at(q.len().min(p.len()));
     if exact_eq(mass, 1.0) {
-        for (qi, pi) in q.iter_mut().zip(p) {
-            *qi += dt * pi;
-        }
+        add_scaled(q, p, dt);
     } else if valid_step_scales(mass, dt) && !all_normal_drift_products(p, dt) {
         let factors = [dt.abs()];
         let divisors = [mass];

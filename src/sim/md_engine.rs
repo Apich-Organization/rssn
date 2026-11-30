@@ -1679,15 +1679,14 @@ impl<const D: usize> MdSimulation<D> {
         &mut self,
         h: f64,
     ) {
-        let old = self.sys.pos.clone();
-        for i in 0..self.sys.n() {
-            for a in 0..D {
-                let dx = h * self.sys.vel[i][a];
-                self.sys.pos[i][a] += dx;
-                self.sys.unwrapped[i][a] += dx;
-            }
-        }
-        if !self.constraints.is_empty() {
+        let old = (!self.constraints.is_empty()).then(|| self.sys.pos.clone());
+        crate::kernels::simd::particle::drift(
+            self.sys.pos.as_flattened_mut(),
+            self.sys.unwrapped.as_flattened_mut(),
+            self.sys.vel.as_flattened(),
+            h,
+        );
+        if let Some(old) = old {
             self.shake(&old, h);
         }
         if self.sys.bx.shear_rate != 0.0 {
@@ -1786,11 +1785,7 @@ impl<const D: usize> MdSimulation<D> {
         &mut self,
         f: f64,
     ) {
-        for v in &mut self.sys.vel {
-            for c in v.iter_mut() {
-                *c *= f;
-            }
-        }
+        crate::kernels::simd::scale_f64(f, self.sys.vel.as_flattened_mut());
     }
 
     fn scale_box(
@@ -1800,16 +1795,8 @@ impl<const D: usize> MdSimulation<D> {
         for a in 0..D {
             self.sys.bx.len[a] *= mu;
         }
-        for p in &mut self.sys.pos {
-            for c in p.iter_mut() {
-                *c *= mu;
-            }
-        }
-        for p in &mut self.sys.unwrapped {
-            for c in p.iter_mut() {
-                *c *= mu;
-            }
-        }
+        crate::kernels::simd::scale_f64(mu, self.sys.pos.as_flattened_mut());
+        crate::kernels::simd::scale_f64(mu, self.sys.unwrapped.as_flattened_mut());
     }
 
     /// Advances one time step.

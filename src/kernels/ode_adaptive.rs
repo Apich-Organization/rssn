@@ -37,6 +37,8 @@
 //! locate events by step bisection instead — see
 //! [`solve_fixed_events`](crate::kernels::ode::solve_fixed_events).
 
+use super::ode::stages::Base;
+use super::ode::stages::combine;
 use super::ode_contract::InitialStepOptions;
 use super::ode_contract::initial_events;
 use super::ode_contract::initial_step;
@@ -278,11 +280,20 @@ pub(crate) fn dense_eval(
     match &s.kind {
         | DenseKind::Poly(d) => {
             let (x1, x2, x3, x4) = (x, x * x, x * x * x, x * x * x * x);
-            (0..n)
-                .map(|i| {
-                    s.y0[i] + s.h * (d[0][i] * x1 + d[1][i] * x2 + d[2][i] * x3 + d[3][i] * x4)
-                })
-                .collect()
+            let mut out = vec![0.0; n];
+            combine(
+                &mut out,
+                Base::State(&s.y0),
+                s.h,
+                -0.0,
+                [
+                    (d[0].as_slice(), x1),
+                    (d[1].as_slice(), x2),
+                    (d[2].as_slice(), x3),
+                    (d[3].as_slice(), x4),
+                ],
+            );
+            out
         },
         | DenseKind::Lagrange { nodes, vals } => {
             let mut out = vec![0.0; n];
@@ -293,9 +304,7 @@ pub(crate) fn dense_eval(
                         l *= (x - xk) / (nodes[j] - xk);
                     }
                 }
-                for i in 0..n {
-                    out[i] += l * vj[i];
-                }
+                crate::kernels::simd::time_step::add_scaled(&mut out, vj, l);
             }
             out
         },
@@ -317,9 +326,7 @@ pub(crate) fn dense_eval(
             let mut p = 1.0;
             for (k, dk) in dd.iter().enumerate().skip(1) {
                 p *= (sv + (k - 1) as f64) / k as f64;
-                for i in 0..n {
-                    out[i] += p * dk[i];
-                }
+                crate::kernels::simd::time_step::add_scaled(&mut out, dk, p);
             }
             out
         },
@@ -509,6 +516,70 @@ const DP_P: [[f64; 4]; 7] = [
     ],
 ];
 
+/// Apply the active entries of one Butcher row. The callback's stage index
+/// fixes the number of terms, so each component block has a straight-line sum.
+fn dopri_stage(
+    out: &mut [f64],
+    y: &[f64],
+    h: f64,
+    k: &[Vec<f64>; 7],
+    stage: usize,
+) {
+    #[inline]
+    fn row<const N: usize>(
+        out: &mut [f64],
+        y: &[f64],
+        h: f64,
+        k: &[Vec<f64>; 7],
+        coeffs: &[f64; 6],
+        indices: [usize; N],
+    ) {
+        combine(
+            out,
+            Base::State(y),
+            h,
+            0.0,
+            indices.map(|j| (k[j].as_slice(), coeffs[j])),
+        );
+    }
+    if let [out] = out {
+        let mut sum = 0.0;
+        for (&coefficient, rates) in DP_A[stage][..=stage].iter().zip(k) {
+            if coefficient != 0.0 {
+                sum += coefficient * rates[0];
+            }
+        }
+        *out = y[0] + h * sum;
+        return;
+    }
+    let a = &DP_A[stage];
+    match stage {
+        | 0 => row(out, y, h, k, a, [0]),
+        | 1 => row(out, y, h, k, a, [0, 1]),
+        | 2 => row(out, y, h, k, a, [0, 1, 2]),
+        | 3 => row(out, y, h, k, a, [0, 1, 2, 3]),
+        | 4 => row(out, y, h, k, a, [0, 1, 2, 3, 4]),
+        | _ => row(out, y, h, k, a, [0, 2, 3, 4, 5]),
+    }
+}
+
+/// Project all seven rates onto the four columns of the continuous extension.
+fn dopri_dense(k: &[Vec<f64>; 7]) -> Vec<Vec<f64>> {
+    if k[0].len() == 1 {
+        return (0..4)
+            .map(|c| vec![k.iter().zip(DP_P).map(|(v, p)| p[c] * v[0]).sum()])
+            .collect();
+    }
+    (0..4)
+        .map(|c| {
+            let mut column = vec![0.0; k[0].len()];
+            let terms = std::array::from_fn::<_, 7, _>(|j| (k[j].as_slice(), DP_P[j][c]));
+            combine(&mut column, Base::None, 1.0, -0.0, terms);
+            column
+        })
+        .collect()
+}
+
 pub(crate) fn err_norm(
     err: &[f64],
     y0: &[f64],
@@ -564,7 +635,7 @@ pub(crate) fn dopri5_controlled<F: Fn(f64, &[f64], &mut [f64])>(
     let dir = if t1 > t0 { 1.0 } else { -1.0 };
     let mut t = t0;
     let mut y = y0.to_vec();
-    let mut k = vec![vec![0.0; n]; 7];
+    let mut k: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; n]);
     f(t, &y, &mut k[0]);
     if k[0].iter().any(|value| !value.is_finite()) {
         return Err(OdeError::NonFinite);
@@ -618,17 +689,8 @@ pub(crate) fn dopri5_controlled<F: Fn(f64, &[f64], &mut [f64])>(
         if !h.is_finite() || t + h == t || (h.abs() < opts.hmin && (t1 - t).abs() > opts.hmin) {
             return Err(OdeError::StepLimit);
         }
-        // stages
         for s in 0..6 {
-            for i in 0..n {
-                let mut acc = 0.0;
-                for j in 0..=s {
-                    if DP_A[s][j] != 0.0 {
-                        acc += DP_A[s][j] * k[j][i];
-                    }
-                }
-                tmp[i] = y[i] + h * acc;
-            }
+            dopri_stage(&mut tmp, &y, h, &k, s);
             f(t + DP_C[s] * h, &tmp, &mut k[s + 1]);
             nfev += 1;
             super::ode_contract::abort_if_requested(stop)?;
@@ -642,29 +704,18 @@ pub(crate) fn dopri5_controlled<F: Fn(f64, &[f64], &mut [f64])>(
             }
             continue;
         }
-        for (i, component) in err.iter_mut().enumerate() {
-            let mut error = 0.0;
-            for j in 0..7 {
-                error += DP_E[j] * k[j][i];
-            }
-            *component = h * error;
-        }
+        let terms = std::array::from_fn::<_, 7, _>(|j| (k[j].as_slice(), DP_E[j]));
+        combine(&mut err, Base::None, h, 0.0, terms);
         let en = err_norm(&err, &y, &tmp, opts.rtol, opts.atol);
         if en.is_nan() {
             return Err(OdeError::NonFinite);
         }
         if en <= 1.0 {
-            // dense coefficients
-            let d: [Vec<f64>; 4] = std::array::from_fn(|c| {
-                (0..n)
-                    .map(|i| (0..7).map(|j| DP_P[j][c] * k[j][i]).sum())
-                    .collect()
-            });
             let step = DenseStep {
                 t0: t,
                 h,
                 y0: y.clone(),
-                kind: DenseKind::Poly(Vec::from(d)),
+                kind: DenseKind::Poly(dopri_dense(&k)),
             };
             let tn = t + h;
             if process_events(
@@ -1258,12 +1309,9 @@ pub fn dopri5_fixed<F: Fn(f64, &[f64], &mut [f64])>(
     let dir = if t1 > t0 { 1.0 } else { -1.0 };
     let mut t = t0;
     let mut y = y0.to_vec();
-    let mut k = vec![vec![0.0; n]; 7];
-    let Some(k0) = k.first_mut() else {
-        return Err(OdeError::Invalid);
-    };
-    f(t, &y, k0);
-    if k0.iter().any(|value| !value.is_finite()) {
+    let mut k: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; n]);
+    f(t, &y, &mut k[0]);
+    if k[0].iter().any(|value| !value.is_finite()) {
         return Err(OdeError::NonFinite);
     }
     let mut nfev = 1usize;
@@ -1281,52 +1329,18 @@ pub fn dopri5_fixed<F: Fn(f64, &[f64], &mut [f64])>(
     for step_idx in 1..=steps {
         let (tn, h) = super::ode_contract::fixed_step(t0, t1, step_idx, steps, t)?;
         for s in 0..6 {
-            let row = DP_A.get(s).ok_or(OdeError::Invalid)?;
-            for (i, tmp_i) in tmp.iter_mut().enumerate() {
-                let mut acc = 0.0;
-                for j in 0..=s {
-                    let a_sj = row.get(j).copied().unwrap_or(0.0);
-                    if a_sj != 0.0 {
-                        let k_ji = k.get(j).and_then(|kj| kj.get(i)).copied().unwrap_or(0.0);
-                        acc += a_sj * k_ji;
-                    }
-                }
-                *tmp_i = y.get(i).copied().unwrap_or(0.0) + h * acc;
-            }
-            let c_s = DP_C.get(s).copied().unwrap_or(0.0);
-            let (_, tail) = k.split_at_mut(s.saturating_add(1));
-            let Some(next_k) = tail.first_mut() else {
-                return Err(OdeError::Invalid);
-            };
-            f(t + c_s * h, &tmp, next_k);
+            dopri_stage(&mut tmp, &y, h, &k, s);
+            f(t + DP_C[s] * h, &tmp, &mut k[s + 1]);
             nfev = nfev.saturating_add(1);
         }
-        let ynew = tmp.clone();
-        if ynew.iter().any(|v| !v.is_finite()) {
+        if tmp.iter().chain(&k[6]).any(|v| !v.is_finite()) {
             return Err(OdeError::NonFinite);
         }
-        let d: [Vec<f64>; 4] = std::array::from_fn(|c| {
-            (0..n)
-                .map(|i| {
-                    (0..7)
-                        .map(|j| {
-                            let p_jc = DP_P
-                                .get(j)
-                                .and_then(|row| row.get(c))
-                                .copied()
-                                .unwrap_or(0.0);
-                            let k_ji = k.get(j).and_then(|kj| kj.get(i)).copied().unwrap_or(0.0);
-                            p_jc * k_ji
-                        })
-                        .sum()
-                })
-                .collect()
-        });
         let step_dense = DenseStep {
             t0: t,
             h,
             y0: y.clone(),
-            kind: DenseKind::Poly(Vec::from(d)),
+            kind: DenseKind::Poly(dopri_dense(&k)),
         };
         if process_events(
             events,
@@ -1336,7 +1350,7 @@ pub fn dopri5_fixed<F: Fn(f64, &[f64], &mut [f64])>(
             &StepWindow {
                 t_old: t,
                 tn,
-                ynew: &ynew,
+                ynew: &tmp,
                 dir,
             },
         )? {
@@ -1344,9 +1358,9 @@ pub fn dopri5_fixed<F: Fn(f64, &[f64], &mut [f64])>(
             return Ok(sol);
         }
         sol.t.push(tn);
-        sol.y.push(ynew.clone());
+        std::mem::swap(&mut y, &mut tmp);
+        sol.y.push(y.clone());
         t = tn;
-        y = ynew;
         k.swap(0, 6);
     }
     sol.nfev = nfev;

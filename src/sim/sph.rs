@@ -825,11 +825,7 @@ impl<const D: usize> Sph<D> {
                 &self.pos, &self.mass, gr.g, gr.eps, gr.theta,
             )
         {
-            for (a, g) in acc.iter_mut().zip(&ag) {
-                for k in 0..D {
-                    a[k] += g[k];
-                }
-            }
+            crate::kernels::simd::axpy_f64(1.0, ag.as_flattened(), acc.as_flattened_mut());
         }
         for i in 0..n {
             if self.fixed[i] {

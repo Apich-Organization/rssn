@@ -10,6 +10,10 @@
 
 #![allow(unsafe_code)]
 
+pub(crate) mod particle;
+pub(crate) mod stencil;
+pub(crate) mod time_step;
+
 use num_complex::Complex64;
 
 #[inline]

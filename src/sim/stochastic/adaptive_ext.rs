@@ -744,9 +744,7 @@ where
             if delta.len() != n {
                 return Err(SdeError::shape("invalid jump coefficient shape"));
             }
-            for (value, change) in y.iter_mut().zip(delta) {
-                *value += change;
-            }
+            crate::kernels::simd::axpy_f64(1.0, &delta, y);
             if y.iter().any(|v| !v.is_finite()) {
                 return Err(SdeError::NonFinite(
                     "post-jump state became non-finite".into(),

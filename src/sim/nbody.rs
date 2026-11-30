@@ -442,6 +442,33 @@ fn direct_row<const D: usize>(
     row
 }
 
+fn write_direct_rows<const D: usize>(
+    pos: &[[f64; D]],
+    src: &[f64],
+    eps: f64,
+    out: &mut [[f64; D]],
+) {
+    if matches!(D, 2 | 3) && pos.len() >= 16 {
+        crate::kernels::par::for_chunks_mut(out, 4, DIRECT_PAR_BODIES / 4, |block, rows| {
+            let first = 4 * block;
+            if rows.len() == 4
+                && let Some(values) =
+                    crate::kernels::simd::particle::direct_four(pos, src, first, eps)
+            {
+                rows.copy_from_slice(&values);
+            } else {
+                for (lane, row) in rows.iter_mut().enumerate() {
+                    *row = direct_row(pos, src, eps, first + lane);
+                }
+            }
+        });
+    } else {
+        crate::kernels::par::for_each_mut(out, DIRECT_PAR_BODIES, |i, row| {
+            *row = direct_row(pos, src, eps, i);
+        });
+    }
+}
+
 /// Direct `O(N^2)` field of all sources at every body, excluding its own contribution.
 ///
 /// Use [`direct_field_into`] when the input lengths need to be checked or the output storage
@@ -456,10 +483,9 @@ pub fn direct_field<const D: usize>(
     src: &[f64],
     eps: f64,
 ) -> Vec<[f64; D]> {
-    // The input order within a row is fixed regardless of how rows are scheduled.
-    crate::kernels::par::map_indexed(pos.len(), DIRECT_PAR_BODIES, |i| {
-        direct_row(pos, src, eps, i)
-    })
+    let mut out = vec![[0.0; D]; pos.len()];
+    write_direct_rows(pos, src, eps, &mut out);
+    out
 }
 
 /// Writes the direct `O(N^2)` field to an existing output slice, excluding self interactions.
@@ -492,9 +518,7 @@ pub fn direct_field_into<const D: usize>(
             "positions, sources, and output must have equal lengths".into(),
         ));
     }
-    crate::kernels::par::for_each_mut(out, DIRECT_PAR_BODIES, |i, row| {
-        *row = direct_row(pos, src, eps, i);
-    });
+    write_direct_rows(pos, src, eps, out);
     Ok(())
 }
 

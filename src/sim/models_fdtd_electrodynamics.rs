@@ -8,6 +8,8 @@
 //! periodic and convolutional PML faces, dielectrics, current sources and
 //! TF/SF plane waves.
 
+mod device;
+
 use ndarray::Array1;
 use ndarray::Array2;
 use serde::Deserialize;
@@ -47,11 +49,17 @@ const PARALLEL_CELLS: usize = 8_192;
 #[must_use]
 pub fn run_fdtd_simulation(params: &FdtdParameters) -> Vec<Array2<f64>> {
     let size = fdtd_grid_size(params).unwrap_or_else(|error| panic!("{error}"));
+    let shape = (params.width, params.height);
+    if let Some((frames, _)) = device::run(params, size, true) {
+        return frames
+            .into_iter()
+            .map(|ez| Array2::from_shape_vec(shape, ez).unwrap_or_else(|_| Array2::zeros(shape)))
+            .collect();
+    }
     let mut snapshots = Vec::new();
     if params.time_steps != 0 {
         drop(propagate_fdtd(params, size, |step, ez| {
             if step % 5 == 0 {
-                let shape = (params.width, params.height);
                 snapshots.push(
                     Array2::from_shape_vec(shape, ez.to_vec())
                         .unwrap_or_else(|_| Array2::zeros(shape)),
@@ -77,7 +85,10 @@ pub fn run_fdtd_final_field(params: &FdtdParameters) -> Result<Array2<f64>, Stri
     if !params.source_freq.is_finite() {
         return Err("FDTD source frequency must be finite".into());
     }
-    let field = propagate_fdtd(params, size, |_, _| {});
+    let field = device::run(params, size, false).map_or_else(
+        || propagate_fdtd(params, size, |_, _| {}),
+        |(_, field)| field,
+    );
     Array2::from_shape_vec((params.width, params.height), field).map_err(|error| error.to_string())
 }
 
@@ -104,13 +115,7 @@ fn propagate_fdtd(
         return ez;
     }
 
-    // The source is sampled at integer steps, so integer shifts in cycles
-    // per step alias exactly. Reduce before constructing the phase.
-    let angular_frequency = std::f64::consts::TAU * params.source_freq.fract();
-    let pulse = |step| {
-        let time = step as f64;
-        (-((time - 30.0).powi(2)) / 100.0).exp() * (angular_frequency * time).sin()
-    };
+    let pulse = pulse(params.source_freq);
     if nx < 3 || ny < 3 {
         // There are no electric interior cells and every site is damped.
         let source = source_row * ny + source_column;
@@ -168,6 +173,15 @@ fn propagate_fdtd(
         record(step, &ez);
     }
     ez
+}
+
+fn pulse(frequency: f64) -> impl Fn(usize) -> f64 {
+    // Integer shifts in cycles per step alias exactly at integer time steps.
+    let angular_frequency = std::f64::consts::TAU * frequency.fract();
+    move |step| {
+        let time = step as f64;
+        (-((time - 30.0).powi(2)) / 100.0).exp() * (angular_frequency * time).sin()
+    }
 }
 
 /// An example scenario that runs an FDTD simulation and saves the final state.

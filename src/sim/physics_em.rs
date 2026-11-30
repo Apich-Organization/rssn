@@ -7,12 +7,13 @@
 //! discretisations and boundary conditions live in the solver modules
 //! ([`crate::sim::structured`], [`crate::sim::physics_fem`], ...).
 
-use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::kernels::par::for_chunks_mut;
 use crate::kernels::reuse::f64_scratch;
+use crate::kernels::simd::time_step::add_scaled;
+use crate::kernels::simd::time_step::fused_stage;
 use crate::sim::physics_rkm::OdeSystem;
 
 /// Configuration for the Euler solver.
@@ -238,9 +239,9 @@ fn euler_add(
     for_chunks_mut(y, EULER_BLOCK, grain, |block, out| {
         let start = block * EULER_BLOCK;
         let end = start + out.len();
-        let pairs = out.iter_mut().zip(&rate[start..end]);
+        let rate = &rate[start..end];
         if exceptional {
-            for (value, &rhs) in pairs {
+            for (value, &rhs) in out.iter_mut().zip(rate) {
                 let tentative = *value + h * rhs;
                 *value = if tentative.is_finite() {
                     tentative
@@ -249,9 +250,7 @@ fn euler_add(
                 };
             }
         } else {
-            for (value, &rhs) in pairs {
-                *value += h * rhs;
-            }
+            add_scaled(out, rate, h);
         }
     });
 }
@@ -314,15 +313,14 @@ fn euler_step<S: OdeSystem, const CHECKED: bool>(
             for_chunks_mut(stage, EULER_BLOCK, TWO_STAGE_EULER_GRAIN, |block, out| {
                 let start = block * EULER_BLOCK;
                 let range = start..start + out.len();
-                let triples = out.iter_mut().zip(&y[range.clone()]).zip(&k1[range]);
+                let y = &y[range.clone()];
+                let k1 = &k1[range];
                 if tiny_half && !heun {
-                    for ((value, &yi), &a) in triples {
+                    for ((value, &yi), &a) in out.iter_mut().zip(y).zip(k1) {
                         *value = h.mul_add(0.5 * a, yi);
                     }
                 } else {
-                    for ((value, &yi), &a) in triples {
-                        *value = stage_h.mul_add(a, yi);
-                    }
+                    fused_stage(out, y, k1, stage_h);
                 }
             });
             if exceptional_first {
@@ -492,13 +490,8 @@ pub fn solve_semi_implicit_euler<S: MechanicalSystem>(
 
         system.eval_acceleration(x, &mut a);
 
-        v.par_iter_mut().zip(&a).for_each(|(vi, &ai)| {
-            *vi += dt * ai;
-        });
-
-        x.par_iter_mut().zip(&*v).for_each(|(xi, &vi)| {
-            *xi += dt * vi;
-        });
+        euler_add(v, &a, dt, false, FORWARD_EULER_GRAIN);
+        euler_add(x, v, dt, false, FORWARD_EULER_GRAIN);
 
         t += dt;
 

@@ -1008,6 +1008,45 @@ struct Stepper<'a> {
     manning: f64,
 }
 
+// Four independent cells expose the velocity divisions and sound speeds to
+// SIMD. A maximum is independent of grouping and preserves the scalar CFL.
+fn max_courant_rate<const DIM: usize>(
+    q: &[State],
+    law: Law,
+    h: [f64; 3],
+) -> f64 {
+    const BLOCK: usize = 4096;
+    let rate = |state| {
+        let w = to_prim(law, state);
+        let cs = sound_speed(law, &w);
+        (0..DIM)
+            .map(|axis| (w[axis + 1].abs() + cs) / h[axis])
+            .sum::<f64>()
+    };
+    let peak = |cells: &[State]| {
+        let (groups, tail) = cells.as_chunks::<4>();
+        let mut maxima = [0.0_f64; 4];
+        for group in groups {
+            for i in 0..4 {
+                maxima[i] = maxima[i].max(rate(group[i]));
+            }
+        }
+        tail.iter()
+            .copied()
+            .map(rate)
+            .fold(maxima.into_iter().fold(0.0, f64::max), f64::max)
+    };
+    let blocks = q.len().div_ceil(BLOCK);
+    if !crate::execution::should_split(blocks, 8) {
+        return peak(q);
+    }
+    crate::kernels::par::map_indexed(blocks, 8, |i| {
+        peak(&q[i * BLOCK..q.len().min((i + 1) * BLOCK)])
+    })
+    .into_iter()
+    .fold(0.0, f64::max)
+}
+
 impl Stepper<'_> {
     fn fill_padded(
         &self,
@@ -1110,16 +1149,12 @@ impl Stepper<'_> {
         &self,
         q: &[State],
     ) -> f64 {
-        let g = self.grid;
-        q.iter()
-            .map(|&c| {
-                let w = to_prim(self.cfg.law, c);
-                let cs = sound_speed(self.cfg.law, &w);
-                (0..g.dim)
-                    .map(|a| (w[1 + a].abs() + cs) / g.h(a))
-                    .sum::<f64>()
-            })
-            .fold(0.0, f64::max)
+        let h = std::array::from_fn(|axis| self.grid.h(axis));
+        match self.grid.dim {
+            | 1 => max_courant_rate::<1>(q, self.cfg.law, h),
+            | 2 => max_courant_rate::<2>(q, self.cfg.law, h),
+            | _ => max_courant_rate::<3>(q, self.cfg.law, h),
+        }
     }
 
     /// Well-balanced pressure of face `f` of a direction-`d` line.

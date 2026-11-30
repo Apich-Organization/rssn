@@ -245,8 +245,17 @@ impl Grid {
         if field.len() != self.cells {
             return Err("PIC gather needs one field value per cell".into());
         }
+        Ok(self.gather_field(field, pos, shape))
+    }
+
+    fn gather_field(
+        &self,
+        field: &[f64],
+        pos: &[f64],
+        shape: Shape,
+    ) -> Vec<f64> {
         let mask = self.cells - 1;
-        Ok(match shape {
+        match shape {
             | Shape::Linear => {
                 crate::kernels::par::map_slice(pos, PARTICLE_GRAIN, |&x| {
                     self.linear(x).sample(field, mask)
@@ -257,7 +266,7 @@ impl Grid {
                     self.cubic(x).sample(field, mask)
                 })
             },
-        })
+        }
     }
 
     /// Prepares the periodic weights for repeated transfers at fixed positions.
@@ -312,12 +321,23 @@ impl Grid {
         if rho.len() != self.cells {
             return Err("PIC Poisson solve needs one density per cell".into());
         }
+        let mut potential = vec![(0.0, 0.0); self.cells];
+        let e = self.electric_field(rho, shape, Some(&mut potential));
+        let phi = fft(&potential, true).iter().map(|c| c.0).collect();
+        Ok(Field { phi, e })
+    }
+
+    fn electric_field(
+        &self,
+        rho: &[f64],
+        shape: Shape,
+        mut potential: Option<&mut [Complex]>,
+    ) -> Vec<f64> {
         let n = self.cells;
         let samples: Vec<Complex> = rho.iter().map(|&r| (r, 0.0)).collect();
         let rk = fft(&samples, false);
-        let mut phik = vec![(0.0, 0.0); n];
         let mut ek = vec![(0.0, 0.0); n];
-        for (m, (p, e)) in phik.iter_mut().zip(ek.iter_mut()).enumerate() {
+        for (m, e) in ek.iter_mut().enumerate() {
             if m == 0 {
                 continue;
             }
@@ -341,12 +361,12 @@ impl Grid {
             // The inverse FFT carries the 1/n, so `a` is n times the Fourier
             // coefficient rho_k: phi_k = rho_k / k^2 and E_k = -i rho_k / k.
             let a = (rkm.0 / corr, rkm.1 / corr);
-            *p = (a.0 / (k * k), a.1 / (k * k));
+            if let Some(p) = potential.as_deref_mut() {
+                p[m] = (a.0 / (k * k), a.1 / (k * k));
+            }
             *e = (a.1 / k, -a.0 / k);
         }
-        let phi = fft(&phik, true).iter().map(|c| c.0).collect();
-        let e = fft(&ek, true).iter().map(|c| c.0).collect();
-        Ok(Field { phi, e })
+        fft(&ek, true).iter().map(|c| c.0).collect()
     }
 }
 
@@ -504,6 +524,7 @@ pub struct Pic {
     charge: Vec<f64>,
     mass: Vec<f64>,
     field: Vec<f64>,
+    gathered_field: Option<Vec<f64>>,
 }
 
 impl Pic {
@@ -542,6 +563,7 @@ impl Pic {
             charge,
             mass,
             field: vec![0.0; cfg.cells],
+            gathered_field: None,
         })
     }
 
@@ -602,31 +624,27 @@ impl Pic {
         if !dt.is_finite() || dt <= 0.0 {
             return Err("PIC needs a finite positive time step".into());
         }
-        self.accelerate(0.5 * dt)?;
+        self.accelerate(0.5 * dt);
         let length = self.grid.length();
         for (x, &v) in self.pos.iter_mut().zip(self.vel.iter()) {
             *x = (*x + v * dt).rem_euclid(length);
         }
-        self.accelerate(0.5 * dt)
+        self.gathered_field = None;
+        self.accelerate(0.5 * dt);
+        Ok(())
     }
 
     /// Half a kick with the field at the current positions.
     fn accelerate(
         &mut self,
         dt: f64,
-    ) -> Result<(), String> {
-        let rho = self.grid.deposit(&self.pos, &self.charge, self.shape);
-        let solved = self.grid.solve(&rho, self.shape)?;
-        let e = self.grid.gather(&solved.e, &self.pos, self.shape)?;
-        for ((v, &ei), (&qi, &mi)) in self
-            .vel
-            .iter_mut()
-            .zip(e.iter())
-            .zip(self.charge.iter().zip(self.mass.iter()))
-        {
-            *v += qi / mi * ei * dt;
-        }
-        self.field = solved.e;
-        Ok(())
+    ) {
+        // Adjacent steps share their field at the common particle positions.
+        let e = self.gathered_field.get_or_insert_with(|| {
+            let rho = self.grid.deposit(&self.pos, &self.charge, self.shape);
+            self.field = self.grid.electric_field(&rho, self.shape, None);
+            self.grid.gather_field(&self.field, &self.pos, self.shape)
+        });
+        crate::kernels::simd::particle::pic_kick(&mut self.vel, e, &self.charge, &self.mass, dt);
     }
 }

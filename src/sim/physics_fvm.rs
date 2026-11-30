@@ -43,6 +43,8 @@
 //! reflective, periodic and fixed-state faces) are in [`crate::sim::euler_nd`];
 //! nodal discontinuous Galerkin (1D/2D) is in [`crate::sim::dg`].
 
+mod burgers_device;
+
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
@@ -438,7 +440,13 @@ impl Mesh2D {
     }
 }
 
-/// Solves the 2D linear advection equation using the Finite Volume Method.
+/// Solves the 2D linear advection equation using first-order upwind fluxes.
+/// Marked cells are set to zero each step. Unmarked exterior faces use zero
+/// inflow and free outflow, as in [`solve_advection_3d`].
+///
+/// # Panics
+/// Panics if a mesh advanced for at least one step has inconsistent extents
+/// and cell storage.
 pub fn solve_advection_2d<F>(
     mesh: &mut Mesh2D,
     velocity: (f64, f64),
@@ -457,6 +465,14 @@ where
 
     let mut next_values = vec![0.0; width * height];
 
+    if steps > 0 {
+        assert_eq!(
+            next_values.len(),
+            current_values.len(),
+            "2D advection mesh has inconsistent extents"
+        );
+    }
+
     for _ in 0..steps {
         next_values
             .par_iter_mut()
@@ -474,29 +490,26 @@ where
 
                 let u_ij = current_values[idx];
 
-                let u_left = current_values[idx - 1];
-
-                let u_right = current_values[idx + 1];
-
-                let u_down = current_values[idx - width];
-
-                let u_up = current_values[idx + width];
-
-                let flux_west = upwind_flux(u_left, u_ij, velocity.0);
-
-                let flux_east = upwind_flux(u_ij, u_right, velocity.0);
-
-                let flux_south = upwind_flux(u_down, u_ij, velocity.1);
-
-                let flux_north = upwind_flux(u_ij, u_up, velocity.1);
-
-                *next_val = (dt / dy).mul_add(
-                    -(flux_north - flux_south),
-                    (dt / dx).mul_add(-(flux_east - flux_west), u_ij),
+                let flux_x = advection_flux_difference(
+                    &current_values,
+                    idx,
+                    u_ij,
+                    (i, width),
+                    1,
+                    velocity.0,
                 );
+                let flux_y = advection_flux_difference(
+                    &current_values,
+                    idx,
+                    u_ij,
+                    (j, height),
+                    width,
+                    velocity.1,
+                );
+                *next_val = (dt / dy).mul_add(-flux_y, (dt / dx).mul_add(-flux_x, u_ij));
             });
 
-        current_values.copy_from_slice(&next_values);
+        std::mem::swap(&mut current_values, &mut next_values);
     }
 
     current_values
@@ -945,6 +958,16 @@ pub fn solve_burgers_nd_with_boundaries(
                     || axis.viscosity * peak > f64::MAX * 0.125)
         });
     if !extended {
+        if u0.len() >= 16_384 && steps >= 4 {
+            let backend = crate::backend::current();
+            if let Some(device) = backend.compute_device()
+                && crate::backend::device::field::eligible(device, u0.len(), 1, steps)
+                && let Some(result) =
+                    burgers_device::advance(device, u0, &stencil[..dims.len()], peak, steps)
+            {
+                return Ok(result);
+            }
+        }
         return evolve_burgers::<false>(u0.to_vec(), &stencil, dims.len(), steps);
     }
     let exponent = peak.to_bits() & 0x7ff0_0000_0000_0000;

@@ -41,6 +41,8 @@ Cranelift 在批次达到 64 行时把原生行循环的编译提交给同一个
 
 优化后的 `f64` 稠密矩阵乘法直接将行主序切片传给 `faer`。达到工作量阈值时使用当前 Rayon 池，小型乘积在调用线程执行。 [优化的稠密内核](../src/kernels/dense/optimized.rs)
 
+仿真求解器共用 GPU 驻留缓冲区，并按处理器架构选择 CPU 内核。[支持的求解器和设备选择](SIM_ACCELERATION.zh.md)
+
 编译后的 CPU 批处理借用独占的 `f64` 临时缓冲区。数值内核可通过同一个复用模块借用有类型的缓冲区和共享不可变计划。指定容量时，优先选用符合要求的空闲分配。并发请求可共用同一个缓存计划的构建过程。返回的结果与借出的缓冲区由调用方持有。FFT 缓存从可淘汰的计划中选择最久未使用的计划。较大且工作区有上限的 FFT 计划使用独立的双条目缓存。较大的复数临时缓冲区也有独立的复用池。 [缓冲区与计划接口](../src/kernels/reuse.rs)
 
 `num_backend_call_batch_columns` 接收保留的标量程序、显式行数和按符号声明顺序排列的输入列，每列是保留自身量纲的一维张量。执行器根据已编译程序的工作量确定分块大小，并在当前 CPU 线程池上执行独立分块。分块之间检查取消请求，结果是保持行顺序和程序输出量纲的张量。
@@ -77,6 +79,7 @@ fn evaluate(
     let ir = KernelIr::from_tape(tape)?;
     device::map_columns(dev.as_ref(), &ir, columns, params)
 }
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 重复启动时可以保留已编译内核和缓冲区。输出空间需要 `ir.outputs.len() * rows` 个元素。通过 `compile`、`upload` 和 `alloc` 准备后，用 `launch` 或 `launch_cols` 运行内核，在宿主需要结果时调用 `download`。wgpu 可异步提交。`download` 和 `synchronize` 会等待设备工作完成，也可报告延后收到的错误。
@@ -104,7 +107,7 @@ fn evaluate(
 `array::run_cols` 在宿主提供的列上运行结构化内核。`reduce` 和 `reduce_column` 按每块最多 256 个元素逐层合并，只下载一个数值。`map_reduce` 将映射与第一轮归约合入一次启动。`array::matmul` 用 `Device::copy` 将两个行主序操作数打包到同一输入缓冲区。wgpu 设备通过这些驱动执行归约和矩阵乘法。CPU 设备的专用 `Device::reduce` 按固定的 4,096 个元素分块并依序合并，结果不受线程数影响。不同设备和调用入口的归约顺序与浮点行为可能不同。
 [数组内核与驱动](../src/backend/device/array.rs) · [CPU 归约](../src/backend/device/cpu.rs)
 
-`ensemble_rk4` 运行固定步数的经典四阶 Runge–Kutta。`rk4_step` 将四次右端函数求值内联到同一内核，每步启动一次。`ensemble_dopri5` 使用自适应 Dormand–Prince 5(4) 向前积分，每条轨迹将各自的时间和步长保留在设备上。每启动四个步进内核，宿主对时间列取一次最小值，最后下载各状态列。返回值还包括步进内核的启动次数。轨迹组在启动次数预算内未完成时，返回 `DeviceError::Backend`。
+`ensemble_rk4` 运行固定步数的经典四阶 Runge–Kutta。`rk4_step` 将四次右端函数求值内联到同一内核，每步启动一次。自治系统成批提交并复用缓冲区绑定。对含时右端项，宿主按步号计算每步的时间，状态仍保留在设备。`ensemble_dopri5` 使用自适应 Dormand–Prince 5(4) 向前积分，每条轨迹将各自的时间和步长保留在设备上。每批最多尝试四步，宿主在批次之间检查时间列的最小值，最后一批也遵守启动次数预算。返回值包括步进内核的启动次数和最终状态。未能在预算内完成时返回 `DeviceError::Backend`。
 [固定步长驱动](../src/backend/device/mod.rs) · [自适应驱动](../src/backend/device/array.rs)
 
 ## CPU 执行与 LIR

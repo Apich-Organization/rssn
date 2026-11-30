@@ -239,3 +239,50 @@ fn chebyshev_heat_equation_second_order_in_time_with_spectral_space() {
         .unwrap();
     assert!(g.max_error(&u, |x| x[0]) < 1e-10);
 }
+
+#[test]
+fn etdrk4_preserves_real_and_complex_forced_modes() {
+    // With constant forcing the exact one-step increment is h*phi_1(h*L).
+    let symbols = [
+        Complex::new(0.0, 0.0),
+        Complex::new(-0.25, 0.37),
+        Complex::new(0.0, 2.5),
+        Complex::new(-3.0, -2.0),
+        Complex::new(-1e180, 0.0),
+    ];
+    let forcing = Complex::new(1.0, -0.5);
+    let zero = vec![Complex::new(0.0, 0.0); symbols.len()];
+    let out = etdrk4(zero, &symbols, &|_, _| vec![forcing; symbols.len()], 1.0, 1);
+    for (i, (value, &z)) in out.iter().zip(&symbols).enumerate() {
+        let expected = if i == 0 {
+            forcing
+        } else if z.re < -1e100 {
+            forcing / -z.re
+        } else {
+            forcing * ((z.exp() - 1.0) / z)
+        };
+        assert!(
+            (*value - expected).norm() <= 3e-14 * expected.norm(),
+            "{z}: {value} vs {expected}"
+        );
+    }
+}
+
+#[test]
+fn etdrk4_fourth_order_holds_for_complex_reaction() {
+    let linear = Complex::new(-0.3, 1.2);
+    let reaction = Complex::new(0.15, -0.85);
+    let exact = (linear + reaction).exp();
+    let error = |steps| {
+        let value = etdrk4(
+            vec![1.0.into()],
+            &[linear],
+            &|_, u| vec![reaction * u[0]],
+            1.0,
+            steps,
+        )[0];
+        (value - exact).norm()
+    };
+    let (coarse, fine) = (error(8), error(16));
+    assert!(fine < coarse / 14.0 && fine < 1e-6, "{coarse} -> {fine}");
+}

@@ -9,6 +9,8 @@
 //! Dormand–Prince 5(4) integrator chooses its own steps to meet a tolerance
 //! and returns the accepted points.
 
+pub(super) mod stages;
+
 use crate::kernels::ode_adaptive::Event;
 use crate::kernels::ode_adaptive::event_time_tolerance;
 
@@ -201,9 +203,7 @@ fn advance<F: Fn(f64, &[f64], &mut [f64])>(
     match method {
         | OdeSolverMethod::Euler => {
             f(t, y, k0);
-            for (value, &rate) in y.iter_mut().zip(k0.iter()) {
-                *value += h * rate;
-            }
+            crate::kernels::simd::time_step::add_scaled(y, k0, h);
         },
         | OdeSolverMethod::Heun => {
             f(t, y, k0);
@@ -757,10 +757,11 @@ fn explicit_fixed_with_events<F: Fn(f64, &[f64], &mut [f64])>(
     let mut nfev = 1usize;
     let mut sol = OdeSolution::start(t0, y0);
     let mut gprev = initial_events(events, t0, y0)?;
+    let mut ynew = vec![0.0; n];
     for idx in 1..=steps {
         crate::cancellation::checkpoint()?;
         let (tn, h) = fixed_step(t0, t1, idx, steps, t)?;
-        let mut ynew = y.clone();
+        ynew.copy_from_slice(&y);
         advance(method, &f, t, &mut ynew, h, &mut k, &mut stage);
         nfev = nfev.saturating_add(evals_per_step);
         if ynew.iter().any(|v| !v.is_finite()) {
@@ -799,7 +800,7 @@ fn explicit_fixed_with_events<F: Fn(f64, &[f64], &mut [f64])>(
         sol.t.push(tn);
         sol.y.push(ynew.clone());
         t = tn;
-        y = ynew;
+        std::mem::swap(&mut y, &mut ynew);
         f0.copy_from_slice(&f1);
     }
     sol.nfev = nfev;
@@ -875,6 +876,8 @@ fn explicit_doubling_adaptive<F: Fn(f64, &[f64], &mut [f64])>(
     let mut gprev = initial_events(events, t0, y0)?;
     let (mut k, mut stage) = fixed_scratch(n, method);
     let mut f1 = vec![0.0; n];
+    let mut y_full = vec![0.0; n];
+    let mut y_half = vec![0.0; n];
     let mut attempts = 0usize;
     while (t1 - t) * dir > 0.0 {
         crate::cancellation::checkpoint()?;
@@ -891,9 +894,9 @@ fn explicit_doubling_adaptive<F: Fn(f64, &[f64], &mut [f64])>(
         {
             return Err(OdeError::StepLimit);
         }
-        let mut y_full = y.clone();
+        y_full.copy_from_slice(&y);
         advance(method, &f, t, &mut y_full, h, &mut k, &mut stage);
-        let mut y_half = y.clone();
+        y_half.copy_from_slice(&y);
         advance(method, &f, t, &mut y_half, 0.5 * h, &mut k, &mut stage);
         advance(
             method,
@@ -910,12 +913,11 @@ fn explicit_doubling_adaptive<F: Fn(f64, &[f64], &mut [f64])>(
             sol.rejected = sol.rejected.saturating_add(1);
             continue;
         }
-        let err_vec: Vec<f64> = y_half
-            .iter()
-            .zip(&y_full)
-            .map(|(yh, yf)| (*yh - *yf).abs() / denom)
-            .collect();
-        let en = err_norm(&err_vec, &y, &y_half, opts.rtol, opts.atol);
+        // The full-step trial is dead after forming the embedded estimate.
+        for (full, &half) in y_full.iter_mut().zip(&y_half) {
+            *full = (half - *full).abs() / denom;
+        }
+        let en = err_norm(&y_full, &y, &y_half, opts.rtol, opts.atol);
         if en.is_nan() {
             return Err(OdeError::NonFinite);
         }
@@ -954,7 +956,7 @@ fn explicit_doubling_adaptive<F: Fn(f64, &[f64], &mut [f64])>(
             sol.t.push(tn);
             sol.y.push(y_half.clone());
             t = tn;
-            y = y_half;
+            std::mem::swap(&mut y, &mut y_half);
             f0.copy_from_slice(&f1);
         } else {
             sol.rejected = sol.rejected.saturating_add(1);
