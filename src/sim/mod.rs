@@ -22,6 +22,7 @@
 //! | [`chain`] | 3 | open | Mikkola-Aarseth chain regularisation, algorithmic regularisation + GBS extrapolation |
 //! | [`spin_models`] | any | periodic / open | Ising, Potts, O(N); Metropolis, heat bath (also XY/Heisenberg), Wolff, SW, PT (O(N) and Potts), WL (Ising and continuous spins) |
 //! | [`relativity`], [`kerr`], [`elliptic`] | 3+1 | horizon / escape events | Kerr-Newman geodesics; exact bound and numerical unbound Kerr geodesics in Mino time, shadows; third-kind elliptic integrals |
+//! | [`relativistic_particle`] | 3+1 | prescribed fields | analytic constant-field Lorentz motion in proper or observer time; midpoint field sampling for smooth nonuniform fields |
 //! | [`sph`] | any | open, periodic, reflecting, fixed particles | cubic / Wendland kernels |
 //! | `classical`, `physics_md`, `physics_rkm`, `integrators` | fixed or runtime | see module docs | legacy / ODE tools |
 
@@ -107,6 +108,7 @@ pub mod physics_mtm;
 pub mod physics_rkm;
 pub mod physics_sm;
 pub mod pic;
+pub mod relativistic_particle;
 pub mod relativity;
 pub mod scenario;
 pub mod scenario_engines;
