@@ -41,7 +41,7 @@ def op_info(name: str) -> dict:
     if entry is None:
         raise RssnError(Status.INVALID_ARGUMENT, "this RSSN library lacks operator contract lookup")
     result = ctypes.c_void_p()
-    check(entry(name.encode("utf-8"), ctypes.byref(result)))
+    check(entry(_ffi.c_string(name), ctypes.byref(result)))
     return json.loads(_ffi.take_string(result.value))
 
 

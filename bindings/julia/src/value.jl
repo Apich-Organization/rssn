@@ -104,6 +104,8 @@ function value(session::Session, x::Complex)
     return Value(session, out[])
 end
 
+value(session::Session, x::Rational) = call_value(session, "divide", numerator(x), denominator(x))
+
 function value(session::Session, x::Real)
     out = Ref{UInt32}(0)
     _check(value_new_float(session.ptr, x, out))
@@ -137,15 +139,17 @@ end
 """
     value(session, x::Union{AbstractArray, Tuple}) -> Value
 
-A floating-point array becomes a dense Float tensor, preserving rank and
-empty extents. A vector of integers stays `tensor<int>`. Higher-rank real
-arrays use the Float tensor constructor. Julia arrays are
-column-major and the ABI is row-major, so the data is transposed on the way
-out and [`tensor`](@ref) transposes it back.
+A floating-point array becomes a dense Float tensor. Arrays of integers,
+rationals, booleans and complex numbers keep their element kind and shape,
+including rank zero and empty dimensions. Values enter the ABI in row-major
+order. Use [`tensor`](@ref) for a dense floating-point extraction.
 """
 function value(session::Session, x::Union{AbstractArray, Tuple})
+    if x isa AbstractArray && isconcretetype(eltype(x)) && eltype(x) <: Union{Integer,Rational,Complex}
+        return tensor_cells(session, x; exemplar=isempty(x) ? zero(eltype(x)) : nothing)
+    end
     if x isa AbstractArray && (eltype(x) <: AbstractFloat ||
-            (ndims(x) >= 2 && eltype(x) <: Number))
+            (ndims(x) >= 2 && eltype(x) <: Real))
         rank = ndims(x)
         shape = Csize_t[size(x, axis) for axis in 1:rank]
         storage = rank < 2 ? x : permutedims(x, rank:-1:1)
@@ -173,8 +177,6 @@ function tensor_cells(session::Session, x::AbstractArray; exemplar=nothing)
     if exemplar !== nothing && !isempty(x)
         throw(ArgumentError("an element exemplar requires an empty tensor"))
     end
-    as_cell(element) = element isa Rational ?
-        call_value(session, "divide", numerator(element), denominator(element)) : value(session, element)
     rank = ndims(x)
     shape = Csize_t[size(x, axis) for axis in 1:rank]
     storage = rank < 2 ? x : permutedims(x, rank:-1:1)
@@ -182,12 +184,12 @@ function tensor_cells(session::Session, x::AbstractArray; exemplar=nothing)
         if element isa Union{AbstractArray, Tuple}
             throw(ArgumentError("supply a rectangular array or explicit Value cells"))
         else
-            as_cell(element)
+            value(session, element)
         end for element in vec(storage)
     ]
     cells = UInt32[member.cell for member in members]
     out = Ref{UInt32}(0)
-    proof = exemplar === nothing ? nothing : as_cell(exemplar)
+    proof = exemplar === nothing ? nothing : value(session, exemplar)
     exemplar_cell = proof === nothing ? UInt32(0) : proof.cell
     GC.@preserve members proof _check(value_new_tensor_cells(session.ptr, cells, shape, exemplar_cell, out))
     return Value(session, out[])

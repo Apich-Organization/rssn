@@ -213,6 +213,15 @@ number(session::Session, value::Real) =
 
 """The exact fraction `numerator / denominator`."""
 function rational(session::Session, numerator::Integer, denominator::Integer = 1)
+    iszero(denominator) && throw(RssnError(Int32(13), "zero denominator"))
+    if !(typemin(Int64) <= numerator <= typemax(Int64) && typemin(Int64) <= denominator <= typemax(Int64))
+        exact = call_value(session, "divide", numerator, denominator)
+        try
+            return term(exact)
+        finally
+            close(exact)
+        end
+    end
     handle = term_rational(session.ptr, numerator, denominator)
     handle == NO_TERM && throw(RssnError(Int32(13), last_error()))
     return Term(session, handle)

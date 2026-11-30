@@ -1212,7 +1212,7 @@ enum RssnStatus rssn_value_with_coherent_dimension(const struct RssnSession *ses
                                                    uint32_t *out);
 
 /**
- * The crate version, e.g. `"3.0.0-beta.1"`. Static; do not free.
+ * The crate version, e.g. `"0.3.0"`. Static; do not free.
  */
 const char *rssn_version(void);
 

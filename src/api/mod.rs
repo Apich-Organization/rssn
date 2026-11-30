@@ -419,6 +419,13 @@ impl Config {
 pub enum ComputeError {
     /// The embedding host cancelled the computation.
     Cancelled,
+    /// A term belongs to a different session.
+    ForeignTerm {
+        /// The session that owns the term.
+        expected: crate::kernel::value::SessionId,
+        /// The session that received it.
+        got: crate::kernel::value::SessionId,
+    },
     /// A rule set failed to install.
     Rule(RuleError),
     /// Input text could not be parsed.
@@ -442,6 +449,9 @@ impl fmt::Display for ComputeError {
     ) -> fmt::Result {
         match self {
             | Self::Cancelled => write!(f, "computation cancelled"),
+            | Self::ForeignTerm { expected, got } => {
+                write!(f, "term belongs to {expected}, not to {got}")
+            },
             | Self::Rule(e) => write!(f, "{e}"),
             | Self::Parse(e) => write!(f, "{e}"),
             | Self::UnknownOperator(name) => write!(f, "unknown operator `{name}`"),
@@ -688,6 +698,7 @@ impl Default for Session {
 }
 
 /// A handle to a term of a [`Session`]. Cheap to copy.
+/// Infallible expression builders panic if combined terms come from different sessions.
 #[derive(Copy, Clone)]
 pub struct Term<'s> {
     session: &'s Session,
@@ -877,13 +888,16 @@ impl Session {
     /// Applies the operator named `op` to `args`.
     ///
     /// # Errors
-    /// Fails when the operator is unknown or does not take that many
-    /// arguments.
+    /// Fails when the operator is unknown, the arity is wrong, or an
+    /// argument belongs to another session.
     pub fn call<'s>(
         &'s self,
         op: &str,
         args: &[Term<'s>],
     ) -> Result<Term<'s>, ComputeError> {
+        for term in args {
+            term.check_owner(self)?;
+        }
         let mut inner = self.inner.borrow_mut();
         let unknown = || ComputeError::UnknownOperator(op.to_owned());
         let id = inner.graph.ops().lookup(op).ok_or_else(unknown)?;
@@ -898,6 +912,7 @@ impl Session {
     /// Reduces `term` to the target phase of `config`.
     ///
     /// # Errors
+    /// * [`ComputeError::ForeignTerm`] if `term` belongs to another session;
     /// * [`ComputeError::Rule`] if a rule set of `config` fails to install;
     /// * [`ComputeError::NotNumeric`] if a numeric target cannot be met;
     /// * [`ComputeError::Inconsistent`] if an unsound rule was detected.
@@ -907,6 +922,7 @@ impl Session {
         config: &Config,
     ) -> Result<Answer<'s>, ComputeError> {
         crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
+        term.check_owner(self)?;
         let mut guard = self.inner.borrow_mut();
         let inner = &mut *guard;
         let index = template_index(inner, config)?;
@@ -978,7 +994,12 @@ impl Session {
         let inner = &mut *guard;
         let index = match template_index(inner, config) {
             | Ok(i) => i,
-            | Err(e) => return terms.iter().map(|_| Err(e.clone())).collect(),
+            | Err(e) => {
+                return terms
+                    .iter()
+                    .map(|term| term.check_owner(self).and_then(|()| Err(e.clone())))
+                    .collect();
+            },
         };
         let key = inner
             .cache
@@ -988,6 +1009,9 @@ impl Session {
         let mut slots: Vec<Option<Result<cache::StoredAnswer, ComputeError>>> = terms
             .iter()
             .map(|t| {
+                if let Err(error) = t.check_owner(self) {
+                    return Some(Err(error));
+                }
                 key.as_ref()
                     .and_then(|key| inner.cache.answer(index, t.node, key))
             })
@@ -1800,6 +1824,10 @@ impl<'s> Term<'s> {
         op: crate::graph::OpId,
         other: Self,
     ) -> Self {
+        assert!(
+            other.belongs_to(self.session),
+            "terms belong to different sessions"
+        );
         let node = self
             .session
             .inner
@@ -1810,6 +1838,9 @@ impl<'s> Term<'s> {
     }
 
     /// `self ^ exponent`.
+    ///
+    /// # Panics
+    /// Panics if the exponent is a term from a different session.
     #[must_use]
     pub fn pow(
         self,
@@ -1817,10 +1848,34 @@ impl<'s> Term<'s> {
     ) -> Self {
         self.binary(core::POW, exponent.into_term(self.session))
     }
+
+    fn belongs_to(
+        self,
+        session: &Session,
+    ) -> bool {
+        std::ptr::eq(self.session, session)
+    }
+
+    fn check_owner(
+        self,
+        session: &Session,
+    ) -> Result<(), ComputeError> {
+        if self.belongs_to(session) {
+            Ok(())
+        } else {
+            Err(ComputeError::ForeignTerm {
+                expected: self.session.id,
+                got: session.id,
+            })
+        }
+    }
 }
 
 #[cold]
 fn missing_operator(error: &ComputeError) -> ! {
+    if matches!(error, ComputeError::ForeignTerm { .. }) {
+        panic!("rssn: {error}");
+    }
     panic!("rssn: {error}; the session was created without the rule set that defines it")
 }
 

@@ -10,6 +10,10 @@ ABI that would break a binding is visible in one place.
 The authoritative descriptions are `src/ffi/mod.rs` (the ABI's own "limitations
 and coverage" section), `docs/KERNEL.md` and `docs/DIMENSIONS.md`.
 
+C ABI text parameters use NUL-terminated UTF-8. For an embedded NUL in an expression, name, record key or text value, Python raises `ValueError`. The C++ client rejects the same input in `std::string` and `std::string_view` with `Status::InvalidArgument`. Unicode characters such as `θ` are valid.
+
+Python and Julia distinguish typed arrays from scalar values. Integer, Boolean and complex arrays retain their shape and element kind, including zero-dimensional and empty arrays. Complex components use binary64. Floating-point arrays use the dense binary64 path. In Python, `np.float32(2)` is a scalar and `np.array(2, dtype=np.int64)` is a rank-zero integer tensor. Python also keeps integers exactly when a rectangular numeric list contains integers that binary64 would round or overflow. Use a floating dtype explicitly when a numerical kernel requires it. Julia rational scalar and array values preserve their exact numerator and denominator.
+
 ## Handles and lifetimes
 
 | Rule | Consequence in the bindings |
@@ -160,6 +164,8 @@ each string with `rssn_string_free`. Use `Session::op_info_json` to examine
 signatures before choosing the index.
 
 ```cpp
+#include "rssn/value.hpp"
+
 rssn::client::Session session;
 auto key = session.op_key("num_number_theory_gcd_u128");
 auto a = rssn::client::value_integer_decimal(session.raw(), "79228162514264337593543950336");

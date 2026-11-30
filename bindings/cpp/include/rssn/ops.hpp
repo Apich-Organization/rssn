@@ -6356,8 +6356,7 @@ inline Term acf(const Term &a0, const Term &a1) {
 }
 
 /// `acos(x)`: principal inverse cosine of `x`, in `[0, pi]` for real `x` in
-/// `[-1, 1]`. `acos(x)` as a ball, for `|x| <= 1`. # Errors Fails outside `[-1,
-/// 1]` or when an exponent leaves the range.
+/// `[-1, 1]`.
 inline Term acos(const Term &a0) {
   Term args[] = {a0};
   return apply("acos", args, 1);
@@ -6804,8 +6803,7 @@ inline Term asech(const Term &a0) {
 }
 
 /// `asin(x)`: principal inverse sine of `x`, in `[-pi/2, pi/2]` for real `x` in
-/// `[-1, 1]`. `asin(x)` as a ball, for `|x| <= 1`. # Errors Fails outside `[-1,
-/// 1]` or when an exponent leaves the range.
+/// `[-1, 1]`.
 inline Term asin(const Term &a0) {
   Term args[] = {a0};
   return apply("asin", args, 1);
@@ -6845,17 +6843,14 @@ inline Term at(const Term &a0, const Term &a1, const Term &a2) {
 }
 
 /// `atan(x)`: principal inverse tangent of `x`, in `(-pi/2, pi/2)` for real
-/// `x`. `atan(x)` as a ball. # Errors Fails when an exponent leaves the
-/// representable range.
+/// `x`.
 inline Term atan(const Term &a0) {
   Term args[] = {a0};
   return apply("atan", args, 1);
 }
 
 /// `atan2(y, x)`: two-argument arctangent of `(y, x)`, giving the angle in
-/// `(-pi, pi]` from the positive x-axis. `atan2(y, x)` as a ball, with the
-/// quadrant resolved. # Errors Fails when both operands are zero or an exponent
-/// leaves the range.
+/// `(-pi, pi]` from the positive x-axis.
 inline Term atan2(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("atan2", args, 2);
@@ -7569,8 +7564,9 @@ inline Term cayley_hamilton(const Term &a0) {
 }
 
 /// `cayley_transform(z)`: Cayley transform `(z - I) / (z + I)` mapping the
-/// upper half-plane to the unit disk. Cayley transform $C(z) = \\frac{z - i}{z
-/// + i}$ mapping the upper half-plane to the unit disk.
+/// upper half-plane to the unit disk. `cayley_transform(z)` returns the Möbius
+/// map `(z - i) / (z + i)`. Its pole is at `-i`. On the upper half-plane its
+/// image is the open unit disk.
 inline Term cayley_transform(const Term &a0) {
   Term args[] = {a0};
   return apply("cayley_transform", args, 1);
@@ -7598,8 +7594,7 @@ inline Term cball_acosh(const Term &a0) {
   return apply("cball_acosh", args, 1);
 }
 
-/// `cball_add(a, b)`: sum of two complex balls `list(re, im, rad)`. Addition
-/// `self + other`.
+/// `cball_add(a, b)`: sum of two complex balls `list(re, im, rad)`.
 inline Term cball_add(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("cball_add", args, 2);
@@ -7696,14 +7691,13 @@ inline Term cball_ln(const Term &a0) {
 }
 
 /// `cball_mul(a, b)`: product of two complex balls `list(re, im, rad)`.
-/// Multiplication `self * other`.
 inline Term cball_mul(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("cball_mul", args, 2);
 }
 
 /// `cball_overlaps(a, b)`: returns `1` if complex balls `a` and `b` overlap,
-/// else `0`. Whether two balls intersect.
+/// else `0`. Whether two balls may intersect.
 inline Term cball_overlaps(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("cball_overlaps", args, 2);
@@ -8049,9 +8043,9 @@ inline Term cholesky(const Term &a0) {
 }
 
 /// `chordal_distance(z1, z2)`: spherical chordal distance `2*abs(z1 - z2) /
-/// sqrt((1 + abs(z1)^2)*(1 + abs(z2)^2))` on `S^2`. Spherical chordal distance
-/// on the Riemann sphere: `2 * |z1 - z2| / sqrt((1 + |z1|^2) * (1 + |z2|^2))`.
-/// Overflow-safe for large moduli.
+/// sqrt((1 + abs(z1)^2)*(1 + abs(z2)^2))` on `S^2`. `chordal_distance(z1, z2)`
+/// returns the Euclidean distance of the images on the unit sphere. `2 * |z1 -
+/// z2| / sqrt((1 + |z1|^2) * (1 + |z2|^2))`. Overflow-safe for large moduli.
 inline Term chordal_distance(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("chordal_distance", args, 2);
@@ -8255,8 +8249,8 @@ inline Term circle(const Term &a0, const Term &a1) {
   return apply("circle", args, 2);
 }
 
-/// `cis(t)`: unit complex number `cos(t) + I*sin(t)`. Unit complex number
-/// `cos(theta) + i * sin(theta)`.
+/// `cis(t)`: unit complex number `cos(t) + I*sin(t)`. `cis(theta)` returns the
+/// unit complex number `cos(theta) + i * sin(theta)`. The angle is in radians.
 inline Term cis(const Term &a0) {
   Term args[] = {a0};
   return apply("cis", args, 1);
@@ -8564,8 +8558,7 @@ inline Term cos_integral_complex(const Term &a0, const Term &a1) {
   return apply("cos_integral_complex", args, 2);
 }
 
-/// `cosh(x)`: hyperbolic cosine `(e^x + e^-x) / 2`. `cosh(x)` as a ball. #
-/// Errors Fails when an exponent leaves the representable range.
+/// `cosh(x)`: hyperbolic cosine `(e^x + e^-x) / 2`.
 inline Term cosh(const Term &a0) {
   Term args[] = {a0};
   return apply("cosh", args, 1);
@@ -8870,8 +8863,8 @@ inline Term cross_entropy(const Term &a0, const Term &a1) {
 }
 
 /// `cross_ratio(z1, z2, z3, z4)`: Möbius-invariant cross ratio `((z1 - z3)*(z2
-/// - z4)) / ((z1 - z4)*(z2 - z3))`. Computes the cross ratio `(z_1, z_2; z_3,
-/// z_4) = \\frac{(z_1 - z_3)(z_2 - z_4)}{(z_1 - z_4)(z_2 - z_3)}`.
+/// - z4)) / ((z1 - z4)*(z2 - z3))`. `cross_ratio(z1, z2, z3, z4)` computes
+/// `((z1 - z3) * (z2 - z4)) / ((z1 - z4) * (z2 - z3))`.
 inline Term cross_ratio(const Term &a0, const Term &a1, const Term &a2,
                         const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -9878,8 +9871,7 @@ inline Term exists(const Term &a0, const Term &a1) {
   return apply("exists", args, 2);
 }
 
-/// `exp(x)`: natural exponential function `e^x`. `exp(x)` as a ball. # Errors
-/// Fails when an exponent leaves the representable range.
+/// `exp(x)`: natural exponential function `e^x`.
 inline Term exp(const Term &a0) {
   Term args[] = {a0};
   return apply("exp", args, 1);
@@ -11970,8 +11962,7 @@ inline Term hann_window(const Term &a0) {
 }
 
 /// `harmonic(n)`: `n`-th harmonic number `H_n = sum_{k=1}^n 1/k` (analytically
-/// continued via `psi(x + 1) + gamma`). The `n`-th harmonic number
-/// `sum_{k=1..n} 1/k`, with `H_0 = 0`.
+/// continued via `psi(x + 1) + gamma`).
 inline Term harmonic(const Term &a0) {
   Term args[] = {a0};
   return apply("harmonic", args, 1);
@@ -12611,8 +12602,8 @@ inline Term inverse_laplace(const Term &a0, const Term &a1, const Term &a2) {
 }
 
 /// `inverse_mellin_transform(F, s, x)`: symbolic inverse Mellin transform.
-/// Numerical inverse Mellin transform $f(x) = \\frac{1}{2\\pi i} \\int_{c - i
-/// T}^{c + i T} x^{-s} F(s) \\, ds$.
+/// Estimates inverse Mellin on the vertical line segment `c + i[-t_max,
+/// t_max]`.
 inline Term inverse_mellin_transform(const Term &a0, const Term &a1,
                                      const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -12887,8 +12878,8 @@ inline Term jordan_blocks(const Term &a0) {
   return apply("jordan_blocks", args, 1);
 }
 
-/// `joukowsky(z)`: Joukowsky conformal map `(z + 1/z) / 2`. Joukowsky airfoil
-/// transformation $J(z) = \\frac{1}{2}(z + 1/z)$.
+/// `joukowsky(z)`: Joukowsky conformal map `(z + 1/z) / 2`. `joukowsky(z)`
+/// returns the Joukowsky airfoil transformation `(z + 1/z)/2`.
 inline Term joukowsky(const Term &a0) {
   Term args[] = {a0};
   return apply("joukowsky", args, 1);
@@ -13396,6 +13387,9 @@ inline Term lerch(const Term &a0, const Term &a1, const Term &a2) {
 
 /// `lerch_phi_complex(zr, zi, sr, si, ar, ai)`: `list(re, im)` of `Phi(z, s,
 /// a)`. Complex Lerch transcendent `Phi(z, s, a) = sum_{n>=0} z^n / (n + a)^s`.
+/// For positive real parts of `s` and `a`, the Euler integral continues the
+/// series outside the unit disk. On the real cut `z > 1`, the value is the
+/// limit from below, as for [`polylog_complex`].
 inline Term lerch_phi_complex(const Term &a0, const Term &a1, const Term &a2,
                               const Term &a3, const Term &a4, const Term &a5) {
   Term args[] = {a0, a1, a2, a3, a4, a5};
@@ -13770,9 +13764,7 @@ template <class... Args> inline Term list(Args &&...args) {
 /// A literal leaf: a number, a truth value, a string or a blob.
 inline Term lit() { return apply("lit", nullptr, 0); }
 
-/// `ln(x)`: natural logarithm (base `e`) of `x`. `ln(x)` as a ball, for `x >
-/// 0`. # Errors Fails for a non-positive operand or when an exponent leaves the
-/// range.
+/// `ln(x)`: natural logarithm (base `e`) of `x`.
 inline Term ln(const Term &a0) {
   Term args[] = {a0};
   return apply("ln", args, 1);
@@ -14229,14 +14221,7 @@ inline Term median_of(const Term &a0) {
 }
 
 /// `meijer_g(a_list, b_list, n, m, z)`: Meijer G-function `G_{p,q}^{m,n}(z | a;
-/// b)` with elementary reductions. Value of `G^{m,n}_{p,q}(z | a; b)`, the
-/// Meijer G-function, at complex parameters and complex `z` (principal branch;
-/// see the module documentation). `p = a.len()` and `q = b.len()`. Returns
-/// `None` for invalid orders (`m > q` or `n > p`), non-finite inputs, `z = 0`
-/// where the limit does not exist, or when a finite value cannot be resolved.
-/// The single-pole exponential reduction uses its closed form. Residue series
-/// use the Mellin-Barnes integral as an independent cross-check where it
-/// applies.
+/// b)` with elementary reductions.
 inline Term meijer_g(const Term &a0, const Term &a1, const Term &a2,
                      const Term &a3, const Term &a4) {
   Term args[] = {a0, a1, a2, a3, a4};
@@ -14280,8 +14265,8 @@ inline Term mellin_barnes_to_meijer_g(const Term &a0, const Term &a1,
 }
 
 /// `mellin_transform(f, x, s)`: symbolic Mellin transform `int_0^oo x^(s-1)
-/// f(x) dx`. Numerical Mellin transform `\\mathcal{M}[f](s) = \\int_0^\\infty
-/// x^{s-1} f(x) \\, dx` via the substitution `x = e^u` (`u \\in [-L, L]`).
+/// f(x) dx`. Estimates the Mellin transform on `[exp(-log_bound),
+/// exp(log_bound)]`.
 inline Term mellin_transform(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("mellin_transform", args, 3);
@@ -14699,12 +14684,10 @@ inline Term mp_to_float(const Term &a0) {
 
 /// `mpc_plan(a, b, c, d, x0, reference, horizon, q, r)`: `list(u,
 /// predicted_states, objective, iterations)` of one receding-horizon step
-/// solved as a condensed quadratic program. Computes one MPC step. The
-/// quadratic program is condensed: the predicted states are eliminated with the
-/// prediction matrices, leaving only the control moves over the control
-/// horizon. Moves beyond the control horizon are held at zero. # Errors Returns
-/// an error for a continuous model, inconsistent option lengths, or a failed
-/// quadratic program.
+/// solved as a condensed quadratic program. Computes one MPC step. The state
+/// trajectory is eliminated before solving the control moves. Moves beyond the
+/// control horizon are held at zero. # Errors Returns an error for invalid
+/// data, an unsupported model, or a failed QP.
 inline Term mpc_plan(const Term &a0, const Term &a1, const Term &a2,
                      const Term &a3, const Term &a4, const Term &a5,
                      const Term &a6, const Term &a7, const Term &a8) {
@@ -15459,9 +15442,9 @@ inline Term num_analysis_band_lu_solve(const Term &a0, const Term &a1) {
 /// Fixed Clenshaw–Curtis quadrature of a scalar compiled integrand. Order is
 /// rounded up to an even number of at least two; the return unit is coordinate
 /// times integrand. [`clenshaw_curtis`] with the node evaluations spread over
-/// the pool. Node values are collected in node order and the weighted terms are
-/// summed in that order, so the value is bit-identical to [`clenshaw_curtis`]
-/// for every thread count.
+/// the pool. Weighted terms are collected in node order and summed in that
+/// order, so the value is bit-identical to [`clenshaw_curtis`] for every thread
+/// count.
 inline Term num_analysis_clenshaw_curtis_parallel(const Term &a0,
                                                   const Term &a1,
                                                   const Term &a2,
@@ -16290,10 +16273,9 @@ inline Term num_analysis_filon2d_complex_compiled(
 /// Fixed Gauss–Legendre quadrature of a scalar compiled integrand. Bounds share
 /// the input units; the supplied output reference witnesses the integrand
 /// units. Order is 1..=4096. [`gauss_legendre`] with the `n` node evaluations
-/// spread over the pool. The node values are independent and are collected in
-/// node order, and the weighted terms are still summed in that order, so the
-/// value is bit-identical to [`gauss_legendre`] for every thread count. Most
-/// useful when one evaluation of `f` is expensive.
+/// spread over the pool. The weighted terms are independent and summed in node
+/// order, so the value is bit-identical to [`gauss_legendre`] for every thread
+/// count. Most useful when one evaluation of `f` is expensive.
 inline Term num_analysis_gauss_legendre_parallel(const Term &a0, const Term &a1,
                                                  const Term &a2, const Term &a3,
                                                  const Term &a4) {
@@ -20783,9 +20765,9 @@ inline Term num_analysis_signal_stft(const Term &a0, const Term &a1,
 /// Two-phase nonnegative simplex with selectable Dantzig, SteepestEdge or Bland
 /// pricing and an exact total pivot budget. Two-phase tableau simplex with a
 /// selectable pricing rule and an explicit total pivot budget across Phase I
-/// and Phase II. # Errors Returns an error string when the total number of
-/// pivots across Phase I and Phase II would exceed `max_iter` before
-/// optimality, infeasibility, or unboundedness is determined.
+/// and Phase II. # Errors Returns an error for malformed or nonfinite input,
+/// cancellation, or when reaching a decision would require more than `max_iter`
+/// pivots.
 inline Term num_analysis_simplex_budgeted(const Term &a0, const Term &a1,
                                           const Term &a2, const Term &a3,
                                           const Term &a4, const Term &a5,
@@ -22585,6 +22567,9 @@ inline Term num_analysis_yee_pole_lorentz(const Term &a0, const Term &a1,
 /// impedance and electric-field references define c=epsilon0=mu0=1native
 /// coordinates. H uses E/Z, time L/c, energy E²L³/(Zc), conductivity1/(ZL).
 /// Grid≤4096and source/work bounds precede execution. Runs `steps` steps.
+/// Large, fully periodic vacuum grids without sources can keep all six fields
+/// on the selected GPU between the magnetic and electric half steps. Other
+/// configurations advance on the CPU.
 inline Term num_analysis_yee_run(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_analysis_yee_run", args, 2);
@@ -22772,7 +22757,8 @@ inline Term num_backend_arity(const Term &a0) {
 }
 
 /// List valid backend selectors discovered on this host. The first device query
-/// can initialize GPU adapters.
+/// can initialize GPU adapters. Lists selectors supported by this build and its
+/// discovered devices. The first call may initialize the GPU device registry.
 inline Term num_backend_available() {
   return apply("num_backend_available", nullptr, 0);
 }
@@ -22879,9 +22865,10 @@ inline Term num_backend_compile_current(const Term &a0, const Term &a1,
 /// Current snapshots environment; scoped compile selects its backend
 /// explicitly. Process-default changes require an explicit action string.
 /// Kind/session/lifetime and units are checked; release invalidates every
-/// handle copy. The backend numeric kernels compile with: the innermost
-/// [`with_backend`] scope, else the process default ([`set_default`]), else the
-/// [`Interpreter`].
+/// handle copy. Returns the backend numeric kernels compile with. A thread
+/// scope takes priority over a process override, then the automatic choice. On
+/// supported JIT hosts this starts with the CPU tape and compiles hot programs
+/// in the background.
 inline Term num_backend_current() {
   return apply("num_backend_current", nullptr, 0);
 }
@@ -22923,7 +22910,11 @@ inline Term num_backend_name(const Term &a0) {
 }
 
 /// Resolve a named backend into a session-owned handle for measured
-/// compilation. An unavailable selector returns Unsupported.
+/// compilation. An unavailable selector returns Unsupported. Resolves `auto`,
+/// `interpreter`, `tiered`, `cranelift`, a CPU selector, or a device ID from
+/// [`available`]. `jit` is an alias for `cranelift`. `gpu` picks the first
+/// discovered `wgpu` adapter. # Errors Returns [`BackendError::Codegen`] when
+/// the requested backend is unavailable.
 inline Term num_backend_named(const Term &a0) {
   Term args[] = {a0};
   return apply("num_backend_named", args, 1);
@@ -22962,7 +22953,10 @@ inline Term num_backend_release(const Term &a0) {
 }
 
 /// Set a named process default and return its resolved selector. Use auto to
-/// clear the override. Thread-local overrides keep priority.
+/// clear the override. Thread-local overrides keep priority. Sets the process
+/// default to a named backend and returns its canonical selector. `auto` clears
+/// the process override. Thread scopes retain priority. # Errors Returns
+/// [`BackendError::Codegen`] when the requested backend is unavailable.
 inline Term num_backend_select_default(const Term &a0) {
   Term args[] = {a0};
   return apply("num_backend_select_default", args, 1);
@@ -22978,8 +22972,8 @@ inline Term num_backend_select_default(const Term &a0) {
 /// Current snapshots environment; scoped compile selects its backend
 /// explicitly. Process-default changes require an explicit action string.
 /// Kind/session/lifetime and units are checked; release invalidates every
-/// handle copy. Sets the process-wide default backend (`None` restores the
-/// interpreter).
+/// handle copy. Sets the process-wide default backend. `None` restores
+/// automatic selection.
 inline Term num_backend_set_default(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_backend_set_default", args, 2);
@@ -23266,8 +23260,8 @@ inline Term num_cad_mesh_arrays(const Term &a0) {
 /// Combines outward-wound convex meshes by union, difference or intersection
 /// within fixed evaluation limits. Inputs and result share the same coherent
 /// length frame. Combines the closed meshes `a` and `b` with the operation
-/// `op`. # Errors Returns `Err` when a mesh has no non-degenerate triangle, so
-/// that no solid can be built from it.
+/// `op`. # Errors Returns `Err` when an operand has no non-degenerate triangles
+/// or when the bounded Boolean calculation cannot resolve the input.
 inline Term num_cad_mesh_boolean(const Term &a0, const Term &a1,
                                  const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -23282,8 +23276,8 @@ inline Term num_cad_mesh_euler_characteristic(const Term &a0) {
 }
 
 /// Checks that every edge of the nonempty indexed surface has exactly two
-/// incident triangles. Whether every undirected edge of `mesh` is shared by
-/// exactly two triangles.
+/// incident triangles. Whether every undirected edge belongs to exactly two
+/// faces of a valid mesh.
 inline Term num_cad_mesh_is_closed(const Term &a0) {
   Term args[] = {a0};
   return apply("num_cad_mesh_is_closed", args, 1);
@@ -23826,7 +23820,8 @@ inline Value num_complex_cauchy_riemann_checked(Args &&...args) {
 /// polar Cauchy–Riemann residuals with separate radial and angular steps.
 /// Invalid or collapsed stencils and exhaustion of the total callback budget
 /// produce errors. Numerical polar Cauchy-Riemann residual `(r * u_r - v_theta,
-/// u_theta + r * v_r)` at `(r, theta)`.
+/// u_theta + r * v_r)` at `(r, theta)`. The finite radial stencil must remain
+/// nonnegative.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -23913,9 +23908,7 @@ inline Value num_complex_coords_branch_jump_checked(Args &&...args) {
 
 /// `chordal_distance(z1, z2)` returns the Euclidean distance of the images on
 /// the unit sphere. `2 * |z1 - z2| / sqrt((1 + |z1|^2) * (1 + |z2|^2))`.
-/// Overflow-safe for large moduli. Spherical chordal distance on the Riemann
-/// sphere: `2 * |z1 - z2| / sqrt((1 + |z1|^2) * (1 + |z2|^2))`. Overflow-safe
-/// for large moduli.
+/// Overflow-safe for large moduli.
 inline Term num_complex_coords_chordal_distance(const Term &a0,
                                                 const Term &a1) {
   Term args[] = {a0, a1};
@@ -23923,7 +23916,7 @@ inline Term num_complex_coords_chordal_distance(const Term &a0,
 }
 
 /// `cis(theta)` returns the unit complex number `cos(theta) + i * sin(theta)`.
-/// The angle is in radians. Unit complex number `cos(theta) + i * sin(theta)`.
+/// The angle is in radians.
 inline Term num_complex_coords_cis(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_coords_cis", args, 1);
@@ -23985,7 +23978,6 @@ inline Term num_complex_coords_sign(const Term &a0) {
 }
 
 /// `spherical_metric_factor(z)` returns the conformal factor `2 / (1 + |z|^2)`.
-/// Spherical metric conformal factor `2 / (1 + |z|^2)`.
 inline Term num_complex_coords_spherical_metric_factor(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_coords_spherical_metric_factor", args, 1);
@@ -24003,7 +23995,8 @@ inline Term num_complex_coords_sqrt_cut(const Term &a0, const Term &a1) {
 
 /// Returns a measured radius and the principal angle in radians. Signed zero
 /// selects the angle on the negative real axis. Polar coordinates `(r, theta)`
-/// with `r = |z|` and `theta = arg(z) in (-pi, pi]`.
+/// with `r = |z|` and the signed principal angle. On the negative real axis,
+/// signed zero distinguishes the two lips at ±π.
 inline Term num_complex_coords_to_polar(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_coords_to_polar", args, 1);
@@ -24021,7 +24014,8 @@ inline Term num_complex_coords_to_riemann_sphere(const Term &a0) {
 
 /// Unwraps phases in radians of nonzero samples with a shared coordinate
 /// dimension. Consecutive increments are in (−π, π]. Unwraps the phase
-/// `arg(samples[k])` continuously along a sampled path.
+/// `arg(samples[k])` continuously along a sampled path. The increment
+/// convention is `(-π, π]`.
 inline Term num_complex_coords_unwrap_phase(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_coords_unwrap_phase", args, 1);
@@ -24074,7 +24068,7 @@ inline Value num_complex_derivative_scaled(Args &&...args) {
 }
 
 /// `num_complex_disk_add(a, b)` encloses every sum of points in two disks of
-/// the same dimension. Addition `self + other`.
+/// the same dimension.
 inline Term num_complex_disk_add(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_add", args, 2);
@@ -24082,15 +24076,15 @@ inline Term num_complex_disk_add(const Term &a0, const Term &a1) {
 
 /// Encloses the principal Bessel function J of nonnegative real or negative
 /// integral order. Fractional orders use the principal branch on dimensionless
-/// disks. Complex Bessel function `J_nu(z)` enclosure for real `nu >= 0`, using
-/// `|J_nu'(w)| = 0.5 * |J_{nu-1}(w) - J_{nu+1}(w)|` Lipschitz bound.
+/// disks. Encloses the principal Bessel function J for nonnegative real or
+/// negative integral order.
 inline Term num_complex_disk_bessel_j(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_bessel_j", args, 2);
 }
 
 /// `num_complex_disk_center(disk)` returns the disk center as a complex
-/// quantity.
+/// quantity. Center of the closed disk.
 inline Term num_complex_disk_center(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_center", args, 1);
@@ -24098,10 +24092,7 @@ inline Term num_complex_disk_center(const Term &a0) {
 
 /// Krawczyk existence and uniqueness test. The callback must enclose the
 /// function and derivative on each entire normalized disk. None means the test
-/// could not certify a root. Certifies existence and uniqueness of a simple
-/// complex root of `f` inside `ball`. Uses the 1D complex Krawczyk operator:
-/// `K(B) = m - f(m)/f'(m) + (1 - f'(B)/f'(m)) * (B - m)`. Returns `Some(K(B))`
-/// if `K(B)` lies strictly inside `ball`.
+/// could not certify a root.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24114,10 +24105,7 @@ inline Value num_complex_disk_certify_root(Args &&...args) {
 
 /// Checks the strict Rouché inequality on every covering disk of the normalized
 /// circle. Both callbacks must enclose their functions on the entire input disk
-/// and the functions must be holomorphic in the enclosed region. Certifies
-/// Rouché's theorem on the circle `|z - center| = radius` by covering the
-/// circle with `segments` overlapping [`ComplexBall`]s and checking
-/// `|g(B)|_upper < |f(B)|_lower` on every segment.
+/// and the functions must be holomorphic in the enclosed region.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24130,12 +24118,7 @@ inline Value num_complex_disk_certify_rouche(Args &&...args) {
 
 /// Krawczyk existence and uniqueness test for a normalized complex box. The
 /// Jacobian callback must enclose every derivative on the entire box. None
-/// means no certificate was obtained. Multi-dimensional complex Krawczyk root
-/// certification for `F(z) = 0`. Given a box `balls` (`[B_0, ..., B_{n-1}]`),
-/// midpoint evaluation `f_mid = F(m)`, and Jacobian enclosure `jac_box =
-/// J_F(B)` (evaluated over `balls`), computes `K(B) = m - R * f_mid + (I - R *
-/// J_F(B)) * (B - m)` where `R ~ J_F(m)^{-1}`. Returns `Some(K(B))` if every
-/// component `K(B)_i` lies strictly inside `B_i`.
+/// means no certificate was obtained.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24155,8 +24138,8 @@ inline Term num_complex_disk_conj(const Term &a0) {
 
 /// `num_complex_disk_contains(disk, point)` tests whether the point may lie in
 /// the closed disk. Uncertainty due to rounding at its boundary counts as
-/// possible membership. Whether `z` lies in this closed disk (checked with
-/// outward tolerance on `|z - mid|`).
+/// possible membership. Whether a finite `z` may lie in this closed disk. A
+/// roundoff-sized uncertainty at the boundary counts as possible membership.
 inline Term num_complex_disk_contains(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_contains", args, 2);
@@ -24211,17 +24194,16 @@ inline Term num_complex_disk_div(const Term &a0, const Term &a1) {
 }
 
 /// Encloses the complex error function for a dimensionless disk, using an
-/// explicit series remainder or a whole-disk integral bound. Complex error
-/// function enclosure `erf(z)` via midpoint evaluation + Lipschitz derivative
-/// bound `|erf'(w)| = (2/sqrt(pi)) * |exp(-w^2)|`.
+/// explicit series remainder or a whole-disk integral bound. Encloses the
+/// complex error function using a bounded series or an integral bound.
 inline Term num_complex_disk_erf(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_erf", args, 1);
 }
 
 /// Encloses complex Gamma for a dimensionless disk on the supported log-Gamma
-/// domain. None indicates an unavailable finite enclosure. Complex gamma
-/// enclosure `Gamma(z) = exp(ln_gamma(z))` away from `(-inf, 0]`.
+/// domain. None indicates an unavailable finite enclosure. Encloses the complex
+/// gamma function through the principal log-gamma enclosure.
 inline Term num_complex_disk_gamma(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_gamma", args, 1);
@@ -24429,9 +24411,8 @@ inline Term num_complex_disk_jet_variable(const Term &a0) {
 }
 
 /// Encloses principal log Gamma on a dimensionless disk off the nonpositive
-/// real cut. Uses outward recurrence and a bounded Stirling remainder. Complex
-/// log-gamma enclosure `ln(Gamma(z))` away from `(-inf, 0]`, using `|psi(w)|`
-/// Lipschitz bound.
+/// real cut. Uses outward recurrence and a bounded Stirling remainder. Encloses
+/// the principal log-gamma function away from the nonpositive real cut.
 inline Term num_complex_disk_log_gamma(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_log_gamma", args, 1);
@@ -24439,8 +24420,7 @@ inline Term num_complex_disk_log_gamma(const Term &a0) {
 
 /// `num_complex_disk_matmul(a, b)` encloses a product of disk matrices. Each
 /// input has nonempty row and column axes, and every disk uses a trailing
-/// coordinate axis of length 3; physical dimensions multiply. Matrix-matrix
-/// product over [`ComplexBall`].
+/// coordinate axis of length 3; physical dimensions multiply.
 inline Term num_complex_disk_matmul(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_matmul", args, 2);
@@ -24448,7 +24428,7 @@ inline Term num_complex_disk_matmul(const Term &a0, const Term &a1) {
 
 /// `num_complex_disk_matvec(matrix, vector)` encloses a nonempty disk matrix of
 /// shape `[rows, columns, 3]` times a disk vector of shape `[columns, 3]`.
-/// Physical dimensions multiply. Matrix-vector product over [`ComplexBall`].
+/// Physical dimensions multiply.
 inline Term num_complex_disk_matvec(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_matvec", args, 2);
@@ -24471,14 +24451,14 @@ inline Term num_complex_disk_modulus_upper(const Term &a0) {
 }
 
 /// `num_complex_disk_mul(a, b)` encloses products of points in two disks. The
-/// coordinate dimensions multiply. Multiplication `self * other`.
+/// coordinate dimensions multiply.
 inline Term num_complex_disk_mul(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_mul", args, 2);
 }
 
 /// `num_complex_disk_neg(disk)` negates a disk and preserves its coordinate
-/// dimension. Negation `-self`.
+/// dimension.
 inline Term num_complex_disk_neg(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_neg", args, 1);
@@ -24508,7 +24488,7 @@ inline Term num_complex_disk_one() {
 }
 
 /// `num_complex_disk_overlaps(a, b)` tests whether two disks with the same
-/// coordinate dimension may intersect. Whether two balls intersect.
+/// coordinate dimension may intersect. Whether two balls may intersect.
 inline Term num_complex_disk_overlaps(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_overlaps", args, 2);
@@ -24523,7 +24503,7 @@ inline Term num_complex_disk_point(const Term &a0, const Term &a1) {
 }
 
 /// `num_complex_disk_radius(disk)` returns the disk radius with the
-/// coordinates’ physical dimension.
+/// coordinates’ physical dimension. Nonnegative radius of the closed disk.
 inline Term num_complex_disk_radius(const Term &a0) {
   Term args[] = {a0};
   return apply("num_complex_disk_radius", args, 1);
@@ -24539,8 +24519,7 @@ inline Term num_complex_disk_recip(const Term &a0) {
 }
 
 /// `num_complex_disk_scale(disk, scale)` multiplies the disk by a finite real
-/// scalar. The physical dimensions multiply. Multiplication by a real scalar
-/// `s`.
+/// scalar. The physical dimensions multiply.
 inline Term num_complex_disk_scale(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_scale", args, 2);
@@ -24565,8 +24544,6 @@ inline Term num_complex_disk_sech(const Term &a0) {
 /// `num_complex_disk_solve(matrix, rhs)` encloses the solution to a square
 /// disk-valued system when residual certification succeeds. The solution
 /// dimension is right-hand side over matrix; failed certification gives None.
-/// Solves `A x = b` over [`ComplexBall`] with verified enclosure via midpoint
-/// Gaussian elimination and Krawczyk/Rump residual certification.
 inline Term num_complex_disk_solve(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_disk_solve", args, 2);
@@ -24651,7 +24628,9 @@ inline Term num_complex_dynamics_julia_escape(const Term &a0, const Term &a1,
 /// linearizing coordinate $\\psi(z) = \\lim_{n\\to\\infty} \\lambda^{-n}
 /// (f^{\\circ n}(z) - `z_0`)$ near an attracting fixed point $`z_0`$ ($0 <
 /// |\\lambda| < 1$), satisfying $\\psi(f(z)) = \\lambda \\psi(z)$. # Errors
-/// Returns an error if the multiplier does not satisfy `0 < |lambda| < 1`.
+/// Returns an error for an invalid multiplier, nonfinite orbit, or
+/// unrepresentable coordinate. If a power of the multiplier underflows to zero,
+/// returns the last representable estimate.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24664,8 +24643,10 @@ inline Value num_complex_dynamics_koenigs_checked(Args &&...args) {
 
 /// `num_complex_dynamics_mandelbrot_distance(c, max_steps)` returns an exterior
 /// distance estimate when an iterate crosses the native threshold, or None when
-/// no crossing was observed within the budget. Mandelbrot distance estimator
-/// `d(c) ≈ |z_n| * ln|z_n| / |z'_n|` (returns `0.0` if bounded).
+/// no crossing was observed within the budget. Mandelbrot distance estimate
+/// `d(c) ≈ 2 |z_n| ln|z_n| / |z'_n|`. Returns zero when no iterate crosses the
+/// estimator threshold within the budget and NaN if the estimate cannot be
+/// represented.
 inline Term num_complex_dynamics_mandelbrot_distance(const Term &a0,
                                                      const Term &a1) {
   Term args[] = {a0, a1};
@@ -24798,10 +24779,11 @@ inline Value num_complex_newton_scaled(Args &&...args) {
 /// multiplicities, their coefficientwise relative backward errors and the
 /// largest coefficient error of the reconstructed polynomial after
 /// normalization. A nonzero constant has an empty root set. The zero
-/// polynomial, exceeded work budget and nonconvergence return errors. Finds all
-/// roots of a polynomial with ascending coefficients using the Aberth–Ehrlich
-/// method. # Errors Returns an error for an empty coefficient slice or when the
-/// iterations fail to converge.
+/// polynomial, exceeded work budget and nonconvergence return errors. Finds
+/// approximate roots with multiplicities from ascending coefficients using
+/// Aberth–Ehrlich. # Errors Returns an error for an empty or zero polynomial,
+/// invalid controls, nonfinite iterates, cancellation, or failure to converge.
+/// A nonzero constant has no roots.
 inline Term num_complex_polynomial_aberth_ehrlich(const Term &a0,
                                                   const Term &a1,
                                                   const Term &a2) {
@@ -24814,10 +24796,11 @@ inline Term num_complex_polynomial_aberth_ehrlich(const Term &a0,
 /// multiplicities, their coefficientwise relative backward errors and the
 /// largest coefficient error of the reconstructed polynomial after
 /// normalization. A nonzero constant has an empty root set. The zero
-/// polynomial, exceeded work budget and nonconvergence return errors. Finds all
-/// roots of a polynomial with ascending coefficients using the Durand–Kerner
-/// method. # Errors Returns an error for an empty coefficient slice or when the
-/// iterations fail to converge.
+/// polynomial, exceeded work budget and nonconvergence return errors. Finds
+/// approximate roots with multiplicities from ascending coefficients using
+/// Durand–Kerner. # Errors Returns an error for an empty or zero polynomial,
+/// invalid controls, nonfinite iterates, cancellation, or failure to converge.
+/// A nonzero constant has no roots.
 inline Term num_complex_polynomial_durand_kerner(const Term &a0, const Term &a1,
                                                  const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -24827,10 +24810,7 @@ inline Term num_complex_polynomial_durand_kerner(const Term &a0, const Term &a1,
 /// Certifies disjoint simple-root disks for an ascending dimensionless
 /// polynomial of degree at most 128. Each disk is [real, imaginary, radius].
 /// complete is true only if the certificates account for every root; unresolved
-/// or multiple roots may produce a partial set. Verified root isolation for a
-/// complex polynomial inside `|Re(z)|, |Im(z)| <= R` using
-/// [`ComplexBall`](crate::kernels::complex_ball::ComplexBall) interval
-/// exclusion, quadtree subdivision, and 1D Krawczyk certification.
+/// or multiple roots may produce a partial set.
 inline Term num_complex_polynomial_isolate_verified(const Term &a0,
                                                     const Term &a1) {
   Term args[] = {a0, a1};
@@ -24840,10 +24820,12 @@ inline Term num_complex_polynomial_isolate_verified(const Term &a0,
 /// Finds an approximate root of an ascending dimensionless polynomial from the
 /// supplied complex seed. The result includes its coefficientwise relative
 /// backward error. A nonzero constant returns None. The zero polynomial,
-/// exceeded work budget and nonconvergence return errors. Finds a single root
-/// of a polynomial starting from `z0` via Laguerre's method. # Errors Returns
-/// an error for a constant polynomial, a vanishing Laguerre denominator, or
-/// nonconvergence.
+/// exceeded work budget and nonconvergence return errors. Finds an approximate
+/// root of an ascending polynomial starting from `z0` via Laguerre's method.
+/// `tol` controls the relative backward error of the returned candidate. #
+/// Errors Returns an error for a constant or zero polynomial, invalid controls,
+/// nonfinite iterates, cancellation, a vanishing Laguerre denominator, or
+/// failure to converge.
 inline Term num_complex_polynomial_laguerre(const Term &a0, const Term &a1,
                                             const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -24877,8 +24859,9 @@ inline Value num_complex_residue_scaled(Args &&...args) {
 /// moment, host budget, analytic function and derivative. Computes power-sum
 /// moments $`s_k` = \\frac{1}{2\\pi i} \\oint_{|z-c|=r} z^k \\frac{f'(z)}{f(z)}
 /// dz$ for $k = 0, \\dots, \\text{max\\_moment}$ using the periodic trapezoidal
-/// rule. # Errors Returns an error for an invalid radius or sample count, or if
-/// the function is nearly zero on the circle.
+/// rule. # Errors Returns an error for invalid circle geometry, insufficient
+/// samples, cancellation, a near-zero function value on the circle, or a
+/// nonfinite callback or moment.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24892,9 +24875,10 @@ inline Value num_complex_root_circle_moments(Args &&...args) {
 /// Reports |f|>|g| at each sampled point of a measured circle and returns
 /// actual counts. Takes the circle, shared callback value scale, sample count,
 /// host budget and two analytic functions. An entire-circle inequality requires
-/// a separate enclosure. Checks Rouché's condition $|f(z)| > |g(z)|$ on $|z -
-/// \\text{center}| = \\text{radius}$. # Errors Returns an error for an invalid
-/// circle radius or sample count.
+/// a separate enclosure. Samples Rouché's condition $|f(z)| > |g(z)|$ on $|z -
+/// \\text{center}| = \\text{radius}$. # Errors The result describes the sampled
+/// points. Returns an error for invalid geometry, insufficient samples,
+/// cancellation, or a nonfinite sample.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24924,12 +24908,7 @@ inline Value num_complex_root_circle_winding(Args &&...args) {
 
 /// Approximates zeros of a pole-free function inside a sampled circle. Takes
 /// its measured center and radius, residual reference scale, sample count,
-/// callback budget, f and f'. Finds zeros of an analytic function in a disk
-/// using Delves–Lyness localization. Uses argument-principle moments, Newton’s
-/// identities to form the monic polynomial, and Aberth–Ehrlich iteration to
-/// extract its zeros. The function must be pole-free in the disk. # Errors
-/// Returns an error when moment evaluation or the polynomial solve fails, or
-/// the winding number is invalid.
+/// callback budget, f and f'.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24942,9 +24921,7 @@ inline Value num_complex_root_delves_lyness(Args &&...args) {
 
 /// Halley root using a measured seed, coordinate and value scales, normalized
 /// residual tolerance, iteration limit, callback budget, f, f' and f''. The
-/// derivative units follow the axis dimension. Finds a complex root using
-/// Halley's cubically convergent method. # Errors Returns an error if the
-/// iterations fail to converge.
+/// derivative units follow the axis dimension.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24956,12 +24933,7 @@ template <class... Args> inline Value num_complex_root_halley(Args &&...args) {
 
 /// Follows a measured complex zero from t=0 to t=1. Takes seed, coordinate and
 /// value scales, normalized residual tolerance, nominal step count, correction
-/// limit, callback budget, H, dH/dz and dH/dt. Tracks a complex homotopy root
-/// from `t = 0` to `t = 1`. Starts at `z(0) = z_0` for `H(z(t), t) = 0`, using
-/// an adaptive RK4 predictor and Newton corrector with damping near a singular
-/// target. # Errors Returns an error for a zero step count, a singular
-/// Jacobian, or failure to reach and correct the endpoint within the step
-/// budget.
+/// limit, callback budget, H, dH/dz and dH/dt.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -24974,9 +24946,7 @@ inline Value num_complex_root_homotopy(Args &&...args) {
 
 /// Muller root using three measured guesses, coordinate scale, residual scale,
 /// normalized residual tolerance, iteration limit, callback budget and one
-/// analytic callback. Finds a complex root of an arbitrary analytic function
-/// `f` using Muller's quadratic interpolation. # Errors Returns an error if the
-/// interpolation denominator vanishes or the iterations fail to converge.
+/// analytic callback.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -25014,10 +24984,10 @@ inline Term num_complex_surface_hyperelliptic(const Term &a0) {
 /// Tracks polynomial fibers on a normalized closed piecewise-linear loop.
 /// Coefficient rows index w degree and columns index z degree in ascending
 /// order. The last vertex is connected back to the first. Returns zero-based
-/// sheet images or an error for ambiguous fibers. Returns the monodromy
-/// permutation of `P(z, w) = 0` along a closed loop. Tracks the `n` sheets from
-/// `loop_pts[0]` around the loop and back, subdividing steps adaptively to
-/// prevent sheet collisions. The permutation acts on `0..n`.
+/// sheet images or an error for ambiguous fibers. Returns the numerical
+/// monodromy permutation of `P(z,w)=0` along a closed piecewise-linear loop.
+/// The final vertex is connected to the first one. Unresolved fibers, poles and
+/// exhausted subdivision return `None`.
 inline Term num_complex_surface_monodromy_checked(const Term &a0,
                                                   const Term &a1,
                                                   const Term &a2) {
@@ -25028,8 +24998,10 @@ inline Term num_complex_surface_monodromy_checked(const Term &a0,
 /// Returns normalized superelliptic covering topology for w^degree with given
 /// finite roots. The infinity permutation uses a positive loop in the 1/z
 /// coordinate. Topological invariants for a superelliptic curve `w^n =
-/// prod_{k=1}^d (z - r_k)` deduplicating roots within `1e-12` (so repeated
-/// roots do not inflate genus).
+/// prod_{k=1}^d (z - r_k)`. Roots within `1e-12` count once when computing the
+/// genus. The generators use positive local loops, including a loop in the
+/// coordinate `1/z` at infinity. The finite permutations followed by the
+/// infinity permutation compose to the identity.
 inline Term num_complex_surface_superelliptic(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_complex_surface_superelliptic", args, 2);
@@ -25127,26 +25099,21 @@ inline Term num_conformal_bergman_polynomial_basis(const Term &a0,
 }
 
 /// `cayley_transform(z)` returns the Möbius map `(z - i) / (z + i)`. Its pole
-/// is at `-i`. On the upper half-plane its image is the open unit disk. Cayley
-/// transform $C(z) = \\frac{z - i}{z + i}$ mapping the upper half-plane to the
-/// unit disk.
+/// is at `-i`. On the upper half-plane its image is the open unit disk.
 inline Term num_conformal_cayley_transform(const Term &a0) {
   Term args[] = {a0};
   return apply("num_conformal_cayley_transform", args, 1);
 }
 
 /// Classifies finite, projectively equivalent Möbius coefficients as identity,
-/// elliptic, parabolic, hyperbolic or loxodromic. Classifies a Möbius
-/// transformation by its normalized trace squared $\\tau = (a+d)^2 / (ad-bc)$.
-/// # Errors Returns an error for a degenerate transformation.
+/// elliptic, parabolic, hyperbolic or loxodromic.
 inline Term num_conformal_classify_mobius(const Term &a0) {
   Term args[] = {a0};
   return apply("num_conformal_classify_mobius", args, 1);
 }
 
 /// `cross_ratio(z1, z2, z3, z4)` computes `((z1 - z3) * (z2 - z4)) / ((z1 - z4)
-/// * (z2 - z3))`. Computes the cross ratio `(z_1, z_2; z_3, z_4) = \\frac{(z_1
-/// - z_3)(z_2 - z_4)}{(z_1 - z_4)(z_2 - z_3)}`.
+/// * (z2 - z3))`.
 inline Term num_conformal_cross_ratio(const Term &a0, const Term &a1,
                                       const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -25156,14 +25123,14 @@ inline Term num_conformal_cross_ratio(const Term &a0, const Term &a1,
 /// Builds a Möbius automorphism of the unit disk with |alpha| < 1 and angle
 /// theta in radians. Unit disk automorphism $f(z) = e^{i\\theta} \\frac{z -
 /// \\alpha}{1 - \\bar{\\alpha} z}$ for $|\\alpha| < 1$. # Errors Returns an
-/// error if the translation parameter lies on or outside the unit circle.
+/// error if an argument is nonfinite or the translation lies on or outside the
+/// unit circle.
 inline Term num_conformal_disk_automorphism(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_conformal_disk_automorphism", args, 2);
 }
 
 /// `joukowsky(z)` returns the Joukowsky airfoil transformation `(z + 1/z)/2`.
-/// Joukowsky airfoil transformation $J(z) = \\frac{1}{2}(z + 1/z)$.
 inline Term num_conformal_joukowsky(const Term &a0) {
   Term args[] = {a0};
   return apply("num_conformal_joukowsky", args, 1);
@@ -25180,23 +25147,20 @@ inline Term num_conformal_joukowsky_inverse(const Term &a0) {
 
 /// `karman_trefftz(z, exponent)` evaluates the Kármán–Trefftz map with
 /// principal complex powers. For exponent `n`, the map is `n * ((z+1)^n +
-/// (z-1)^n) / ((z+1)^n - (z-1)^n)`. Kármán–Trefftz transformation $`K_n(z)` = n
-/// \\frac{(z+1)^n + (z-1)^n}{(z+1)^n - (z-1)^n}$.
+/// (z-1)^n) / ((z+1)^n - (z-1)^n)`.
 inline Term num_conformal_karman_trefftz(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_conformal_karman_trefftz", args, 2);
 }
 
-/// `koebe_map(z)` returns the Koebe function `z / (1 - z)^2`. Koebe function
-/// $k(z) = \\frac{z}{(1 - z)^2}$.
+/// `koebe_map(z)` returns the Koebe function `z / (1 - z)^2`.
 inline Term num_conformal_koebe_map(const Term &a0) {
   Term args[] = {a0};
   return apply("num_conformal_koebe_map", args, 1);
 }
 
 /// Returns finite complex fixed points in the points field. For the identity
-/// all is true and points is empty. Returns the finite fixed points of $m(z) =
-/// z$, i.e. roots of $c z^2 + (d - a) z - b = 0$.
+/// all is true and points is empty.
 inline Term num_conformal_mobius_fixed_points(const Term &a0) {
   Term args[] = {a0};
   return apply("num_conformal_mobius_fixed_points", args, 1);
@@ -25205,8 +25169,8 @@ inline Term num_conformal_mobius_fixed_points(const Term &a0) {
 /// Builds the projective Möbius map sending three distinct finite source points
 /// to three distinct finite target points. Coefficients are homogeneous.
 /// Constructs the unique Möbius transformation mapping `(z1, z2, z3) -> (w1,
-/// w2, w3)`. # Errors Returns an error if the source triple or the target
-/// triple contains repeated points.
+/// w2, w3)`. # Errors Rejects nonfinite or repeated points and coefficients
+/// outside the representable projective range.
 inline Term num_conformal_mobius_three_points(const Term &a0, const Term &a1,
                                               const Term &a2, const Term &a3,
                                               const Term &a4, const Term &a5) {
@@ -25249,8 +25213,9 @@ inline Value num_conformal_scale_rotation_checked(Args &&...args) {
 /// Provide the prepared map, point, positive absolute tolerance and panel
 /// budget. The result contains the complex value, absolute error estimate,
 /// evaluations and convergence. Evaluates the Schwarz–Christoffel integral from
-/// $`z_0` = i$ to $z$ (with $\\text{Im}(z) > 0$). # Errors This method
-/// currently returns `Ok` for every evaluation.
+/// `z₀ = i` to a point in the open upper half-plane using a common complex
+/// sample grid. # Errors Rejects malformed parameters, nonfinite results,
+/// cancellation, or a quadrature estimate that misses the default tolerance.
 inline Term num_conformal_schwarz_christoffel_evaluate(const Term &a0,
                                                        const Term &a1,
                                                        const Term &a2,
@@ -25263,9 +25228,9 @@ inline Term num_conformal_schwarz_christoffel_evaluate(const Term &a0,
 /// in normalized coordinates. Pass a positive tolerance and Newton iteration
 /// budget. Solves for the prevertices of a Schwarz–Christoffel map. Maps the
 /// upper half-plane to the simple counterclockwise polygon `polygon_vertices`.
-/// Fixes the first three prevertices at `(-1, 0, 1)` and finds the remaining `n
-/// - 3` by damped Newton iteration. # Errors Returns an error for an invalid
-/// polygon or when the quadrature or Newton solve fails.
+/// Fixes the first, second and last prevertices at `(-1, 0, 1)` and finds the
+/// remaining `n - 3` by damped Newton iteration. # Errors Returns an error for
+/// an invalid polygon or when the quadrature or Newton solve fails.
 inline Term num_conformal_schwarz_christoffel_solve(const Term &a0,
                                                     const Term &a1,
                                                     const Term &a2) {
@@ -25274,15 +25239,14 @@ inline Term num_conformal_schwarz_christoffel_solve(const Term &a0,
 }
 
 /// Evaluates an interior point against a portable prepared Szegő quadrature.
-/// Evaluates the Szegő kernel $S(w, a)$ at an interior point `w`.
+/// Evaluates the Szegő kernel at an interior point `w`.
 inline Term num_conformal_szego_evaluate(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_conformal_szego_evaluate", args, 2);
 }
 
 /// Evaluates the Bergman kernel via the prepared Szegő quadrature at an
-/// interior point. Bergman kernel $K(z, a) = 4 \\pi S(z, a)^2$ for
-/// simply-connected $\\Omega$.
+/// interior point. Evaluates the Bergman kernel `4 * pi * S(z, a)^2`.
 inline Term num_conformal_szego_evaluate_bergman(const Term &a0,
                                                  const Term &a1) {
   Term args[] = {a0, a1};
@@ -25291,7 +25255,8 @@ inline Term num_conformal_szego_evaluate_bergman(const Term &a0,
 
 /// Evaluates a Riemann map and Szegő kernel from prepared quadrature. The
 /// straight segment from the center to the query must stay interior. Evaluates
-/// the Riemann map $f(z)$ and Szegő kernel $S(z, a)$ at `z`.
+/// the Riemann map and Szegő kernel along a straight interior path. An invalid
+/// path or unresolved quadrature returns nonfinite results.
 inline Term num_conformal_szego_evaluate_map(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_conformal_szego_evaluate_map", args, 2);
@@ -25299,13 +25264,6 @@ inline Term num_conformal_szego_evaluate_map(const Term &a0, const Term &a1) {
 
 /// Returns a Riemann map and the Szegő kernel for one interior query. Pass
 /// center, query, nodes, callback budget, boundary and derivative callbacks.
-/// Computes a Riemann map of a smooth Jordan domain. Computes the Szegő kernel
-/// `S(\\cdot, a)` on the boundary of a smooth Jordan domain parameterized CCW
-/// by `gamma(t)` with derivative `dgamma(t)` for `t \\in [0, 2\\pi]` via the
-/// Kerzman–Stein integral equation `(I + A) S_a = \\bar{H}_a`, and evaluates
-/// the Riemann map `f(z) = \\frac{2\\pi}{S(a,a)} \\int_a^z S(\\zeta, a)^2
-/// d\\zeta` at `z`. # Errors Returns an error if the boundary data or
-/// integral-equation solve is invalid.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -25318,9 +25276,10 @@ inline Value num_conformal_szego_map_checked(Args &&...args) {
 
 /// Prepares reusable Szegő quadrature from a counterclockwise boundary callback
 /// and its derivative on a normalized chart. Pass center, nodes, callback
-/// budget and callbacks. Solves $(I + A) `S_a` = \\bar{H}_a$ once and caches
-/// the boundary Szegő kernel. # Errors Returns an error for fewer than 16
-/// quadrature nodes, a vanishing boundary tangent, or a failed linear solve.
+/// budget and callbacks. Retains the Szegő quadrature for an interior point and
+/// smooth Jordan boundary sampled counterclockwise at equally spaced
+/// parameters. # Errors Rejects invalid sampling geometry, nonfinite samples,
+/// singular systems, and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -25333,10 +25292,10 @@ inline Value num_conformal_szego_prepare_checked(Args &&...args) {
 
 /// Prepares reusable Szegő quadrature from 16 to 192 equally spaced
 /// counterclockwise boundary samples and their complex parameter derivatives,
-/// in dimensionless normalized coordinates. Solves $(I + A) `S_a` = \\bar{H}_a$
-/// once and caches the boundary Szegő kernel. # Errors Returns an error for
-/// fewer than 16 quadrature nodes, a vanishing boundary tangent, or a failed
-/// linear solve.
+/// in dimensionless normalized coordinates. Retains the Szegő quadrature for an
+/// interior point and smooth Jordan boundary sampled counterclockwise at
+/// equally spaced parameters. # Errors Rejects invalid sampling geometry,
+/// nonfinite samples, singular systems, and cancellation.
 inline Term num_conformal_szego_prepare_sampled(const Term &a0, const Term &a1,
                                                 const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -25345,9 +25304,7 @@ inline Term num_conformal_szego_prepare_sampled(const Term &a0, const Term &a1,
 
 /// Borel–Padé resummation of an ascending dimensionless asymptotic series
 /// through order m+n. Poles on the positive Borel axis select the upper lateral
-/// integral. Borel-Padé resummation of a divergent asymptotic series
-/// `sum_{k>=0} c_k z^k` via Borel transform `B(t) = sum (c_k / k!) t^k`, Padé
-/// `[m/n]` approximant, and Laplace integral `int_0^oo e^(-t) B(z * t) dt`.
+/// integral.
 inline Term num_continuation_borel_pade(const Term &a0, const Term &a1,
                                         const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -25365,9 +25322,10 @@ inline Term num_continuation_eval_pade(const Term &a0, const Term &a1) {
 
 /// Continues the derivative state [y, y', ...] of a dimensionless
 /// polynomial-coefficient ODE along a complex polygonal path. Returns the
-/// endpoint state, or an error for a singular or unresolved step. Analytically
-/// continues `[y, y', ..., y^(r-1)]` of a [`HolonomicOde`] along the polygonal
-/// `path` using adaptive local Taylor series steps.
+/// endpoint state, or an error for a singular or unresolved step. Continues the
+/// derivative state `[y, y', ..., y^(r-1)]` along a polygonal path. Returns
+/// `None` for an invalid ODE, a singular path, cancellation or failed Taylor
+/// refinement.
 inline Term num_continuation_holonomic_follow(const Term &a0, const Term &a1,
                                               const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -25376,9 +25334,8 @@ inline Term num_continuation_holonomic_follow(const Term &a0, const Term &a1,
 
 /// Continues the derivative-state identity basis around the closed complex
 /// loop; an omitted closing point is appended. Matrix columns correspond to the
-/// initial basis vectors. Computes the `r x r` monodromy matrix of a
-/// [`HolonomicOde`] around the closed loop `loop_pts` (closing back to
-/// `loop_pts[0]`).
+/// initial basis vectors. Computes the monodromy matrix by continuing the
+/// identity basis around the supplied loop, closing it at its first point.
 inline Term num_continuation_holonomic_monodromy(const Term &a0, const Term &a1,
                                                  const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -25396,9 +25353,7 @@ inline Term num_continuation_holonomic_order(const Term &a0) {
 /// Samples an analytic annulus along a measured circle and returns Laurent
 /// coefficients in the dimensionless coordinate (z-center)/radius. Coefficients
 /// share the callback amplitude units; first_power is the first exponent and
-/// evaluations counts actual callback calls. Extracts Laurent coefficients
-/// `c_k` for `k in -neg_order..=pos_order` around `center` on the circle `|z -
-/// center| = radius` using a single FFT.
+/// evaluations counts actual callback calls.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -25424,10 +25379,7 @@ inline Term num_continuation_pade(const Term &a0, const Term &a1,
 /// Re-centers ascending complex Taylor coefficients along the supplied chain of
 /// dimensionless centers. The first center corresponds to the input
 /// coefficients and the last to the output. Empty inputs and work above eight
-/// million coefficient pairs are rejected. Continues a Taylor series along a
-/// chain of overlapping disks. The series `sum c_k (z - a_0)^k` is re-centered
-/// at each successive point in `centers`, returning the coefficients at the
-/// last center.
+/// million coefficient pairs are rejected.
 inline Term num_continuation_recenter(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_continuation_recenter", args, 2);
@@ -25436,7 +25388,9 @@ inline Term num_continuation_recenter(const Term &a0, const Term &a1) {
 /// Accelerates convergence of up to 4096 dimensionless complex partial sums
 /// with Wynn's epsilon algorithm. With no finite accelerated estimate, returns
 /// the last sum. An empty sequence returns zero. Wynn's epsilon algorithm for
-/// accelerating convergence of complex sequences.
+/// accelerating convergence of complex sequences. Returns the last finite
+/// even-column estimate, or the last input if no estimate is available. An
+/// empty sequence returns zero.
 inline Term num_continuation_wynn(const Term &a0) {
   Term args[] = {a0};
   return apply("num_continuation_wynn", args, 1);
@@ -25454,9 +25408,10 @@ inline Term num_contour_bromwich(const Term &a0, const Term &a1) {
 /// and no branch-ray crossing. Endpoint, pole, ray origin, and clearance
 /// dimensions agree. Angles are bare radians. Up to 64 poles and rays are
 /// allowed in total. Returns an error when the bounded construction cannot
-/// verify a path. Deforms the straight path `[start, end]` around nearby
-/// `poles` and crossed `BranchRay`s by inserting circular detour arcs of radius
-/// `clearance`.
+/// verify a path. Returns an oriented path avoiding the supplied branch rays
+/// and maintaining the given distance from poles. A direct path is reused when
+/// it is clear. An empty result means that the bounded construction could not
+/// verify a path.
 inline Term num_contour_deform_checked(const Term &a0, const Term &a1,
                                        const Term &a2, const Term &a3,
                                        const Term &a4, const Term &a5) {
@@ -25530,9 +25485,10 @@ inline Value num_contour_integrate_checked(Args &&...args) {
 /// unsafe geometry. Pass positive coordinate and callback-value scales,
 /// absolute tolerance, panel limit per component, total callback limit, then
 /// the callback. The result includes the value, heuristic absolute error,
-/// actual evaluations, and convergence status. Integrates `f(z)` from `start`
-/// to `end` along an automatically deformed path avoiding `poles` and `cuts` by
-/// at least `clearance`.
+/// actual evaluations, and convergence status. Integrates an automatically
+/// deformed contour from `start` to `end`. Returns complex NaN if the geometry
+/// cannot be verified or quadrature does not converge. The numerical ABI also
+/// exposes checked error and work data.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -25684,7 +25640,9 @@ inline Term num_control_discrete_controllability_matrix(const Term &a0) {
 
 /// `num_control_discrete_is_stable(model)` checks whether every pole lies
 /// strictly inside the unit circle. A failed eigensolve is reported as an
-/// error.
+/// error. Checks asymptotic stability and reports failure to compute finite
+/// poles. # Errors Returns an error if any state lacks a finite pole from the
+/// eigensolver.
 inline Term num_control_discrete_is_stable(const Term &a0) {
   Term args[] = {a0};
   return apply("num_control_discrete_is_stable", args, 1);
@@ -25722,7 +25680,9 @@ inline Term num_control_discrete_observability_matrix(const Term &a0) {
 
 /// `num_control_discrete_poles(model)` returns the dimensionless eigenvalues of
 /// the discrete state matrix. A failed eigensolve or a pole outside binary64
-/// range produces an error.
+/// range produces an error. Computes a finite eigenvalue for each state of the
+/// model. # Errors Returns an error if the eigensolver fails or a pole is not
+/// finite.
 inline Term num_control_discrete_poles(const Term &a0) {
   Term args[] = {a0};
   return apply("num_control_discrete_poles", args, 1);
@@ -25751,9 +25711,10 @@ inline Term num_control_era_matrices(const Term &a0) {
 
 /// Computes the first-input impulse response in sample-by-output order from a
 /// fitted ERA model. The first row is zero and a zero-step result preserves the
-/// output column count. Impulse response of a realised model, `h[0] = 0` and
-/// `h[k] = C A^{k-1} B`. # Errors Returns an error when the model has no
-/// inputs.
+/// output column count. First-input impulse response of a realised model, `h[0]
+/// = 0` and `h[k] = C A^{k-1} B[:,0]`. # Errors Returns an error when the model
+/// has no inputs, the matrices disagree on shape, or the result exceeds the
+/// finite Float range.
 inline Term num_control_impulse_response(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_control_impulse_response", args, 2);
@@ -25761,9 +25722,10 @@ inline Term num_control_impulse_response(const Term &a0, const Term &a1) {
 
 /// Runs a normalized MPC from an initial state toward a fixed state reference,
 /// reusing the condensed QP for every step. The trajectory includes the initial
-/// state. Runs the MPC controller in closed loop for `steps` samples. Returns
-/// the state trajectory including the initial state, so the result has `steps +
-/// 1` entries. # Errors As [`mpc_step`].
+/// state. Runs the MPC controller in closed loop for `steps` samples.
+/// Condensation is shared by all steps. The result starts with the initial
+/// state. # Errors As [`mpc_step`], or when the trajectory exceeds the finite
+/// Float range.
 inline Term num_control_mpc_closed_loop(const Term &a0, const Term &a1,
                                         const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -25831,8 +25793,9 @@ inline Term num_control_simulate_discrete(const Term &a0, const Term &a1,
 /// Simulates a positional parallel PID over finite normalized error samples
 /// using a positive step, optional derivative filtering and bounded-output
 /// anti-windup. Simulates a positional PID over an error sequence with optional
-/// output limits and conditional-integration anti-windup. Returns the control
-/// signal at each sample.
+/// output limits and conditional-integration anti-windup. A configured
+/// derivative filter is applied to the finite difference. Returns an empty
+/// vector when the time step, configuration or numerical result is invalid.
 inline Term num_control_simulate_pid(const Term &a0, const Term &a1,
                                      const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -25877,7 +25840,8 @@ inline Term num_control_state_space_is_observable(const Term &a0) {
 /// Checks whether all continuous poles have negative real part or all discrete
 /// poles lie inside the unit circle. Whether the model is asymptotically
 /// stable. A continuous model is stable when every pole has negative real part;
-/// a discrete model when every pole lies inside the unit circle.
+/// a discrete model when every pole lies inside the unit circle. The predicate
+/// is false when a complete finite spectrum is unavailable.
 inline Term num_control_state_space_is_stable(const Term &a0) {
   Term args[] = {a0};
   return apply("num_control_state_space_is_stable", args, 1);
@@ -25953,8 +25917,8 @@ inline Term num_control_transfer_is_proper(const Term &a0) {
 }
 
 /// Checks that all continuous-time poles have negative real parts. Returns an
-/// error if the poles cannot be computed. Whether every pole has negative real
-/// part.
+/// error if the poles cannot be computed. Whether all poles can be computed and
+/// have negative real part.
 inline Term num_control_transfer_is_stable(const Term &a0) {
   Term args[] = {a0};
   return apply("num_control_transfer_is_stable", args, 1);
@@ -26018,7 +25982,8 @@ inline Term num_control_transfer_series(const Term &a0, const Term &a1) {
 /// zero at the first sample. Closed-loop step response of `tf` on the time grid
 /// `t`. The model is converted to state space and integrated with fourth-order
 /// Runge-Kutta on each interval `t[k+1] - t[k]`. # Errors Returns an error when
-/// the time grid is not strictly increasing or the conversion fails.
+/// the time grid or its increments are not finite, the grid is not strictly
+/// increasing, the conversion fails, or integration exceeds the finite range.
 inline Term num_control_transfer_step_response(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_control_transfer_step_response", args, 2);
@@ -26067,20 +26032,16 @@ inline Term num_convergence_richardson_extrapolation_with(const Term &a0,
 /// Wynn's epsilon algorithm (Shanks transformation) on `sequence`. Returns the
 /// accelerated estimates: the first entry is the last element of the sequence
 /// itself, and each further entry is the last element of the next even epsilon
-/// column, so later entries are higher-order estimates of the limit. Estimates
-/// that are not finite are dropped, and the process stops when two consecutive
-/// values coincide (exact convergence).
+/// column. Non-finite estimates are dropped. A repeated even-column value
+/// supplies a final estimate, and a repeated auxiliary value ends the
+/// recurrence without adding an estimate.
 inline Term num_convergence_wynn_epsilon(const Term &a0) {
   Term args[] = {a0};
   return apply("num_convergence_wynn_epsilon", args, 1);
 }
 
 /// Bounded dense LP with physical reference scales, finite lower bounds, masked
-/// upper bounds and a total simplex pivot budget. Solves a bounded dense linear
-/// program. `max_iter` limits the total number of simplex pivots performed
-/// across Phase I and Phase II. # Errors Returns an error string when the
-/// dimensions disagree, when any input entry is not finite, when `max_iter` is
-/// zero, or when the simplex exceeds `max_iter` pivots.
+/// upper bounds and a total simplex pivot budget.
 inline Term num_convex_solve_lp(const Term &a0, const Term &a1, const Term &a2,
                                 const Term &a3, const Term &a4, const Term &a5,
                                 const Term &a6, const Term &a7, const Term &a8,
@@ -28272,10 +28233,11 @@ inline Term num_finite_field_gf256_scale(const Term &a0, const Term &a1) {
 
 /// Validates an odd prime and a power-of-two transform length dividing p-1.
 /// Returns a portable plan description backed by the shared NTT cache. Looks up
-/// or constructs a cached [`NttPrimePlan`] for `(modulus, len)` in
-/// [`crate::kernels::reuse::global_pool`]'s named plan cache
-/// `"finite_field_ntt_plan"`. Returns `None` if `modulus` is not an odd prime,
-/// `len` is not a power of two, or `len` does not divide `modulus - 1`.
+/// or constructs a cached [`NttPrimePlan`] for `(modulus, len)` in the shared
+/// [`crate::kernels::reuse::global_pool`]. Larger plans use a separate cache to
+/// preserve the small-plan working set. Returns `None` if `modulus` is not an
+/// odd prime, `len` is not a power of two, or `len` does not divide `modulus -
+/// 1`.
 inline Term num_finite_field_ntt_plan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_finite_field_ntt_plan", args, 2);
@@ -29431,9 +29393,9 @@ inline Term num_glm_link(const Term &a0, const Term &a1) {
 
 /// Returns the dimensionless derivative of a named GLM link at an admissible
 /// mean. The reciprocal link has a negative derivative. Evaluates the
-/// derivative `g'(mu) = d eta / d mu`. The derivative is always positive on the
-/// interior of the mean space, so the working weights `1 / (V(mu) g'(mu)²)`
-/// stay positive.
+/// derivative `g'(mu) = d eta / d mu`. The reciprocal link has a negative
+/// derivative. IRLS uses the square of the derivative in its working weights `1
+/// / (V(mu) g'(mu)²)`.
 inline Term num_glm_link_derivative(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_glm_link_derivative", args, 2);
@@ -29446,7 +29408,7 @@ inline Term num_glm_link_derivative(const Term &a0, const Term &a1) {
 /// accepted by [`fit`](crate::kernels::glm::fit::fit). The returned values are
 /// on the response scale, `g⁻¹(x'β)`. # Errors Returns a lowercase message when
 /// the model has no coefficients or a row does not have one entry per fitted
-/// slope.
+/// slope. A non-finite linear predictor or response is also an error.
 inline Term num_glm_predict(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_glm_predict", args, 2);
@@ -30760,11 +30722,10 @@ inline Term num_grid_elastic_von_mises(const Term &a0, const Term &a1) {
 /// [time,re0,im0,...]. At most31 modes fit the compiled ABI's63 inputs. Linear
 /// symbols are normalized inverse-time coefficients; nonlinear outputs must
 /// have field/time units. Native x-fastest spectral extent ordering and exact
-/// ETDRK4 stepping are preserved. Fourth-order ETDRK4 time stepping of `u_t = L
-/// u + N(u, t)` in the spectral domain. Integrates `u_t = L u + N(u, t)` in the
+/// ETDRK4 stepping are preserved. Integrates `u_t = L u + N(u, t)` in the
 /// spectral domain with the fourth-order exponential time differencing
-/// Runge–Kutta scheme of Cox and Matthews (contour-integral coefficients of
-/// Kassam and Trefethen). `lin[p]` is the (diagonal) linear symbol;
+/// Runge–Kutta scheme of Cox and Matthews. The mode coefficients use their
+/// Taylor series near zero. `lin[p]` is the (diagonal) linear symbol;
 /// `nonlinear(t, uh)` returns the spectral transform of `N`.
 inline Term num_grid_etdrk4(const Term &a0, const Term &a1, const Term &a2,
                             const Term &a3, const Term &a4, const Term &a5) {
@@ -32912,7 +32873,11 @@ inline Term num_grid_legacy_fdm_scenario_wave() {
 /// Measured field/coefficient/time/spacing inputs are normalized by retained
 /// physical references. Grid, CFL, work and data bounds precede native work; BC
 /// callbacks retain native errors. Solves a 2D heat equation `u_t = alpha *
-/// ∇²u` using the finite difference method.
+/// ∇²u` using the finite difference method. The outer cells keep their initial
+/// values. A selected GPU executes sufficiently large stable solves with two
+/// resident grids. On WGPU, emulated double precision uses pairs of floats.
+/// Unsupported shapes, coefficients or device errors select the CPU stencil,
+/// which retains IEEE double precision.
 inline Term num_grid_legacy_fdm_solve_heat_equation_2d(const Term &a0,
                                                        const Term &a1,
                                                        const Term &a2,
@@ -32948,7 +32913,9 @@ inline Term num_grid_legacy_fdm_solve_wave_dirichlet_sampled(
 /// with zero initial velocity. Positive step counts impose homogeneous
 /// Dirichlet values from the initial time. With zero steps the function returns
 /// the raw initial samples. Use time steps satisfying `(c dt / dx)^2 + (c dt /
-/// dy)^2 <= 1`.
+/// dy)^2 <= 1`. Large stable solves can keep both time levels on the selected
+/// GPU. Devices using emulated double precision may round differently from the
+/// CPU.
 inline Term num_grid_legacy_fdm_solve_wave_equation_2d(const Term &a0,
                                                        const Term &a1,
                                                        const Term &a2,
@@ -32965,7 +32932,8 @@ inline Term num_grid_legacy_fdm_solve_wave_equation_2d(const Term &a0,
 /// with zero initial velocity. Uses a second-order start and homogeneous
 /// Dirichlet faces for positive step counts. With zero steps the function
 /// returns the raw initial samples. Use time steps satisfying `Σ_a (c dt /
-/// h_a)^2 <= 1`.
+/// h_a)^2 <= 1`. The same resident two-level GPU path and CPU fallback as in
+/// [`solve_wave_equation_2d`] apply.
 inline Term num_grid_legacy_fdm_solve_wave_equation_3d(const Term &a0,
                                                        const Term &a1,
                                                        const Term &a2,
@@ -33074,7 +33042,10 @@ inline Term num_grid_legacy_fvm_advection1(const Term &a0, const Term &a1,
 /// finite boundary masks instantiate generic native functions; masks must cover
 /// exterior cells. Returned values update the retained mesh. Native CFL, work
 /// and allocation bounds are checked. Solves the 2D linear advection equation
-/// using the Finite Volume Method.
+/// using first-order upwind fluxes. Marked cells are set to zero each step.
+/// Unmarked exterior faces use zero inflow and free outflow, as in
+/// [`solve_advection_3d`]. # Panics Panics if a mesh advanced for at least one
+/// step has inconsistent extents and cell storage.
 inline Term num_grid_legacy_fvm_advection2(const Term &a0, const Term &a1,
                                            const Term &a2, const Term &a3,
                                            const Term &a4) {
@@ -39517,11 +39488,10 @@ inline Term num_linear_sparse_exact_field_add(const Term &a0, const Term &a1,
 
 /// Inverts a vector of up to 16,384 residues with one field inversion. Returns
 /// None when any entry is zero modulo the prime. Batch modular inversion of
-/// non-zero elements in `values` modulo `p` using Montgomery's trick: 1
-/// extended GCD plus `3(k - 1)` modular multiplications, all division-free,
-/// leasing its prefix-product workspace from
-/// [`crate::kernels::reuse::global_pool`]. Returns `None` if `p <= 1` or any
-/// element is divisible by `p`.
+/// non-zero elements in `values` modulo `p` using Montgomery's trick. The
+/// output buffer holds prefix products until the reverse pass replaces them
+/// with the corresponding inverses. Returns `None` if `p <= 1` or any element
+/// is divisible by `p`.
 inline Term num_linear_sparse_exact_field_batch_inv(const Term &a0,
                                                     const Term &a1) {
   Term args[] = {a0, a1};
@@ -41867,7 +41837,9 @@ inline Term num_mp_ball_abs(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_ball_acos(interval, precision)` encloses the inverse cosine on the
-/// real domain [-1, 1].
+/// real domain [-1, 1]. A certified inverse cosine enclosure over a closed real
+/// interval. # Errors Fails if any part of the interval is outside [-1, 1] or a
+/// required exponent is out of range.
 inline Term num_mp_ball_acos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_acos", args, 2);
@@ -41883,21 +41855,30 @@ inline Term num_mp_ball_add(const Term &a0, const Term &a1, const Term &a2) {
 }
 
 /// `num_mp_ball_asin(interval, precision)` encloses the inverse sine on the
-/// real domain [-1, 1].
+/// real domain [-1, 1]. A certified inverse sine enclosure over a closed real
+/// interval. # Errors Fails if any part of the interval is outside [-1, 1] or a
+/// required exponent is out of range.
 inline Term num_mp_ball_asin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_asin", args, 2);
 }
 
 /// `num_mp_ball_atan(interval, precision)` encloses the real inverse tangent of
-/// a closed interval.
+/// a closed interval. A certified inverse tangent enclosure over a closed
+/// dyadic interval. # Errors Fails when a required endpoint or result exponent
+/// is outside the range.
 inline Term num_mp_ball_atan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_atan", args, 2);
 }
 
 /// `num_mp_ball_atan2(y, x, precision)` encloses the principal angle of a
-/// closed rectangle away from the origin and wrapping cut.
+/// closed rectangle away from the origin and wrapping cut. The principal-angle
+/// enclosure of a closed rectangle with coordinates `x` and `y`. A rectangle
+/// lying wholly on the negative real axis has angle +pi under the point
+/// convention. # Errors Fails if the rectangle contains the origin or
+/// intersects the negative real axis without lying wholly on it, or an exponent
+/// is out of range.
 inline Term num_mp_ball_atan2(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_ball_atan2", args, 3);
@@ -41911,14 +41892,18 @@ inline Term num_mp_ball_contains_zero(const Term &a0) {
 }
 
 /// `num_mp_ball_cos(interval, precision)` encloses the real cos over a closed
-/// dyadic interval.
+/// dyadic interval. A certified cosine enclosure over a closed interval. #
+/// Errors Fails if the midpoint magnitude exceeds 2^20 or an exponent is
+/// unsupported.
 inline Term num_mp_ball_cos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_cos", args, 2);
 }
 
 /// `num_mp_ball_cosh(interval, precision)` encloses the hyperbolic cosine over
-/// a closed dyadic interval.
+/// a closed dyadic interval. An outward hyperbolic cosine enclosure over a
+/// closed interval. # Errors Fails when an endpoint or result exponent is
+/// outside the representable range.
 inline Term num_mp_ball_cosh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_cosh", args, 2);
@@ -41945,14 +41930,18 @@ inline Term num_mp_ball_endpoints(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_ball_exp(interval, precision)` encloses the exponential over a
-/// closed dyadic interval.
+/// closed dyadic interval. An outward dyadic enclosure of the exponential of a
+/// closed interval. # Errors Fails when a required endpoint or result exponent
+/// is out of range.
 inline Term num_mp_ball_exp(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_exp", args, 2);
 }
 
 /// `num_mp_ball_exp2(interval, precision)` encloses the base-two exponential
-/// over a closed dyadic interval.
+/// over a closed dyadic interval. A certified binary exponential enclosure over
+/// a closed interval. # Errors Fails when a required endpoint or result
+/// exponent is out of range.
 inline Term num_mp_ball_exp2(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_exp2", args, 2);
@@ -41960,9 +41949,10 @@ inline Term num_mp_ball_exp2(const Term &a0, const Term &a1) {
 
 /// Given the exact mapped midpoint and a caller-supplied nonnegative Lipschitz
 /// bound, widens the radius by input radius times the bound and includes
-/// rounding of the midpoint. Widens the radius by a Lipschitz bound of the
-/// function applied to the midpoint. # Errors Fails when an exponent leaves the
-/// range.
+/// rounding of the midpoint. Encloses a mapped interval given the exact image
+/// of its midpoint and a nonnegative Lipschitz bound on the input interval. #
+/// Errors Fails for a negative bound, an invalid input radius, or an
+/// unrepresentable exponent.
 inline Term num_mp_ball_lipschitz(const Term &a0, const Term &a1,
                                   const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -41970,21 +41960,27 @@ inline Term num_mp_ball_lipschitz(const Term &a0, const Term &a1,
 }
 
 /// `num_mp_ball_ln(interval, precision)` encloses the natural logarithm over a
-/// closed dyadic interval.
+/// closed dyadic interval. A certified natural logarithm enclosure over a
+/// positive closed interval. # Errors Fails when the interval includes zero or
+/// negatives, or on exponent overflow.
 inline Term num_mp_ball_ln(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_ln", args, 2);
 }
 
 /// `num_mp_ball_log10(interval, precision)` encloses the base-ten logarithm
-/// over a closed dyadic interval.
+/// over a closed dyadic interval. A certified decimal logarithm enclosure over
+/// a positive closed interval. # Errors Fails when the interval includes zero
+/// or negatives, or on exponent overflow.
 inline Term num_mp_ball_log10(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_log10", args, 2);
 }
 
 /// `num_mp_ball_log2(interval, precision)` encloses the base-two logarithm over
-/// a closed dyadic interval.
+/// a closed dyadic interval. A certified binary logarithm enclosure over a
+/// positive closed interval. # Errors Fails when the interval includes zero or
+/// negatives, or on exponent overflow.
 inline Term num_mp_ball_log2(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_log2", args, 2);
@@ -42029,14 +42025,20 @@ inline Term num_mp_ball_point(const Term &a0) {
 }
 
 /// `num_mp_ball_pow(base, exponent, precision)` encloses a real power over
-/// closed base and exponent intervals.
+/// closed base and exponent intervals. A certified power over closed real base
+/// and exponent intervals. # Errors Non-integer or varying exponents require a
+/// strictly positive base interval. Integral point exponents use the domain of
+/// [`powi_ball`].
 inline Term num_mp_ball_pow(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_ball_pow", args, 3);
 }
 
 /// `num_mp_ball_pow_ratio(base, numerator, denominator, precision)` encloses a
-/// closed interval raised to an exact rational exponent.
+/// closed interval raised to an exact rational exponent. An outward rational
+/// power enclosure over a closed real interval. # Errors Fails for a zero
+/// denominator, negative input with an even reduced denominator, zero input
+/// with a negative exponent, or an exponent outside the range.
 inline Term num_mp_ball_pow_ratio(const Term &a0, const Term &a1,
                                   const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -42044,7 +42046,10 @@ inline Term num_mp_ball_pow_ratio(const Term &a0, const Term &a1,
 }
 
 /// `num_mp_ball_powi(base, exponent, precision)` encloses a closed interval
-/// raised to a signed integer exponent.
+/// raised to a signed integer exponent. An outward signed integer power
+/// enclosure over a closed real interval. # Errors Fails when a negative
+/// exponent meets zero or an endpoint exponent is outside the representable
+/// range.
 inline Term num_mp_ball_powi(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_ball_powi", args, 3);
@@ -42058,21 +42063,26 @@ inline Term num_mp_ball_radius(const Term &a0) {
 }
 
 /// `num_mp_ball_sin(interval, precision)` encloses the real sin over a closed
-/// dyadic interval.
+/// dyadic interval. A certified sine enclosure over a closed interval. # Errors
+/// Fails if the midpoint magnitude exceeds 2^20 or an exponent is unsupported.
 inline Term num_mp_ball_sin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_sin", args, 2);
 }
 
 /// `num_mp_ball_sinh(interval, precision)` encloses the hyperbolic sine over a
-/// closed dyadic interval.
+/// closed dyadic interval. An outward hyperbolic sine enclosure over a closed
+/// interval. # Errors Fails when an endpoint or result exponent is outside the
+/// representable range.
 inline Term num_mp_ball_sinh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_sinh", args, 2);
 }
 
 /// `num_mp_ball_sqrt(interval, precision)` Encloses the square root of a
-/// nonnegative closed interval.
+/// nonnegative closed interval. An outward dyadic enclosure of the square roots
+/// in the interval. # Errors Fails if the interval includes negative values or
+/// an exponent leaves the representable range.
 inline Term num_mp_ball_sqrt(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_sqrt", args, 2);
@@ -42088,14 +42098,18 @@ inline Term num_mp_ball_sub(const Term &a0, const Term &a1, const Term &a2) {
 }
 
 /// `num_mp_ball_tan(interval, precision)` encloses the real tan over a closed
-/// dyadic interval.
+/// dyadic interval. A certified tangent enclosure over a closed interval. #
+/// Errors Fails if the cosine enclosure intersects zero, the midpoint magnitude
+/// exceeds 2^20, or a result exponent is unsupported.
 inline Term num_mp_ball_tan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_tan", args, 2);
 }
 
 /// `num_mp_ball_tanh(interval, precision)` encloses the hyperbolic tangent over
-/// a closed dyadic interval.
+/// a closed dyadic interval. An outward hyperbolic tangent enclosure over a
+/// closed interval. # Errors Fails when an endpoint or result exponent is
+/// outside the representable range.
 inline Term num_mp_ball_tanh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_ball_tanh", args, 2);
@@ -42126,8 +42140,9 @@ inline Term num_mp_complex_abs_sq(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_complex_acos(value, precision)` encloses the principal inverse
-/// cosine of a closed dyadic rectangle. Principal inverse cosine `acos(z) =
-/// pi/2 - asin(z)`. # Errors Fails if the expression crosses a branch cut.
+/// cosine of a closed dyadic rectangle. Principal inverse cosine of a closed
+/// rectangle. # Errors Fails on the same cuts and exponent limits as
+/// [Self::asin].
 inline Term num_mp_complex_acos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_acos", args, 2);
@@ -42135,8 +42150,8 @@ inline Term num_mp_complex_acos(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_acosh(value, precision)` encloses the principal inverse
 /// hyperbolic cosine of a closed dyadic rectangle. Principal inverse hyperbolic
-/// cosine `acosh(z) = ln(z + sqrt(z - 1) * sqrt(z + 1))`. # Errors Fails if the
-/// expression crosses a branch cut.
+/// cosine of a closed rectangle. # Errors Fails if the rectangle meets the real
+/// axis below one or a required exponent is out of range. One is included.
 inline Term num_mp_complex_acosh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_acosh", args, 2);
@@ -42160,8 +42175,10 @@ inline Term num_mp_complex_arg(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_complex_asin(value, precision)` encloses the principal inverse sine
-/// of a closed dyadic rectangle. Principal inverse sine `asin(z) = -i * ln(i*z
-/// + sqrt(1 - z^2))`. # Errors Fails if the expression crosses a branch cut.
+/// of a closed dyadic rectangle. Principal inverse sine of a closed rectangle.
+/// # Errors Fails when the rectangle touches the real cuts to the left of -1 or
+/// right of 1, including their endpoints for non-real rectangles, or a required
+/// exponent is out of range. Real intervals in [-1, 1] include both endpoints.
 inline Term num_mp_complex_asin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_asin", args, 2);
@@ -42169,17 +42186,18 @@ inline Term num_mp_complex_asin(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_asinh(value, precision)` encloses the principal inverse
 /// hyperbolic sine of a closed dyadic rectangle. Principal inverse hyperbolic
-/// sine `asinh(z) = ln(z + sqrt(z^2 + 1))`. # Errors Fails if the expression
-/// crosses a branch cut.
+/// sine of a closed rectangle. # Errors Fails if the rectangle meets an
+/// imaginary branch cut or a required exponent is out of range. Imaginary
+/// intervals from -i to i include the endpoints.
 inline Term num_mp_complex_asinh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_asinh", args, 2);
 }
 
 /// `num_mp_complex_atan(value, precision)` encloses the principal inverse
-/// tangent of a closed dyadic rectangle. Principal inverse tangent `atan(z) =
-/// (i/2) * ln((1 - i*z) / (1 + i*z))`. # Errors Fails if the expression crosses
-/// a branch cut.
+/// tangent of a closed dyadic rectangle. Principal inverse tangent of a closed
+/// rectangle. # Errors Fails if the rectangle touches the imaginary axis at or
+/// beyond either of ±i, or a required exponent is out of range.
 inline Term num_mp_complex_atan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_atan", args, 2);
@@ -42187,8 +42205,9 @@ inline Term num_mp_complex_atan(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_atanh(value, precision)` encloses the principal inverse
 /// hyperbolic tangent of a closed dyadic rectangle. Principal inverse
-/// hyperbolic tangent `atanh(z) = 0.5 * ln((1 + z) / (1 - z))`. # Errors Fails
-/// if the expression crosses a branch cut.
+/// hyperbolic tangent of a closed rectangle. # Errors Fails if the rectangle
+/// touches either real cut at or beyond ±1, or a required exponent is out of
+/// range.
 inline Term num_mp_complex_atanh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_atanh", args, 2);
@@ -42197,9 +42216,13 @@ inline Term num_mp_complex_atanh(const Term &a0, const Term &a1) {
 /// Encloses principal Bessel J for dimensionless dyadic argument and order
 /// rectangles. Exact integer orders through magnitude 512 admit either side of
 /// the cut. General orders require Re(order) >= 0 and up to 512 bits. The
-/// argument rectangle must stay within |Re(z)| + |Im(z)| <= 256. Complex Bessel
-/// function `J_nu(z)` at `prec` bits for `nu >= 0`. # Errors Fails if `z` meets
-/// `(-inf, 0]` for non-integer `nu` or series fails to converge.
+/// argument rectangle must stay within |Re(z)| + |Im(z)| <= 256. Certified
+/// principal Bessel J for closed dyadic argument and order rectangles. Exact
+/// integer orders through magnitude 512 admit the whole argument plane with
+/// abs(Re(z)) + abs(Im(z)) <= 256. General orders require a nonnegative real
+/// part, use the principal argument branch, and support up to 512 requested
+/// bits. # Errors Fails when an operand meets an excluded branch or exceeds the
+/// work limits, or when an intermediate is outside the dyadic exponent range.
 inline Term num_mp_complex_bessel_j(const Term &a0, const Term &a1,
                                     const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42215,7 +42238,9 @@ inline Term num_mp_complex_conj(const Term &a0) {
 
 /// `num_mp_complex_cos(value, precision)` encloses the cosine of a closed
 /// dyadic rectangle. Complex cosine `cos(x + i*y) = cos(x)cosh(y) -
-/// i*sin(x)sinh(y)`. # Errors Fails if an exponent leaves the range.
+/// i*sin(x)sinh(y)`. # Errors Fails when the real midpoint exceeds the
+/// certified trigonometric range in magnitude or a required exponent is out of
+/// range.
 inline Term num_mp_complex_cos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_cos", args, 2);
@@ -42223,8 +42248,9 @@ inline Term num_mp_complex_cos(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_cosh(value, precision)` encloses the hyperbolic cosine of a
 /// closed dyadic rectangle. Complex hyperbolic cosine `cosh(x + i*y) =
-/// cosh(x)cos(y) + i*sinh(x)sin(y)`. # Errors Fails if an exponent leaves the
-/// range.
+/// cosh(x)cos(y) + i*sinh(x)sin(y)`. # Errors Fails when the imaginary midpoint
+/// exceeds the certified trigonometric range in magnitude or a required
+/// exponent is out of range.
 inline Term num_mp_complex_cosh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_cosh", args, 2);
@@ -42232,8 +42258,9 @@ inline Term num_mp_complex_cosh(const Term &a0, const Term &a1) {
 
 /// Encloses the logarithmic derivative of gamma for a closed dyadic rectangle
 /// separated from the poles. Precision is at most 1024 bits and recurrence work
-/// is bounded. Complex digamma function `psi(z) = Gamma'(z) / Gamma(z)` at
-/// `prec` bits. # Errors Fails if `z` meets `(-inf, 0]` or exponents overflow.
+/// is bounded. Certified complex logarithmic derivative of gamma. # Errors
+/// Fails for a rectangle meeting a non-positive integer pole, or when
+/// precision, recurrence shift or exponents exceed the limits.
 inline Term num_mp_complex_digamma(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_digamma", args, 2);
@@ -42242,15 +42269,16 @@ inline Term num_mp_complex_digamma(const Term &a0, const Term &a1) {
 /// `num_mp_complex_div(left, right, precision)` encloses the pairwise quotients
 /// at the requested bit precision. The divisor must be separated from zero by
 /// the squared-modulus enclosure. Division `self / other`. # Errors Fails if
-/// `|other|^2` contains zero or an exponent leaves the range.
+/// the divisor contains the origin or an exponent leaves the range.
 inline Term num_mp_complex_div(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_complex_div", args, 3);
 }
 
 /// Encloses the complex error function over a closed dyadic rectangle with a
-/// certified series remainder. Complex error function `erf(z)` at `prec` bits.
-/// # Errors Fails if series does not converge or exponents overflow.
+/// certified series remainder. Certified complex error function `erf(z)` over a
+/// closed rectangle. # Errors Fails when the series cannot certify the tail
+/// within its work limit or a required exponent is outside the dyadic range.
 inline Term num_mp_complex_erf(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_erf", args, 2);
@@ -42258,8 +42286,9 @@ inline Term num_mp_complex_erf(const Term &a0, const Term &a1) {
 
 /// Encloses the complex complementary error function over a closed dyadic
 /// rectangle. A certified right-sector tail avoids cancellation in the far
-/// positive range. Complex complementary error function `erfc(z) = 1 - erf(z)`
-/// at `prec` bits. # Errors Fails if `erf` fails.
+/// positive range. Certified complex complementary error function `erfc(z)`. #
+/// Errors Fails when the series cannot certify the tail within its work limit
+/// or a required exponent is outside the dyadic range.
 inline Term num_mp_complex_erfc(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_erfc", args, 2);
@@ -42267,7 +42296,8 @@ inline Term num_mp_complex_erfc(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_exp(value, precision)` encloses the exponential of a closed
 /// dyadic rectangle. Complex exponential `exp(x + i*y) = exp(x) * (cos(y) +
-/// i*sin(y))`. # Errors Fails if an exponent leaves the range.
+/// i*sin(y))`. # Errors Fails when an exponent leaves the range or the
+/// imaginary midpoint lies outside the certified trigonometric range.
 inline Term num_mp_complex_exp(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_exp", args, 2);
@@ -42282,8 +42312,9 @@ inline Term num_mp_complex_from_real(const Term &a0) {
 
 /// Encloses gamma for a closed dyadic rectangle separated from the nonpositive
 /// integer poles. Precision is at most 1024 bits and recurrence work is
-/// bounded. Complex gamma function `Gamma(z) = exp(ln_gamma(z))` at `prec`
-/// bits. # Errors Fails if `z` meets `(-inf, 0]` or exponents overflow.
+/// bounded. Certified complex gamma on a closed rectangle away from its poles.
+/// # Errors Fails for a rectangle meeting a non-positive integer pole, or when
+/// precision, recurrence shift or exponents exceed the limits.
 inline Term num_mp_complex_gamma(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_gamma", args, 2);
@@ -42307,9 +42338,10 @@ inline Term num_mp_complex_ln(const Term &a0, const Term &a1) {
 
 /// Encloses the analytic log-gamma branch real on positive reals. The closed
 /// dyadic rectangle must avoid the nonpositive real cut. Precision is at most
-/// 1024 bits and recurrence work is bounded. Principal complex log-gamma
-/// `ln(Gamma(z))` at `prec` bits (away from `(-inf, 0]`). # Errors Fails if `z`
-/// meets `(-inf, 0]` or exponents overflow.
+/// 1024 bits and recurrence work is bounded. Certified analytic log-gamma, real
+/// on the positive real axis. # Errors Fails if the rectangle meets the
+/// non-positive real axis or the requested precision, recurrence shift or
+/// exponents exceed the limits.
 inline Term num_mp_complex_log_gamma(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_log_gamma", args, 2);
@@ -42356,9 +42388,9 @@ inline Term num_mp_complex_point(const Term &a0, const Term &a1) {
 /// Encloses polylogarithm when the argument rectangle lies strictly within the
 /// unit disk and the order rectangle has Re(order) >= -256. Returns an error
 /// when a certified tail cannot be reached within the bounded series. Precision
-/// is at most 512 bits. Complex polylogarithm `Li_s(z) = sum_{k>=1} z^k / k^s`
-/// at `prec` bits for `|z| < 0.85`. # Errors Fails if `|z| >= 0.85` or series
-/// fails to converge.
+/// is at most 512 bits. Certified complex polylogarithm for arguments inside
+/// the open unit disk. # Errors Fails if the rectangle meets the unit circle or
+/// exceeds the order, precision, exponent or series work limits.
 inline Term num_mp_complex_polylog(const Term &a0, const Term &a1,
                                    const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42368,8 +42400,10 @@ inline Term num_mp_complex_polylog(const Term &a0, const Term &a1,
 /// `num_mp_complex_pow(base, exponent, precision)` encloses a signed integer
 /// power or the principal complex power of dyadic rectangles. Complex power
 /// `self^w`. Uses [`Self::powi`] when `w` is an exact integer point, otherwise
-/// computes `exp(w * ln(self))`. # Errors Fails if `self` meets the logarithm
-/// cut or an exponent overflows.
+/// computes `exp(w * ln(self))`. # Errors Fails when an exact integer exponent
+/// does not fit a signed 64-bit integer, a non-integer power requires a
+/// logarithm on its branch cut, or a required exponent leaves the representable
+/// range.
 inline Term num_mp_complex_pow(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_complex_pow", args, 3);
@@ -42389,8 +42423,8 @@ inline Term num_mp_complex_powi(const Term &a0, const Term &a1,
 
 /// `num_mp_complex_recip(value, precision)` encloses the reciprocals at the
 /// requested bit precision. The rectangle must be separated from zero by the
-/// squared-modulus enclosure. Reciprocal `1 / self`. # Errors Fails if
-/// `|self|^2` contains zero or an exponent leaves the range.
+/// squared-modulus enclosure. Reciprocal `1 / self`. # Errors Fails if the
+/// rectangle contains the origin or an exponent leaves the range.
 inline Term num_mp_complex_recip(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_recip", args, 2);
@@ -42399,9 +42433,10 @@ inline Term num_mp_complex_recip(const Term &a0, const Term &a1) {
 /// Encloses the analytic continuation of Riemann zeta. General order rectangles
 /// must avoid one and satisfy Re(order) >= -32 and |order| <= 256. Exact
 /// negative even integer orders are trivial zeros and the supported exact odd
-/// orders extend down to -127. Precision is at most 512 bits. Complex Riemann
-/// zeta function `zeta(s)` at `prec` bits for `Re(s) > 1` or `s != 1`. # Errors
-/// Fails at `s = 1` or on exponent overflow.
+/// orders extend down to -127. Precision is at most 512 bits. Certified Riemann
+/// zeta enclosure for closed dyadic rectangles. # Errors Fails at a rectangle
+/// containing the pole at one, out-of-budget orders or precision, or exponents
+/// outside the dyadic range.
 inline Term num_mp_complex_riemann_zeta(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_riemann_zeta", args, 2);
@@ -42409,7 +42444,8 @@ inline Term num_mp_complex_riemann_zeta(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_sin(value, precision)` encloses the sine of a closed dyadic
 /// rectangle. Complex sine `sin(x + i*y) = sin(x)cosh(y) + i*cos(x)sinh(y)`. #
-/// Errors Fails if an exponent leaves the range.
+/// Errors Fails when the real midpoint exceeds the certified trigonometric
+/// range in magnitude or a required exponent is out of range.
 inline Term num_mp_complex_sin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_sin", args, 2);
@@ -42417,16 +42453,19 @@ inline Term num_mp_complex_sin(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_sinh(value, precision)` encloses the hyperbolic sine of a
 /// closed dyadic rectangle. Complex hyperbolic sine `sinh(x + i*y) =
-/// sinh(x)cos(y) + i*cosh(x)sin(y)`. # Errors Fails if an exponent leaves the
-/// range.
+/// sinh(x)cos(y) + i*cosh(x)sin(y)`. # Errors Fails when the imaginary midpoint
+/// exceeds the certified trigonometric range in magnitude or a required
+/// exponent is out of range.
 inline Term num_mp_complex_sinh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_sinh", args, 2);
 }
 
 /// `num_mp_complex_sqrt(value, precision)` encloses the principal square root
-/// of a closed dyadic rectangle. Principal complex square root `sqrt(z)`. #
-/// Errors Fails if the enclosure crosses the negative real axis `(-inf, 0)`.
+/// of a closed dyadic rectangle. Principal complex square root `sqrt(z)`. The
+/// negative real axis has the positive imaginary root. A rectangle straddling
+/// the branch cut can return both signs of the imaginary part. # Errors Fails
+/// when an intermediate or result exponent is out of range.
 inline Term num_mp_complex_sqrt(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_sqrt", args, 2);
@@ -42442,7 +42481,9 @@ inline Term num_mp_complex_sub(const Term &a0, const Term &a1, const Term &a2) {
 
 /// `num_mp_complex_tan(value, precision)` encloses the tangent of a closed
 /// dyadic rectangle. Complex tangent `tan(z) = sin(z) / cos(z)`. # Errors Fails
-/// if `cos(z)` contains zero or an exponent leaves the range.
+/// when the cosine enclosure includes zero, the real midpoint exceeds the
+/// certified trigonometric range in magnitude, or an intermediate or result
+/// exponent is out of range.
 inline Term num_mp_complex_tan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_tan", args, 2);
@@ -42450,8 +42491,9 @@ inline Term num_mp_complex_tan(const Term &a0, const Term &a1) {
 
 /// `num_mp_complex_tanh(value, precision)` encloses the hyperbolic tangent of a
 /// closed dyadic rectangle. Complex hyperbolic tangent `tanh(z) = sinh(z) /
-/// cosh(z)`. # Errors Fails if `cosh(z)` contains zero or an exponent leaves
-/// the range.
+/// cosh(z)`. # Errors Fails when the hyperbolic cosine enclosure includes zero,
+/// the imaginary midpoint exceeds the certified trigonometric range in
+/// magnitude, or an intermediate or result exponent is out of range.
 inline Term num_mp_complex_tanh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_complex_tanh", args, 2);
@@ -42465,7 +42507,9 @@ inline Term num_mp_complex_zero(const Term &a0) {
 }
 
 /// `num_mp_decimal_enclose(text, precision)` Encloses an exact decimal in a
-/// dyadic ball at the requested midpoint precision.
+/// dyadic ball at the requested midpoint precision. Encloses an exact decimal
+/// in a dyadic ball whose midpoint has `prec` bits. # Errors Fails on malformed
+/// text or when an input or result exceeds the limits.
 inline Term num_mp_decimal_enclose(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_decimal_enclose", args, 2);
@@ -42500,7 +42544,9 @@ inline Term num_mp_decimal_from_text(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_decimal_from_text_in(text, precision, rounding)` Parses exact
-/// decimal text and rounds once in the requested direction.
+/// decimal text and rounds once in the requested direction. Rounds an exact
+/// decimal to binary precision in the requested mode. # Errors Fails on
+/// malformed text or when an input or result exceeds the limits.
 inline Term num_mp_decimal_from_text_in(const Term &a0, const Term &a1,
                                         const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42518,8 +42564,9 @@ inline Term num_mp_decimal_round_text(const Term &a0, const Term &a1,
 }
 
 /// `num_mp_decimal_significant_digits(value)` Counts digits in the exact
-/// terminating decimal, capped at 10000. The number of significant decimal
-/// digits `x` needs to be exact, capped at [`MAX_DIGITS`].
+/// terminating decimal, capped at 10000. The number of significant digits of
+/// the terminating decimal for `x`, capped at [`MAX_DIGITS`]. Zero has one
+/// significant digit.
 inline Term num_mp_decimal_significant_digits(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_decimal_significant_digits", args, 1);
@@ -42527,8 +42574,8 @@ inline Term num_mp_decimal_significant_digits(const Term &a0) {
 
 /// `num_mp_decimal_to_text(value, digits)` Formats an exact dyadic to
 /// significant digits with ties to even. `x` as decimal text with `digits`
-/// significant digits, correctly rounded. # Errors Fails for fewer than one
-/// digit or when an exponent leaves the range.
+/// significant digits, correctly rounded. # Errors Fails when an exponent
+/// leaves the range.
 inline Term num_mp_decimal_to_text(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_decimal_to_text", args, 2);
@@ -42536,8 +42583,8 @@ inline Term num_mp_decimal_to_text(const Term &a0, const Term &a1) {
 
 /// `num_mp_decimal_to_text_in(value, digits, rounding)` Formats an exact dyadic
 /// to significant digits in the requested direction. `x` as decimal text with
-/// `digits` significant digits, rounded in `mode`. # Errors Fails for fewer
-/// than one digit or when an exponent leaves the range.
+/// `digits` significant digits, rounded in `mode`. # Errors Fails when an
+/// exponent leaves the range.
 inline Term num_mp_decimal_to_text_in(const Term &a0, const Term &a1,
                                       const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42570,8 +42617,9 @@ inline Term num_mp_real_abs(const Term &a0) {
 }
 
 /// `num_mp_real_acos(value, precision)` encloses the inverse cosine on the real
-/// domain [-1, 1]. `acos(x)` as a ball, for `|x| <= 1`. # Errors Fails outside
-/// `[-1, 1]` or when an exponent leaves the range.
+/// domain [-1, 1]. A certified inverse cosine enclosure of an exact dyadic. #
+/// Errors Fails for inputs outside [-1, 1] or when a result exponent is out of
+/// range.
 inline Term num_mp_real_acos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_acos", args, 2);
@@ -42587,40 +42635,43 @@ inline Term num_mp_real_add(const Term &a0, const Term &a1, const Term &a2,
 }
 
 /// `num_mp_real_asin(value, precision)` encloses the inverse sine on the real
-/// domain [-1, 1]. `asin(x)` as a ball, for `|x| <= 1`. # Errors Fails outside
-/// `[-1, 1]` or when an exponent leaves the range.
+/// domain [-1, 1]. A certified inverse sine enclosure of an exact dyadic. #
+/// Errors Fails for inputs outside [-1, 1] or when a result exponent is out of
+/// range.
 inline Term num_mp_real_asin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_asin", args, 2);
 }
 
 /// `num_mp_real_atan(value, precision)` encloses the real inverse tangent of a
-/// dyadic. `atan(x)` as a ball. # Errors Fails when an exponent leaves the
-/// representable range.
+/// dyadic. A certified outward enclosure of the real inverse tangent. # Errors
+/// Fails when a result exponent is outside the representable range.
 inline Term num_mp_real_atan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_atan", args, 2);
 }
 
 /// `num_mp_real_atan2(y, x, precision)` encloses the principal angle of the
-/// exact dyadic coordinates (x, y). `atan2(y, x)` as a ball, with the quadrant
-/// resolved. # Errors Fails when both operands are zero or an exponent leaves
-/// the range.
+/// exact dyadic coordinates (x, y). The certified principal angle of `(x, y)`
+/// in `(-pi, pi]`. # Errors Fails at the origin or when a result exponent is
+/// outside the range.
 inline Term num_mp_real_atan2(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_real_atan2", args, 3);
 }
 
 /// `num_mp_real_cbrt(value, precision)` Encloses the real cube root of a
-/// dyadic, including negative inputs. The cube root as a ball. # Errors Fails
-/// when an exponent leaves the representable range.
+/// dyadic, including negative inputs. An outward dyadic enclosure of the real
+/// cube root. # Errors Fails when an exponent leaves the representable range.
 inline Term num_mp_real_cbrt(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_cbrt", args, 2);
 }
 
 /// `num_mp_real_cbrt_in(value, precision, rounding)` Rounds the real cube root
-/// of a dyadic in the requested direction.
+/// of a dyadic in the requested direction. The cube root, rounded once to
+/// `prec` bits in the requested direction. # Errors Fails when the result
+/// exponent is outside the representable range.
 inline Term num_mp_real_cbrt_in(const Term &a0, const Term &a1,
                                 const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42636,15 +42687,17 @@ inline Term num_mp_real_compare(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_real_const_e(precision)` returns Euler’s number e, correctly rounded
-/// to the requested bit precision. `e` at `prec` bits. # Errors Fails when an
-/// exponent leaves the representable range.
+/// to the requested bit precision. Correctly rounded `e` at `prec` bits. #
+/// Errors Fails if the working precision limit cannot certify rounding.
 inline Term num_mp_real_const_e(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_e", args, 1);
 }
 
 /// `num_mp_real_const_enclose(name, precision)` returns an outward dyadic
-/// enclosure of a named constant.
+/// enclosure of a named constant. A certified dyadic enclosure of the named
+/// constant. # Errors Fails for an unknown name or when the working precision
+/// limit cannot certify the midpoint.
 inline Term num_mp_real_const_enclose(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_const_enclose", args, 2);
@@ -42658,75 +42711,76 @@ inline Term num_mp_real_const_functions() {
 }
 
 /// `num_mp_real_const_ln2(precision)` returns the natural logarithm of two,
-/// correctly rounded to the requested bit precision. `ln 2` at `prec` bits. #
-/// Errors Fails when an exponent leaves the representable range.
+/// correctly rounded to the requested bit precision. Correctly rounded `ln 2`
+/// at `prec` bits. # Errors Fails if the working precision limit cannot certify
+/// rounding.
 inline Term num_mp_real_const_ln2(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_ln2", args, 1);
 }
 
 /// `num_mp_real_const_named(name, precision)` returns a named constant
-/// correctly rounded to the requested bit precision. The constant `name` at
-/// `prec` bits, if it is known. # Errors Fails for an unknown name or when an
-/// exponent leaves the range.
+/// correctly rounded to the requested bit precision. The correctly rounded
+/// constant `name` at `prec` bits. # Errors Fails for an unknown name or when
+/// the working precision limit cannot certify rounding.
 inline Term num_mp_real_const_named(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_const_named", args, 2);
 }
 
 /// `num_mp_real_const_names()` lists the exact names accepted by the dyadic
-/// constant functions. The names [`named`] accepts, for diagnostics and the
-/// operator's help text.
+/// constant functions. The names accepted by [`named`] and [`named_ball`].
 inline Term num_mp_real_const_names() {
   return apply("num_mp_real_const_names", nullptr, 0);
 }
 
 /// `num_mp_real_const_phi(precision)` returns the golden ratio, correctly
-/// rounded to the requested bit precision. The golden ratio `(1 + sqrt 5) / 2`
-/// at `prec` bits. # Errors Fails when an exponent leaves the representable
-/// range.
+/// rounded to the requested bit precision. Correctly rounded golden ratio `(1 +
+/// sqrt 5) / 2` at `prec` bits. # Errors Fails if the working precision limit
+/// cannot certify rounding.
 inline Term num_mp_real_const_phi(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_phi", args, 1);
 }
 
 /// `num_mp_real_const_pi(precision)` returns the circle constant pi, correctly
-/// rounded to the requested bit precision. `pi` at `prec` bits. # Errors Fails
-/// when an exponent leaves the representable range.
+/// rounded to the requested bit precision. Correctly rounded `pi` at `prec`
+/// bits. # Errors Fails if the working precision limit cannot certify rounding.
 inline Term num_mp_real_const_pi(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_pi", args, 1);
 }
 
 /// `num_mp_real_const_pi_scaled(bits)` returns the exact integer floor of pi
-/// times 2^bits. Accepts 0 to 32768 bits. A fixed-point approximation to `pi`
-/// as a [`BigInt`] numerator over `2^prec`. The constant is evaluated with
-/// guard bits before scaling and truncating. # Errors Fails when an exponent
-/// leaves the range.
+/// times 2^bits. Accepts 0 to 32768 bits. The exact integer floor of `pi *
+/// 2^bits`. # Errors Fails when `bits` exceeds [`MAX_BITS`] or the working
+/// precision limit cannot certify the result.
 inline Term num_mp_real_const_pi_scaled(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_pi_scaled", args, 1);
 }
 
 /// `num_mp_real_const_sqrt2(precision)` returns the square root of two,
-/// correctly rounded to the requested bit precision. `sqrt 2` at `prec` bits. #
-/// Errors Fails when an exponent leaves the representable range.
+/// correctly rounded to the requested bit precision. Correctly rounded `sqrt 2`
+/// at `prec` bits. # Errors Fails if the working precision limit cannot certify
+/// rounding.
 inline Term num_mp_real_const_sqrt2(const Term &a0) {
   Term args[] = {a0};
   return apply("num_mp_real_const_sqrt2", args, 1);
 }
 
 /// `num_mp_real_cos(value, precision)` encloses the real cos of an exact
-/// dyadic. `cos(x)` as a ball. # Errors Fails for an argument beyond `2^20` in
-/// magnitude or when an exponent leaves the range.
+/// dyadic. A certified outward enclosure of `cos(x)`. # Errors Fails for an
+/// argument magnitude greater than 2^20 or an unsupported exponent.
 inline Term num_mp_real_cos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_cos", args, 2);
 }
 
 /// `num_mp_real_cosh(value, precision)` encloses the hyperbolic cosine of an
-/// exact dyadic. `cosh(x)` as a ball. # Errors Fails when an exponent leaves
-/// the representable range.
+/// exact dyadic. An outward enclosure of the hyperbolic cosine of an exact
+/// dyadic. # Errors Fails when a result exponent is outside the representable
+/// range.
 inline Term num_mp_real_cosh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_cosh", args, 2);
@@ -42744,16 +42798,16 @@ inline Term num_mp_real_div(const Term &a0, const Term &a1, const Term &a2,
 }
 
 /// `num_mp_real_exp(value, precision)` encloses the exponential of an exact
-/// dyadic. `exp(x)` as a ball. # Errors Fails when an exponent leaves the
-/// representable range.
+/// dyadic. An outward dyadic enclosure of the exponential of an exact real
+/// input. # Errors Fails when an exponent leaves the representable range.
 inline Term num_mp_real_exp(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_exp", args, 2);
 }
 
 /// `num_mp_real_exp2(value, precision)` encloses the base-two exponential of an
-/// exact dyadic. `2^x`, a convenience over [`exp`]. # Errors Fails when an
-/// exponent leaves the representable range.
+/// exact dyadic. A certified outward enclosure of `2^x`. # Errors Fails when a
+/// result exponent is outside the representable range.
 inline Term num_mp_real_exp2(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_exp2", args, 2);
@@ -42803,8 +42857,8 @@ inline Term num_mp_real_from_i64(const Term &a0, const Term &a1) {
 }
 
 /// `num_mp_real_hypot(left, right, precision)` Encloses the Euclidean norm of
-/// two exact dyadics. `sqrt(a^2 + b^2)` as a ball. # Errors Fails when an
-/// exponent leaves the representable range.
+/// two exact dyadics. An outward dyadic enclosure of `sqrt(a^2 + b^2)`. #
+/// Errors Fails when the result exponent leaves the representable range.
 inline Term num_mp_real_hypot(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_real_hypot", args, 3);
@@ -42824,30 +42878,34 @@ inline Term num_mp_real_is_zero(const Term &a0) {
 }
 
 /// `num_mp_real_limits()` Reports the supported dyadic precision and exponent
-/// limits.
+/// limits. Numeric limits of the dyadic format used by the multiprecision
+/// kernel.
 inline Term num_mp_real_limits() {
   return apply("num_mp_real_limits", nullptr, 0);
 }
 
 /// `num_mp_real_ln(value, precision)` encloses the natural logarithm of an
-/// exact dyadic. `ln(x)` as a ball, for `x > 0`. # Errors Fails for a
-/// non-positive operand or when an exponent leaves the range.
+/// exact dyadic. A certified outward enclosure of the natural logarithm of `x`.
+/// # Errors Fails for a non-positive operand or when a result exponent is out
+/// of range.
 inline Term num_mp_real_ln(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_ln", args, 2);
 }
 
 /// `num_mp_real_log10(value, precision)` encloses the base-ten logarithm of an
-/// exact dyadic. `log10(x)` as a ball, for `x > 0`. # Errors Fails for a
-/// non-positive operand or when an exponent leaves the range.
+/// exact dyadic. A certified outward enclosure of the decimal logarithm of `x`.
+/// # Errors Fails for a non-positive operand or when a result exponent is out
+/// of range.
 inline Term num_mp_real_log10(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_log10", args, 2);
 }
 
 /// `num_mp_real_log2(value, precision)` encloses the base-two logarithm of an
-/// exact dyadic. `log2(x)` as a ball, for `x > 0`. # Errors Fails for a
-/// non-positive operand or when an exponent leaves the range.
+/// exact dyadic. A certified outward enclosure of the binary logarithm of `x`.
+/// # Errors Fails for a non-positive operand or when a result exponent is out
+/// of range.
 inline Term num_mp_real_log2(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_log2", args, 2);
@@ -42883,15 +42941,20 @@ inline Term num_mp_real_one(const Term &a0) {
 }
 
 /// `num_mp_real_pow(base, exponent, precision)` encloses the real power of two
-/// exact dyadics. `x^y` as a ball. # Errors Fails for a negative base with a
-/// non-integer exponent, or when an exponent leaves the representable range.
+/// exact dyadics. A certified real power of exact dyadic operands. # Errors
+/// Fails for negative bases with non-integer exponents, zero with a negative
+/// exponent, integer exponents outside signed 64-bit range, or exponent
+/// overflow.
 inline Term num_mp_real_pow(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_real_pow", args, 3);
 }
 
 /// `num_mp_real_pow_ratio(base, numerator, denominator, precision)` encloses an
-/// exact dyadic raised to the rational exponent numerator / denominator.
+/// exact dyadic raised to the rational exponent numerator / denominator. An
+/// outward power enclosure for a reduced exact rational exponent. # Errors
+/// Fails for a zero denominator, zero base with a negative exponent, negative
+/// base with an even reduced denominator, or exponent overflow.
 inline Term num_mp_real_pow_ratio(const Term &a0, const Term &a1,
                                   const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -42899,7 +42962,10 @@ inline Term num_mp_real_pow_ratio(const Term &a0, const Term &a1,
 }
 
 /// `num_mp_real_powi(base, exponent, precision)` encloses an exact dyadic
-/// raised to a signed integer exponent.
+/// raised to a signed integer exponent. An outward power enclosure for an exact
+/// signed integer exponent. # Errors Fails for zero with a negative exponent or
+/// when a result exponent is outside the representable range. Exponent zero
+/// returns one.
 inline Term num_mp_real_powi(const Term &a0, const Term &a1, const Term &a2) {
   Term args[] = {a0, a1, a2};
   return apply("num_mp_real_powi", args, 3);
@@ -42934,9 +43000,9 @@ inline Term num_mp_real_rounding_mode(const Term &a0) {
 }
 
 /// `num_mp_real_scale_decimal(value, exponent, precision)` multiplies an exact
-/// dyadic by a power of ten and rounds once to nearest-even. `x * 10^n` for an
-/// integer `n`, exact up to the target precision. # Errors Fails when an
-/// exponent leaves the representable range.
+/// dyadic by a power of ten and rounds once to nearest-even. `x * 10^n` rounded
+/// once to the target precision with ties to even. # Errors Fails when an
+/// exponent is outside the representable range.
 inline Term num_mp_real_scale_decimal(const Term &a0, const Term &a1,
                                       const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -42945,7 +43011,8 @@ inline Term num_mp_real_scale_decimal(const Term &a0, const Term &a1,
 
 /// `num_mp_real_scale_decimal_in(value, exponent, precision, rounding)`
 /// multiplies an exact dyadic by a power of ten and rounds once in the
-/// requested direction.
+/// requested direction. `x * 10^n` rounded once in the requested direction. #
+/// Errors Fails when an exponent is outside the representable range.
 inline Term num_mp_real_scale_decimal_in(const Term &a0, const Term &a1,
                                          const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -42969,24 +43036,26 @@ inline Term num_mp_real_sign(const Term &a0) {
 }
 
 /// `num_mp_real_sin(value, precision)` encloses the real sin of an exact
-/// dyadic. `sin(x)` as a ball. # Errors Fails for an argument beyond `2^20` in
-/// magnitude, where the reduction would need more bits than the exponent range
-/// allows, or when an exponent leaves the range.
+/// dyadic. A certified outward enclosure of `sin(x)`. # Errors Fails for an
+/// argument magnitude greater than 2^20 or an unsupported exponent.
 inline Term num_mp_real_sin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_sin", args, 2);
 }
 
 /// `num_mp_real_sin_cos(value, precision)` encloses sine and cosine with one
-/// certified argument reduction.
+/// certified argument reduction. Computes both sine and cosine with one
+/// certified argument reduction. # Errors Fails for an argument magnitude
+/// greater than 2^20 or an unsupported exponent.
 inline Term num_mp_real_sin_cos(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_sin_cos", args, 2);
 }
 
 /// `num_mp_real_sinh(value, precision)` encloses the hyperbolic sine of an
-/// exact dyadic. `sinh(x)` as a ball. # Errors Fails when an exponent leaves
-/// the representable range.
+/// exact dyadic. An outward enclosure of the hyperbolic sine of an exact
+/// dyadic. # Errors Fails when a result exponent is outside the representable
+/// range.
 inline Term num_mp_real_sinh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_sinh", args, 2);
@@ -43012,16 +43081,18 @@ inline Term num_mp_real_sub(const Term &a0, const Term &a1, const Term &a2,
 }
 
 /// `num_mp_real_tan(value, precision)` encloses the real tan of an exact
-/// dyadic. `tan(x)` as a ball. # Errors Fails where the cosine interval
-/// contains zero, or for an argument beyond `2^20` in magnitude.
+/// dyadic. A certified outward enclosure of `tan(x)`. # Errors Fails if the
+/// cosine enclosure intersects zero, the argument magnitude exceeds 2^20, or a
+/// result exponent is unsupported.
 inline Term num_mp_real_tan(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_tan", args, 2);
 }
 
 /// `num_mp_real_tanh(value, precision)` encloses the hyperbolic tangent of an
-/// exact dyadic. `tanh(x)` as a ball. # Errors Fails when an exponent leaves
-/// the representable range.
+/// exact dyadic. An outward enclosure of the hyperbolic tangent of an exact
+/// dyadic. # Errors Fails when a result exponent is outside the representable
+/// range.
 inline Term num_mp_real_tanh(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_mp_real_tanh", args, 2);
@@ -44962,9 +45033,10 @@ inline Term num_native_device_gpu_new(const Term &a0) {
 
 /// Explicit native backend specialization. Feature-disabled JIT/GPU builds
 /// return Unsupported; machine representations are normalized and source, row,
-/// fold-work and allocation budgets are checked. Every usable wgpu adapter, as
-/// devices `gpu:wgpu:0`, `gpu:wgpu:1`, ... Software rasterisers (CPU adapters)
-/// are included and marked in the name.
+/// fold-work and allocation budgets are checked. Usable wgpu adapters in device
+/// preference order. Device IDs keep the original wgpu enumeration ordinal.
+/// Adapters in the same class keep their enumeration order. Software adapters
+/// are marked in their names.
 inline Term num_native_device_gpu_probe() {
   return apply("num_native_device_gpu_probe", nullptr, 0);
 }
@@ -55360,10 +55432,12 @@ inline Term num_native_spin_collapse_variable(const Term &a0, const Term &a1,
 }
 
 /// Checked native method over explicitly normalized values. Session/kind, shape
-/// and work/allocation bounds are enforced. Brute-force density of states of
-/// the Ising model `E = -sum s_i s_j` by enumerating all `2^N` states (`N <=
-/// 26`). Returns `(energy, count)` pairs sorted by energy. # Errors Fails for
-/// lattices larger than 26 sites or invalid geometry.
+/// and work/allocation bounds are enforced. Exact zero-field Ising density of
+/// states for at most 26 sites. Returns sorted `(energy, count)` pairs for `E =
+/// -sum s_i s_j`. Spin inversion pairs the configurations. Independent blocks
+/// traverse one representative of each pair in Gray-code order, updating only
+/// the bonds of the flipped spin. # Errors Fails for lattices larger than 26
+/// sites or invalid geometry.
 inline Term num_native_spin_enumerate_ising_dos_d1(const Term &a0,
                                                    const Term &a1,
                                                    const Term &a2) {
@@ -55372,10 +55446,12 @@ inline Term num_native_spin_enumerate_ising_dos_d1(const Term &a0,
 }
 
 /// Checked native method over explicitly normalized values. Session/kind, shape
-/// and work/allocation bounds are enforced. Brute-force density of states of
-/// the Ising model `E = -sum s_i s_j` by enumerating all `2^N` states (`N <=
-/// 26`). Returns `(energy, count)` pairs sorted by energy. # Errors Fails for
-/// lattices larger than 26 sites or invalid geometry.
+/// and work/allocation bounds are enforced. Exact zero-field Ising density of
+/// states for at most 26 sites. Returns sorted `(energy, count)` pairs for `E =
+/// -sum s_i s_j`. Spin inversion pairs the configurations. Independent blocks
+/// traverse one representative of each pair in Gray-code order, updating only
+/// the bonds of the flipped spin. # Errors Fails for lattices larger than 26
+/// sites or invalid geometry.
 inline Term num_native_spin_enumerate_ising_dos_d2(const Term &a0,
                                                    const Term &a1,
                                                    const Term &a2) {
@@ -55384,10 +55460,12 @@ inline Term num_native_spin_enumerate_ising_dos_d2(const Term &a0,
 }
 
 /// Checked native method over explicitly normalized values. Session/kind, shape
-/// and work/allocation bounds are enforced. Brute-force density of states of
-/// the Ising model `E = -sum s_i s_j` by enumerating all `2^N` states (`N <=
-/// 26`). Returns `(energy, count)` pairs sorted by energy. # Errors Fails for
-/// lattices larger than 26 sites or invalid geometry.
+/// and work/allocation bounds are enforced. Exact zero-field Ising density of
+/// states for at most 26 sites. Returns sorted `(energy, count)` pairs for `E =
+/// -sum s_i s_j`. Spin inversion pairs the configurations. Independent blocks
+/// traverse one representative of each pair in Gray-code order, updating only
+/// the bonds of the flipped spin. # Errors Fails for lattices larger than 26
+/// sites or invalid geometry.
 inline Term num_native_spin_enumerate_ising_dos_d3(const Term &a0,
                                                    const Term &a1,
                                                    const Term &a2) {
@@ -59382,7 +59460,11 @@ inline Term num_normalize(const Term &a0) {
 
 /// Decode hexadecimal NumPy float32 or float64 bytes into shape and row-major
 /// Float storage. Accepts either byte order and C/Fortran layouts, up to 262144
-/// values.
+/// values. Decodes a `.npy` file (§8.11). Fortran-order input is converted to
+/// row-major storage. Large transpositions can share work across the active
+/// RSSN CPU pool. # Errors `E0903` for malformed/truncated data, `E0904` for an
+/// unsupported dtype. The message carries the code, because the language-level
+/// result is `Result<Tensor<…>, DataError>`.
 inline Term num_npy_decode(const Term &a0) {
   Term args[] = {a0};
   return apply("num_npy_decode", args, 1);
@@ -59390,7 +59472,9 @@ inline Term num_npy_decode(const Term &a0) {
 
 /// Encode shape and dimensionless row-major Float storage as little-endian
 /// NumPy float64 bytes represented in lowercase hexadecimal. Accepts scalars
-/// and empty arrays, up to 262144 values.
+/// and empty arrays, up to 262144 values. Encode a dimensionless row-major
+/// Float array as NPY 1.0. # Errors Rejects inconsistent or unrepresentable
+/// shape and header sizes.
 inline Term num_npy_encode(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_npy_encode", args, 2);
@@ -60391,12 +60475,7 @@ inline Term num_optimizer_has_gradient(const Term &a0) {
 }
 
 /// Runs a named solver against a prepared normalized objective with explicit
-/// iteration, evaluation and seed controls. Minimises `problem` with `kind`.
-/// `start` is the initial point; a scalar solver ([`SolverKind::Brent`],
-/// [`SolverKind::GoldenSection`]) requires exactly one variable. # Errors
-/// Returns an error when the problem has no gradient but the solver needs one,
-/// when the solver needs bounds and none were supplied, when a scalar solver
-/// receives more than one variable, or when the solver aborts.
+/// iteration, evaluation and seed controls.
 inline Term num_optimizer_minimize(const Term &a0, const Term &a1,
                                    const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -62244,7 +62323,7 @@ inline Term num_project(const Term &a0, const Term &a1) {
 }
 
 /// Householder QR with q square and r matching the input. Householder QR:
-/// returns `(Q, R)` with `Q` of size `m x m`, `R` of size `m x n`.
+/// returns (Q, R) with Q of size m × m and R of size m × n.
 inline Term num_qr(const Term &a0) {
   Term args[] = {a0};
   return apply("num_qr", args, 1);
@@ -62252,10 +62331,11 @@ inline Term num_qr(const Term &a0) {
 
 /// Economy Householder QR. For an m by n matrix, q is m by min(m,n) and
 /// dimensionless, and r is min(m,n) by n with the input units. Unrepresentable
-/// factors are errors. Economy (thin) Householder QR: returns `(Q, R)` with `Q`
-/// of size `m x k` and `R` of size `k x n`, where `k = min(m, n)`. Avoids
-/// materialising an `m x m` orthogonal matrix when `m >> n`. # Errors Returns
-/// [`DenseError::Shape`] if `a` has inconsistent internal storage.
+/// factors are errors. Economy Householder QR returns Q of size m × k and R of
+/// size k × n, where k is the minimum of m and n. Avoids materialising an m × m
+/// orthogonal matrix when m is much larger than n. # Errors Returns
+/// [`DenseError::Shape`] for inconsistent storage, or [`DenseError::NonFinite`]
+/// for nonfinite input or unrepresentable factors.
 inline Term num_qr_thin(const Term &a0) {
   Term args[] = {a0};
   return apply("num_qr_thin", args, 1);
@@ -62316,7 +62396,8 @@ inline Term num_rbf_scaled(const Term &a0, const Term &a1, const Term &a2,
 /// the Lagrange interpolating polynomial through `(xs[i], ys[i])` directly at
 /// `x` using the second (true) barycentric interpolation formula. # Errors
 /// Returns an error if `xs` and `ys` have different lengths, are empty, contain
-/// non-finite values, or contain duplicate `x` nodes.
+/// non-finite values or duplicate `x` nodes, or if the weights or result cannot
+/// be represented reliably in Float.
 inline Term num_real_polynomial_barycentric_eval(const Term &a0, const Term &a1,
                                                  const Term &a2) {
   Term args[] = {a0, a1, a2};
@@ -62356,9 +62437,9 @@ inline Term num_reflect(const Term &a0, const Term &a1) {
 /// Evaluates the Cauchy transform off [-1, 1] using checked adaptive
 /// quadrature. The density, output, amplitude scale and absolute tolerance
 /// share one dimension. The result reports the estimated error, convergence and
-/// actual host callbacks. Evaluates the scalar Cauchy transform
-/// $C\\[\\phi\\](z) = \\frac{1}{2\\pi i} \\int_{-1}^1 \\frac{\\phi(t)}{t - z}
-/// \\, dt$ for $z \\notin [-1, 1]$.
+/// actual host callbacks. Evaluates the scalar Cauchy transform on the
+/// normalized arc, at a point off `[-1, 1]`. Returns complex NaN when the
+/// estimate fails or does not meet `tol`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62372,9 +62453,10 @@ inline Value num_riemann_hilbert_cauchy_checked(Args &&...args) {
 /// Factors a nonzero dimensionless jump on (-1, 1). The supplied mesh must
 /// resolve its continuous phase from the principal phase at -1. Reports the
 /// estimates and errors before and after exponentiation, convergence against
-/// the absolute value tolerance and actual host callbacks. Solves the scalar
-/// Riemann–Hilbert problem $X^+(t) = G(t) X^-(t)$ on $(-1, 1)$ with $X(\\infty)
-/// = 1$ via continuous phase unwrapping of $\\ln G(t)$.
+/// the absolute value tolerance and actual host callbacks. Factors a nonzero
+/// scalar jump on `(-1, 1)` with normalization at infinity. The phase starts at
+/// the principal value at `-1`. The phase mesh must resolve the jump. Returns
+/// complex NaN when the estimate fails or does not meet `tol`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62397,7 +62479,9 @@ inline Term num_riemann_hilbert_matrix_identity() {
 }
 
 /// Returns the inverse in reciprocal units. None denotes a numerically singular
-/// matrix or an inverse outside binary64 range. Matrix inverse.
+/// matrix or an inverse outside binary64 range. Matrix inverse with row
+/// equilibration. Returns `None` for a numerically singular normalized matrix
+/// or when its inverse is outside binary64 range.
 inline Term num_riemann_hilbert_matrix_inv(const Term &a0) {
   Term args[] = {a0};
   return apply("num_riemann_hilbert_matrix_inv", args, 1);
@@ -62444,10 +62528,9 @@ inline Term num_riemann_hilbert_matrix_zero() {
 /// Evaluates both Plemelj boundary limits inside (-1, 1), using singularity
 /// subtraction and a shared error estimate. The density, output, amplitude
 /// scale and absolute tolerance share one dimension. Reports convergence and
-/// actual host callbacks. Computes the Plemelj–Sokhotski boundary limits
-/// $(C_+\\[\\phi\\](x), C_-\\[\\phi\\](x))$ on $x \\in (-1, 1)$ via singularity
-/// subtraction: $C_+ - C_- = \\phi(x)$. # Errors Returns an error if the
-/// evaluation point lies outside the open interval `(-1, 1)`.
+/// actual host callbacks. Computes the Plemelj boundary limits on the open arc.
+/// Their jump is `phi(x)`. # Errors Rejects invalid inputs, nonfinite results,
+/// or failure to meet the absolute tolerance.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62662,8 +62745,9 @@ template <class... Args> inline Value num_romberg(Args &&...args) {
 
 /// Finds a slope zero from a measured complex guess, coordinate reference,
 /// normalized slope tolerance, callback budget, phase and its first two
-/// derivatives. Phase is dimensionless. Locates a saddle point `phi'(z0) = 0`
-/// from `z_guess` via Newton's method.
+/// derivatives. Phase is dimensionless. Locates a saddle point by Newton
+/// iteration, verifying the phase derivative. Returns `None` on invalid values,
+/// cancellation or failure to meet the tolerance.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62675,10 +62759,10 @@ template <class... Args> inline Value num_saddle_find(Args &&...args) {
 /// Numeric finite path integral from the negative to positive branch of an
 /// oriented simple saddle. Takes saddle, coordinate reference, positive lambda,
 /// measured half length, absolute tolerance in the result units, callback
-/// budget, phase and amplitude. Integrates numerically along a curved
-/// steepest-descent path. Traces `Im(phi(z)) = Im(phi(z0))` by
-/// predictor-corrector projection onto the constant-phase curve, with
-/// `Re(phi(z))` decreasing away from `z0`.
+/// budget, phase and amplitude. Integrates along two traced constant-phase
+/// branches of a simple saddle. The finite path extends approximately
+/// `half_len` in each direction. Returns NaN on invalid geometry, branch
+/// projection failure or nonconvergence.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62689,10 +62773,8 @@ template <class... Args> inline Value num_saddle_integrate(Args &&...args) {
 }
 
 /// Leading oriented Gaussian saddle term. Takes the saddle, coordinate
-/// reference, positive lambda, callback budget and analytic amplitude.
-/// Leading-order saddle-point approximation: `g(z0) * exp(lambda * phi(z0)) *
-/// sqrt(2*pi / (-lambda * phi''(z0)))` with branch oriented along
-/// `saddle.steepest_angle`.
+/// reference, positive lambda, callback budget and analytic amplitude. Leading
+/// oriented Gaussian term at a simple saddle. Invalid geometry gives NaN.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -62704,9 +62786,9 @@ template <class... Args> inline Value num_saddle_leading(Args &&...args) {
 
 /// Oriented Gaussian approximation with the first inverse-lambda correction.
 /// The phase and amplitude must be analytic on the sampling disk of radius one
-/// tenth of the coordinate reference. Second-order saddle-point approximation
-/// including the `O(1/lambda)` term, using Cauchy-FFT derivatives of `phi` (to
-/// order 4) and `g` (to order 2) at `z0`.
+/// tenth of the coordinate reference. Oriented Gaussian term and first
+/// inverse-`lambda` correction. Uses circular Cauchy samples for the third and
+/// fourth phase derivatives and first and second amplitude derivatives.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -63722,22 +63804,21 @@ inline Term num_special_complex_associated_legendre_p(const Term &a0,
 }
 
 /// Bernoulli polynomial B_n(z), with B_1(0) = -1/2. Degree 0 through 128.
-/// Complex Bernoulli polynomial `B_n(z)`.
 inline Term num_special_complex_bernoulli(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_bernoulli", args, 2);
 }
 
 /// Modified Bessel I with complex order and argument on the principal branch.
-/// Complex-order modified Bessel function of the first kind `I_nu(z)` for `nu,
-/// z in C`.
+/// Complex-order modified Bessel function `I_nu(z)` on the principal branch.
 inline Term num_special_complex_bessel_i_order(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_bessel_i_order", args, 2);
 }
 
 /// Bessel J with complex order and argument on the principal branch.
-/// Complex-order Bessel function of the first kind `J_nu(z)` for `nu, z in C`.
+/// Complex-order Bessel function of the first kind `J_nu(z)` on the principal
+/// branch.
 inline Term num_special_complex_bessel_j_order(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_bessel_j_order", args, 2);
@@ -63801,8 +63882,7 @@ inline Term num_special_complex_chebyshev_t(const Term &a0, const Term &a1) {
 }
 
 /// Second-kind Chebyshev polynomial U_n(z) for a dimensionless complex point
-/// and integer degree 0 through 4096. Complex Chebyshev polynomial of the
-/// second kind `U_n(z)`.
+/// and integer degree 0 through 4096.
 inline Term num_special_complex_chebyshev_u(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_chebyshev_u", args, 2);
@@ -63827,7 +63907,7 @@ inline Term num_special_complex_euler(const Term &a0, const Term &a1) {
 
 /// Generalized exponential integral E_n for nonnegative integer orders up to
 /// 4096. At the negative real cut, the sign of the imaginary zero selects the
-/// boundary value. Generalized complex exponential integral `E_n(z)`.
+/// boundary value.
 inline Term num_special_complex_exp_integral_en(const Term &a0,
                                                 const Term &a1) {
   Term args[] = {a0, a1};
@@ -63860,7 +63940,7 @@ inline Term num_special_complex_hermite_h(const Term &a0, const Term &a1) {
 }
 
 /// Jacobi P_n^(alpha,beta)(z) with dimensionless complex parameters and point.
-/// Degree 0 through 4096. Complex Jacobi polynomial `P_n^(alpha, beta)(z)`.
+/// Degree 0 through 4096.
 inline Term num_special_complex_jacobi_p(const Term &a0, const Term &a1,
                                          const Term &a2, const Term &a3) {
   Term args[] = {a0, a1, a2, a3};
@@ -63868,8 +63948,7 @@ inline Term num_special_complex_jacobi_p(const Term &a0, const Term &a1,
 }
 
 /// Kelvin ber, bei, ker and kei for real order and complex argument as named
-/// components. Complex Kelvin functions `(ber_nu(z), bei_nu(z), ker_nu(z),
-/// kei_nu(z))`.
+/// components.
 inline Term num_special_complex_kelvin(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_kelvin", args, 2);
@@ -63893,9 +63972,7 @@ inline Term num_special_complex_legendre_p(const Term &a0, const Term &a1) {
 
 /// Principal Legendre Q of the second kind for nonnegative integer degrees up
 /// to 4096. The sign of the imaginary zero selects the side of the cut from -1
-/// to 1. Complex Legendre function of the second kind `Q_n(z)` for integer `n
-/// >= 0` off `[-1, 1]`, via forward recurrence from `Q_0(z) = 0.5 * ln((z +
-/// 1)/(z - 1))`.
+/// to 1.
 inline Term num_special_complex_legendre_q(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_special_complex_legendre_q", args, 2);
@@ -63903,7 +63980,9 @@ inline Term num_special_complex_legendre_q(const Term &a0, const Term &a1) {
 
 /// Analytic log Barnes G, real on the positive axis. The signed imaginary zero
 /// selects a side of the non-positive real cut. Zeros of G return a domain
-/// error. Complex log Barnes G-function `ln G(z)`.
+/// error. Analytic logarithm of the Barnes G-function, real on the positive
+/// axis. Signed imaginary zero selects the side of the non-positive real cut.
+/// Non-positive integers give negative infinity.
 inline Term num_special_complex_log_barnes_g(const Term &a0) {
   Term args[] = {a0};
   return apply("num_special_complex_log_barnes_g", args, 1);
@@ -63911,7 +63990,7 @@ inline Term num_special_complex_log_barnes_g(const Term &a0) {
 
 /// Normalized spherical harmonic Y_l^m(theta, phi) with Condon–Shortley phase.
 /// Theta is colatitude, phi is azimuth, in radians. Degree 0 through 4096.
-/// Orders |m| > l return zero. Complex spherical harmonic `Y_l^m(theta, phi)`.
+/// Orders |m| > l return zero.
 inline Term num_special_complex_spherical_harmonic(const Term &a0,
                                                    const Term &a1,
                                                    const Term &a2,
@@ -65288,17 +65367,15 @@ inline Term num_topology_vietoris_rips_filtration(const Term &a0,
 }
 
 /// Finite Borel polynomial with dimensionless argument and a shared coefficient
-/// dimension. Evaluates the truncated Borel transform `B[a](t) =
-/// \\sum_{n=0}^{N-1} \\frac{a_n}{n!} t^n`.
+/// dimension. Evaluates the truncated Borel transform `sum(a_n t^n / n!)`.
 inline Term num_transform_borel_series(const Term &a0, const Term &a1) {
   Term args[] = {a0, a1};
   return apply("num_transform_borel_series", args, 2);
 }
 
 /// Truncated Hankel transform of the given order and wavenumber, on [0, limit].
-/// Coordinates and wavenumber are dimensionless. Numerical Hankel transform of
-/// order `nu`: `\\mathcal{H}_\\nu[f](k) = \\int_0^{R_{\\max}} f(r) J_\\nu(k r)
-/// r \\, dr`.
+/// Coordinates and wavenumber are dimensionless. Estimates the truncated Hankel
+/// transform on the finite interval `[0, r_max]`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65310,10 +65387,8 @@ inline Value num_transform_hankel_checked(Args &&...args) {
 }
 
 /// Finite Hilbert transform with a real density and singularity subtraction.
-/// Numerical Hilbert transform $\\mathcal{H}\\[f\\](x) = \\frac{1}{\\pi}
-/// \\text{PV} \\int_{-L}^L \\frac{f(t)}{x - t} \\, dt$ using singularity
-/// subtraction on $[-L, L]$. # Errors Returns an error if the evaluation point
-/// lies outside the open integration interval.
+/// Estimates a finite Hilbert transform by subtracting the removable
+/// singularity. # Errors Rejects invalid bounds or nonfinite estimates.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65325,9 +65400,8 @@ inline Value num_transform_hilbert_checked(Args &&...args) {
 }
 
 /// Truncated inverse Mellin transform on a caller-selected vertical line. The
-/// absolute error estimate excludes the omitted tail. Numerical inverse Mellin
-/// transform $f(x) = \\frac{1}{2\\pi i} \\int_{c - i T}^{c + i T} x^{-s} F(s)
-/// \\, ds$.
+/// absolute error estimate excludes the omitted tail. Estimates inverse Mellin
+/// on the vertical line segment `c + i[-t_max, t_max]`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65339,10 +65413,8 @@ inline Value num_transform_inverse_mellin_checked(Args &&...args) {
 }
 
 /// Unshifted parabolic Laplace inversion with an empirical error from a second
-/// grid. Numerical Bromwich Laplace inversion using Weideman's parabolic
-/// contour $s(u) = \\mu (i u + 1)^2$ ($u \\in \\mathbb{R}$) for $t > 0$. #
-/// Errors Returns an error if time is nonpositive or there are fewer than four
-/// quadrature points.
+/// grid. Inverts Laplace on Weideman's unshifted parabolic contour. # Errors
+/// Rejects invalid or nonfinite inputs, nonfinite evaluations and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65354,10 +65426,9 @@ inline Value num_transform_laplace_parabola_checked(Args &&...args) {
 }
 
 /// Shifted parabolic Laplace inversion. The caller selects a shift to the right
-/// of relevant singularities. Numerical Bromwich Laplace inversion using
-/// Weideman's parabolic contour shifted by abscissa `sigma`: $s(u) = \\sigma +
-/// \\mu (i u + 1)^2$. # Errors Returns an error if time is nonpositive, the
-/// shift is non-finite, or there are fewer than four quadrature points.
+/// of relevant singularities. Inverts Laplace on Weideman's parabolic contour
+/// shifted by `sigma`. # Errors Rejects invalid or nonfinite inputs, nonfinite
+/// evaluations and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65369,9 +65440,9 @@ inline Value num_transform_laplace_parabola_shifted_checked(Args &&...args) {
 }
 
 /// Real-axis Gaver–Stehfest inversion, comparing successive even orders to
-/// estimate error. Gaver–Stehfest real-axis inverse Laplace transform for $t >
-/// 0$ (`m_even` in `2..=14`). # Errors Returns an error if time is nonpositive
-/// or the order is not even and in `2..=14`.
+/// estimate error. Gaver–Stehfest real-axis inverse Laplace transform with even
+/// order 2 through 14. # Errors Rejects invalid or nonfinite inputs, nonfinite
+/// evaluations and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65383,10 +65454,8 @@ inline Value num_transform_laplace_stehfest_checked(Args &&...args) {
 }
 
 /// Unshifted Talbot Laplace inversion with an empirical error from a second
-/// grid. Numerical Bromwich Laplace inversion using Weideman's optimal Talbot
-/// contour: $f(t) = \\frac{1}{2\\pi i} \\int_{\\Gamma} e^{s t} F(s) \\, ds$ for
-/// $t > 0$. # Errors Returns an error if time is nonpositive or there are fewer
-/// than four quadrature points.
+/// grid. Inverts Laplace with the unshifted truncated Talbot contour. # Errors
+/// Rejects invalid or nonfinite inputs, nonfinite evaluations and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65398,11 +65467,9 @@ inline Value num_transform_laplace_talbot_checked(Args &&...args) {
 }
 
 /// Shifted Talbot Laplace inversion. The caller selects a shift to the right of
-/// relevant singularities. Numerical Bromwich Laplace inversion using
-/// Weideman's optimal Talbot contour shifted by abscissa `sigma` (so
-/// singularities with `Re(s) < sigma` are enclosed). # Errors Returns an error
-/// if time is nonpositive, the shift is non-finite, or there are fewer than
-/// four quadrature points.
+/// relevant singularities. Inverts Laplace along the optimized truncated Talbot
+/// contour shifted by `sigma`. # Errors Rejects invalid or nonfinite inputs,
+/// nonfinite evaluations and cancellation.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65414,7 +65481,9 @@ inline Value num_transform_laplace_talbot_shifted_checked(Args &&...args) {
 }
 
 /// Finite Meijer G quadrature with a caller-selected pole-separating line and
-/// explicit termination information.
+/// explicit termination information. Estimates Meijer G using its finite,
+/// pole-separating Mellin–Barnes contour. # Errors Rejects invalid indices or
+/// contours, failed quadrature and cancellation.
 inline Term num_transform_meijer_g_checked(const Term &a0, const Term &a1,
                                            const Term &a2, const Term &a3,
                                            const Term &a4, const Term &a5,
@@ -65425,11 +65494,8 @@ inline Term num_transform_meijer_g_checked(const Term &a0, const Term &a1,
 }
 
 /// Finite Mellin–Barnes quadrature on a pole-free segment. The error estimate
-/// excludes contour tails. Evaluates a Mellin–Barnes integral. Evaluates a
-/// Mellin–Barnes integral `\\frac{1}{2\\pi i} \\int_{c - iT}^{c + iT}
-/// \\frac{\\prod \\Gamma(\\alpha_j + s) \\prod \\Gamma(\\beta_j - s)}{\\prod
-/// \\Gamma(\\gamma_j + s) \\prod \\Gamma(\\delta_j - s)} z^{-s} \\, ds` along a
-/// slightly tilted/vertical contour `\\text{Re}(s) = c`.
+/// excludes contour tails. Estimates a truncated Mellin–Barnes integral on a
+/// pole-free vertical segment.
 inline Term num_transform_mellin_barnes_checked(const Term &a0, const Term &a1,
                                                 const Term &a2, const Term &a3,
                                                 const Term &a4, const Term &a5,
@@ -65440,9 +65506,8 @@ inline Term num_transform_mellin_barnes_checked(const Term &a0, const Term &a1,
 }
 
 /// Truncated Mellin transform between exp(-limit) and exp(limit). The absolute
-/// error estimate covers finite quadrature only. Numerical Mellin transform
-/// `\\mathcal{M}[f](s) = \\int_0^\\infty x^{s-1} f(x) \\, dx` via the
-/// substitution `x = e^u` (`u \\in [-L, L]`).
+/// error estimate covers finite quadrature only. Estimates the Mellin transform
+/// on `[exp(-log_bound), exp(log_bound)]`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -65454,8 +65519,8 @@ inline Value num_transform_mellin_checked(Args &&...args) {
 }
 
 /// Finite Stieltjes transform on [0, limit], with the spectral argument off the
-/// negative real cut. Numerical Stieltjes transform `S[f](z) = int_0^{r_max}
-/// f(t) / (t + z) dt` for `z` off `(-inf, 0]`.
+/// negative real cut. Estimates the finite Stieltjes transform off the
+/// principal cut `(-∞, 0]`.
 ///
 /// Higher-order: the function parameters are host callbacks.
 /// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each
@@ -67086,8 +67151,7 @@ inline Term pgcd(const Term &a0, const Term &a1, const Term &a2) {
 }
 
 /// `pi`: Archimedes' constant, the ratio of a circle's circumference to its
-/// diameter. `pi` at `prec` bits. # Errors Fails when an exponent leaves the
-/// representable range.
+/// diameter.
 inline Term pi() { return apply("pi", nullptr, 0); }
 
 /// `pid_tune(num, den, rule, lambda)`: `list(kp, ki, kd)` from a
@@ -68991,8 +69055,7 @@ inline Term singularity(const Term &a0, const Term &a1, const Term &a2) {
   return apply("singularity", args, 3);
 }
 
-/// `sinh(x)`: hyperbolic sine `(e^x - e^-x) / 2`. `sinh(x)` as a ball. # Errors
-/// Fails when an exponent leaves the representable range.
+/// `sinh(x)`: hyperbolic sine `(e^x - e^-x) / 2`.
 inline Term sinh(const Term &a0) {
   Term args[] = {a0};
   return apply("sinh", args, 1);
@@ -69241,7 +69304,11 @@ template <class... Args> inline Term solve_heat_equation_1d(Args &&...args) {
 }
 
 /// `solve_heat_equation_2d(pde, u, ...)`: solves the 2D heat equation. Solves a
-/// 2D heat equation `u_t = alpha * ∇²u` using the finite difference method.
+/// 2D heat equation `u_t = alpha * ∇²u` using the finite difference method. The
+/// outer cells keep their initial values. A selected GPU executes sufficiently
+/// large stable solves with two resident grids. On WGPU, emulated double
+/// precision uses pairs of floats. Unsupported shapes, coefficients or device
+/// errors select the CPU stencil, which retains IEEE double precision.
 template <class... Args> inline Term solve_heat_equation_2d(Args &&...args) {
   if constexpr (sizeof...(Args) == 0) {
     return apply("solve_heat_equation_2d", nullptr, 0);
@@ -70009,16 +70076,13 @@ inline Term t_test(const Term &a0, const Term &a1) {
   return apply("t_test", args, 2);
 }
 
-/// `tan(x)`: tangent `sin(x) / cos(x)` of angle `x` in radians. `tan(x)` as a
-/// ball. # Errors Fails where the cosine interval contains zero, or for an
-/// argument beyond `2^20` in magnitude.
+/// `tan(x)`: tangent `sin(x) / cos(x)` of angle `x` in radians.
 inline Term tan(const Term &a0) {
   Term args[] = {a0};
   return apply("tan", args, 1);
 }
 
-/// `tanh(x)`: hyperbolic tangent `sinh(x) / cosh(x)`. `tanh(x)` as a ball. #
-/// Errors Fails when an exponent leaves the representable range.
+/// `tanh(x)`: hyperbolic tangent `sinh(x) / cosh(x)`.
 inline Term tanh(const Term &a0) {
   Term args[] = {a0};
   return apply("tanh", args, 1);
@@ -70174,7 +70238,8 @@ inline Term to_cartesian(const Term &a0, const Term &a1) {
 }
 
 /// `to_polar(z)`: polar coordinates `list(abs(z), arg(z))`. Polar coordinates
-/// `(r, theta)` with `r = |z|` and `theta = arg(z) in (-pi, pi]`.
+/// `(r, theta)` with `r = |z|` and the signed principal angle. On the negative
+/// real axis, signed zero distinguishes the two lips at ±π.
 inline Term to_polar(const Term &a0) {
   Term args[] = {a0};
   return apply("to_polar", args, 1);

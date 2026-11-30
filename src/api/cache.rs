@@ -727,8 +727,10 @@ mod tests {
         use crate::graph::id::NodeId;
         let mut policy = CachePolicy::full();
         policy.capacity = 1;
-        let mut cache = super::ComputeCache::default();
-        cache.policy = policy;
+        let mut cache = super::ComputeCache {
+            policy,
+            ..Default::default()
+        };
         let ctx = super::Fingerprint { bytes: [0; 32] };
 
         cache.store_lemma(1, &ctx, NodeId(10), NodeId(100));

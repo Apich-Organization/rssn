@@ -42,6 +42,19 @@ int main() {
   std::printf("rssn %s\n", Session::version());
 
   Session session;
+  const std::string with_nul("x\0y", 3);
+  const auto rejects_nul = [](auto operation) {
+    try {
+      operation();
+      return false;
+    } catch (const Error &error) {
+      return error.status() == Status::InvalidArgument;
+    }
+  };
+  expect(rejects_nul([&] { session.sym(with_nul); }), "NUL in symbol");
+  expect(rejects_nul([&] { session.parse(with_nul); }), "NUL in expression");
+  expect(rejects_nul([&] { (void)Term(with_nul); }), "NUL in implicit term");
+  expect(rejects_nul([&] { session.value(with_nul); }), "NUL in text value");
   const Term x = session.sym("x");
 
   const Term mixed_units = session.parse("quantity(3, m) + quantity(4, s)");
@@ -114,9 +127,18 @@ int main() {
   }
   expect(answers.size() == 3, "three batch answers");
   Session other;
+  const Term foreign = other.sym("foreign");
+  bool foreign_single_rejected = false;
+  try {
+    (void)session.compute(foreign);
+  } catch (const Error &error) {
+    foreign_single_rejected = error.status() == Status::InvalidArgument;
+  }
+  expect(foreign_single_rejected,
+         "a single computation rejects term handles from other sessions");
   bool foreign_batch_rejected = false;
   try {
-    (void)session.compute_all({x, other.sym("foreign")});
+    (void)session.compute_all({x, foreign});
   } catch (const Error &error) {
     foreign_batch_rejected = error.status() == Status::InvalidArgument;
   }

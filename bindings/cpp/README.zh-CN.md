@@ -51,7 +51,7 @@ CMake 支持通过 `RSSN_LIB` 传入共享库路径或目录，或通过 `-DRSSN
 
 ## 常见用法
 
-- **符号与数值求值**：`Term` 重载算术运算符，数值与字符串可隐式转换为默认会话中的 `Term`；`session.compute("...")` 在当前会话解析。`session.compute_all({...})` 并行求值多个请求。
+- **符号与数值求值**：`Term` 重载算术运算符，数值与字符串可隐式转换为默认会话中的 `Term`；`session.compute("...")` 在当前会话解析。传入现有 `Term` 时，它必须属于当前会话。可用 `term.compute()` 直接在该项所属会话求值。`session.compute_all({...})` 并行求值多个请求。
 - **张量与 NumPy**：`answer.tensor(&shape)` 返回行主序 `double` 数组；`session.encode_npy` / `session.decode_npy` 读写 `.npy` 字节流。
 - **宽整数、后端与动态算子**：超 64 位整数使用 `value_integer_decimal` 与 `Value::text()`；后端通过 `available_backends()`、`current_backend()`、`set_default_backend()` 及 `open_backend`/`release_backend` 管理；`checked::num_*` 以原生参数直接调用动态算子；`with_coherent_dimension` 附带 `DimExpr` JSON 量纲。
 - **宿主回调与注意事项**：`Callback::for_argument` 封装 `std::function` 且生命周期必须覆盖调用；C++ 关键字加 `_op` 后缀（`and_op`、`not_op` 等）；减法/取负/除法对应引擎 `sub`/`neg`/`divide`。

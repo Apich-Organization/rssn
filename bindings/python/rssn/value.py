@@ -31,6 +31,7 @@ import ctypes
 import json
 import math
 import operator
+import sys
 from collections.abc import Iterable
 from decimal import Decimal
 from fractions import Fraction
@@ -79,9 +80,9 @@ def _shape_of(values) -> tuple[int, ...]:
     return tuple(shape)
 
 
-def _flatten(values, shape: tuple[int, ...]) -> list[float] | None:
-    """The row-major floats of a rectangular numeric sequence, else `None`."""
-    flat: list[float] = []
+def _flatten(values, shape: tuple[int, ...]) -> list[int | float] | None:
+    """The row-major numbers of a rectangular numeric sequence, else `None`."""
+    flat: list[int | float] = []
 
     def walk(node, depth: int) -> bool:
         if depth == len(shape):
@@ -89,7 +90,7 @@ def _flatten(values, shape: tuple[int, ...]) -> list[float] | None:
                 return False
             if not isinstance(node, (int, float)):
                 return False
-            flat.append(float(node))
+            flat.append(node)
             return True
         if not isinstance(node, (list, tuple)) or len(node) != shape[depth]:
             return False
@@ -240,13 +241,38 @@ class Value:
             return cls(session, out.value)
         if isinstance(value, str):
             check(library.rssn_value_new_text(ctypes.c_void_p(session.ptr),
-                                              value.encode("utf-8"), ctypes.byref(out)))
+                                              _ffi.c_string(value), ctypes.byref(out)))
             return cls(session, out.value)
         if isinstance(value, dict):
             return cls._record(session, value, out)
         if hasattr(value, "tolist") and hasattr(value, "shape"):
             shape = tuple(value.shape)
             dtype_kind = getattr(getattr(value, "dtype", None), "kind", None)
+            # NumPy scalars and rank-zero arrays have the same shape, but one
+            # denotes a scalar cell and the other denotes a tensor.
+            np = sys.modules.get("numpy")
+            if np is not None:
+                if isinstance(value, np.generic):
+                    scalar = value.item()
+                    # longdouble/clongdouble may return a NumPy scalar again.
+                    if isinstance(scalar, np.generic) and dtype_kind in ("f", "c"):
+                        scalar = float(value) if dtype_kind == "f" else complex(value)
+                    if not isinstance(scalar, np.generic):
+                        return cls.of(session, scalar)
+                if isinstance(value, np.ndarray):
+                    if hasattr(value, "mask") and np.ma.is_masked(value):
+                        raise ValueError("fill or remove masked NumPy samples before creating an RSSN tensor")
+                    if dtype_kind == "f":
+                        data = np.require(value, dtype=np.float64, requirements=["C", "A"])
+                        extents = (ctypes.c_size_t * len(shape))(*shape)
+                        pointer = data.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+                        check(library.rssn_value_new_tensor(session.ptr, pointer, data.size,
+                                                           extents, len(shape), ctypes.byref(out)))
+                        return cls(session, out.value)
+                    if dtype_kind in ("b", "i", "u", "c"):
+                        flat = np.asarray(value).ravel(order="C").tolist()
+                        exemplar = value.dtype.type(0).item() if not flat else None
+                        return cls.tensor_cells(session, flat, shape, exemplar=exemplar)
             if dtype_kind == "f" and hasattr(value, "ravel"):
                 return cls._dense(session, value.ravel(order="C").tolist(), shape, out)
             items = value.tolist()
@@ -261,7 +287,7 @@ class Value:
     @classmethod
     def _record(cls, session: "Session", fields: dict, out) -> "Value":
         """A record value from a dict of field name -> value."""
-        names = [str(name).encode("utf-8") for name in fields]
+        names = [_ffi.c_string(str(name)) for name in fields]
         # The field values own their cells: a list comprehension of bare cells
         # would let the temporary `Value`s be collected -- and their cells freed
         # -- before the record is built.
@@ -298,6 +324,15 @@ class Value:
         if len(shape) >= 2:
             flat = _flatten(values, shape)
             if flat is not None:
+                # Numeric list matrices traditionally use the floating-point ABI.
+                # Use exact cells if that would round or overflow an integer.
+                try:
+                    needs_exact = any(isinstance(item, int) and item.bit_length() > 53
+                                      and float(item) != item for item in flat)
+                except OverflowError:
+                    needs_exact = True
+                if needs_exact:
+                    return cls.tensor_cells(session, flat, shape)
                 return cls._dense(session, flat, shape, out)
         elements = [cls.of(session, element) for element in values]
         buffer = _ffi.as_handle_buffer([element.cell for element in elements])
@@ -461,17 +496,9 @@ class Value:
 
     def tensor(self) -> Any:
         """A dense `f64` extraction, as a numpy array or a nested list."""
-        from .term import _nest
-
-        shape, data = self._tensor_parts()
-        try:
-            import numpy as np  # noqa: PLC0415
-
-            return np.array(data, dtype=float).reshape(shape) if shape else np.array(data[0])
-        except ImportError:
-            if not shape:
-                return data[0] if data else 0.0
-            return _nest(data, shape)
+        tensor = _ffi.RssnTensor()
+        check(_ffi.library().rssn_value_to_tensor(self._session.ptr, self._cell, ctypes.byref(tensor)))
+        return _ffi.take_tensor(tensor)
 
     def __len__(self) -> int:
         out = ctypes.c_size_t()

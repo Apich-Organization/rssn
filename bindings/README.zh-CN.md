@@ -1,66 +1,78 @@
-# RSSN 语言绑定：Python、Julia、C++ 与 R
+# RSSN 语言绑定
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-基于同一套 C ABI 与一致性测试表构建的四种宿主语言完整封装。
+四种客户端共用 RSSN 的 C ABI。在一个会话中可以构建表达式、求值、注册数值回调，也可以操作原生张量和求解器句柄。
 
-| 目录 | 包名 | 入口 |
+| 语言 | 加载方式 | API 与安装 |
 |---|---|---|
-| [`python/`](python/) | `rssn`（ctypes） | `import rssn` |
-| [`julia/`](julia/) | `RSSN`（ccall） | `using RSSN` |
-| [`cpp/`](cpp/) | `rssn::client`（纯头文件） | `#include "rssn/client.hpp"` |
-| [`r/`](r/) | `rssn`（`.Call`） | `library(rssn)` |
-| [`api/`](api/) | 生成的 API 描述 | `rssn_api.json` |
-| [`tools/`](tools/) | 代码生成器 | `extract_api.py`、`generate.py` |
-| [`tests/`](tests/) | 跨语言一致性测试套件 | `cases.tsv` |
-| [`examples/`](examples/) | 宿主回调与精确张量示例 | `python/callbacks.py`、`julia/callbacks.jl`、`cpp/callbacks.cpp`、`r/callbacks.R` |
+| Python | `import rssn` | [ctypes 客户端](python/README.zh-CN.md) |
+| Julia | `using RSSN` | [ccall 客户端](julia/README.zh-CN.md) |
+| C++17 | `#include "rssn/ops.hpp"` | [纯头文件客户端](cpp/README.zh-CN.md) |
+| R | `library(rssn)` | [R 包](r/README.zh-CN.md) |
 
-## 覆盖范围
+## 加载原生库
 
-rssn 暴露精简的 C ABI（`rssn.h`，约 50 个入口）与由内核清单描述的完整算子表。各语言绑定完整覆盖以下两层：
-
-- **C ABI 一一映射**：会话与配置生命周期、项构建与四种渲染（文本/LaTeX/Typst/Unicode）、单次与并行批量计算（`compute_all`）、动态值 ABI（`call_value`）、宿主回调（`Value::Function`）、量纲报告、内核清单与仿真调度。所有由 rssn 分配的字符串、字节缓冲区和张量均自动通过 `rssn_*_free` 释放，错误统一映射为携带 `RssnStatus` 的异常。
-- **算子表逐算子生成**：`python/rssn/_ops.py`、`julia/src/ops.jl`、`cpp/include/rssn/ops.hpp` 与 `r/R/ops.R` 由内核清单生成，保留参数名与文档；语言关键字做后缀或前缀处理，原始拼写仍可通过 `apply` 与 `OPS` 表访问。`eval = dynamic` 算子支持 checked 形式（Python `checked=True`、Julia `checked=true`、R `checked = TRUE`、C++ `rssn::client::checked`）。
-- **清单元数据**：82 个单位（精确有理缩放、仿射偏移、别名）、30 个物理常数与 29 个仿真场景。
-
-## 快速开始
-
-先构建共享库并设置 `RSSN_LIB` 指向库文件或所在目录（源码检出下各绑定会自动探测 `bazel-bin/ffi_distribution/ffi` 与 `bazel-bin/ffi_dev/ffi`）：
+使用发布版 SDK 时，将 `RSSN_LIB` 设为解压目录的绝对路径。该目录中应有 `librssn.so`、`librssn.dylib` 或 `rssn.dll`。在源码目录可使用以下命令构建原生库。
 
 ```sh
-bazel build //:ffi_distribution                 # 全特性 LLVM 分发版
-bazel build //:ffi_dev                          # 全特性开发共享库
-export RSSN_LIB="$PWD/bazel-bin/ffi_distribution/ffi"
+bazel build //:ffi_dev
+export RSSN_LIB="$PWD/bazel-bin/ffi_dev/ffi"
 ```
 
-各语言最小示例见 [Python](python/README.zh-CN.md)、[Julia](julia/README.zh-CN.md)、[C++](cpp/README.zh-CN.md) 与 [R](r/README.zh-CN.md)。
+在 PowerShell 中使用 `$env:RSSN_LIB = (Join-Path $PWD "bazel-bin/ffi_dev/ffi")`。在 Windows 上构建 C++ 客户端时，将导入库放在 DLL 旁边。
+
+## 选择调用入口
+
+| 输入与结果 | 入口 |
+|---|---|
+| 导数等公式 | 用 `diff` 等算子构建待求值的项，再调用 `compute`。若要求某点的数值，可在配置中绑定变量并设定数值目标。 |
+| 多个独立请求 | `compute_all` 按输入顺序返回各请求的结果。 |
+| 原生张量、记录、回调和求解器句柄 | `call_value` 接受当前会话拥有的值。可以使用各语言带签名检查的入口，或通过 `op_info` 取得键，选择指定重载。 |
+| 物理量 | 在配置中声明量纲并设置检查模式。结果包含推导的量纲与诊断代码。 |
+
+项归创建它的会话所有。C++ 中应保证会话的生命期覆盖项的使用期，并在调用回调期间保留注册对象。各调用线程使用独立会话。[ABI 约定](api/CONTRACT.zh-CN.md) · [宿主回调与张量示例](examples/README.zh-CN.md)
+
+## 任意精度整数
+
+Python 和 Julia 可以保留任意精度的整数与有理数项，即使分子或分母超过 64 位也能精确表示。在 C++ 与 R 中，可用 `value_integer_decimal` 从十进制文本构造大整数。
+
+```python
+from fractions import Fraction
+import rssn
+
+with rssn.Session() as s:
+    n = (1 << 95) + 1
+    q = Fraction(n, 7)
+    assert s.term(q).text == str(q)
+    assert s.compute(s.apply("add", n, 1)).text == str(n + 1)
+```
+
+```julia
+using RSSN
+
+s = Session()
+try
+    n = (big(1) << 95) + 1
+    q = n // 7
+    @assert text(term(s, q)) == string(numerator(q), "/", denominator(q))
+finally
+    close(s)
+end
+```
 
 ## 执行后端、NumPy 与宽整数
 
-- **执行后端**：通过 `available_backends`、`current_backend` 与 `set_default_backend` 查询或切换进程默认后端（`auto` 恢复自动选择），或使用 `open_backend` / `release_backend` 配合 `num_backend_compile`。详见 [后端指南](../docs/BACKENDS.zh.md)。
-- **NumPy 数组**：原生 NumPy 编解码器支持 C/Fortran 序 `float32`/`float64` 读取与小端 `float64` 写出（通过 `encode_npy`/`decode_npy`，特性标志位于 `manifest.features.npy`）。
-- **任意精度整数与精确矩阵**：Python `int` 与 Julia `BigInt` 超出 64 位有符号范围时自动走十进制文本通道；C++ 与 R 使用 `value_integer_decimal`。精确模运算与有理矩阵运算使用 `call_value` 与 `num_native_qmatrix_new`。
+用 `available_backends` 查询可用设备。通过 `set_default_backend` 设置的默认后端在各会话间共享，传入 `auto` 可恢复自动选择。Julia 的设置函数名为 `set_default_backend!`，R 的函数名带 `rssn_` 前缀。使用内存中的 NumPy 编解码器前，可检查已加载库的清单字段 `features.npy`。[后端指南](../docs/BACKENDS.zh.md)
 
-## 宿主回调
+选定的 GPU 同样适用于满足条件的现有仿真算子，包括 `num_grid_dimensional_advance_transport_nd`、`num_grid_fdm_solve_heat_3d` 和 `num_native_fdtd_model_run_final`。切换设备时，算子的参数与结果格式保持一致。[仿真覆盖](../docs/SIM_ACCELERATION.zh.md)
 
-189 个高阶算子（如 `num_brent`、`num_bfgs`）接受函数参数。各语言绑定将原生函数封装为 C 回调（`rssn_callback_new_for` / `rssn_callback_new` / `rssn_callback_signatures`），自动完成参数与返回值的细胞转换。
+## 验证与生成
 
-## 测试与代码生成
+绑定测试会构建一个共享库，在其上运行跨语言一致性用例，并实际执行中英文指南里的各语言示例。
 
 ```sh
 bazel test //:bindings_check_test //:bindings_test
-python bindings/tests/run_conformance.py
 ```
 
-- 四个语言运行器共享 `tests/cases.tsv`；`run_readme_examples.py` 会直接提取并执行四个语言 README 中的代码块。
-- 重新生成绑定：
-
-```sh
-bazel build //:manifest
-bazel run //:refresh_bindings
-bazel test //:bindings_check_test
-```
-
-## 已知限制
-
-与 `src/ffi/mod.rs` 一致：所有注册算子均可通过 `apply`、`call_value` 或回调调用；无项形式的原生句柄、记录与回调不能 `to_term`；`bincode-next` 缓冲区对封装层不透明；清单反映标准规则集快照；`ffi` 构建配置下受保护 C 入口捕获 panic 并返回 `Panic` 状态。
+修改内核清单后，可运行 `bazel run //:refresh_bindings` 重新生成仓库中的算子封装。[API 约定](api/CONTRACT.zh-CN.md) · [共享测试用例](tests/cases.tsv)

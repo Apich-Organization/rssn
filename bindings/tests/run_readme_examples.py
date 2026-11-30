@@ -13,15 +13,15 @@ A block that is *meant* to raise -- the strict-dimension conflict, a callback
 that throws -- wraps the call in the language's own error handling, which is
 what the README shows anyway.
 
-C++ is the exception: a snippet is a fragment of a function, not a translation
-unit. Its examples are compiled and run by `bindings/cpp/tests/workflow.cpp`,
-which this script builds and runs instead.
+For C++, compile complete programs on their own and combine the fragments of
+each guide in reading order, using the same CMake target as other clients.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -90,12 +90,9 @@ quit(status = if (failures == 0L) 0L else 1L)
 }
 
 LANGUAGES = {
-    "python": {"readme": BINDINGS / "python" / "README.md", "fence": "python",
-               "command": [sys.executable, "-u"], "suffix": ".py"},
-    "julia": {"readme": BINDINGS / "julia" / "README.md", "fence": "julia",
-              "command": ["julia"], "suffix": ".jl"},
-    "r": {"readme": BINDINGS / "r" / "README.md", "fence": "r",
-          "command": ["Rscript"], "suffix": ".R"},
+    "python": {"command": [sys.executable, "-u"], "suffix": ".py"},
+    "julia": {"command": ["julia"], "suffix": ".jl"},
+    "r": {"command": ["Rscript"], "suffix": ".R"},
 }
 
 
@@ -136,8 +133,8 @@ def runner_for(language: str, blocks: list[str]) -> str:
 
 
 def _julia_string(text: str) -> str:
-    """A Julia string literal for a whole block."""
-    return '"""\n' + text.replace('"""', '\\"\\"\\"') + '\n"""'
+    """Encode code as a literal Julia string without interpolating its contents."""
+    return json.dumps(text, ensure_ascii=False).replace("$", "\\$")
 
 
 def _r_string(text: str) -> str:
@@ -145,21 +142,32 @@ def _r_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
+def guides(language: str):
+    if language == "python":
+        for filename in ("KERNEL.md", "KERNEL.zh.md"):
+            guide = ROOT / "docs" / filename
+            yield guide, read_blocks(guide, language)
+    for directory, stem in [(BINDINGS / language, "README"), (BINDINGS, "README"),
+                            (BINDINGS / "api", "CONTRACT")]:
+        for suffix in [".md", ".zh-CN.md"]:
+            readme = directory / (stem + suffix)
+            blocks = read_blocks(readme, language)
+            if blocks:
+                yield readme, blocks
+            elif directory == BINDINGS / language:
+                raise SystemExit(f"{readme}: no {language} examples")
+
+
 def run_language(language: str, verbose: bool) -> int:
     spec = LANGUAGES[language]
-    readme = spec["readme"]
-    if not readme.exists():
-        print(f"skip {language}: no {readme}")
-        return 0
     if shutil.which(spec["command"][0]) is None:
-        print(f"skip {language}: {spec['command'][0]} not on PATH")
-        return 0
+        raise SystemExit(f"{language}: {spec['command'][0]} not on PATH")
+    failed_guides = sum(run_guide(language, readme, blocks, verbose) for readme, blocks in guides(language))
+    return int(failed_guides != 0)
 
-    blocks = read_blocks(readme, spec["fence"])
-    if not blocks:
-        print(f"skip {language}: no fenced examples")
-        return 0
 
+def run_guide(language: str, readme: Path, blocks: list[str], verbose: bool) -> int:
+    spec = LANGUAGES[language]
     with tempfile.TemporaryDirectory() as directory:
         script = Path(directory) / f"readme{spec['suffix']}"
         script.write_text(runner_for(language, blocks), encoding="utf-8")
@@ -172,55 +180,73 @@ def run_language(language: str, verbose: bool) -> int:
     print(f"   {summary[0] if summary else 'no summary'}")
     for line in failures:
         print(f"   {line}")
-    if verbose or failures:
+    failed = bool(failures or completed.returncode or not summary)
+    if verbose or failed:
         for line in output.splitlines():
             if not line.startswith("BLOCK "):
                 print(f"     | {line}")
-    return 1 if failures or completed.returncode != 0 else 0
+    return int(failed)
+
+
+def cpp_programs(blocks: list[str]):
+    """Standalone programs and the guide's sequence of function-body fragments."""
+    includes, body = [], []
+    for block in blocks:
+        if re.search(r"^int main\s*\(", block, re.MULTILINE):
+            yield block
+        else:
+            for line in block.splitlines():
+                (includes if line.startswith("#include ") else body).append(line)
+    if body:
+        yield "\n".join([*includes, "int main() {", *body, "}"])
 
 
 def run_cpp(verbose: bool) -> int:
-    """The C++ examples are compiled, not extracted: build and run the tour."""
-    build = ROOT / "build-bindings" / "cpp-workflow"
-    if shutil.which("cmake") is None or shutil.which("ctest") is None:
-        print("skip cpp: CMake or CTest not on PATH")
-        return 0
-    configure = subprocess.run(
-        ["cmake", "-S", str(BINDINGS / "cpp"), "-B", str(build)],
-        capture_output=True, text=True)
-    if configure.returncode != 0:
-        print("FAIL cpp: cmake configure failed")
-        print(configure.stdout[-2000:], configure.stderr[-2000:])
-        return 1
-    compile_step = subprocess.run(
-        ["cmake", "--build", str(build), "--config", "Release", "--target", "rssn_workflow"],
-        capture_output=True, text=True,
-    )
-    if compile_step.returncode != 0:
-        print("FAIL cpp: build failed")
-        print(compile_step.stdout[-3000:], compile_step.stderr[-3000:])
-        return 1
-    completed = subprocess.run(
-        ["ctest", "--test-dir", str(build), "-C", "Release", "-R", "^workflow$",
-         "--output-on-failure"],
-        capture_output=True, text=True,
-    )
-    output = completed.stdout + completed.stderr
-    print("== cpp: bindings/cpp/README.md (tests/workflow.cpp)")
-    print("   every example ran" if completed.returncode == 0 else "   workflow failed")
-    if verbose or completed.returncode != 0:
-        for line in output.splitlines():
-            print(f"     | {line}")
-    return 1 if completed.returncode != 0 else 0
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory)
+        build = source / "build"
+        cmake = ["cmake_minimum_required(VERSION 3.16)", "project(readme LANGUAGES CXX)",
+                 "set(CMAKE_CXX_STANDARD 17)", "enable_testing()",
+                 f'add_subdirectory("{(BINDINGS / "cpp").as_posix()}" client EXCLUDE_FROM_ALL)']
+        targets = []
+        for readme, blocks in guides("cpp"):
+            for index, program in enumerate(cpp_programs(blocks), 1):
+                target = f"readme_{len(targets)}"
+                targets.append(target)
+                (source / f"{target}.cpp").write_text(program, encoding="utf-8")
+                label = f"{readme.relative_to(ROOT).as_posix()}/{index}"
+                cmake.extend([f"add_executable({target} {target}.cpp)",
+                              f"target_link_libraries({target} PRIVATE rssn_client)",
+                              f"add_test(NAME {label} COMMAND {target})"])
+        (source / "CMakeLists.txt").write_text("\n".join(cmake), encoding="utf-8")
+        env = os.environ.copy()
+        if os.name == "nt" and env.get("RSSN_LIB"):
+            library = Path(env["RSSN_LIB"])
+            dll_dir = library if library.is_dir() else library.parent
+            env["PATH"] = str(dll_dir) + os.pathsep + env.get("PATH", "")
+        for command in [
+            ["cmake", "-S", source, "-B", build],
+            ["cmake", "--build", build, "--config", "Release", "--target", *targets],
+            ["ctest", "--test-dir", build, "-C", "Release", "-R", "^bindings/", "--output-on-failure"],
+        ]:
+            step = subprocess.run(command, env=env, capture_output=True, text=True)
+            if verbose or step.returncode:
+                print(step.stdout, step.stderr)
+            if step.returncode:
+                return 1
+        print(f"C++: {len(targets)} README programs passed")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("languages", nargs="*", choices=sorted([*LANGUAGES, "cpp", "all"]),
-                        default=None)
+    parser.add_argument("languages", nargs="*", metavar="LANGUAGE")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
     wanted = args.languages or ["all"]
+    for language in wanted:
+        if language not in {*LANGUAGES, "cpp", "all"}:
+            parser.error(f"unknown binding language: {language}")
     if "all" in wanted:
         wanted = sorted(LANGUAGES) + ["cpp"]
 

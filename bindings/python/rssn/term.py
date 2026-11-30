@@ -112,19 +112,7 @@ class Term:
         """
         tensor = _ffi.RssnTensor()
         check(_ffi.library().rssn_term_tensor_data(self._ptr(), self._handle, ctypes.byref(tensor)))
-        try:
-            shape = [int(tensor.shape[index]) for index in range(tensor.rank)]
-            data = [float(tensor.data[index]) for index in range(tensor.len)]
-        finally:
-            _ffi.library().rssn_tensor_free(ctypes.byref(tensor))
-        try:  # numpy is optional
-            import numpy as np  # noqa: PLC0415
-
-            return np.array(data, dtype=float).reshape(shape) if shape else np.array(data[0])
-        except ImportError:
-            if not shape:
-                return data[0] if data else 0.0
-            return _nest(data, shape)
+        return _ffi.take_tensor(tensor)
 
     # -- computation ------------------------------------------------------
     def compute(self, config: "Config | None" = None) -> "Answer":
@@ -206,14 +194,6 @@ class Term:
         return coerce(value, self._session)
 
 
-def _nest(data: list[float], shape: list[int]) -> Any:
-    """Reshape a flat list into nested lists of `shape`."""
-    if len(shape) == 1:
-        return list(data)
-    step = len(data) // shape[0]
-    return [_nest(data[index * step : (index + 1) * step], shape[1:]) for index in range(shape[0])]
-
-
 def coerce(value: Any, session: "Session") -> int:
     """A term handle for `value` in `session`.
 
@@ -225,20 +205,14 @@ def coerce(value: Any, session: "Session") -> int:
         if value._session is not session:
             raise ValueError("term belongs to another session")
         return value._handle
-    library = _ffi.library()
-    if isinstance(value, bool):
-        return int(library.rssn_term_int(session.ptr, int(value)))
     if isinstance(value, int):
-        return int(library.rssn_term_int(session.ptr, value))
+        return session.int(value).handle
     if isinstance(value, Fraction):
-        return int(library.rssn_term_rational(session.ptr, value.numerator, value.denominator))
+        return session.rational(value.numerator, value.denominator).handle
     if isinstance(value, float):
-        return int(library.rssn_term_float(session.ptr, value))
+        return int(_ffi.library().rssn_term_float(session.ptr, value))
     if isinstance(value, str):
-        handle = int(library.rssn_term_parse(session.ptr, value.encode("utf-8")))
-        if handle == _ffi.RSSN_NO_TERM:
-            raise RssnError(Status.PARSE, _ffi.last_error() or f"cannot parse {value!r}")
-        return handle
+        return session.parse(value).handle
     # numpy scalars and anything else with __float__
     if hasattr(value, "item"):
         item = value.item()

@@ -48,7 +48,7 @@ def run(name: str, parameters: dict[str, Any] | None = None) -> dict:
     payload = "{}" if parameters is None else json.dumps(parameters)
     pointer = ctypes.c_void_p()
     code = _ffi.library().rssn_sim_run(
-        name.encode("utf-8"), payload.encode("utf-8"), ctypes.byref(pointer)
+        _ffi.c_string(name), payload.encode("utf-8"), ctypes.byref(pointer)
     )
     if int(code) != int(Status.OK):
         raise RssnError(Status(int(code)), _ffi.last_error())

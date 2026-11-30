@@ -27,6 +27,21 @@ fn standard() -> Arc<KernelManifest> {
 }
 
 #[test]
+fn scalar_documentation_distinguishes_ordinary_and_certified_operators() {
+    let manifest = standard();
+    for name in ["acos", "exp", "pi"] {
+        let scalar = manifest.op(name).unwrap();
+        assert!(scalar.doc_path.is_none());
+        assert!(!scalar.doc.is_empty());
+    }
+    let special = manifest.op("erfi").unwrap();
+    assert_eq!(
+        special.doc_path.as_deref(),
+        Some("crate::kernels::special::erfi")
+    );
+}
+
+#[test]
 fn every_operator_names_itself_its_family_and_its_category() {
     let manifest = standard();
     let mut problems = Vec::new();

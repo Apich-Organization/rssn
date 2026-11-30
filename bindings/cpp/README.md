@@ -89,6 +89,9 @@ an operator by name at run time.
 ## Workflow: symbolic calculus
 
 ```cpp
+#include <iostream>
+#include "rssn/ops.hpp"
+
 rssn::client::Session session;
 const auto x = session.sym("x");
 
@@ -106,8 +109,8 @@ A `Term` overloads the arithmetic operators, and a number or a string converts
 into one implicitly, so a request reads like the mathematics:
 
 ```cpp
-x * x + 2 * x + 1                  // a request; compute() gives "x^2 + 2*x + 1"
-session.compute("diff(x^2, x)")    // text is parsed in the session that computes it
+auto polynomial = x * x + 2 * x + 1;   // a request; compute() gives "x^2 + 2*x + 1"
+session.compute("diff(x^2, x)");       // text is parsed in the session that computes it
 ```
 
 ## Workflow: a numeric target
@@ -116,8 +119,8 @@ session.compute("diff(x^2, x)")    // text is parsed in the session that compute
 rssn::client::Config cfg;
 cfg.numeric(1e-12).bind("x", 0.5);
 const auto answer = session.compute(diff(sin(x), x), &cfg);
-answer.value      // std::optional<double>: 0.877582561890373
-answer.error      // the estimated absolute error
+answer.value;     // std::optional<double>: 0.877582561890373
+answer.error;     // the estimated absolute error
 
 session.compute_all({diff(x * x * x, x), integral(x * x, x), session.parse("gcd(4, 6)")});
 ```
@@ -152,7 +155,7 @@ const auto result = rssn::client::Session::run_scenario("ising",
 // `result` is the scenario's JSON text.
 
 const rssn::client::ScenarioDef* scenario = rssn::client::lookup_scenario("poisson_multigrid");
-scenario->params    // "dim:int=2; n:int=33; sigma:float=0.0; cycle:str=v; tol:float=1e-10"
+scenario->params;   // "dim:int=2; n:int=33; sigma:float=0.0; cycle:str=v; tol:float=1e-10"
 ```
 
 ## Workflow: units and constants
@@ -162,8 +165,8 @@ scenario->params    // "dim:int=2; n:int=33; sigma:float=0.0; cycle:str=v; tol:f
 #include "rssn/constants.hpp"
 
 const auto* foot = rssn::client::lookup_unit("ft");
-foot->dimension                     // "Length"
-rssn::client::constant_value(*rssn::client::lookup_constant("c"))   // 299792458
+foot->dimension;                    // "Length"
+rssn::client::constant_value(*rssn::client::lookup_constant("c"));  // 299792458
 ```
 
 For an integer beyond the signed 64-bit range, construct a value cell from its
@@ -212,7 +215,7 @@ argument. It accepts the native inputs of that signature and returns a
 session-owned `Value`.
 
 ```cpp
-const auto lerch_value = checked::num_special_ext_lerch(session, -1234.0, 2.0, 1.0);
+const auto lerch_value = rssn::client::checked::num_special_ext_lerch(session, -1234.0, 2.0, 1.0);
 lerch_value.as_f64();  // 0.0218615893044645
 ```
 
@@ -237,7 +240,9 @@ spec->ffi;          // true
 - A number or a string converts implicitly into a `Term` in the thread's default
   session, which is what makes `x * 2.0` and `diff("x^2", "x")` read naturally.
   A string argument to `Session::compute` is parsed in *that* session instead,
-  so `session.compute("x^2")` never mixes two sessions.
+  so `session.compute("x^2")` always uses the receiving session.
+  Passing an existing `Term` requires it to belong to that session. Use
+  `term.compute()` to evaluate it in its owning session directly.
   When an argument comes from a *different* session, `apply` copies it in
   through its text form (exact, because the engine's text round-trips).
 - C++ keywords are mangled with an `_op` suffix: `and_op`, `not_op`, `or_op`,

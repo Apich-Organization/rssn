@@ -1,7 +1,7 @@
 Package: rssn
 Type: Package
 Title: Scientific Computing with the rssn Engine
-Version: 3.0.0
+Version: 0.3.0
 Authors@R: c(
     person("The rssn developers", role = c("aut", "cre"),
            email = "developers@rssn.invalid")
@@ -19,6 +19,6 @@ License: Apache License (>= 2)
 Encoding: UTF-8
 Depends: R (>= 4.1)
 NeedsCompilation: yes
-SystemRequirements: RSSN 3.0 C ABI (rssn.dll, librssn.so or
+SystemRequirements: RSSN 0.3 C ABI (rssn.dll, librssn.so or
     librssn.dylib), including prerelease builds
 LazyData: false

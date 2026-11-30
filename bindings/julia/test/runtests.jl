@@ -189,7 +189,7 @@ end
         @test_throws ErrorException RSSN.set_library!(directory)
         @test libpath() == previous
     end
-    @test startswith(RSSN.version(), "3.")
+    @test RSSN.version() == RSSN.json_decode(manifest_json_string())["rssn_version"]
 end
 
 @testset "conformance" begin
@@ -297,10 +297,40 @@ end
         @test kind(exact) == "int"
         @test parse(BigInt, text(exact)) == large
         @test parse(BigInt, text(integer(session, large))) == large
+        for number in (large // 7, 7 // large, large // (3 * large))
+            @test text(term(session, number)) == string(numerator(number), "/", denominator(number))
+        end
+        @test text(rational(session, 3 * large, large)) == "3"
+        @test_throws RssnError rational(session, large, 0)
     finally
         close(exact)
     end
 
+    ratio = value(session, 1//3)
+    try
+        @test text(ratio) == "1/3"
+    finally
+        close(ratio)
+    end
+    wide = (big(1) << 90) + 7
+    for (input, element_kind) in ((fill(wide), "int"), (reshape([wide], 1, 1), "int"),
+                                  (ComplexF64[1+2im 3im; 4 5im], "complex"),
+                                  (zeros(ComplexF64, 2, 0, 4), "complex"),
+                                  (fill(true, 1, 2), "bool"))
+        stored = value(session, input)
+        try
+            record = json(stored)["tensor"]
+            @test record["shape"] == collect(size(input))
+            @test record["elem"] == element_kind
+            if element_kind == "int"
+                @test text(stored[1]) == string(wide)
+            elseif element_kind == "complex" && !isempty(input)
+                @test text(stored[2]) == "0+3i"
+            end
+        finally
+            close(stored)
+        end
+    end
     for input in (zeros(0, 2, 3), reshape(collect(1.0:24.0), 2, 3, 4), fill(3.5))
         stored = value(session, input)
         try

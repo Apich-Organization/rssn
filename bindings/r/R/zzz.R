@@ -134,7 +134,7 @@ rssn_library <- function() {
 
 #' The rssn version string
 #'
-#' @return A string such as `"3.0.0"`.
+#' @return A string such as `"0.3.0"`.
 #' @export
 rssn_version <- function() {
     .rssn_require()

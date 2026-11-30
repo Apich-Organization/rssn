@@ -130,14 +130,14 @@ impl Session {
         self.id
     }
 
-    /// An owned handle for `term`.
+    /// An owned handle for `term`, with the ID of its creating session.
     #[must_use]
     pub const fn handle(
         &self,
         term: Term<'_>,
     ) -> TermRef {
         TermRef {
-            session: self.id,
+            session: term.session.id,
             node: term.id(),
         }
     }
@@ -178,12 +178,18 @@ impl Session {
     /// unit (`m/s`) is described by its resolved dimension and scale.
     ///
     /// # Errors
-    /// Fails only when a value cannot be represented, which today means a
-    /// unit whose definition is inconsistent with the graph's arena.
+    /// Fails when the term belongs to another session or its value cannot
+    /// be represented in this session.
     pub fn value_of(
         &self,
         term: Term<'_>,
     ) -> Result<Value, OpError> {
+        if !term.belongs_to(self) {
+            return Err(OpError::ForeignTerm {
+                expected: term.session.id,
+                got: self.id,
+            });
+        }
         let inner = self.inner.borrow();
         let (units, definitions): (super::SessionUnits, &[UnitValue]) =
             match inner.templates.first() {
@@ -332,13 +338,17 @@ impl Session {
     /// operator applied to arguments its evaluator rejects.
     ///
     /// `None` means there is nothing to explain: the term would reduce, or its
-    /// head is not an operator that records reasons. The check runs the
+    /// head is not an operator that records reasons, or the term belongs to
+    /// another session. The check runs the
     /// evaluator again on the term's own arguments and changes nothing.
     #[must_use]
     pub fn explain(
         &self,
         term: Term<'_>,
     ) -> Option<Diag> {
+        if !term.belongs_to(self) {
+            return None;
+        }
         let inner = self.inner.borrow();
         crate::rules::numeric::explain(&inner.graph, NodeId::from_raw(term.id()))
     }
@@ -1149,6 +1159,9 @@ fn diag_of_error(
 fn op_error(error: crate::api::ComputeError) -> OpError {
     match error {
         | crate::api::ComputeError::Cancelled => crate::cancellation::Cancelled.into(),
+        | crate::api::ComputeError::ForeignTerm { expected, got } => {
+            OpError::ForeignTerm { expected, got }
+        },
         | crate::api::ComputeError::UnknownOperator(name) => {
             OpError::UnknownOp(OpKey::new("", &name, None))
         },

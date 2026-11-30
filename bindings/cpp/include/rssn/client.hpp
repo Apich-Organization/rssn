@@ -149,6 +149,15 @@ private:
 
 namespace detail {
 
+/// Exposes a string to an ABI entry that reads through the first NUL.
+inline const char *c_string(const std::string &text) {
+  if (text.find('\0') != std::string::npos) {
+    throw Error(Status::InvalidArgument,
+                "RSSN text arguments cannot contain an embedded NUL character");
+  }
+  return text.c_str();
+}
+
 /// Throws `Error` unless `status` is `RSSN_STATUS_OK`.
 inline void check(RssnStatus code) {
   if (code != RSSN_STATUS_OK) {
@@ -199,7 +208,7 @@ public:
   Term(const char *text); // NOLINT(google-explicit-constructor)
 
   /// Infix text parsed in the default session.
-  Term(const std::string &text) : Term(text.c_str()) {} // NOLINT
+  Term(const std::string &text) : Term(detail::c_string(text)) {} // NOLINT
 
   /// Whether this term can be used: it has a session and a handle.
   bool valid() const noexcept {
@@ -269,7 +278,7 @@ public:
     names.reserve(bindings.size());
     values.reserve(bindings.size());
     for (const auto &binding : bindings) {
-      names.push_back(binding.first.c_str());
+      names.push_back(detail::c_string(binding.first));
       values.push_back(binding.second);
     }
     double out = 0.0;
@@ -373,14 +382,14 @@ public:
 
   /// Bind the symbol `name` to `value` for numeric evaluation.
   Config &bind(const std::string &name, double value) {
-    detail::check(rssn_config_bind(pointer_, name.c_str(), value));
+    detail::check(rssn_config_bind(pointer_, detail::c_string(name), value));
     return *this;
   }
 
   /// Declare facts about `name`; `facts` is a bit set (1 real, 2 nonzero,
   /// 4 nonnegative, 8 nonpositive, 16 integer, so 7 is positive).
   Config &assume(const std::string &name, std::uint8_t facts) {
-    detail::check(rssn_config_assume(pointer_, name.c_str(), facts));
+    detail::check(rssn_config_assume(pointer_, detail::c_string(name), facts));
     return *this;
   }
 
@@ -405,14 +414,15 @@ public:
   /// Declare the dimension of `symbol` as text (`"m/s"`, `"Length/Time"`,
   /// `"any"`).
   Config &dimension(const std::string &symbol, const std::string &text) {
-    detail::check(
-        rssn_config_dimension(pointer_, symbol.c_str(), text.c_str()));
+    detail::check(rssn_config_dimension(pointer_, detail::c_string(symbol),
+                                        detail::c_string(text)));
     return *this;
   }
 
   /// Register a base dimension the engine does not have (`"Currency"`).
   Config &define_base_dimension(const std::string &name) {
-    detail::check(rssn_config_define_base_dimension(pointer_, name.c_str()));
+    detail::check(
+        rssn_config_define_base_dimension(pointer_, detail::c_string(name)));
     return *this;
   }
 
@@ -470,7 +480,8 @@ public:
   /// The symbol `name`.
   Term sym(std::string_view name) const {
     const std::string text(name);
-    return wrap(rssn_term_sym(pointer_, text.c_str()), Status::UnknownOperator);
+    return wrap(rssn_term_sym(pointer_, detail::c_string(text)),
+                Status::UnknownOperator);
   }
 
   /// An exact integer.
@@ -492,7 +503,8 @@ public:
   /// Parse infix text such as `"diff(sin(x)^2, x)"`.
   Term parse(std::string_view source) const {
     const std::string text(source);
-    return wrap(rssn_term_parse(pointer_, text.c_str()), Status::Parse);
+    return wrap(rssn_term_parse(pointer_, detail::c_string(text)),
+                Status::Parse);
   }
 
   /// Apply the operator `op` to `args`, as an unevaluated request.
@@ -507,7 +519,7 @@ public:
     return apply(op, args.begin(), args.size());
   }
 
-  /// Reduce `term` to the target of `config` (symbolic by default).
+  /// Reduce a term from this session to the target of `config`.
   Answer compute(const Term &term, const Config *config = nullptr) const;
 
   /// Reduce infix text, parsed in **this** session.
@@ -752,7 +764,8 @@ inline Term apply_in(SessionHandle session, const char *op, const Term *args,
       continue;
     }
     const std::string text = args[index].text();
-    const std::uint32_t copied = rssn_term_parse(session, text.c_str());
+    const std::uint32_t copied =
+        rssn_term_parse(session, detail::c_string(text));
     if (copied == RSSN_NO_TERM) {
       detail::fail(Status::NoSuchTerm,
                    "cannot copy a term from another session: " + text);
@@ -853,6 +866,10 @@ inline double Term::to_double() const {
 }
 
 inline Answer Session::compute(const Term &term, const Config *config) const {
+  if (term.valid() && term.session() != pointer_) {
+    detail::fail(Status::InvalidArgument,
+                 "the request belongs to another session");
+  }
   return term.compute(config);
 }
 

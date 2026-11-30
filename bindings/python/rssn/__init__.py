@@ -89,7 +89,7 @@ __all__ = sorted(
 
 
 def version() -> str:
-    """The rssn version string, e.g. `"3.0.0-beta.1"`."""
+    """The rssn version string, e.g. `"0.3.0"`."""
     return _ffi.library().rssn_version().decode("utf-8")
 
 

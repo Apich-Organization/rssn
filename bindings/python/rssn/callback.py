@@ -254,7 +254,7 @@ class Callback:
             check(
                 library.rssn_callback_new_for(
                     ctypes.c_void_p(session.ptr),
-                    op.encode("utf-8"),
+                    _ffi.c_string(op),
                     ctypes.c_size_t(index),
                     self._thunk,
                     None,
@@ -336,7 +336,7 @@ def callback_signatures(session: "Session", op: str, index: int) -> list[dict]:
     raw = ctypes.c_void_p()
     check(
         library.rssn_callback_signatures(
-            ctypes.c_void_p(session.ptr), op.encode("utf-8"), ctypes.c_size_t(index),
+            ctypes.c_void_p(session.ptr), _ffi.c_string(op), ctypes.c_size_t(index),
             ctypes.byref(raw),
         )
     )

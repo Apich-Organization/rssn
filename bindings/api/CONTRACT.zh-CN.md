@@ -4,6 +4,10 @@
 
 `python/`、`julia/`、`cpp/` 与 `r/` 均基于 `src/ffi/` 生成的 `rssn.h` C ABI 与内核清单编写。规范性定义见 `src/ffi/mod.rs`、[docs/KERNEL.zh.md](../../docs/KERNEL.zh.md) 与 [docs/DIMENSIONS.zh.md](../../docs/DIMENSIONS.zh.md)。
 
+C ABI 的文本参数使用以 NUL 结尾的 UTF-8。表达式、名称、记录键或文本值含有 NUL 字符时，Python 抛出 `ValueError`，C++ 客户端对包含此字符的 `std::string` 和 `std::string_view` 抛出状态为 `Status::InvalidArgument` 的异常。`θ` 等 Unicode 字符可以正常使用。
+
+Python 和 Julia 区分标量和带元素类型的数组。整数、布尔值和复数数组保留形状和元素类型，包括零维数组和空数组。复数的两个分量均为双精度浮点数，浮点数组走稠密双精度传输路径。Python 的 `np.float32(2)` 是标量，`np.array(2, dtype=np.int64)` 是零维整数张量。Python 的矩形数值列表中有整数无法用双精度精确表示时，也会保留原始整数值。数值内核要求浮点输入时，可显式选择浮点数组类型。Julia 的有理数标量与数组会保留精确分子和分母。
+
 ## 句柄与生命周期
 
 | 规则 | 绑定层行为 |

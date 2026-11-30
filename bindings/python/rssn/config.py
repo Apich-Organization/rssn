@@ -122,7 +122,7 @@ class Config:
         """Bind the symbol `name` to `value` for numeric evaluation."""
         check(
             _ffi.library().rssn_config_bind(
-                ctypes.c_void_p(self.ptr), name.encode("utf-8"), float(value)
+                ctypes.c_void_p(self.ptr), _ffi.c_string(name), float(value)
             )
         )
         return self
@@ -136,7 +136,7 @@ class Config:
         """Declare facts about `name`: an :class:`Assumption` or names such as `"positive"`."""
         check(
             _ffi.library().rssn_config_assume(
-                ctypes.c_void_p(self.ptr), name.encode("utf-8"), ctypes.c_uint8(_facts(facts))
+                ctypes.c_void_p(self.ptr), _ffi.c_string(name), ctypes.c_uint8(_facts(facts))
             )
         )
         return self
@@ -171,7 +171,7 @@ class Config:
         """Declare the dimension of `symbol` as text (`"m/s"`, `"Length/Time"`, `"any"`)."""
         check(
             _ffi.library().rssn_config_dimension(
-                ctypes.c_void_p(self.ptr), symbol.encode("utf-8"), text.encode("utf-8")
+                ctypes.c_void_p(self.ptr), _ffi.c_string(symbol), _ffi.c_string(text)
             )
         )
         return self
@@ -180,7 +180,7 @@ class Config:
         """Register a base dimension the engine does not have (for example `"Currency"`)."""
         check(
             _ffi.library().rssn_config_define_base_dimension(
-                ctypes.c_void_p(self.ptr), name.encode("utf-8")
+                ctypes.c_void_p(self.ptr), _ffi.c_string(name)
             )
         )
         return self

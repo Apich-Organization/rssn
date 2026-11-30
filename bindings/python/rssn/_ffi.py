@@ -338,6 +338,38 @@ def raw() -> ctypes.CDLL:
     return library()
 
 
+def c_string(text: str) -> bytes:
+    """Encode text for a NUL-terminated UTF-8 ABI parameter."""
+    if "\x00" in text:
+        raise ValueError("RSSN text arguments cannot contain an embedded NUL character")
+    return text.encode("utf-8")
+
+
+def take_tensor(tensor: RssnTensor):
+    """Copy a native f64 tensor into host-owned storage, then release it."""
+    try:
+        shape = tuple(tensor.shape[i] for i in range(tensor.rank))
+        try:
+            import numpy as np
+        except ImportError:
+            data = tensor.data[:tensor.len] if tensor.len else []
+            if not shape:
+                return data[0]
+            return _nested_tensor(data, shape)
+        if tensor.len == 0:
+            return np.empty(shape, dtype=np.float64)
+        return np.ctypeslib.as_array(tensor.data, shape=(tensor.len,)).copy().reshape(shape)
+    finally:
+        library().rssn_tensor_free(ctypes.byref(tensor))
+
+
+def _nested_tensor(data: list[float], shape: tuple[int, ...]):
+    if not shape[0] or len(shape) == 1:
+        return data
+    step = len(data) // shape[0]
+    return [_nested_tensor(data[i * step:(i + 1) * step], shape[1:]) for i in range(shape[0])]
+
+
 # Strings rssn hands out are owned by the caller and must be released with
 # `rssn_string_free`; the pointer is kept so the right address is freed.
 def take_string(pointer: int) -> str:

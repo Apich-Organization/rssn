@@ -248,10 +248,10 @@ inline Value value_complex(SessionHandle session, double re, double im) {
 
 /// A string value.
 inline Value value_text(SessionHandle session, const std::string &text) {
-  return detail::value_of(session,
-                          [&text](SessionHandle s, std::uint32_t *out) {
-                            return rssn_value_new_text(s, text.c_str(), out);
-                          });
+  return detail::value_of(
+      session, [&text](SessionHandle s, std::uint32_t *out) {
+        return rssn_value_new_text(s, detail::c_string(text), out);
+      });
 }
 
 /// A dense `f64` tensor, row-major.
@@ -334,7 +334,7 @@ inline Value value_record(SessionHandle session,
   labels.reserve(names.size());
   cells.reserve(fields.size());
   for (const auto &name : names) {
-    labels.push_back(name.c_str());
+    labels.push_back(detail::c_string(name));
   }
   for (const auto &field : fields) {
     if (!field.valid() || field.session() != session) {

@@ -80,10 +80,25 @@ class SessionTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.session.close()
 
+    def test_embedded_nul_does_not_truncate_text_or_scientific_inputs(self) -> None:
+        s = self.session
+        for make in [
+            lambda: s.parse("1\0+2"),
+            lambda: s.sym("x\0y"),
+            lambda: s.apply("add\0other", 1, 2),
+            lambda: s.call_value("add\0other", 1, 2),
+            lambda: rssn.Value.of(s, "left\0right"),
+            lambda: rssn.Value.of(s, {"a\0b": 1}),
+        ]:
+            with self.assertRaisesRegex(ValueError, "embedded NUL"):
+                make()
+        with rssn.Value.of(s, "速度") as text:
+            self.assertEqual(text.json(), {"string": "速度"})
+
     def test_version_and_manifest(self) -> None:
-        self.assertTrue(rssn.version().startswith("3."))
         self.assertNotEqual(rssn.manifest_hash(), 0)
         manifest = rssn.manifest()
+        self.assertEqual(rssn.version(), manifest["rssn_version"])
         self.assertIn("ops", manifest)
         self.assertEqual(len(manifest["ops"]), len(rssn.OPS))
 
@@ -130,6 +145,16 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.session.term(Fraction(2, 5)).text, "2/5")
         self.assertEqual(self.session.term("x + 1").text, "x + 1")
         self.assertEqual(self.session.term(2).text, "2")
+
+    def test_term_coercion_keeps_large_exact_inputs(self) -> None:
+        large = (1 << 95) + 1
+        for integer in (-(1 << 63) - 1, 1 << 63, large):
+            self.assertEqual(self.session.term(integer).text, str(integer))
+            self.assertEqual(self.session.compute(self.session.apply("add", integer, 1)).text, str(integer + 1))
+        for numerator, denominator in [(large, 7), (7, -large), (large * 3, large)]:
+            expected = str(Fraction(numerator, denominator))
+            self.assertEqual(self.session.rational(numerator, denominator).text, expected)
+            self.assertEqual(self.session.term(Fraction(numerator, denominator)).text, expected)
 
     def test_compute_symbolic(self) -> None:
         answer = self.session.compute(rssn.diff(rssn.sin(self.x) * rssn.cos(self.x), self.x))
@@ -541,12 +566,48 @@ class ValueTests(unittest.TestCase):
         except ImportError:
             self.skipTest("NumPy is not installed")
 
-        arrays = (np.array(3.5), np.empty((0, 2, 3)), np.arange(24.0).reshape(2, 3, 4).T)
+        arrays = (np.array(3.5), np.empty((0, 2, 3)), np.arange(24.0).reshape(2, 3, 4).T,
+                  np.asarray([1, 2, 5], dtype=">f8"), np.asarray([0.5, -4], dtype=np.float32))
         for array in arrays:
             with rssn.Value.of(self.session, array) as stored:
                 actual = stored.tensor()
                 self.assertEqual(actual.shape, array.shape)
                 np.testing.assert_array_equal(actual, array)
+
+    def test_numpy_scalars_and_typed_tensor_shapes(self) -> None:
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is not installed")
+        with rssn.Value.of(self.session, np.float32(3)) as scalar:
+            self.assertEqual(scalar.kind(), "float")
+        wide = (1 << 55) + 7
+        for array, kind in [(np.array(wide), "int"), (np.array([[wide]]).view(np.matrix), "int"),
+                            (np.array([[1 + 2j, 3j], [4, 5j]]).T, "complex"),
+                            (np.empty((2, 0, 4), dtype=complex), "complex"),
+                            (np.array([[True, False]]), "bool")]:
+            with rssn.Value.of(self.session, array) as stored:
+                record = stored.json()["tensor"]
+                self.assertEqual((record["shape"], record["elem"]), (list(array.shape), kind))
+                if kind == "int":
+                    self.assertEqual(int(stored[0]), wide)
+                if kind == "complex" and array.size:
+                    self.assertEqual(stored[1].text(), "4+0i")
+        for shape, nested in [((0, 3), []), ((2, 0, 3), [[], []])]:
+            with rssn.Value.of(self.session, np.empty(shape)) as stored:
+                with patch.dict(sys.modules, {"numpy": None}):
+                    self.assertEqual(stored.tensor(), nested)
+
+        with self.assertRaisesRegex(ValueError, "masked"):
+            rssn.Value.of(self.session, np.ma.array([1.0, 2.0], mask=[False, True]))
+
+    def test_nested_numeric_sequences_preserve_wide_integers(self) -> None:
+        for integer in (2**55 + 7, -(2**2000 + 1)):
+            with rssn.Value.of(self.session, [[integer, 1]]) as matrix:
+                self.assertEqual(matrix.json()["tensor"]["shape"], [1, 2])
+                self.assertEqual(int(matrix[0]), integer)
+        with rssn.Value.of(self.session, [[1, 2.5]]) as matrix:
+            self.assertEqual(matrix.json()["tensor"]["elem"], "float")
 
     def test_integer_cells_keep_values_outside_i64(self) -> None:
         for original in (2**100 + 7, -(2**100 + 7)):

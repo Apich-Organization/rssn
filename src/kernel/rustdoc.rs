@@ -249,7 +249,23 @@ pub fn enrich(desc: &OpDescriptor) -> Enriched {
         .or_else(|| {
             let rule_set: &str = &desc.rule_set;
             let category: &str = &desc.category;
-            by_name(&desc.name, &[rule_set, category]).map(|doc| (doc, DocSource::RustName))
+            let hints = [rule_set, category];
+            by_name(&desc.name, &hints)
+                .filter(|doc| {
+                    // A scalar callback accepts f64 operands. A namesake in a
+                    // different numerical domain may promise a different
+                    // representation or precision (e.g. mp::funcs::acos).
+                    desc.eval.is_none()
+                        || doc.path.split("::").any(|segment| {
+                            hints.iter().any(|&hint| {
+                                !hint.is_empty()
+                                    && segment.strip_prefix(hint).is_some_and(|rest| {
+                                        rest.is_empty() || rest.starts_with('_')
+                                    })
+                            })
+                        })
+                })
+                .map(|doc| (doc, DocSource::RustName))
         });
     let paragraphs = declared
         .lines()

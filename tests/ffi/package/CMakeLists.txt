@@ -31,6 +31,11 @@ else()
     set(package "${CMAKE_CURRENT_BINARY_DIR}/archive/${package_name}")
     set(libraries "${package}")
     foreach(sdk_entry
+            bindings/README.zh-CN.md
+            bindings/cpp/README.zh-CN.md
+            bindings/julia/README.zh-CN.md
+            bindings/python/README.zh-CN.md
+            bindings/r/README.zh-CN.md
             bindings/cpp/CMakeLists.txt
             bindings/cpp/include/rssn/client.hpp
             bindings/julia/Project.toml
@@ -67,21 +72,37 @@ else()
         IMPORTED_NO_SONAME TRUE)
 endif()
 
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 if(RSSN_ARCHIVE AND NOT CMAKE_CROSSCOMPILING)
-    find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     add_test(NAME packaged_python COMMAND "${Python3_EXECUTABLE}" -I -B
         "${CMAKE_CURRENT_SOURCE_DIR}/sdk_smoke.py" "${package}" "$<TARGET_FILE:rssn_shared>")
 endif()
+
+foreach(edition en zh)
+    if(edition STREQUAL "en")
+        set(suffix "")
+    else()
+        set(suffix ".zh")
+    endif()
+    set(guide "${CMAKE_CURRENT_BINARY_DIR}/guide_${edition}.c")
+    set(docs "${package}/docs/CALLBACKS${suffix}.md" "${package}/docs/KERNEL${suffix}.md")
+    add_custom_command(OUTPUT "${guide}" VERBATIM
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/guide_source.py" "${guide}" ${docs}
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/guide_source.py" ${docs})
+endforeach()
 
 function(exercise_package kind target)
     add_executable("${kind}_smoke" "${package}/examples/c/smoke.c")
     add_executable("${kind}_exact_key" "${package}/examples/c/operator_contract.c")
     add_executable("${kind}_headers" ../headers.cpp)
+    foreach(edition en zh)
+        add_executable("${kind}_guide_${edition}" "${CMAKE_CURRENT_BINARY_DIR}/guide_${edition}.c")
+    endforeach()
     add_executable("${kind}_cpp_workflow" "${package}/bindings/cpp/tests/workflow.cpp")
     add_executable("${kind}_features" backend_features.cpp)
     target_include_directories("${kind}_cpp_workflow" PRIVATE "${package}/bindings/cpp/include")
     target_include_directories("${kind}_features" PRIVATE "${package}/bindings/cpp/include")
-    foreach(client smoke exact_key headers cpp_workflow features)
+    foreach(client smoke exact_key headers cpp_workflow features guide_en guide_zh)
         set(executable "${kind}_${client}")
         target_include_directories("${executable}" PRIVATE "${package}")
         target_link_libraries("${executable}" PRIVATE "${target}")

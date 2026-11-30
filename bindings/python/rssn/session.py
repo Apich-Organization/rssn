@@ -87,7 +87,7 @@ class Session:
     # -- terms ------------------------------------------------------------
     def sym(self, name: str) -> Term:
         """The symbol `name`."""
-        return Term(self, _ffi.library().rssn_term_sym(self.ptr, name.encode("utf-8")))
+        return Term(self, _ffi.library().rssn_term_sym(self.ptr, _ffi.c_string(name)))
 
     def int(self, value: int) -> Term:
         """An exact integer."""
@@ -105,14 +105,20 @@ class Session:
 
     def rational(self, numerator: int, denominator: int = 1) -> Term:
         """The exact fraction `numerator / denominator`."""
-        handle = _ffi.library().rssn_term_rational(self.ptr, int(numerator), int(denominator))
+        numerator, denominator = int(numerator), int(denominator)
+        if denominator == 0:
+            raise RssnError(Status.INVALID_ARGUMENT, "zero denominator")
+        if not (-(1 << 63) <= numerator < (1 << 63) and -(1 << 63) <= denominator < (1 << 63)):
+            with self.call_value("divide", numerator, denominator) as exact:
+                return exact.to_term()
+        handle = _ffi.library().rssn_term_rational(self.ptr, numerator, denominator)
         if handle == _ffi.RSSN_NO_TERM:
             raise RssnError(Status.INVALID_ARGUMENT, _ffi.last_error() or "zero denominator")
         return Term(self, handle)
 
     def parse(self, source: str) -> Term:
         """Parse infix text such as `"diff(sin(x)^2, x)"`."""
-        handle = _ffi.library().rssn_term_parse(self.ptr, source.encode("utf-8"))
+        handle = _ffi.library().rssn_term_parse(self.ptr, _ffi.c_string(source))
         if handle == _ffi.RSSN_NO_TERM:
             raise RssnError(Status.PARSE, _ffi.last_error() or f"cannot parse {source!r}")
         return Term(self, handle)
@@ -153,7 +159,7 @@ class Session:
         handles = [coerce(arg, self) for arg in args]
         buffer = _ffi.as_handle_buffer(handles)
         handle = _ffi.library().rssn_term_apply(
-            self.ptr, op.encode("utf-8"), buffer, ctypes.c_size_t(len(handles))
+            self.ptr, _ffi.c_string(op), buffer, ctypes.c_size_t(len(handles))
         )
         if handle == _ffi.RSSN_NO_TERM:
             raise RssnError(Status.UNKNOWN_OPERATOR, _ffi.last_error() or f"operator {op!r} failed")
@@ -233,10 +239,10 @@ class Session:
         if entry is None:
             raise RssnError(Status.INVALID_ARGUMENT, "this RSSN library lacks keyed calls")
         cells = [Value.of(self, arg) for arg in args]
-        return self._call_prepared(entry, (rule_set.encode(), name.encode(), hash_buffer), cells)
+        return self._call_prepared(entry, (_ffi.c_string(rule_set), _ffi.c_string(name), hash_buffer), cells)
 
     def _value_call(self, op: str, cells: list["Value"]) -> "Value":
-        return self._call_prepared(_ffi.library().rssn_value_call, (op.encode("utf-8"),), cells)
+        return self._call_prepared(_ffi.library().rssn_value_call, (_ffi.c_string(op),), cells)
 
     def _call_prepared(self, entry, identifiers: tuple, cells: list["Value"]) -> "Value":
         from .value import Value
@@ -350,7 +356,7 @@ class Session:
             pointer = ctypes.c_void_p()
             check(
                 _ffi.library().rssn_value_call_json(
-                    ctypes.c_void_p(self.ptr), op.encode("utf-8"), buffer,
+                    ctypes.c_void_p(self.ptr), _ffi.c_string(op), buffer,
                     ctypes.c_size_t(len(cells)), ctypes.byref(pointer),
                 )
             )
@@ -505,7 +511,7 @@ class Session:
         bindings = bindings or {}
         names = list(bindings)
         name_buffer = (ctypes.c_char_p * max(len(names), 1))(
-            *(name.encode("utf-8") for name in names)
+            *(_ffi.c_string(name) for name in names)
         )
         value_buffer = (ctypes.c_double * max(len(names), 1))(*(bindings[name] for name in names))
         out = ctypes.c_double()
