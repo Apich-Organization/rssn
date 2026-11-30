@@ -160,7 +160,7 @@ jobs:
       - name: Python wheel tooling
         if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         run: python -m pip install "setuptools>=77" wheel clang-format==23.1.5
-      - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3 # 0.19.1
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         with:
           bazelisk-cache: true
@@ -383,7 +383,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: System dependencies
         run: sudo apt-get update && sudo apt-get install -y fontconfig libfontconfig1-dev
-      - uses: bazel-contrib/setup-bazel@104e3eea9447cdaa4b00d0fb46191a3985d26ab3 # 0.19.1
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
           repository-cache: true
