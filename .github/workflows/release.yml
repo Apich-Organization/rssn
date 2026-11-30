@@ -291,7 +291,7 @@ jobs:
           wheels=(rssn-*.whl)
           test "${#wheels[@]}" -eq 10
           for arch in x86_64 aarch64 riscv64; do
-            linux=(rssn-*-"linux_$arch.whl")
+            linux=(rssn-*-"manylinux_*_$arch.whl")
             musl=(rssn-*-"musllinux_1_2_$arch.whl")
             test "${#linux[@]}" -eq 1
             test "${#musl[@]}" -eq 1

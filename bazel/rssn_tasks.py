@@ -233,6 +233,15 @@ def wheel_platform(target):
         # on glibc too. Tag the actual libc and target architecture.
         arch = target.split("-", 1)[0].removesuffix("gc")
         return f"musllinux_1_2_{arch}"
+    if target.endswith("-linux-gnu"):
+        # PyPI rejects bare `linux_*` wheel tags (PEP 600); emit `manylinux_X_Y_<arch>`.
+        arch = target.split("-", 1)[0].removesuffix("gc")
+        try:
+            _, glibc = os.confstr("CS_GNU_LIBC_VERSION").split()
+            major, minor = glibc.split(".")[:2]
+            return f"manylinux_{major}_{minor}_{arch}"
+        except (AttributeError, OSError, ValueError):
+            return f"manylinux_2_39_{arch}"
     platform = sysconfig.get_platform()
     if target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
         # A universal Python interpreter can build either native release. Its
