@@ -2,9 +2,20 @@ name = "RSSN"
 uuid = "6f2a1c3e-8b47-4c1a-9f3d-2b7e5c9a4d10"
 authors = ["The rssn developers"]
 version = "0.3.0"
+license = "Apache-2.0"
+description = "Julia bindings for rssn: symbolic computation, numerical kernels, and physics simulations"
+repository = "https://github.com/Apich-Organization/rssn"
 
 [deps]
+Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 
 [compat]
 julia = "1.9"
+
+[extras]
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Printf", "Test"]

@@ -1,0 +1,6 @@
+# Julia binary artifacts for RSSN.
+#
+# Populated from GitHub Release tarballs (`rssn-<version>-<target>-julia.tar.gz`)
+# via `python bindings/tools/generate_julia_artifacts.py --version <version> --dist <dir>`.
+# During local development or when using the standalone SDK tarball, RSSN_LIB or
+# the bundled `lib/` directory takes precedence over this file.

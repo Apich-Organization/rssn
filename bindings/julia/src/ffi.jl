@@ -1,5 +1,6 @@
 # The C ABI of `rssn.h`, one `ccall` per entry point.
 
+using Artifacts
 using Libdl
 #
 # Handles are `UInt32` terms in one session, failures are `RssnStatus` codes
@@ -28,6 +29,24 @@ function _library_location(path::AbstractString)
     return isfile(path) ? abspath(path) : String(path)
 end
 
+function _artifact_candidates()
+    candidates = String[]
+    toml = Artifacts.find_artifacts_toml(@__DIR__)
+    toml === nothing && return candidates
+    meta = Artifacts.artifact_meta("rssn", toml)
+    meta === nothing && return candidates
+    try
+        root = Artifacts.ensure_artifact_installed("rssn", toml)
+        push!(candidates,
+              joinpath(root, "RSSN", "lib", libname()),
+              joinpath(root, "lib", libname()),
+              joinpath(root, libname()))
+    catch
+        # Fall back to the platform loader path if artifact download is unavailable.
+    end
+    return candidates
+end
+
 function _candidate_paths()
     explicit = get(ENV, "RSSN_LIB", "")
     isempty(explicit) || return [_library_location(explicit)]
@@ -49,6 +68,7 @@ function _candidate_paths()
             push!(paths, joinpath(root, directory, profile, libname()))
         end
     end
+    append!(paths, _artifact_candidates())
     filter!(isfile, paths)
     push!(paths, libname())
     return paths

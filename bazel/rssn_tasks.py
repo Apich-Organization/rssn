@@ -179,6 +179,8 @@ SDK_PACKAGE_FILES = (
     "bindings/examples/julia/*.jl",
     "bindings/examples/python/*.py",
     "bindings/examples/r/*.R",
+    "bindings/julia/Artifacts.toml",
+    "bindings/julia/LICENSE",
     "bindings/julia/Project.toml",
     "bindings/julia/README*.md",
     "bindings/julia/src/*.jl",
