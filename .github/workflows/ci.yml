@@ -209,7 +209,9 @@ jobs:
       - name: Replay the shipped overload witnesses for releases and scheduled checks
         run: bazel test //:witness_test
       - name: Install cargo-about
-        run: cargo install --locked cargo-about@0.9.3
+        run: |
+          cargo install --locked --root "$RUNNER_TEMP/cargo-about" cargo-about@0.9.3
+          echo "$RUNNER_TEMP/cargo-about/bin" >> "$GITHUB_PATH"
       - name: Verify third-party license attributions
         run: cargo fetch --locked && python3 scripts/check_attributions.py
 
@@ -246,8 +248,14 @@ jobs:
           $component = if ($arch -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
           $vs = & $vswhere -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -property installationPath
           if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio C++ tools were not found' }
+          $vsVersion = & $vswhere -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -property installationVersion
+          $generator = switch (($vsVersion -split '\.')[0]) {
+            '18' { 'Visual Studio 18 2026' }
+            '17' { 'Visual Studio 17 2022' }
+            default { throw "Unsupported Visual Studio major version: $vsVersion" }
+          }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch $arch -HostArch $arch -SkipAutomaticLocation
-          bazel test //:ffi_native_clients_test
+          bazel test "--test_env=CMAKE_GENERATOR=$generator" //:ffi_native_clients_test
           exit $LASTEXITCODE
 
   bindings:
@@ -406,6 +414,8 @@ jobs:
       - run: bazel test --config=release-max //:release_policy_test
       - name: Check and test the standalone benchmark packages
         run: |
+          python3 tools/llvm-optimizer/bench/de/extract.py "$RUNNER_TEMP/rssn-de-kernels.rs"
+          export RSSN_DE_SOURCE="$RUNNER_TEMP/rssn-de-kernels.rs"
           for manifest in tools/llvm-optimizer/bench/{Cargo.toml,de/Cargo.toml,zstd-io/Cargo.toml}; do
             cargo test --locked --all-targets --manifest-path "$manifest"
             cargo doc --locked --no-deps --manifest-path "$manifest"

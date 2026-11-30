@@ -22,7 +22,7 @@ fn symbolic(c: &mut Criterion) {
         // pole in an exponential extension.
         (
             "integral_tower_nested",
-            "integral(log(log(x))/(x*log(x)), x)",
+            "integral(ln(ln(x))/(x*ln(x)), x)",
         ),
         ("integral_tower_pole", "integral(1/(exp(x) + 1)^2, x)"),
         ("definite_integral", "defint(exp(-x^2), x, -oo, oo)"),
