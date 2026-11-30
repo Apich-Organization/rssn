@@ -87,7 +87,12 @@ jobs:
         include:
           - { os: ubuntu-latest, features: full, test_target: "//:rust_all_features_test" }
           - { os: windows-latest, features: full, test_target: "//:rust_all_features_test" }
+          - { os: macos-latest, features: full, test_target: "//:rust_all_features_test" }
+          - { os: ubuntu-latest, features: minimal, test_target: "//:rust_minimal_test" }
+          - { os: windows-latest, features: minimal, test_target: "//:rust_minimal_test" }
           - { os: macos-latest, features: minimal, test_target: "//:rust_minimal_test" }
+          - { os: ubuntu-latest, features: default, test_target: "//:rust_tests" }
+          - { os: windows-latest, features: default, test_target: "//:rust_tests" }
           - { os: macos-latest, features: default, test_target: "//:rust_tests" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
