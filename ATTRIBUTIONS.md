@@ -5569,7 +5569,7 @@ limitations under the License.
 
 **Used by:**
 
-- [rssn 3.0.0-beta.1](https://github.com/Apich-Organization/rssn)
+- [rssn 0.3.0](https://github.com/Apich-Organization/rssn)
 
 ````text
 Apache License

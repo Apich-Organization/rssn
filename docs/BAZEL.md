@@ -11,7 +11,8 @@ Use Bazel 7.7.1 through Bazelisk, Python 3.11 or later, and the Rust toolchain s
 | `bazel build //:rustlib` | Development Rust library |
 | `bazel run //:check` | Workspace type checking without linking test binaries |
 | `bazel test //:fmt_test` / `bazel run //:fmt` | Check or format Rust sources using nightly rustfmt |
-| `bazel test //:docs_test` | Check documentation, then build and run the functional examples |
+| `bazel test //:docs_test` | Check the documentation, run the functional examples and execute Rust doctests from the API and bilingual guides |
+| `bazel test //:abelian_certificates_test` | Run the Abelian reduction tests and independently verify their certificates with SymPy 1.14. Select the Python environment with `--repo_env=PYTHON=/absolute/path/to/python`. |
 | `bazel run //:example -- quickstart` | Run a Rust example with an optional `--profile` |
 | `bazel run //:benchmark -- --help` | List timing workloads and benchmark arguments |
 | `bazel run //:benchmark -- engine -- polynomials` | Run the named benchmark with its arguments |
@@ -43,6 +44,8 @@ Use Bazel 7.7.1 through Bazelisk, Python 3.11 or later, and the Rust toolchain s
 | `bazel run //:refresh_bindings` | Refresh the language binding facades with a fresh manifest |
 | `bazel run //:refresh_bindings_from_manifest -- --manifest manifest.json` | Refresh the facades from an already linked RSSN build's manifest |
 | `bazel run //:refresh_witness` | Collect a fresh test trace and mine `signatures.witnessed.json` |
+
+CI runs the default, minimal and all-feature Rust suites with `--test_arg=--batches=4` to limit simultaneous test binaries on disk.
 
 Header and binding regeneration and their checks use clang-format 23.1.5. Set `CLANG_FORMAT` or pass `--repo_env=CLANG_FORMAT=/path/to/clang-format` if it is outside `PATH`.
 

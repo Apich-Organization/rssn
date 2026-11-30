@@ -129,7 +129,7 @@ When an evaluator declines arguments, the engine leaves the call unreduced. `ker
 
 - **Unit & soundness tests**: Per-module unit tests, `graph::soundness` (`no_standard_rewrite_is_refuted`), `graph::proptests`, and `graph::dim` coverage scanners.
 - **Integration suites (`tests/`)**: `tests/kernels.rs`, `tests/sim.rs`, `tests/dimensions*.rs`, and `tests/coverage_*.rs` (`coverage_algebra`, `coverage_api_complex`, `coverage_numeric_a`, `coverage_numeric_b`). GPU tests in `src/backend/device/tests.rs` require `--features gpu-wgpu` and an adapter.
-- **Generated bindings & benchmarks**: `bazel test //:generated_sources_check_test //:contracts_test` ([tools/rssn-api-gen/README.md](tools/rssn-api-gen/README.md)), `bazel run //:benchmark -- engine`. See [README.md](README.md#testing) for fast filtered runs.
+- **Generated bindings & benchmarks**: `bazel test //:generated_sources_check_test //:contracts_test` ([tools/rssn-api-gen/README.md](tools/rssn-api-gen/README.md)), `bazel run //:benchmark -- engine`. See [Bazel testing guide](docs/BAZEL.md) for fast filtered runs.
 
 ## Where to Read Next
 

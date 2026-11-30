@@ -67,7 +67,7 @@ implementation unless the descriptor explicitly provides one.
 
 `num_integrate` declares the polymorphic contract
 
-```
+```text
 (a: Float[D], b: Float[D], abs_tol: Float[D*E], rel_tol: Float,
  max_panels: Int, f: (Float[D]) -> Float[E])
   -> {value: Float[D*E], error: Float[D*E], evaluations: Int, converged: Bool}
@@ -115,7 +115,7 @@ The registration lives in the session's callback bank, and `rssn_value_call`
 runs with a clone of that bank, so the cell holding the `Value::Function` is an
 ordinary argument. A declared signature that mentions a dimension variable is
 instantiated as dimensionless: a C callback sees plain numbers, which is what
-the engine passes it anyway. The three bindings build on exactly this surface;
+the engine passes it anyway. The four language bindings build on exactly this surface;
 `bindings/examples/` has one program per language.
 
 ## Manifest compatibility

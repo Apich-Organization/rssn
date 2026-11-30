@@ -42,6 +42,7 @@ An operator is described once, by `OpDescriptor`, and that description becomes:
 * an `OpInfo` in the manifest.
 
 ```rust
+let session = rssn::Session::new();
 let manifest = session.manifest();
 let sin = manifest.op("sin").expect("sin is a core operator");
 assert!(!sin.overloads.is_empty());
@@ -96,6 +97,8 @@ holds exactly the operators the manifest reports as `overlay`-sourced, and
 `tests/signature_overlay.rs` fails when the two sets drift apart in either
 direction — an entry for an operator that is not registered, or an entry the
 manifest never reads.
+
+For a scalar callback without an explicit Rust path, a same-name match must also belong to its rule set or category. This keeps the documentation for ordinary `acos` distinct from the multiprecision enclosure.
 
 A registration that wrote its own description keeps it; the rustdoc is appended
 when that description is thin, so `doc_source` stays `declared` and
@@ -176,6 +179,8 @@ to another function is worse than none:
    (`crate::sim::md_engine::FlexibleBarostat::energy`) find the item defined in
    `md_cell`.
 
+For a scalar callback without an explicit Rust path, a same-name match must also belong to its rule set or category. This keeps the documentation for ordinary `acos` distinct from the multiprecision enclosure.
+
 A registration that wrote its own description keeps it; the rustdoc is appended
 when that description is thin, so `doc_source` stays `declared` and
 `doc_path` stays empty only when the operator's own text is what a host reads.
@@ -223,6 +228,7 @@ let value = session.call_value("sin", &[Value::Float(0.5)], &CallCtx::new())?;
 // An answer that does not reduce comes back as a handle to a term.
 let x = Value::Symbol("x".to_owned());
 let derivative = session.call_value("diff", &[x.clone(), x], &CallCtx::new())?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 `CallCtx` carries the target (symbolic or numeric), the budget, the dimension
@@ -233,6 +239,9 @@ is appended to.
 Errors are structured, not strings:
 
 ```rust
+use rssn::kernel::{CallCtx, OpError};
+
+let session = rssn::Session::new();
 match session.call_value("sin", &[], &CallCtx::new()) {
     Err(OpError::Arity { expected, got }) => { /* ... */ },
     Err(OpError::UnknownOp(key)) => { /* ... */ },
@@ -248,9 +257,13 @@ resolve once and then call through the key it got, so the static choice and the
 executed operator cannot disagree:
 
 ```rust
+use rssn::kernel::{CallCtx, Value};
+
+let session = rssn::Session::new();
 let args = [Value::Float(0.5)];
 let key = session.resolve_overload("sin", &args)?;   // OpKey
 session.call_key(&key, &args, &CallCtx::new())?;     // exact dispatch
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 `Session::overloads(name)` lists every signature with its key. An operator with
@@ -651,6 +664,7 @@ A plugin is a bundle of extensions registered through `Registry`:
 ```rust
 use rssn::kernel::{Registry, SimplePlugin};
 
+let mut session = rssn::Session::new();
 let plugin = SimplePlugin::new("acme/twice", "0.1.0", |reg: &mut Registry<'_>| {
     reg.register_op(
         rssn::graph::OpDescriptor::new("acme_twice", rssn::graph::Arity::Fixed(1))
@@ -663,6 +677,7 @@ let plugin = SimplePlugin::new("acme/twice", "0.1.0", |reg: &mut Registry<'_>| {
     Ok(())
 });
 session.register(Box::new(plugin))?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 Registration refuses an operator that declares neither a signature nor a
@@ -953,6 +968,9 @@ A typed front end should declare dimensions with `Config::dimension_term`,
 which takes a `DimExpr` and never parses text:
 
 ```rust
+use rssn::api::Config;
+use rssn::kernel::DimExpr;
+
 let config = Config::new().dimension_term("x", DimExpr::base("Currency"));
 ```
 
@@ -970,9 +988,11 @@ a base dimension (`Currency`) the engine has never seen.
 A `Session` is single-threaded (its store sits behind a `RefCell`, so it is not
 `Sync`): use one session per thread. `Term<'s>` borrows a session and cannot
 outlive it; `TermRef` is `Copy + Send + Sync` and owns nothing — it is a
-`(session_id, node)` pair, refused by any session but the one that minted it.
-That turns a use-after-free of a term handle into an error instead of a wrong
-answer.
+`(session_id, node)` pair. The originating session is required to resolve a
+handle. Rust calls to `Session::call` and `Session::compute` return
+`ComputeError::ForeignTerm` if they receive a term from another session.
+`compute_all` reports the error in that request's slot. Infallible Rust
+expression builders panic when their operands belong to different sessions.
 
 `fork` gives a session its own graph, which can be moved to another thread;
 `merge` imports every node of another and translates dimension assumptions
@@ -1011,8 +1031,15 @@ are converted to metres. Unitless coordinates are interpreted in metres.
 ## The C ABI
 
 ```c
-char       *json = rssn_manifest_json();   /* rssn_string_free(json) */
-uint64_t    hash = rssn_manifest_hash();
+#include "rssn.h"
+
+int main(void) {
+    char *json = rssn_manifest_json();
+    if (!json) return 1;
+    int ok = json[0] == '{' && rssn_manifest_hash() != 0;
+    rssn_string_free(json);
+    return ok ? 0 : 1;
+}
 ```
 
 Both describe the same *standard* manifest snapshot, including the process-wide

@@ -8,10 +8,12 @@ Run a Rust example from the repository root with `bazel run //:example -- NAME`.
 |---|---|
 | [quickstart](quickstart.rs) | Sessions, symbolic and numeric targets |
 | [symbolic_calculus](symbolic_calculus.rs), [solve_equations](solve_equations.rs) | Rewrites, calculus, and equations |
+| [creative_telescoping](creative_telescoping.rs) | Derive the order-two recurrence for the Franel numbers and check 19 terms by direct exact summation |
 | [units_and_dimensions](units_and_dimensions.rs) | Physical units and dimension checks |
 | [linear_algebra](linear_algebra.rs), [numeric_kernels](numeric_kernels.rs) | Matrix factorizations, solvers, and real FFT reconstruction |
 | [ode_pde](ode_pde.rs), [simulation_field](simulation_field.rs) | Evolution models and fields |
 | [simulation](simulation.rs), [scenario_catalog](scenario_catalog.rs) | Named simulation dispatch and typed scenario metadata |
+| [relativistic_particle](relativistic_particle.rs) | Recover a charged particle's position and momentum in a null crossed electromagnetic field |
 | [compile_expression](compile_expression.rs) | Reusable compiled evaluation |
 | [weighted_calibration](weighted_calibration.rs) | Weighted quantiles and threshold confidence |
 | [engine_timing](engine_timing.rs), [backend_timing](backend_timing.rs) | Symbolic workload and CPU backend timing |

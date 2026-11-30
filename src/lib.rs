@@ -136,3 +136,29 @@ pub use api::Session;
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
+
+// Compile the public embedding guides in both languages with the crate.
+#[cfg(doctest)]
+mod guide_doctests {
+    #[doc = include_str!("../docs/BACKENDS.md")]
+    mod backends {}
+    #[doc = include_str!("../docs/BACKENDS.zh.md")]
+    mod backends_zh {}
+    #[doc = include_str!("../docs/CALLBACKS.md")]
+    mod callbacks {}
+    #[doc = include_str!("../docs/CALLBACKS.zh.md")]
+    mod callbacks_zh {}
+    #[doc = include_str!("../docs/DIMENSIONS.md")]
+    mod dimensions {}
+    #[doc = include_str!("../docs/DIMENSIONS.zh.md")]
+    mod dimensions_zh {}
+    #[doc = include_str!("../docs/KERNEL.md")]
+    mod kernel {}
+    #[doc = include_str!("../docs/KERNEL.zh.md")]
+    mod kernel_zh {}
+}
+
+/// The Chinese README examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.zh-CN.md")]
+pub struct ChineseReadmeDoctests;

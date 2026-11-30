@@ -12,5 +12,6 @@
 | [内核嵌入接口](KERNEL.zh.md) | 清单、签名、线格式、动态调用、插件与结构化结果 |
 | [数学覆盖与输入约定](MATH_COVERAGE.zh.md) | 算法选择、边界行为、空间维数及代表测试 |
 | [数值宿主回调](NUMERICAL_CALLBACKS.zh.md) | 求积、Brent、非线性最小二乘与 ODE |
+| [仿真加速](SIM_ACCELERATION.zh.md) | GPU 驻留求解、CPU SIMD、边界和精度条件 |
 
-另见[架构概览](../ARCHITECTURE.zh-CN.md)、[贡献流程](../CONTRIBUTING.zh-CN.md)、[安全报告](../SECURITY.zh-CN.md)、[语言绑定](../bindings/README.zh-CN.md)、[变更日志](../CHANGELOG.md)和[编解码器生成器](../tools/rssn-api-gen/README.md)。
+另见[架构概览](../ARCHITECTURE.zh-CN.md)、[贡献流程](../CONTRIBUTING.zh-CN.md)、[安全报告](../SECURITY.zh-CN.md)、[语言绑定](../bindings/README.zh-CN.md)、[变更日志](../CHANGELOG.zh-CN.md)和[编解码器生成器](../tools/rssn-api-gen/README.md)。

@@ -15,6 +15,7 @@ Start with [../ARCHITECTURE.md](../ARCHITECTURE.md) for the overall design and
 | [Embedding kernel](KERNEL.md) · [中文](KERNEL.zh.md) | The embedding kernel: wire format, manifest, typed and witnessed signatures, dynamic calls, plugins, units, structured results |
 | [MATH_COVERAGE.md](MATH_COVERAGE.md) · [中文](MATH_COVERAGE.zh.md) | Edge-case conventions of the numerical kernels, where each area is tested, known gaps, space-dimension naming and coverage, kernels exposed as operators |
 | [NUMERICAL_CALLBACKS.md](NUMERICAL_CALLBACKS.md) · [中文](NUMERICAL_CALLBACKS.zh.md) | The `numerical_callback` operators (quadrature, Brent, least squares, ODE integrators) |
+| [Simulation acceleration](SIM_ACCELERATION.md) · [中文](SIM_ACCELERATION.zh.md) | GPU-resident solvers, CPU SIMD, and boundary and precision requirements |
 
 Outside this directory: [../CONTRIBUTING.md](../CONTRIBUTING.md) (workflow and
 checks), [../CHANGELOG.md](../CHANGELOG.md), [../SECURITY.md](../SECURITY.md),

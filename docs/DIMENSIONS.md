@@ -63,6 +63,9 @@ The engine reports unresolved dimensions, symbolic constraints and conflicts sep
 ## 7. Embedding API
 
 ```rust
+use rssn::api::Config;
+use rssn::graph::DimensionMode;
+
 let config = Config::new()
     .dimensions(DimensionMode::Strict)
     .dimension("x", "m")

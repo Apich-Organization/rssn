@@ -43,7 +43,7 @@ let result = session.call_ho(
 
 `num_integrate` 的量纲契约如下。
 
-```
+```text
 (a: Float[D], b: Float[D], abs_tol: Float[D*E], rel_tol: Float,
  max_panels: Int, f: (Float[D]) -> Float[E])
   -> {value: Float[D*E], error: Float[D*E], evaluations: Int, converged: Bool}

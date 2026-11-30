@@ -128,7 +128,7 @@
 
 - **单元测试与正确性验证**：各模块单元测试、`graph::soundness`（`no_standard_rewrite_is_refuted`）、`graph::proptests` 与 `graph::dim` 覆盖率扫描。
 - **集成测试（`tests/`）**：`tests/kernels.rs`、`tests/sim.rs`、`tests/dimensions*.rs` 与 `tests/coverage_*.rs`（`coverage_algebra`、`coverage_api_complex`、`coverage_numeric_a`、`coverage_numeric_b`）。`src/backend/device/tests.rs` 中的 GPU 测试需启用 `--features gpu-wgpu` 与真实适配器。
-- **生成绑定与基准**：`bazel test //:generated_sources_check_test //:contracts_test`（[tools/rssn-api-gen/README.zh-CN.md](tools/rssn-api-gen/README.zh-CN.md)）、`bazel run //:benchmark -- engine`。快速过滤运行见 [README.zh-CN.md](README.zh-CN.md#测试)。
+- **生成绑定与基准**：`bazel test //:generated_sources_check_test //:contracts_test`（[tools/rssn-api-gen/README.zh-CN.md](tools/rssn-api-gen/README.zh-CN.md)）、`bazel run //:benchmark -- engine`。快速过滤运行见 [Bazel 测试指南](docs/BAZEL.zh.md)。
 
 ## 延伸阅读
 

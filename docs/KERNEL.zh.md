@@ -25,6 +25,7 @@ RSSN 为宿主程序提供两个嵌入模块。它们共用表达式图、算子
 `OpDescriptor` 是算子的注册描述。它产生 `Signature`、`OpKey` 和清单中的 `OpInfo`。`OpKey` 包含 `(rule_set, name, signature_hash)`，对于相同签名不随注册顺序改变。一个算子的每个重载有自己的键。
 
 ```rust
+let session = rssn::Session::new();
 let manifest = session.manifest();
 let sin = manifest.op("sin").expect("sin is a core operator");
 assert!(!sin.overloads.is_empty());
@@ -72,6 +73,10 @@ bazel test //:witness_test
 
 生成的 `signatures.witnessed.json` 随源码保存。清单用 `signature_source` 和 `overload_sources` 记录来源，用 `witnesses` 提供可重放调用。见证不证明对所有实参都能求出同类结果，宿主还要验证解码结果。两个可比较的重载同时匹配时，逐参数比较其具体程度。
 
+### 3b. 文档来源
+
+`doc_source` 标明清单中的说明来自算子注册还是 Rust 文档，`doc_path` 指向采用的 Rust 函数。注册项可以用 `rust_path` 指定实现。对于未指定路径的标量回调，同名函数所属的模块还须与规则集或类别相符。例如，普通 `acos` 保留其声明的反余弦语义，多精度区间算子另有自己的误差保证。
+
 ### 4. 动态算子的原因
 
 | `DynamicReason` | 含义 |
@@ -109,6 +114,7 @@ let session = rssn::api::Session::new();
 let args = [Value::Float(0.5)];
 let key = session.resolve_overload("sin", &args)?;
 let value = session.call_key(&key, &args, &CallCtx::new())?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 `call_value` 按名称、参数个数和类型选择重载，也可返回仍需符号求值的项句柄。`call_key` 直接选定重载，适合已生成静态绑定的宿主。`Session::overloads(name)` 列出签名及键。无签名算子通过名称调用，签名哈希为全零。
@@ -582,12 +588,17 @@ JSON 沿用清单的量纲格式。为带单位名称的值添加量纲之前，
 `DimExpr` 用名称引用基本量纲，这样另一进程也可读取同一表达式。`Config::dimension_term` 接受结构化表达式，可避免文本单位名的歧义。`DimExpr::to_term` 在接收域中注册此前未知的基本名字。[量纲与单位](DIMENSIONS.zh.md)
 
 ```rust
+use rssn::api::Config;
+use rssn::kernel::DimExpr;
+
 let config = Config::new().dimension_term("x", DimExpr::base("Currency"));
 ```
 
 ## 线程与句柄
 
-每个 `Session` 限于一个线程。`Term<'s>` 借用会话。`TermRef` 是 `Copy + Send + Sync` 的会话 ID 与节点引用，只能由生成它的会话解析。`fork` 产生可移交给另一线程的独立图。`merge` 导入对方节点并转换量纲假设，遇到冲突返回错误。一个会话内的并行批量接口是 `Session::compute_all`。
+每个 `Session` 限于一个线程。`Term<'s>` 借用会话。`TermRef` 是 `Copy + Send + Sync` 的会话 ID 与节点引用，只能由生成它的会话解析。Rust 的 `Session::call` 和 `Session::compute` 收到其他会话的项时返回 `ComputeError::ForeignTerm`，`compute_all` 在对应请求的位置返回该错误。无错误返回值的表达式构造操作遇到跨会话操作数会触发 panic。
+
+`fork` 产生可移交给另一线程的独立图。`merge` 导入对方节点并转换量纲假设，遇到冲突返回错误。一个会话内的并行批量接口是 `Session::compute_all`。
 
 Rust 宿主可用 `Session::with_native_object_scope` 在当前会话运行临时操作。该操作返回或发生栈展开时，作用域释放本次创建的原生对象。已有对象仍可使用，作用域内创建的句柄须在该操作内使用。
 
@@ -612,8 +623,15 @@ STL 入口使用内存中的文本或字节张量。STL 自身没有单位，请
 ## C ABI
 
 ```c
-char *json = rssn_manifest_json();
-uint64_t hash = rssn_manifest_hash();
+#include "rssn.h"
+
+int main(void) {
+    char *json = rssn_manifest_json();
+    if (!json) return 1;
+    int ok = json[0] == '{' && rssn_manifest_hash() != 0;
+    rssn_string_free(json);
+    return ok ? 0 : 1;
+}
 ```
 
 两个函数查询同一份标准清单快照，其中包含首次调用时可见的进程级单位。JSON 编码可以复用，每次调用分别返回一份字符串，宿主用同一 ABI 的 `rssn_string_free` 释放。注册了插件的会话可用 Rust API 查询该会话的完整清单。[C 接口概览](../ARCHITECTURE.md#c-interface)

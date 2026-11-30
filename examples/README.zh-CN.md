@@ -8,10 +8,12 @@
 |---|---|
 | [quickstart](quickstart.rs) | 会话、符号与数值目标 |
 | [symbolic_calculus](symbolic_calculus.rs)、[solve_equations](solve_equations.rs) | 重写、微积分与方程求解 |
+| [creative_telescoping](creative_telescoping.rs) | 推导 Franel 数的二阶递推关系，并用精确求和核对 19 项 |
 | [units_and_dimensions](units_and_dimensions.rs) | 物理单位与量纲检查 |
 | [linear_algebra](linear_algebra.rs)、[numeric_kernels](numeric_kernels.rs) | 矩阵分解、数值求解与实数 FFT 重建 |
 | [ode_pde](ode_pde.rs)、[simulation_field](simulation_field.rs) | 演化模型与场 |
 | [simulation](simulation.rs)、[scenario_catalog](scenario_catalog.rs) | 按名称调度仿真与查看场景类型元数据 |
+| [relativistic_particle](relativistic_particle.rs) | 恢复零不变量交叉电磁场中带电粒子的位置与动量 |
 | [compile_expression](compile_expression.rs) | 可复用的编译求值 |
 | [weighted_calibration](weighted_calibration.rs) | 加权分位数与阈值置信度 |
 | [engine_timing](engine_timing.rs)、[backend_timing](backend_timing.rs) | 符号负载与 CPU 后端计时 |

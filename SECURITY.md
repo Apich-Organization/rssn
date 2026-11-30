@@ -6,7 +6,7 @@
 
 | Version | Security updates |
 |---|---|
-| `3.0.0-beta.1` | Supported |
+| `0.3.0` | Supported |
 
 ## Reporting a Vulnerability
 

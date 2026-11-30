@@ -11,7 +11,8 @@
 | `bazel build //:rustlib` | 开发用 Rust 库 |
 | `bazel run //:check` | 工作区类型检查，省去测试可执行文件的链接 |
 | `bazel test //:fmt_test` / `bazel run //:fmt` | 检查或格式化 Rust 源码，使用 nightly rustfmt |
-| `bazel test //:docs_test` | 检查文档，再构建示例并执行功能示例 |
+| `bazel test //:docs_test` | 检查文档、运行功能示例，并执行 API 和双语指南中的 Rust 文档测试 |
+| `bazel test //:abelian_certificates_test` | 运行 Abelian 约化测试，并用 SymPy 1.14 独立验证证书。可通过 `--repo_env=PYTHON=/absolute/path/to/python` 指定 Python 环境。 |
 | `bazel run //:example -- quickstart` | 运行 Rust 示例，可用 `--profile` 选择配置 |
 | `bazel run //:benchmark -- --help` | 查看计时用例和基准参数 |
 | `bazel run //:benchmark -- engine -- polynomials` | 运行指定基准并向其传递参数 |
@@ -43,6 +44,8 @@
 | `bazel run //:refresh_bindings` | 基于新内核清单刷新语言绑定接口 |
 | `bazel run //:refresh_bindings_from_manifest -- --manifest manifest.json` | 用已链接的 RSSN 产物清单刷新各语言接口 |
 | `bazel run //:refresh_witness` | 采集测试轨迹并更新 `signatures.witnessed.json` |
+
+CI 对默认、最小及全特性 Rust 测试均使用 `--test_arg=--batches=4`，每批结束后回收测试可执行文件占用的磁盘空间。
 
 C++ 头文件和绑定的生成与校验使用 clang-format 23.1.5。若该工具不在 `PATH` 中，可设置 `CLANG_FORMAT` 或传入 `--repo_env=CLANG_FORMAT=/path/to/clang-format`。
 

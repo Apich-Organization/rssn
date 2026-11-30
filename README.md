@@ -1,4 +1,4 @@
-# RSSN: Scientific Computing for Rust
+# RSSN · Scientific computing in Rust
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -8,37 +8,11 @@
 [![Discord Server](https://img.shields.io/discord/1459399539403522074.svg?label=Discord&logo=discord&color=blue)](https://discord.gg/D5e2czMTT9)
 [![DOI](https://zenodo.org/badge/DOI/10.6084/m9.figshare.31044715.svg)](https://doi.org/10.6084/m9.figshare.31044715)
 
-**rssn** is an open-source scientific computing library for Rust: a computer algebra system, numerical kernels, and physics simulations behind one unified API.
+RSSN combines a symbolic expression engine, numerical kernels and physics simulations. A Rust session can differentiate a formula, evaluate it at a point and compile it for repeated use. Python, Julia, C++ and R clients call the same native library. [Binding guides](bindings/README.md)
 
-Every symbolic operation is an *identity transformation*. Requests such as `diff(f, x)` are rewritten by rule sets on a hash-consed **e-graph DAG** until an equal closed form or numeric witness is extracted. See [ARCHITECTURE.md](ARCHITECTURE.md).
+## One derivative, two results
 
----
-
-## Key Features
-
-- **Single entry point**: `Session::compute(term, &config)` returns a symbolic closed form or numeric value depending on the target phase.
-- **Dimensions & units**: Scalar terms infer physical dimensions with exact rational/symbolic exponents, SI/affine units, and advisory or strict checking ([docs/DIMENSIONS.md](docs/DIMENSIONS.md)).
-- **Open e-graph engine**: Hash-consed DAG, extensible operator registry, tiered rule scheduling, cost-based extraction, assumptions (`positive`, `integer`, `real`), and `cse` common-subexpression extraction.
-- **Calculus & differential equations**: Derivatives, indefinite/definite/improper integrals (including Hermite reduction), limits, series, Meijer G, Gosper summation, integral transforms, ODEs (exact, Lie symmetries, systems), 1D/2D/3D PDEs, and calculus of variations.
-- **Algebra & analysis**: Multivariate factorization, Gröbner bases (Buchberger/F4/F5), CAD quantifier elimination, symbolic/numeric linear algebra, number theory, combinatorics, special functions, complex/functional analysis, and statistics.
-- **Numeric kernels & signal processing**: Adaptive/DE quadrature, stiff & non-stiff ODEs, root finding, dense/sparse/Krylov linear algebra, conic/MILP optimization, FFT/wavelets, graphs, and arbitrary-precision (`kernels::mp`) ([docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md)).
-- **Physics & simulations**: Rule sets for classical, EM, relativity, quantum, QFT, solid state, and thermodynamics, plus FDM/FEM/FVM/BEM/CFD, MD, SPH, spectral, and multigrid solvers.
-- **Compilation & devices**: Lower closed forms via `Backend` to an SSA tape (with reverse autodiff and intervals), Cranelift JIT (`jit`), or CPU/wgpu devices (`gpu-wgpu`, with `f64` double-single emulation) ([docs/BACKENDS.md](docs/BACKENDS.md)).
-- **I/O & visualization**: Round-trippable text, LaTeX, Typst, Unicode pretty-printing, plots, `.npy` (`npy`), DataFrames, Parquet, HDF5, and NetCDF.
-- **Embedding & C ABI**: Deterministic *Kernel Manifest*, dynamic ABI (`Session::call_value`), host callbacks ([docs/CALLBACKS.md](docs/CALLBACKS.md)), shared-library plugins (`plugin-cdylib`), and C/C++ headers (`rssn.h`/`rssn.hpp`) ([docs/KERNEL.md](docs/KERNEL.md)).
-
----
-
-## Quick Start (3.0 Beta API)
-
-Add RSSN from a local checkout of the `v0.3` branch:
-
-```bash
-git clone --branch v0.3 https://github.com/Apich-Organization/rssn.git ../rssn
-cargo add --path ../rssn
-```
-
-Save as `src/main.rs` and run `cargo run`:
+RSSN 0.3.0 requires Rust 1.100 or newer. In an existing Cargo project, add the library with `cargo add rssn@0.3.0`. To try a local release checkout first, use `cargo add --path ../rssn`. Put the following in `src/main.rs` and run `cargo run`.
 
 ```rust
 use rssn::api::*;
@@ -46,83 +20,105 @@ use rssn::api::*;
 fn main() -> Result<(), ComputeError> {
     let s = Session::new();
     let x = s.sym("x");
+    let request = diff(sin(x) * cos(x), x);
 
-    // Symbolic phase: a closed form.
-    let d = s.compute(diff(sin(x) * cos(x), x), &Config::new())?;
-    assert_eq!(d.term.to_string(), "cos(2*x)");
+    let formula = s.compute(request, &Config::new())?;
+    assert_eq!(formula.term.to_string(), "cos(2*x)");
 
-    // Numeric phase: evaluated at x = 0.0.
-    let n = s.compute(
-        diff(sin(x) * cos(x), x),
-        &Config::new().numeric(1e-12).bind("x", 0.0),
-    )?;
-    assert_eq!(n.value, Some(1.0));
-
-    // Requests can also be parsed from text.
-    let sum = s.compute(s.parse("sum(1/(k*(k+1)), k, 1, n)")?, &Config::new())?;
-    assert_eq!(sum.term.to_string(), "1 - 1/(n + 1)");
-
+    let at_zero = Config::new().numeric(1e-12).bind("x", 0.0);
+    assert_eq!(s.compute(request, &at_zero)?.value, Some(1.0));
     Ok(())
 }
 ```
 
-Explore more in the [examples index](examples/README.md):
-- `bazel run //:example -- --profile release quickstart`
-- `bazel run //:example -- --profile release simulation`
-- `examples/c/smoke.c` (C client)
-- `bazel run //:benchmark -- engine` (benchmarks)
+## Exact integration and obstructions on high-genus curves
 
-### Cargo Features
+Pass an expression and a curve to `Session::reduce_abelian`. It works in the differential field defined by $D(z)=1$, $D(t)=y$, $y^2=q(t)$ and $D(y)=q'(t)/2$, with a square-free polynomial $q(t)\in\mathbb{Q}[t]$ of degree at least three. The result gives $F=D(G)+R$ in exact rational arithmetic. A zero $R$ certifies a rational primitive. A sufficiently high-degree polynomial part of $R$ certifies that an elementary antiderivative cannot exist.
 
-Default features are `jit`, `npy`, and `gpu-wgpu`. Use `--no-default-features` for a minimal Rust build, or `bazel build //:ffi_distribution //:headers` for C/C++ libraries ([docs/BUILDING.md](docs/BUILDING.md)).
+The tests recover primitives for curves of genus 5 and 20 with ordinary and ramified poles. Adding $(z-1)t^{38}$ to the genus-20 integrand returns that exact remainder and certifies non-elementarity. CI differentiates the returned primitives and checks the identities independently with SymPy. [Rust tests](tests/abelian_reduction.rs) · [SymPy verifier](tests/abelian_oracle.py) · [Theorem 25 and Corollary 26](https://arxiv.org/html/2602.06873v1)
 
-| Feature | Enables |
+## Integrating a two-dimensional oscillatory phase
+
+RSSN's Rust API `kernels::oscillatory::levin_2d` integrates complex amplitudes on rectangles. It splits Chebyshev collocation into small systems along one axis, integrates the two boundary contributions adaptively, and subdivides the rectangle when needed. The phase callback supplies the angle in radians and its two partial derivatives.
+
+| Test | Measured result |
 |---|---|
-| `jit` | Cranelift JIT backend (`rssn::backend::jit`) |
-| `npy` | NumPy `.npy` import/export in `rssn::io` |
-| `plugin-cdylib` | Dynamic shared-library plugins (runs native code in host process) |
-| `dev-headers` | Regenerating `rssn.h`/`rssn.hpp` with cbindgen (requires `DEV=1`) |
-| `gpu-wgpu` | wgpu GPU device (`rssn::backend::device`, `f32` and double-single `f64`) |
-| `full` | `jit`, `npy`, `gpu-wgpu`, and `plugin-cdylib` |
+| Interior saddle, $e^{4096 ixy}$ on $[-1,1]^2$ | Absolute error $6.34\times10^{-15}$ against $4\operatorname{Si}(4096)/4096$. |
+| Smooth coupled phase, frequency 2048 | **0.35 ms** with Levin and **20.2 ms** with tensor Gauss–Legendre. Both had absolute error below $2\times10^{-15}$. |
 
----
+The benchmark used 12 Chebyshev points per axis and precomputed Gauss nodes and weights. Times are nine-run single-thread medians on a Core Ultra 7 258V with Rust 1.100 and `opt-level=1`. Gauss–Legendre was faster on the saddle case and on the coupled-phase case at frequency 128. [Regression and benchmark](tests/levin_2d.rs) · [Chen et al., §5](https://arxiv.org/abs/2506.02424)
 
-## Testing
+## Integrating a rapidly oscillating phase
 
-```bash
-bazel test //:rust_tests
-bazel test //:rust_tests --test_arg=--test --test_arg=dimensions
-bazel test //:rust_tests --test_arg=--test --test_arg=sim --test_arg=acoustics
-bazel test //:gpu_test
-bazel run //:check -- --lib --tests   # fast compile check (~2 min)
+Over $1 \le x \le 2$, the phase of $e^{i\,100000x^2}$ completes about 47,746 cycles. A Levin collocation plan uses the phase and its derivative to prepare weights once. For each new amplitude $f(x)$, it evaluates just 12 samples in this example. The two panels show the accumulated phase in cycles and the amplitudes sampled at the same nodes.
+
+![Accumulated phase and amplitude samples at 12 nodes](docs/figures/levin-nodes.png)
+
+Both integrals have an independent check. Substituting $u=x^2$ gives the elementary antiderivatives of $e^{iwu}$ and $u e^{iwu}$ on $[1,4]$.
+
+```rust
+use rssn::kernels::oscillatory::LevinPlan;
+
+let w = 100_000.0_f64;
+let plan = LevinPlan::new(&|x| x * x, &|x| 2.0 * x, 1.0, 2.0, w, 12).unwrap();
+let first = plan.integrate(&|x| 2.0 * x).unwrap();
+let cubic = plan.integrate(&|x| 2.0 * x.powi(3)).unwrap();
+
+let (s1, c1) = w.sin_cos();
+let (s4, c4) = (4.0 * w).sin_cos();
+let first_re = (s4 - s1) / w;
+let first_im = (c1 - c4) / w;
+let cubic_re = (4.0 * s4 - s1) / w + (c4 - c1) / w.powi(2);
+let cubic_im = (c1 - 4.0 * c4) / w + (s4 - s1) / w.powi(2);
+assert!((first.re - first_re).hypot(first.im - first_im) < 1e-17);
+assert!((cubic.re - cubic_re).hypot(cubic.im - cubic_im) < 1e-17);
 ```
 
-Full unit and `sim` suites are compute-intensive (~19–25 min); use `--test_arg` filters for focused runs. CI runs `//:rust_all_features_test`, `//:api_generator_test`, `//:contracts_test`, and `//:headers_check_test`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The fixed-node method targets smooth amplitudes and highly oscillatory phases without stationary points. For each of these two amplitudes, the test requires the complex result to agree with its analytical value within an absolute error of $10^{-17}$. [Levin quadrature tests](tests/levin_plan.rs)
 
----
+Preparing the plan called the phase twice and its derivative 12 times. Each subsequent integral called the amplitude 12 times. In a binary64 run, the complex absolute errors against the formulas above were zero at the reported precision for $2x$ and $1.37 \times 10^{-20}$ for $2x^3$.
 
-## Documentation
+## Evaluate on both sides of a matrix jump
 
-| Document | Subject |
+The matrix Riemann–Hilbert evaluator integrates the polynomial represented by the Gauss–Legendre collocation record against the Cauchy kernel. Its cardinal weights use one sequence of Legendre moments for the whole matrix. A separate evaluation of the removable limit avoids division by a nearly zero node distance. Callback count and the portable record format stay the same.
+
+With 16 nodes for the triangular jump $G_{01}(t)=1-t^2$, the largest error across 48 probes at `z = iy`, with $|y|$ logarithmically spaced from $10^{-8}$ to $3$ fell from $3.61\times10^{-4}$ to $3.90\times10^{-16}$ against the closed-form integral. The regression also probes collocation nodes, endpoints and the far field. [Matrix regression](tests/riemann_hilbert_matrix_abi.rs) · [Spectral Cauchy methods](https://epubs.siam.org/doi/10.1137/1.9781611974201.ch6)
+
+## Building a not-a-knot cubic spline
+
+A not-a-knot spline on $n$ knots now uses a pivoted banded solve with linear time and storage. The timings below use the Rust `CubicSpline` API on $x=t+t^2$, with $t$ equally spaced on $[0,1]$, and $y=1+x(0.5+x(2-x))$. The largest absolute error across interval midpoints was $8.89 \times 10^{-16}$ or less at every grid size. [Cubic reproduction test](tests/interp_shape_preserving.rs)
+
+| Knots | 4,097 | 8,193 | 16,385 | 32,769 | 65,537 |
+|---|---:|---:|---:|---:|---:|
+| Median construction time (ms) | 0.510 | 1.075 | 2.050 | 3.929 | 8.092 |
+
+Each median covers nine constructions with the input arrays prepared in advance. The measurement used an Intel Core Ultra 7 258V on Windows 11, Rust 1.100.0 and `opt-level=1`.
+
+## Deriving a recurrence from a sum
+
+Give RSSN only the summand $\binom{n}{k}^3$. The Zeilberger operator returns an order-two recurrence and its rational telescoping certificate. Starting from $F_0=1$ and $F_1=2$, the example computes $F_{20}=20\,836\,827\,035\,351\,596$ and checks every value from $F_2$ through $F_{20}$ by independent exact summation. [Runnable Rust example](examples/creative_telescoping.rs) · [Zeilberger’s paper](https://sites.math.rutgers.edu/~zeilberg/mamarim/mamarimhtml/fast.html)
+
+## Follow a charged particle through a strong field
+
+The analytic Lorentz step advances both momentum and position to a requested observer time. It covers constant electromagnetic fields, including crossed fields whose two invariants vanish. A midpoint field sampler extends the same step to second-order tracking in smooth prescribed fields. [Runnable example](examples/relativistic_particle.rs) · [Analytic pusher background](https://arxiv.org/abs/1910.04591)
+
+On the example's null-field trajectory at 93⅓ seconds, a single step matched the closed-form result to floating-point precision. In a powers-of-two sweep, independent observer-time RK4 first met the same $10^{-8}$ endpoint tolerance at 8,192 steps. The two median times were **0.44 µs** and **512 µs** on a Core Ultra 7 258V, using Rust 1.100 at `opt-level=2` with one thread. [Accuracy and benchmark](tests/relativistic_particle.rs)
+
+## Simulate fields and particles
+
+Explicit heat, transport, wave and FDTD solvers can keep evolving fields on a selected GPU. CPUs use vectorized stencil and particle kernels where available. On an i5-7300U, the four-worker AVX2 heat solver advanced a `513 × 511` grid 32 steps in **6.90 ms**, down from **35.87 ms**, with identical results. In a separate single-thread benchmark with 1,024 particles, the 3D direct N-body field went from **6.66 ms** to **1.90 ms** with the same per-target summation order. [Solver coverage and fallback rules](docs/SIM_ACCELERATION.md)
+
+## Other paths through RSSN
+
+| Task | Entry point |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Engine, rule sets, kernels, simulation, C ABI, and JIT |
-| [docs/README.md](docs/README.md) | Full documentation index |
-| [docs/KERNEL.md](docs/KERNEL.md) | Embedding kernel: manifest, dynamic ABI, plugins, units |
-| [docs/DIMENSIONS.md](docs/DIMENSIONS.md) | Dimension and unit layer |
-| [docs/CALLBACKS.md](docs/CALLBACKS.md) · [docs/NUMERICAL_CALLBACKS.md](docs/NUMERICAL_CALLBACKS.md) | Host callbacks and numerical callback operators |
-| [docs/BUILDING.md](docs/BUILDING.md) | Building Rust and C artifacts |
-| [docs/BAZEL.md](docs/BAZEL.md) | Bazel targets, profiles, and distribution builds |
-| [docs/BACKENDS.md](docs/BACKENDS.md) | Execution backends: CPU, wgpu, double-single `f64`, launch fusion |
-| [docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md) | Numerical conventions, coverage, and known gaps |
-| [bindings/README.md](bindings/README.md) | Language bindings for Python, Julia, C++, and R |
-| [CHANGELOG.md](CHANGELOG.md) | Release notes |
-| [API reference](https://docs.rs/rssn) | Generated rustdoc |
+| Simplify, integrate or solve with assumptions | [Symbolic calculus](examples/symbolic_calculus.rs) and the [e-graph architecture](ARCHITECTURE.md) |
+| Check physical dimensions and convert units exactly | [Units and dimensions](examples/units_and_dimensions.rs) |
+| Fit and integrate a cubic spline | `kernels::approx::CubicSpline` supports natural, clamped and not-a-knot ends with linear construction time and storage. [Reference tests](tests/interp_shape_preserving.rs) |
+| Compile once and evaluate repeatedly | [Compiled expressions](examples/compile_expression.rs) and [execution backends](docs/BACKENDS.md) |
+| Simulate a field and export the result | [Simulation post-processing](examples/sim_postprocess_vis.rs) includes HDF5, VTK and image output. |
+| Embed a host function in a numerical solver | [Python, Julia, C++ and R examples](bindings/examples/README.md) |
 
----
+The default build includes the Cranelift JIT, NumPy file support and the wgpu device backend. Use `--no-default-features` for a minimal Rust build. From a checkout, run `bazel run //:example -- quickstart` for the API tour or `bazel test //:bindings_test` for the four language suites. [Build guide](docs/BUILDING.md) · [Examples](examples/README.md) · [Numerical coverage and limitations](docs/MATH_COVERAGE.md)
 
-## Community & Policies
-
-- **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
-- **License**: Apache 2.0 ([LICENSE](LICENSE)) · [ATTRIBUTIONS.md](ATTRIBUTIONS.md)
-- **Security**: [SECURITY.md](SECURITY.md)
-- **Code of Conduct**: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+[Documentation](docs/README.md) · [API reference](https://docs.rs/rssn) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Apache 2.0 license](LICENSE) · [Attributions](ATTRIBUTIONS.md)

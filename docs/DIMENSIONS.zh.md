@@ -63,6 +63,9 @@ RSSN 推导符号计算的量纲，也允许宿主通过内核 ABI 传递带量�
 ## 7. 嵌入 API
 
 ```rust
+use rssn::api::Config;
+use rssn::graph::DimensionMode;
+
 let config = Config::new()
     .dimensions(DimensionMode::Strict)
     .dimension("x", "m")
