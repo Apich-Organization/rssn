@@ -303,7 +303,7 @@ impl Frac {
 }
 
 /// An element `a + b*y` of `Q(x)(y)`, `y^2 = D`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Element {
     /// The coefficient of `1`.
     pub a: Frac,
@@ -368,8 +368,7 @@ impl Element {
         })
     }
 
-    /// Difference (used by the exactness checks in the tests).
-    #[cfg(test)]
+    /// Difference.
     pub(super) fn sub(
         &self,
         other: &Self,

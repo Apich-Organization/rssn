@@ -78,7 +78,7 @@ fn monic_factor(f: &[num_bigint::BigInt]) -> QPoly {
 }
 
 /// The derivative of a rational function, exactly.
-fn frac_derivative(f: &Frac) -> Option<Frac> {
+pub(super) fn frac_derivative(f: &Frac) -> Option<Frac> {
     let numerator = field::sub(
         &field::mul(&field::derivative(&f.num), &f.den),
         &field::mul(&f.num, &field::derivative(&f.den)),

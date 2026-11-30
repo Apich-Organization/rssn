@@ -20,6 +20,7 @@
 //! | `zeilberger(F, k, n)` | `list(list(p_0, …, p_J), G/F)` with `Σ_j p_j(n) F(n+j, k) = G(n, k+1) - G(n, k)`. Summing gives a homogeneous recurrence when the boundary terms cancel. |
 //! | `definite_sum(F, k, n)` | seeks a closed form of `Σ_{k=-oo}^{oo} F(n, k)` and checks it against direct sums on known finite support |
 
+pub(crate) mod abelian;
 mod algebraic;
 mod algebraic_field;
 mod algebraic_hermite;

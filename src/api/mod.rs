@@ -123,6 +123,12 @@
 //!   [`Term::as_tensor`](crate::api::Term::as_tensor) rejects a ragged nested
 //!   list instead of padding it.
 
+mod abelian;
+
+pub use abelian::AbelianIntegrability;
+pub use abelian::AbelianReduction;
+pub use abelian::AbelianReductionError;
+
 use std::cell::RefCell;
 use std::fmt;
 use std::ops::Add;
