@@ -315,3 +315,4 @@ build-bindings/
 /.bazel-cache/
 /.bazelrc.local
 /bazel-*
+.workbuddy-ai/memory/2026-11-30.md
