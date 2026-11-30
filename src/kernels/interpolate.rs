@@ -27,13 +27,10 @@
 //! The spline degree is not configurable: [`cubic_spline_with`] selects the *end
 //! condition*, not the order, and there is no quintic or higher-order spline. Monotone
 //! interpolation is PCHIP only — `C^1` piecewise cubic — with no `C^2` monotone spline and
-//! no monotonicity-constrained least squares. The abscissae must be strictly increasing
-//! and are not sorted for the caller; the legacy [`cubic_spline_interpolation`] checks
-//! only the count, so repeated abscissae reach a division by zero. The legacy closure
-//! locates its interval by a linear scan, `O(n)` per evaluation, where the newer
-//! interpolants binary-search. The parametric curves are not function interpolants:
-//! [`b_spline`] requires a non-empty control polygon and a consistent knot vector, and
-//! [`bezier_curve`] recurses once per control point.
+//! no monotonicity-constrained least squares. Piecewise interpolants expect
+//! nodes in strictly increasing order and locate segments by binary search.
+//! The parametric curves use a control polygon and B-splines also require
+//! a consistent knot vector.
 
 use std::sync::Arc;
 
@@ -180,12 +177,10 @@ pub fn cubic_spline_interpolation(
     let spline = move |x: f64| -> f64 {
         // 4. Find the correct interval in O(log n) via binary search.
         let last = points_owned.len() - 1;
-        let i = if x >= points_owned[0].0 && x <= points_owned[last].0 {
-            let idx = points_owned.partition_point(|&(px, _)| px <= x);
-            idx.saturating_sub(1).min(last - 1)
-        } else {
-            0
-        };
+        let i = points_owned
+            .partition_point(|&(px, _)| px <= x)
+            .saturating_sub(1)
+            .min(last - 1);
 
         let dx = x - points_owned[i].0;
 

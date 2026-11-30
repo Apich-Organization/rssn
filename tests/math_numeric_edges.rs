@@ -77,6 +77,24 @@ fn percentile_is_fractional_and_bounded() {
 }
 
 #[test]
+fn normalized_statistics_preserve_representable_extreme_samples() {
+    let tiny = f64::from_bits(1);
+    assert_eq!(stats::harmonic_mean(&[tiny, tiny]), tiny);
+    assert_eq!(stats::harmonic_mean(&[1e-308; 8]), 1e-308);
+    assert_eq!(stats::harmonic_mean(&[3.0, 6.0]), 4.0);
+    assert!(stats::std_dev(&[1.0]).is_nan());
+    for magnitude in [1e-300_f64, 1e300] {
+        let sd = stats::std_dev(&[-magnitude, magnitude]);
+        assert!((sd / magnitude - 2.0_f64.sqrt()).abs() < 1e-14);
+    }
+    let expected = std::f64::consts::FRAC_1_SQRT_2;
+    for magnitude in [f64::from_bits(1), 1.0, 1e300, f64::MAX] {
+        let z = stats::z_scores(&[-magnitude, magnitude]);
+        assert!((z[0] + expected).abs() < 1e-15 && (z[1] - expected).abs() < 1e-15);
+    }
+}
+
+#[test]
 fn mean_variance_are_stable() {
     assert!(
         stats::mean(&[1e308, 1e308]).is_finite(),

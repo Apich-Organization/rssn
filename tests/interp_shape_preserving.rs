@@ -218,3 +218,39 @@ fn worker_count_does_not_change_the_order_or_bits() {
         );
     }
 }
+
+#[test]
+fn not_a_knot_reproduces_a_cubic_on_nonuniform_grids() {
+    use rssn::kernels::approx::CubicSpline;
+    use rssn::kernels::approx::SplineBc;
+
+    let cubic = |x: f64| 1.0 + x * (0.5 + x * (2.0 - x));
+    for n in [4, 17, 16_385] {
+        let x: Vec<_> = (0..n)
+            .map(|i| {
+                let t = f64::from(i) / f64::from(n - 1);
+                t + t * t
+            })
+            .collect();
+        let y: Vec<_> = x.iter().copied().map(cubic).collect();
+        let spline = CubicSpline::new(&x, &y, SplineBc::NotAKnot).unwrap();
+        for pair in x.windows(2) {
+            let query = f64::midpoint(pair[0], pair[1]);
+            assert!((spline.eval(query) - cubic(query)).abs() < 4e-15);
+        }
+    }
+}
+
+#[test]
+fn natural_spline_entry_points_use_the_same_end_cubics_for_extrapolation() {
+    use rssn::kernels::interpolate::SplineEnd;
+    use rssn::kernels::interpolate::cubic_spline_interpolation;
+    use rssn::kernels::interpolate::cubic_spline_with;
+
+    let points = [(0.0, 1.0), (1.0, -2.0), (3.0, 2.0), (4.0, 7.0)];
+    let legacy = cubic_spline_interpolation(&points).unwrap();
+    let natural = cubic_spline_with(&points, SplineEnd::Natural).unwrap();
+    for query in [-0.5, 0.5, 3.25, 4.5] {
+        assert!((legacy(query) - natural(query)).abs() < 2e-14);
+    }
+}

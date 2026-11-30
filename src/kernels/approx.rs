@@ -85,8 +85,7 @@ pub enum SplineBc {
 }
 
 /// Piecewise cubic spline `y = a + b t + c t^2 + d t^3` with `t = x - x_i`.
-/// Natural and clamped construction takes O(n) time and space; not-a-knot
-/// currently uses a dense O(n³)-time, O(n²)-space solve.
+/// Construction takes O(n) time and storage for all three end conditions.
 #[derive(Debug, Clone)]
 pub struct CubicSpline {
     x: Vec<f64>,
@@ -131,20 +130,25 @@ impl CubicSpline {
             return Err(ApproxError::Singular);
         }
         let c = if bc == SplineBc::NotAKnot {
-            // This end condition has an extra off-diagonal in each end row.
-            let mut m = Mat::zeros(n, n);
+            // The end rows reach two columns from the diagonal. Keep those
+            // rows in the pivoted band solve, including on nonuniform grids.
+            let mut entries = Vec::with_capacity(3 * n);
+            entries.extend([(0, 0, h[1]), (0, 1, -(h[0] + h[1])), (0, 2, h[0])]);
             for i in 1..n - 1 {
-                m.set(i, i - 1, h[i - 1]);
-                m.set(i, i, 2.0 * (h[i - 1] + h[i]));
-                m.set(i, i + 1, h[i]);
+                entries.extend([
+                    (i, i - 1, h[i - 1]),
+                    (i, i, 2.0 * (h[i - 1] + h[i])),
+                    (i, i + 1, h[i]),
+                ]);
             }
-            m.set(0, 0, h[1]);
-            m.set(0, 1, -(h[0] + h[1]));
-            m.set(0, 2, h[0]);
-            m.set(n - 1, n - 3, h[n - 2]);
-            m.set(n - 1, n - 2, -(h[n - 3] + h[n - 2]));
-            m.set(n - 1, n - 1, h[n - 3]);
-            dense::solve(&m, &r).map_err(|_| ApproxError::Singular)?
+            entries.extend([
+                (n - 1, n - 3, h[n - 2]),
+                (n - 1, n - 2, -(h[n - 3] + h[n - 2])),
+                (n - 1, n - 1, h[n - 3]),
+            ]);
+            BandLu::factor(n, 2, 2, &entries)
+                .ok_or(ApproxError::Singular)?
+                .solve(&r)
         } else {
             // Natural end coefficients are zero, so their couplings may be
             // eliminated. Both resulting systems are symmetric positive definite.

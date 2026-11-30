@@ -90,7 +90,24 @@ impl Complex {
     /// `ln(self)`, the principal branch.
     #[must_use]
     pub fn ln(self) -> Self {
-        Self::new(self.abs().ln(), self.arg())
+        let (x, y) = (self.re.abs(), self.im.abs());
+        let large = x.max(y);
+        let small = x.min(y);
+        let log_radius = if !x.is_finite() || !y.is_finite() || large == 0.0 {
+            self.abs().ln()
+        } else if (0.5..=1.25).contains(&large) {
+            // Near the unit circle, hypot may round to exactly one. Form
+            // |z|² - 1 directly before applying log1p.
+            let square = small * small;
+            let shifted = square - 1.0;
+            let tail = (square - (shifted + 1.0)) + small.mul_add(small, -square);
+            let delta = large.mul_add(large, shifted) + tail;
+            0.5 * delta.ln_1p()
+        } else {
+            let ratio = small / large;
+            large.ln() + 0.5 * (ratio * ratio).ln_1p()
+        };
+        Self::new(log_radius, self.arg())
     }
 
     /// The principal square root, with a nonnegative real part for finite inputs.
@@ -397,6 +414,24 @@ pub fn powc(
 mod tests {
     use super::Complex;
     use super::pow;
+
+    #[test]
+    fn log_and_complex_powers_preserve_extreme_radii() {
+        for component in [f64::MAX, f64::from_bits(1)] {
+            let z = Complex::new(component, component);
+            let log_radius = component.ln() + 0.5 * std::f64::consts::LN_2;
+            assert_eq!(z.ln().re, log_radius);
+            let result = super::powc(z, Complex::new(0.0, 1.0));
+            let modulus = (-std::f64::consts::FRAC_PI_4).exp();
+            assert!((result.re - modulus * log_radius.cos()).abs() < 1e-15);
+            assert!((result.im - modulus * log_radius.sin()).abs() < 1e-15);
+        }
+        assert_eq!(
+            Complex::new(1.0, 1e-10).ln().re,
+            0.5 * (1e-10_f64 * 1e-10).ln_1p()
+        );
+        assert_eq!(Complex::new(-1.0, -0.0).ln().im, -std::f64::consts::PI);
+    }
 
     #[test]
     fn square_root_scales_an_overflowing_modulus_and_a_subnormal_input() {

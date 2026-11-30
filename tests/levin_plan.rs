@@ -20,6 +20,19 @@ fn exponential_integral(w: f64) -> Complex64 {
 }
 
 #[test]
+fn adaptive_controls_are_checked_before_sampling() {
+    let unsampled = |_: f64| -> f64 { panic!("invalid controls must not invoke callbacks") };
+    for (tol, limit) in [(f64::INFINITY, 16), (f64::NAN, 16), (0.0, 16), (1e-8, 8)] {
+        assert!(
+            levin_adaptive(
+                &unsampled, &unsampled, &unsampled, 0.0, 1.0, 1.0, tol, limit
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn zero_and_small_frequency_join_the_high_frequency_rule() {
     for n in [2, 4, 8, 16] {
         for w in [
@@ -77,7 +90,14 @@ fn the_prepared_rule_reuses_phase_work_and_preserves_orientation() {
     let expected = (right - left) / Complex64::new(0.0, w);
     for scale in [-2.25, 0.0, 0.25, 1.0, 3.0] {
         let values: Vec<_> = plan.nodes().iter().map(|x| 2.0 * scale * x).collect();
-        let actual = plan.integrate(&|x| 2.0 * scale * x).unwrap();
+        let amplitude_calls = Cell::new(0);
+        let actual = plan
+            .integrate(&|x| {
+                amplitude_calls.set(amplitude_calls.get() + 1);
+                2.0 * scale * x
+            })
+            .unwrap();
+        assert_eq!(amplitude_calls.get(), plan.nodes().len());
         assert!((actual.re - plan.integrate_samples(&values).unwrap().re).abs() < 1e-24);
         assert!((complex(actual) - expected * scale).norm() < 5e-19);
         assert!(actual.error.is_nan());

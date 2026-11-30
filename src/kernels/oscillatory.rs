@@ -20,6 +20,8 @@
 //! [`LevinPlan`] prepares endpoint weights for a fixed interval and phase.
 //! A new amplitude then takes one weighted pass over the nodes. Slowly
 //! varying phases use Gauss–Legendre quadrature on the same interval.
+//! [`levin_2d`] splits a rectangular collocation problem into one-dimensional
+//! fibers and adapts both the rectangle mesh and its boundary integrals.
 
 #![allow(
     clippy::indexing_slicing,
@@ -39,6 +41,11 @@ use crate::kernels::numeric_common::scale_product;
 use crate::kernels::quadrature::gauss_legendre_rule;
 use num_complex::Complex64;
 
+mod delaminating;
+
+pub use delaminating::Levin2dOptions;
+pub use delaminating::levin_2d;
+
 /// A complex integral with an error estimate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Oscillatory {
@@ -46,8 +53,8 @@ pub struct Oscillatory {
     pub re: f64,
     /// Imaginary part.
     pub im: f64,
-    /// An estimate of the absolute error (the difference to the next coarser
-    /// collocation); `NAN` from [`levin`], which makes no estimate.
+    /// An estimate of the absolute error from refinement, or `NAN` when the
+    /// method has no refinement estimate.
     pub error: f64,
 }
 
@@ -453,11 +460,16 @@ pub fn levin_adaptive(
     tol: f64,
     max_points: usize,
 ) -> Result<Oscillatory, String> {
+    if !tol.is_finite() || tol <= 0.0 || max_points < 9 {
+        return Err(
+            "adaptive Levin requires a positive finite tolerance and at least 9 points".into(),
+        );
+    }
     let mut n = 8;
     let mut previous = levin(f, g, dg, a, b, w, n)?;
     let mut best = f64::INFINITY;
     while n < max_points {
-        n = (2 * n).min(max_points.max(9));
+        n = n.saturating_mul(2).min(max_points);
         let next = levin(f, g, dg, a, b, w, n)?;
         let error = (next.re - previous.re).hypot(next.im - previous.im);
         let scale = next.re.hypot(next.im).max(1.0);

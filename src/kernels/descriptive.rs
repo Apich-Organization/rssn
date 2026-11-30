@@ -419,6 +419,15 @@ pub fn std_dev(
     }
 }
 
+pub(super) fn sample_z_scores(values: &[f64]) -> Result<Vec<f64>, NumericError> {
+    let sample = ScaledSample::new(values)?;
+    if sample.scale == 0.0 {
+        return Ok(vec![0.0; values.len()]);
+    }
+    let deviation = sample.variance(false).sqrt();
+    Ok(sample.deviations().map(|value| value / deviation).collect())
+}
+
 pub(super) fn std_dev_parts(
     values: &[f64],
     population: bool,

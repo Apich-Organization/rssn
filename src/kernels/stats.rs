@@ -42,7 +42,6 @@ use statrs::statistics::Data;
 use statrs::statistics::Max;
 use statrs::statistics::Min;
 use statrs::statistics::OrderStatistics;
-use statrs::statistics::Statistics;
 
 use crate::kernels::krylov::exact_product_sum_integer;
 use crate::kernels::numeric_common::scale_product;
@@ -147,7 +146,11 @@ pub fn variance(data: &[f64]) -> f64 {
 /// The standard deviation of the data as an `f64`.
 #[must_use]
 pub fn std_dev(data: &[f64]) -> f64 {
-    Statistics::std_dev(data.iter())
+    if data.len() < 2 {
+        return f64::NAN;
+    }
+    super::descriptive::std_dev_parts(data, false)
+        .map_or(f64::NAN, |(normalized, scale)| normalized * scale)
 }
 
 /// Computes the median of a slice of data.
@@ -908,9 +911,12 @@ pub fn harmonic_mean(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let reciprocal_sum: f64 = data.iter().map(|&x| 1.0 / x).sum();
-
-    data.len() as f64 / reciprocal_sum
+    let smallest = data.iter().copied().fold(f64::INFINITY, f64::min);
+    if smallest > 0.0 && smallest.is_finite() {
+        let scaled: f64 = data.iter().map(|x| smallest / x).sum();
+        return smallest / (scaled / data.len() as f64);
+    }
+    data.len() as f64 / data.iter().map(|&x| 1.0 / x).sum::<f64>()
 }
 
 /// Computes the range (max - min) of a slice of data.
@@ -946,19 +952,7 @@ pub fn iqr(data: &mut [f64]) -> f64 {
 /// z = (x - mean) / `std_dev`
 #[must_use]
 pub fn z_scores(data: &[f64]) -> Vec<f64> {
-    if data.is_empty() {
-        return vec![];
-    }
-
-    let m = mean(data);
-
-    let s = std_dev(data);
-
-    if s == 0.0 || s.is_nan() {
-        return vec![0.0; data.len()];
-    }
-
-    data.iter().map(|&x| (x - m) / s).collect()
+    super::descriptive::sample_z_scores(data).unwrap_or_else(|_| vec![0.0; data.len()])
 }
 
 /// Finds the mode (most frequent value) of a slice of data.

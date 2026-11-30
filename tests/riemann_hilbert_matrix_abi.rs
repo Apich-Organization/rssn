@@ -200,6 +200,18 @@ fn the_same_collocation_record_handles_near_and_far_evaluations() {
     let far = at(1e200).unwrap();
     assert!((matrix_entry(&far, 1).0 * 1e200 - 1.0 / std::f64::consts::PI).abs() < 1e-14);
     assert!(at(0.0).is_err());
+    let custom = call(
+        &session,
+        "solution_eval",
+        &[
+            constant_density([-0.5, 0.0, 0.5]),
+            Value::Complex(ComplexValue::Float { re: 0.0, im: 1.0 }),
+        ],
+    )
+    .unwrap();
+    // Custom grids still describe their supplied quadrature rule.
+    let expected = (2.0 * (5.0 / 9.0) / 1.25 + 8.0 / 9.0) / std::f64::consts::TAU;
+    assert!((matrix_entry(&custom, 1).0 - expected).abs() < 1e-14);
     let malformed = constant_density([0.0, 0.0, node]);
     assert!(
         call(
@@ -271,25 +283,113 @@ fn callback_solver_reuses_both_rhs_and_returns_the_analytic_nilpotent_solution()
     };
     assert_eq!(solved.get("evaluations"), Some(&Value::int(18)));
     assert_eq!(evaluations.load(Relaxed), 18);
-    let point = Value::Complex(ComplexValue::Float { re: 0.0, im: 1.0 });
-    let matrix = call(
-        &session,
-        "solution_eval",
-        &[solved.get("solution").unwrap().clone(), point],
-    )
-    .unwrap();
-    let coefficient = (std::f64::consts::PI - 2.0) / std::f64::consts::TAU;
-    let expected = [
-        1.0 + 2.0 * coefficient,
-        -coefficient,
-        4.0 * coefficient,
-        1.0 - 2.0 * coefficient,
-    ];
-    for (i, wanted) in expected.into_iter().enumerate() {
-        let (re, im) = matrix_entry(&matrix, i);
-        assert!(
-            (re - wanted).abs() < 1e-9 && im.abs() < 1e-10,
-            "wrong entry {i}: {re} + {im}i"
-        );
+    for y in [1.0_f64, 0.15, -0.4] {
+        let point = Value::Complex(ComplexValue::Float { re: 0.0, im: y });
+        let matrix = call(
+            &session,
+            "solution_eval",
+            &[solved.get("solution").unwrap().clone(), point],
+        )
+        .unwrap();
+        let coefficient = ((1.0 + y * y) * (1.0 / y).atan() - y) / std::f64::consts::PI;
+        let expected = [
+            1.0 + 2.0 * coefficient,
+            -coefficient,
+            4.0 * coefficient,
+            1.0 - 2.0 * coefficient,
+        ];
+        for (i, wanted) in expected.into_iter().enumerate() {
+            let (re, im) = matrix_entry(&matrix, i);
+            assert!(
+                (re - wanted).abs() < 1e-10 && im.abs() < 1e-10,
+                "wrong entry {i} at {y}i: {re} + {im}i"
+            );
+        }
+    }
+    assert_eq!(evaluations.load(Relaxed), 18);
+}
+
+#[test]
+fn polynomial_product_integration_resolves_the_entire_near_cut_region() {
+    use rssn::kernels::riemann_hilbert::solve_matrix_rh_chebyshev;
+    use std::f64::consts::FRAC_1_PI;
+
+    for n in [4, 16, 128] {
+        let solution = solve_matrix_rh_chebyshev(
+            |t| Matrix2::new(1.0.into(), (1.0 - t * t).into(), 0.0.into(), 1.0.into()),
+            n,
+        )
+        .unwrap();
+        let low = 1e-8_f64.ln();
+        let step = (3.0_f64.ln() - low) / 23.0;
+        let mut points = (0..24)
+            .map(|index| (low + f64::from(index) * step).exp())
+            .flat_map(|height| [Complex64::new(0.0, height), Complex64::new(0.0, -height)])
+            .collect::<Vec<_>>();
+        for &node in solution.nodes.iter().step_by((n / 4).max(1)) {
+            points.extend([Complex64::new(node, 5e-324), Complex64::new(node, -1e-13)]);
+        }
+        points.extend([
+            Complex64::new(1.0, f64::from_bits(1)),
+            Complex64::new(-1.0, -f64::from_bits(1)),
+            Complex64::new(1.00001, 0.00001),
+            Complex64::new(-1.00001, -0.00001),
+        ]);
+        for z in points {
+            let plus = Complex64::new(z.re + 1.0, z.im);
+            let minus = Complex64::new(z.re - 1.0, z.im);
+            let logarithm = (plus.ln() - minus.ln()) * 0.5;
+            let expected = Complex64::new(0.0, FRAC_1_PI) * ((1.0 - z * z) * logarithm + z);
+            let got = solution.eval(z).m[1];
+            assert!(
+                (got - expected).norm() < 1e-10,
+                "n={n}, z={z}: {got} versus {expected}"
+            );
+        }
+        let x = 1e200;
+        let far = solution.eval(Complex64::new(x, 0.0)).m[1] * x;
+        assert!((far - Complex64::new(0.0, 2.0 * FRAC_1_PI / 3.0)).norm() < 1e-11);
+    }
+}
+
+#[test]
+fn collocation_recovers_a_coupled_product_of_two_analytic_factors() {
+    use rssn::kernels::riemann_hilbert::solve_matrix_rh_chebyshev;
+    use std::f64::consts::FRAC_1_PI;
+
+    // The two triangular factors do not commute. Their product gives a known
+    // solution Y with all four entries, and G is obtained from Y_-^{-1} Y_+.
+    fn solution(
+        z: Complex64,
+        q0: Complex64,
+    ) -> Matrix2 {
+        let scale = Complex64::new(0.0, FRAC_1_PI);
+        let a = scale * ((1.0 - z * z) * q0 + z);
+        let b = z * a - (2.0 / 3.0) * scale;
+        let a = a * 0.3;
+        let b = b * 0.2;
+        Matrix2::new(1.0 + a * b, a, b, Complex64::ONE)
+    }
+
+    let jump = |x: f64| {
+        if x.abs() == 1.0 {
+            return Matrix2::identity();
+        }
+        let z = Complex64::new(x, 0.0);
+        let real = 0.5 * ((1.0 + x) / (1.0 - x)).ln();
+        let lower = solution(z, Complex64::new(real, std::f64::consts::FRAC_PI_2));
+        let upper = solution(z, Complex64::new(real, -std::f64::consts::FRAC_PI_2));
+        lower.inv().unwrap().mul(upper)
+    };
+    let fitted = solve_matrix_rh_chebyshev(jump, 64).unwrap();
+    for z in [
+        Complex64::new(0.4, 0.12),
+        Complex64::new(-0.65, -0.05),
+        Complex64::I,
+    ] {
+        let q0 = ((z + 1.0).ln() - (z - 1.0).ln()) * 0.5;
+        let reference = solution(z, q0);
+        let error = fitted.eval(z).sub(reference).norm();
+        assert!(error < 5e-7, "coupled solution error at {z}: {error}");
     }
 }

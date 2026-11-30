@@ -7,6 +7,8 @@ use crate::kernels::complex_scalar::Complex as ScalarComplex;
 use num_complex::Complex;
 use std::f64::consts::PI;
 
+#[path = "riemann_hilbert_product.rs"]
+mod product;
 #[path = "riemann_hilbert_scalar.rs"]
 pub(crate) mod scalar;
 
@@ -303,6 +305,9 @@ impl MatrixRhSolution {
         &self,
         z: Complex<f64>,
     ) -> Matrix2 {
+        if let Some(result) = product::eval(self, z) {
+            return result;
+        }
         let two_pi_i = Complex::new(0.0, 2.0 * PI);
         if z.re.abs() < 1.0 && z.im.abs() < 0.25 && z.im.abs() > 0.0 {
             let u_x = self.eval_density_at(z.re);

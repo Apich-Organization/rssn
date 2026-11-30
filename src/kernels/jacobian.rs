@@ -290,8 +290,8 @@ pub struct BandLu {
     n: usize,
     kl: usize,
     ku: usize,
-    /// Row `i` stores column `j` at `a[i][j + kl - i]`, `j - i in [-kl, ku + kl]`.
-    a: Vec<Vec<f64>>,
+    /// Contiguous rows with `kl` extra columns for fill from pivoting.
+    a: Vec<f64>,
     piv: Vec<usize>,
 }
 
@@ -306,22 +306,28 @@ impl BandLu {
         ku: usize,
         trip: &[(usize, usize, f64)],
     ) -> Option<Self> {
-        let w = 2 * kl + ku + 1;
-        let mut a = vec![vec![0.0; w]; n];
+        let kl = kl.min(n.saturating_sub(1));
+        let ku = ku.min(n.saturating_sub(1));
+        let w = kl.checked_mul(2)?.checked_add(ku)?.checked_add(1)?;
+        let len = n.checked_mul(w)?;
+        let mut a = Vec::new();
+        a.try_reserve_exact(len).ok()?;
+        a.resize(len, 0.0);
+        let slot = |row: usize, col: usize| row * w + (col + kl - row);
         for &(i, j, v) in trip {
-            if i >= n || j >= n || j + kl < i || j > i + ku {
+            if i >= n || j >= n || j + kl < i || j > i + ku || !v.is_finite() {
                 return None;
             }
-            a[i][j + kl - i] += v;
+            a[slot(i, j)] += v;
         }
         let mut piv = vec![0usize; n];
         for k in 0..n {
             let last_row = (k + kl).min(n - 1);
             let last_col = (k + ku + kl).min(n - 1);
             let mut p = k;
-            let mut best = a[k][kl].abs();
+            let mut best = a[slot(k, k)].abs();
             for i in k + 1..=last_row {
-                let v = a[i][k + kl - i].abs();
+                let v = a[slot(i, k)].abs();
                 if v > best {
                     best = v;
                     p = i;
@@ -333,24 +339,26 @@ impl BandLu {
             piv[k] = p;
             if p != k {
                 for j in k..=last_col {
-                    let (x, y) = (a[k][j + kl - k], a[p][j + kl - p]);
-                    a[k][j + kl - k] = y;
-                    a[p][j + kl - p] = x;
+                    a.swap(slot(k, j), slot(p, j));
                 }
             }
-            let d = a[k][kl];
+            let d = a[slot(k, k)];
             for i in k + 1..=last_row {
-                let m = a[i][k + kl - i] / d;
-                a[i][k + kl - i] = m;
+                let m = a[slot(i, k)] / d;
+                a[slot(i, k)] = m;
                 if m != 0.0 {
                     for j in k + 1..=last_col {
-                        let v = a[k][j + kl - k];
-                        a[i][j + kl - i] -= m * v;
+                        let v = a[slot(k, j)];
+                        a[slot(i, j)] -= m * v;
                     }
                 }
             }
         }
-        Some(Self { n, kl, ku, a, piv })
+        if a.iter().all(|value| value.is_finite()) {
+            Some(Self { n, kl, ku, a, piv })
+        } else {
+            None
+        }
     }
 
     /// Solves `A x = b`.
@@ -360,6 +368,8 @@ impl BandLu {
         b: &[f64],
     ) -> Vec<f64> {
         let (n, kl, ku) = (self.n, self.kl, self.ku);
+        let w = 2 * kl + ku + 1;
+        let slot = |row: usize, col: usize| row * w + (col + kl - row);
         let mut x = b.to_vec();
         for k in 0..n {
             let p = self.piv[k];
@@ -369,16 +379,16 @@ impl BandLu {
             let last_row = (k + kl).min(n - 1);
             let xk = x[k];
             for i in k + 1..=last_row {
-                x[i] -= self.a[i][k + kl - i] * xk;
+                x[i] -= self.a[slot(i, k)] * xk;
             }
         }
         for k in (0..n).rev() {
             let last_col = (k + ku + kl).min(n - 1);
             let mut s = x[k];
             for j in k + 1..=last_col {
-                s -= self.a[k][j + kl - k] * x[j];
+                s -= self.a[slot(k, j)] * x[j];
             }
-            x[k] = s / self.a[k][kl];
+            x[k] = s / self.a[slot(k, k)];
         }
         x
     }
