@@ -28,6 +28,10 @@ name: Release
         description: "Skip the full reusable CI quality gate (use only when CI already passed for this commit)"
         type: boolean
         default: false
+      publish_only:
+        description: "Skip building and publish existing release packages (crates.io and PyPI)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,7 +99,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   quality:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_ci) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.skip_ci || inputs.publish_only)) }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -106,6 +110,7 @@ jobs:
   ffi:
     name: Native SDK and four bindings (${{ matrix.target }})
     needs: verify
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only) }}
     runs-on: ${{ fromJSON(vars.RSSN_RELEASE_RUNNERS || '{}')[matrix.rust_target] || matrix.os }}
     timeout-minutes: 330
     strategy:
@@ -256,7 +261,8 @@ jobs:
     name: GitHub release
     needs: [verify, quality, ffi]
     if: >-
-      ${{ !cancelled() && needs.verify.result == 'success' && needs.ffi.result == 'success' &&
+      ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.publish_only) &&
+          needs.verify.result == 'success' && needs.ffi.result == 'success' &&
           (needs.quality.result == 'success' || needs.quality.result == 'skipped') }}
     concurrency:
       group: release-publish-${{ needs.verify.outputs.tag }}
@@ -364,7 +370,10 @@ jobs:
   publish:
     name: Publish to crates.io
     needs: [verify, github-release]
-    if: ${{ !inputs.dry_run && needs.verify.outputs.nightly != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' &&
+          (needs.github-release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.publish_only)) &&
+          inputs.dry_run != true && inputs.dry_run != 'true' && needs.verify.outputs.nightly != 'true' }}
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -397,7 +406,10 @@ jobs:
   publish-pypi:
     name: Publish to PyPI
     needs: [verify, github-release]
-    if: ${{ !inputs.dry_run && needs.verify.outputs.nightly != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' &&
+          (needs.github-release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.publish_only)) &&
+          inputs.dry_run != true && inputs.dry_run != 'true' && needs.verify.outputs.nightly != 'true' }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -409,14 +421,23 @@ jobs:
         with:
           egress-policy: audit
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only) }}
         with:
           path: dist
           merge-multiple: true
           pattern: "rssn-{linux-*,windows-*,macos-*}"
+      - name: Download wheels from GitHub release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.whl" --pattern "*.whl.sha256" --dir dist
       - name: Prepare wheels
         run: |
           cd dist
-          sha256sum --check --strict ./*.sha256
+          sha256sum --check --strict ./*.whl.sha256
           mkdir -p ../wheels
           mv ./*.whl ../wheels/
       - name: Publish to PyPI
