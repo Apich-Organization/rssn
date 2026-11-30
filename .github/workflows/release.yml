@@ -24,6 +24,10 @@ name: Release
         description: "Build the artifacts without creating a release or publishing"
         type: boolean
         default: true
+      skip_ci:
+        description: "Skip the full reusable CI quality gate (use only when CI already passed for this commit)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,6 +95,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   quality:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_ci) }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -250,6 +255,9 @@ jobs:
   github-release:
     name: GitHub release
     needs: [verify, quality, ffi]
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' && needs.ffi.result == 'success' &&
+          (needs.quality.result == 'success' || needs.quality.result == 'skipped') }}
     concurrency:
       group: release-publish-${{ needs.verify.outputs.tag }}
       cancel-in-progress: false
