@@ -63,7 +63,9 @@ unsafe fn combine_avx<const N: usize>(
     zero: f64,
     terms: &[(&[f64], f64); N],
 ) -> usize {
-    use std::arch::x86_64::*;
+    use std::arch::x86_64::{
+        _mm256_add_pd, _mm256_loadu_pd, _mm256_mul_pd, _mm256_set1_pd, _mm256_storeu_pd,
+    };
     let weights = terms.map(|(_, weight)| _mm256_set1_pd(weight));
     let scale = _mm256_set1_pd(scale);
     let zero = _mm256_set1_pd(zero);
