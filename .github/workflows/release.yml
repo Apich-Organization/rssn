@@ -155,7 +155,7 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         with:
-          python-version: '3.13'
+          python-version: '3.15'
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - name: Python wheel tooling
         if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
