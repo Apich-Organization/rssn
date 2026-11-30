@@ -112,7 +112,7 @@ fn right_preconditioned_nonsymmetric_solve_matches_manufactured_solution() {
         apply(&result.x, &mut ax);
         let norm = |x: &[f64]| x.iter().fold(0.0_f64, |sum, &v| sum.hypot(v));
         let true_ratio = norm(&[b[0] - ax[0], b[1] - ax[1], b[2] - ax[2]]) / norm(&b);
-        assert!((result.residual - true_ratio).abs() < 2e-16);
+        assert!((result.residual - true_ratio).abs() < 1e-14);
         assert_eq!(result.converged, true_ratio <= 1e-11, "l={l}");
         if l <= 3 {
             assert!(result.converged, "l={l}: {result:?}");

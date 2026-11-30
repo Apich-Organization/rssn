@@ -44,7 +44,7 @@ def _release_sdk(ctx, llvm_version):
     )
     root = ctx.path("sdk")
     ctx.file("sdk/.bazel-sdk")
-    extract = ctx.execute([str(tar), "--use-compress-program=zstd", "-xf", str(archive), "-C", str(root)], timeout = 900)
+    extract = ctx.execute([str(tar), "--use-compress-program=zstd --long=30", "-xf", str(archive), "-C", str(root)], timeout = 900)
     if extract.return_code:
         fail("Could not extract %s: %s" % (filename, extract.stderr))
     ctx.delete(archive)

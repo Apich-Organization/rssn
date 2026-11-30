@@ -27,6 +27,17 @@ def same(left, right):
     return right.is_file() and left.read_bytes() == right.read_bytes()
 
 
+def _unlink_best_effort(path):
+    """Remove a transient test binary, tolerating brief Windows Defender file locks."""
+    for attempt in range(5):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt < 4:
+                time.sleep(0.2 * (attempt + 1))
+
+
 def write_atomic(path, data, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
@@ -70,6 +81,9 @@ def command(args, cwd, env, *, check=True, **kwargs):
         head = Path(args[0])
         if not head.suffix and not head.is_absolute():
             args[0] = shutil.which(str(args[0]), path=env.get("PATH") if env else None) or args[0]
+    if kwargs.get("text") and "encoding" not in kwargs:
+        kwargs["encoding"] = "utf-8"
+        kwargs.setdefault("errors", "replace")
     print("+ " + subprocess.list2cmdline([str(arg) for arg in args]), flush=True)
     return subprocess.run(args, cwd=cwd, env=env, check=check, **kwargs)
 
@@ -436,8 +450,8 @@ class Build:
                         path = Path(name).resolve()
                         if (path != installed and path.is_relative_to(target_dir)
                                 and path.exists() and path.samefile(installed)):
-                            path.unlink()
-                    installed.unlink()
+                            _unlink_best_effort(path)
+                    _unlink_best_effort(installed)
             successful = result.returncode == 0 and successful
 
         for start in range(0, len(integration), batch_size):
