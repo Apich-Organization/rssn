@@ -12,10 +12,10 @@
 
 - 同一规则引擎负责化简、微积分、解方程与数值求值。量纲和单位校验覆盖符号表达式、结构化值与宿主回调。确定性内核清单描述实际参与分派的算子签名。
 - 二次微分域上的 Abelian 约化可给出精确原函数证书，也可在定理适用时证明不存在初等原函数。测试使用 SymPy 独立验证属 5 和属 20 曲线的恒等式。创造性望远镜求和为超几何求和式推导递推关系及有理证书。[精确约化](tests/abelian_reduction.rs) · [创造性望远镜求和](examples/creative_telescoping.rs)
-- 一维 Levin 求积可为多个振幅复用相位，二维自适应 Levin 求积支持矩形上的耦合相位。矩阵 Riemann–Hilbert 解使用柯西乘积积分处理靠近割线的求值。非扭结三次样条以线性时间和空间构造。[数值覆盖与限制](docs/MATH_COVERAGE.zh.md)
+- 一维 Levin 求积可为多个振幅复用相位，二维自适应 Levin 求积支持矩形上的耦合相位。矩阵 Riemann–Hilbert 解使用柯西乘积积分处理靠近割线的求值。非扭结三次样条以线性时间和空间构造。[数值覆盖与限制](docs/NUMERICS.zh.md)
 - 扩展后的内核覆盖精确与多精度算术、复分析、稠密与稀疏线性代数、优化、统计、控制及仿真。网格、分解结果和时间推进器可在多次求解之间复用。表格与科学文件 IO 支持 CSV、JSON、NumPy、Parquet、HDF5 和 netCDF。[可运行示例](examples/README.zh-CN.md)
 - 新增恒定电磁场中的洛伦兹解析推进，支持零不变量的交叉场、按观察者时间推进位置与动量，以及对平滑变化场的中点采样。[带电粒子示例](examples/relativistic_particle.rs)
-- 显式热扩散、输运、波动、FDTD 和通用 RK4、Dormand–Prince 轨迹组可将推进状态保留在选定的 GPU 上。CPU 内核加速差分模板、N-body、粒子更新和时间推进的阶段计算。零场 Ising 枚举通过 Gray 码更新精确统计能级。[仿真加速](docs/SIM_ACCELERATION.zh.md)
+- 显式热扩散、输运、波动、FDTD 和通用 RK4、Dormand–Prince 轨迹组可将推进状态保留在选定的 GPU 上。CPU 内核加速差分模板、N-body、粒子更新和时间推进的阶段计算。零场 Ising 枚举通过 Gray 码更新精确统计能级。[仿真加速](docs/BACKENDS.zh.md#仿真加速)
 - 独立符号请求在私有计算图中执行，并按输入顺序返回。CPU 内核共享 FFT 计划和临时存储。重复求值可用编译后的计算带、可选的 Cranelift JIT 或受支持的 wgpu 设备内核。[后端指南](docs/BACKENDS.zh.md)
 - 四种语言的 SDK 共用 C 值 ABI，支持精确整数、带量纲值、张量形状、结构化结果以及宿主回调。批量接口逐项返回诊断。嵌入式指南说明句柄归属和内核清单的兼容性规则。[绑定指南](bindings/README.zh-CN.md) · [嵌入式指南](docs/KERNEL.zh.md)
 

@@ -65,7 +65,7 @@ end
 
 用 `available_backends` 查询可用设备。通过 `set_default_backend` 设置的默认后端在各会话间共享，传入 `auto` 可恢复自动选择。Julia 的设置函数名为 `set_default_backend!`，R 的函数名带 `rssn_` 前缀。使用内存中的 NumPy 编解码器前，可检查已加载库的清单字段 `features.npy`。[后端指南](../docs/BACKENDS.zh.md)
 
-选定的 GPU 同样适用于满足条件的现有仿真算子，包括 `num_grid_dimensional_advance_transport_nd`、`num_grid_fdm_solve_heat_3d` 和 `num_native_fdtd_model_run_final`。切换设备时，算子的参数与结果格式保持一致。[仿真覆盖](../docs/SIM_ACCELERATION.zh.md)
+选定的 GPU 同样适用于满足条件的现有仿真算子，包括 `num_grid_dimensional_advance_transport_nd`、`num_grid_fdm_solve_heat_3d` 和 `num_native_fdtd_model_run_final`。切换设备时，算子的参数与结果格式保持一致。[仿真覆盖](../docs/BACKENDS.zh.md#仿真加速)
 
 ## 验证与生成
 

@@ -144,10 +144,10 @@ mod guide_doctests {
     mod backends {}
     #[doc = include_str!("../docs/BACKENDS.zh.md")]
     mod backends_zh {}
-    #[doc = include_str!("../docs/CALLBACKS.md")]
-    mod callbacks {}
-    #[doc = include_str!("../docs/CALLBACKS.zh.md")]
-    mod callbacks_zh {}
+    #[doc = include_str!("../docs/NUMERICS.md")]
+    mod numerics {}
+    #[doc = include_str!("../docs/NUMERICS.zh.md")]
+    mod numerics_zh {}
     #[doc = include_str!("../docs/DIMENSIONS.md")]
     mod dimensions {}
     #[doc = include_str!("../docs/DIMENSIONS.zh.md")]

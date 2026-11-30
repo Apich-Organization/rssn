@@ -2,16 +2,14 @@
 
 [English](README.md) · [RSSN 快速开始](../README.zh-CN.md)
 
+整体设计见[架构概览](../ARCHITECTURE.zh-CN.md)，功能与测试运行方式见 [README](../README.zh-CN.md)。下列每份指南完整覆盖一个主题，可运行示例位于[示例目录](../examples)。
+
 | 文档 | 内容 |
 |---|---|
-| [执行后端与设备](BACKENDS.zh.md) | 运算带、JIT、设备、精度、归约和内核融合 |
-| [Bazel 构建](BAZEL.zh.md) | Bazel 构建、测试、配置与分发目标 |
-| [构建 Rust 和 C 产物](BUILDING.zh.md) | Rust 库、C 库、生成头文件、构建输入和元数据 |
-| [宿主回调](CALLBACKS.zh.md) | 动态 ABI 的受检查回调契约 |
-| [量纲与单位](DIMENSIONS.zh.md) | 量纲代数、单位换算、推导与嵌入 |
-| [内核嵌入接口](KERNEL.zh.md) | 清单、签名、线格式、动态调用、插件与结构化结果 |
-| [数学覆盖与输入约定](MATH_COVERAGE.zh.md) | 算法选择、边界行为、空间维数及代表测试 |
-| [数值宿主回调](NUMERICAL_CALLBACKS.zh.md) | 求积、Brent、非线性最小二乘与 ODE |
-| [仿真加速](SIM_ACCELERATION.zh.md) | GPU 驻留求解、CPU SIMD、边界和精度条件 |
+| [构建、测试与发布](BUILDING.zh.md) | 工具链、Bazel 与 Cargo 目标、生成头文件、必需构建输入、发布与交叉编译、缓存、基准测试与分发渠道 |
+| [执行后端、设备与加速](BACKENDS.zh.md) | 编译与执行：指令带、JIT、LIR、设备与缓冲区、GPU 源代码目标与精度、启动融合、仿真加速与新增设备 |
+| [内核嵌入接口](KERNEL.zh.md) | 清单、签名、动态调用、宿主回调、插件、值、结构化结果与 C ABI |
+| [数值算子](NUMERICS.zh.md) | 数值算子的输入约定、回调驱动求解器，以及从线性代数到控制、统计与网格的各领域约定 |
+| [量纲与单位](DIMENSIONS.zh.md) | 量纲代数、单位换算、仿射量、推导与嵌入 API |
 
-另见[架构概览](../ARCHITECTURE.zh-CN.md)、[贡献流程](../CONTRIBUTING.zh-CN.md)、[安全报告](../SECURITY.zh-CN.md)、[语言绑定](../bindings/README.zh-CN.md)、[变更日志](../CHANGELOG.zh-CN.md)和[编解码器生成器](../tools/rssn-api-gen/README.md)。
+另见[贡献流程](../CONTRIBUTING.zh-CN.md)、[变更日志](../CHANGELOG.zh-CN.md)、[安全报告](../SECURITY.zh-CN.md)、[语言绑定](../bindings/README.zh-CN.md)以及[编解码器生成器](../tools/rssn-api-gen/README.md)。

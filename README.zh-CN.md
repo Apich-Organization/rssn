@@ -106,7 +106,7 @@ assert!((cubic.re - cubic_re).hypot(cubic.im - cubic_im) < 1e-17);
 
 ## 模拟物理场与粒子
 
-显式热扩散、输运、波动与 FDTD 求解器可将推进中的场保留在选定的 GPU 上。CPU 在适用时使用向量化的差分模板与粒子内核。在 i5-7300U 上用四个工作线程将 `513 × 511` 热扩散网格推进 32 步，AVX2 耗时从 **35.87 毫秒**降到 **6.90 毫秒**，结果完全一致。另一组单线程基准中，1,024 个粒子的三维直接 N-body 场计算从 **6.66 毫秒**降到 **1.90 毫秒**，保留了每个目标的求和顺序。[求解器覆盖和回退条件](docs/SIM_ACCELERATION.zh.md)
+显式热扩散、输运、波动与 FDTD 求解器可将推进中的场保留在选定的 GPU 上。CPU 在适用时使用向量化的差分模板与粒子内核。在 i5-7300U 上用四个工作线程将 `513 × 511` 热扩散网格推进 32 步，AVX2 耗时从 **35.87 毫秒**降到 **6.90 毫秒**，结果完全一致。另一组单线程基准中，1,024 个粒子的三维直接 N-body 场计算从 **6.66 毫秒**降到 **1.90 毫秒**，保留了每个目标的求和顺序。[求解器覆盖和回退条件](docs/BACKENDS.zh.md#仿真加速)
 
 ## 更多计算路径
 
@@ -119,6 +119,6 @@ assert!((cubic.re - cubic_re).hypot(cubic.im - cubic_im) < 1e-17);
 | 模拟物理场并导出结果 | [仿真后处理示例](examples/sim_postprocess_vis.rs)涵盖 HDF5、VTK 和图像输出。 |
 | 从数值求解器调用宿主语言的函数 | [Python、Julia、C++ 与 R 示例](bindings/examples/README.zh-CN.md) |
 
-默认构建包含 Cranelift 即时编译器、NumPy 文件支持与 wgpu 设备后端。最小 Rust 构建可使用 `--no-default-features`。在源码目录运行 `bazel run //:example -- quickstart` 可体验计算 API，运行 `bazel test //:bindings_test` 可验证四种语言的绑定。[构建指南](docs/BUILDING.zh.md) · [示例索引](examples/README.zh-CN.md) · [数值算法覆盖与限制](docs/MATH_COVERAGE.zh.md)
+默认构建包含 Cranelift 即时编译器、NumPy 文件支持与 wgpu 设备后端。最小 Rust 构建可使用 `--no-default-features`。在源码目录运行 `bazel run //:example -- quickstart` 可体验计算 API，运行 `bazel test //:bindings_test` 可验证四种语言的绑定。[构建指南](docs/BUILDING.zh.md) · [示例索引](examples/README.zh-CN.md) · [数值算法覆盖与限制](docs/NUMERICS.zh.md)
 
 [文档](docs/README.zh.md) · [API 参考](https://docs.rs/rssn) · [变更记录](CHANGELOG.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [行为准则](CODE_OF_CONDUCT.md) · [Apache 2.0 许可证](LICENSE) · [第三方归属](ATTRIBUTIONS.md)

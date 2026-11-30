@@ -106,7 +106,7 @@ On the example's null-field trajectory at 93⅓ seconds, a single step matched t
 
 ## Simulate fields and particles
 
-Explicit heat, transport, wave and FDTD solvers can keep evolving fields on a selected GPU. CPUs use vectorized stencil and particle kernels where available. On an i5-7300U, the four-worker AVX2 heat solver advanced a `513 × 511` grid 32 steps in **6.90 ms**, down from **35.87 ms**, with identical results. In a separate single-thread benchmark with 1,024 particles, the 3D direct N-body field went from **6.66 ms** to **1.90 ms** with the same per-target summation order. [Solver coverage and fallback rules](docs/SIM_ACCELERATION.md)
+Explicit heat, transport, wave and FDTD solvers can keep evolving fields on a selected GPU. CPUs use vectorized stencil and particle kernels where available. On an i5-7300U, the four-worker AVX2 heat solver advanced a `513 × 511` grid 32 steps in **6.90 ms**, down from **35.87 ms**, with identical results. In a separate single-thread benchmark with 1,024 particles, the 3D direct N-body field went from **6.66 ms** to **1.90 ms** with the same per-target summation order. [Solver coverage and fallback rules](docs/BACKENDS.md#simulation-acceleration)
 
 ## Other paths through RSSN
 
@@ -119,6 +119,6 @@ Explicit heat, transport, wave and FDTD solvers can keep evolving fields on a se
 | Simulate a field and export the result | [Simulation post-processing](examples/sim_postprocess_vis.rs) includes HDF5, VTK and image output. |
 | Embed a host function in a numerical solver | [Python, Julia, C++ and R examples](bindings/examples/README.md) |
 
-The default build includes the Cranelift JIT, NumPy file support and the wgpu device backend. Use `--no-default-features` for a minimal Rust build. From a checkout, run `bazel run //:example -- quickstart` for the API tour or `bazel test //:bindings_test` for the four language suites. [Build guide](docs/BUILDING.md) · [Examples](examples/README.md) · [Numerical coverage and limitations](docs/MATH_COVERAGE.md)
+The default build includes the Cranelift JIT, NumPy file support and the wgpu device backend. Use `--no-default-features` for a minimal Rust build. From a checkout, run `bazel run //:example -- quickstart` for the API tour or `bazel test //:bindings_test` for the four language suites. [Build guide](docs/BUILDING.md) · [Examples](examples/README.md) · [Numerical coverage and limitations](docs/NUMERICS.md)
 
 [Documentation](docs/README.md) · [API reference](https://docs.rs/rssn) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Apache 2.0 license](LICENSE) · [Attributions](ATTRIBUTIONS.md)

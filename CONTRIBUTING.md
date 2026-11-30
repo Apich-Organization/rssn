@@ -24,7 +24,7 @@ For a change to a numerical algorithm, include a reference value, residual, cons
 
 Keep published operator names and keys stable. For a generated numerical operator, register its Rust path and dimensional policy in `tools/rssn-api-gen/codec-policy.tsv`. For a directly registered operator, supply its dimension rule, signature or dynamic typing reason, and manifest documentation. After a C ABI change, regenerate the headers with `bazel run //:refresh_headers`. [Operator generation](tools/rssn-api-gen/README.md) · [Host contract](docs/KERNEL.md)
 
-Run `bazel test //:fmt_test //:clippy_test` for Rust changes. The build guide lists the formatting toolchain, language runtimes, and smaller test batches for machines with limited disk space. [Bazel guide](docs/BAZEL.md) · [Architecture](ARCHITECTURE.md)
+Run `bazel test //:fmt_test //:clippy_test` for Rust changes. The build guide lists the formatting toolchain, language runtimes, and smaller test batches for machines with limited disk space. [Build guide](docs/BUILDING.md) · [Architecture](ARCHITECTURE.md)
 
 ## Submit the change
 

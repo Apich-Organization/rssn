@@ -24,7 +24,7 @@ cargo test --locked -p rssn --test interp_shape_preserving
 
 请保持已发布算子的名称和键稳定。使用生成器接入数值算子时，在 `tools/rssn-api-gen/codec-policy.tsv` 登记 Rust 函数路径和量纲策略。直接注册算子时，请提供量纲规则、签名或采用动态类型的原因，并填写清单中的算子说明。修改 C ABI 后，用 `bazel run //:refresh_headers` 重新生成头文件。[算子生成](tools/rssn-api-gen/README.zh-CN.md) · [宿主契约](docs/KERNEL.zh.md)
 
-修改 Rust 代码后，运行 `bazel test //:fmt_test //:clippy_test`。构建指南列出了格式化工具链、各语言运行环境，以及适合磁盘受限机器的分批测试命令。[Bazel 指南](docs/BAZEL.zh.md) · [架构](ARCHITECTURE.zh-CN.md)
+修改 Rust 代码后，运行 `bazel test //:fmt_test //:clippy_test`。构建指南列出了格式化工具链、各语言运行环境，以及适合磁盘受限机器的分批测试命令。[构建指南](docs/BUILDING.zh.md) · [架构](ARCHITECTURE.zh-CN.md)
 
 ## 提交改动
 

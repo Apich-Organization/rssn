@@ -33,7 +33,7 @@ Non-identity computations (time stepping, discretized fields, particle systems) 
 |---|---|
 | `graph` | Domain-free e-graph engine: `store` (hash-consed nodes, union-find classes, literal folding), `op` (open registry with `HEAVY`/`OPAQUE_ON_APPLY`/`COMMUTATIVE` flags, cost, binders), `pattern`/`subst`, `rule` (`RuleSet`, `Installer`), `schedule` (tiered Reduce → Normalize → Explore fixpoint with budgets/bans), `window` (local tree search), `extract` (`ClosedForm`, `SizeCost`), `facts` (assumptions, sign/integer analysis), `eval` (interval balls), `soundness`, and `dim*` (dimensional typing). |
 | `rules` | One `RuleSet` per mathematical domain; `rules::standard()` installs all of them. |
-| `kernels` | Plain numerical algorithms on `f64`, slices, and `ndarray`: quadrature, ODE/SDE/PDE (`pde.rs`, `pde/three.rs`), special functions, linear algebra (dense/CSR/BSR, Krylov, eigensolvers), FFT, optimization (`kernels::optimize`), finite fields, graphs, homology, Lie structures, `convex` (LP/QP/SOCP/SDP), `milp`, `glm`, `timeseries`, `survival`, `mcmc`, `control`, `meshgen` (2D/3D Delaunay), `cad` (STL/STEP, BSP CSG), `interpolate`, and `mp` (arbitrary precision). Checked APIs document validation; low-level constructors (e.g. `csr_from_triplets`) may panic on invalid shapes/indices ([docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md)). |
+| `kernels` | Plain numerical algorithms on `f64`, slices, and `ndarray`: quadrature, ODE/SDE/PDE (`pde.rs`, `pde/three.rs`), special functions, linear algebra (dense/CSR/BSR, Krylov, eigensolvers), FFT, optimization (`kernels::optimize`), finite fields, graphs, homology, Lie structures, `convex` (LP/QP/SOCP/SDP), `milp`, `glm`, `timeseries`, `survival`, `mcmc`, `control`, `meshgen` (2D/3D Delaunay), `cad` (STL/STEP, BSP CSG), `interpolate`, and `mp` (arbitrary precision). Checked APIs document validation; low-level constructors (e.g. `csr_from_triplets`) may panic on invalid shapes/indices ([docs/NUMERICS.md](docs/NUMERICS.md)). |
 | `api` | `Session`, `Term<'s>` (`Copy` handle with overloaded operators), `Config`, `Answer`, `ComputeError`, `api::cache`, and `api::value` (`call_value`, `call_key`, `call_ho`, `fork`/`merge`, plugin registration). |
 | `kernel` | Embedding surface: signature/type language, dynamic `Value` ABI, `CallCtx`/`OpError`, plugins/callbacks, `KernelManifest`, `bincode-next` codec, and `kernel::cdylib` (`plugin-cdylib`) ([docs/KERNEL.md](docs/KERNEL.md)). |
 | `dim` | Public dimension/unit layer (`UnitDef`, `UnitRegistry`, CODATA constants, natural/Planck/atomic/geometrized systems), re-exporting `graph::dim` types. |
@@ -48,7 +48,7 @@ Non-identity computations (time stepping, discretized fields, particle systems) 
 Standard sessions share an installed rule template and immutable manifest for the current unit-registry revision while keeping private term graphs, native-object stores, and answer caches. `rules::standard()` installs:
 
 - **Core algebra & analysis**: `arith`, `elementary`, `calculus`, `poly`, `solve`, `ode`, `linalg`, `sparse_symbolic` (modular determinants, Dixon lifting, Wiedemann), `holonomic` (D-finite equations/identities), `geometry`, `complex`, `number_theory`, `combinatorics`, `logic`, `special`, `stats`, `transforms`.
-- **Numerical operators** (`numeric` sub-modules in `src/rules/numeric/`): `bridge.rs`, `decomp.rs`, `functions.rs`, `ode.rs`, `resample.rs`, `solvers.rs`, `special.rs`, `transform.rs`, `conic.rs`, `milp.rs`, `glm.rs`, `timeseries.rs`, `control.rs`, `survival.rs`, `mcmc.rs`, `mesh.rs`, `mp.rs` ([docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md)), plus generated dynamic-ABI families (`numerical_vector`, `numerical_stats`, `numerical_special`, `numerical_matrix`), `numerical_callback` ([docs/NUMERICAL_CALLBACKS.md](docs/NUMERICAL_CALLBACKS.md)), and `sde`.
+- **Numerical operators** (`numeric` sub-modules in `src/rules/numeric/`): `bridge.rs`, `decomp.rs`, `functions.rs`, `ode.rs`, `resample.rs`, `solvers.rs`, `special.rs`, `transform.rs`, `conic.rs`, `milp.rs`, `glm.rs`, `timeseries.rs`, `control.rs`, `survival.rs`, `mcmc.rs`, `mesh.rs`, `mp.rs` ([docs/NUMERICS.md](docs/NUMERICS.md)), plus generated dynamic-ABI families (`numerical_vector`, `numerical_stats`, `numerical_special`, `numerical_matrix`), `numerical_callback` ([docs/NUMERICS.md](docs/NUMERICS.md#callback-driven-solvers)), and `sde`.
 - **Applied math & physics**: `variational`, `pde`, `functional`, `physics`, `physics_quantum`, `optimize`, `verify`.
 - **Discrete & abstract algebra**: `discrete` (graphs, finite/permutation groups, homology, coding, crypto), `rewriting` (Knuth–Bendix), `lie`, `lie_structure`, `geometric_algebra`.
 - **Units & utilities**: `units`, `radicals`, `cse`.
@@ -76,7 +76,7 @@ Each `Session::compute` call clones the rule-configuration template graph, impor
 
 Hosts inspect `Session::manifest` (deterministic, hashable catalog of operators, signatures, units, constants, and capabilities) and invoke operators via `Session::call_value`, `call_key`, or `call_ho`. Every operator requires a typed signature or `DynamicReason` (`bazel run //:signature_audit`). Signatures are supplemented from test traces (`signatures.witnessed.json`) and reviewed overrides (`signatures.overlay.json`); `build.rs` requires both.
 
-`kernel` and `dim` are modules rather than separate crates because they share the expression graph, operator table, and dimension arena without `pub(crate)` shortcuts. See [docs/KERNEL.md](docs/KERNEL.md), [docs/CALLBACKS.md](docs/CALLBACKS.md), and [docs/NUMERICAL_CALLBACKS.md](docs/NUMERICAL_CALLBACKS.md).
+`kernel` and `dim` are modules rather than separate crates because they share the expression graph, operator table, and dimension arena without `pub(crate)` shortcuts. See [docs/KERNEL.md](docs/KERNEL.md) and [docs/NUMERICS.md](docs/NUMERICS.md).
 
 ## Diagnostics
 
@@ -129,7 +129,7 @@ When an evaluator declines arguments, the engine leaves the call unreduced. `ker
 
 - **Unit & soundness tests**: Per-module unit tests, `graph::soundness` (`no_standard_rewrite_is_refuted`), `graph::proptests`, and `graph::dim` coverage scanners.
 - **Integration suites (`tests/`)**: `tests/kernels.rs`, `tests/sim.rs`, `tests/dimensions*.rs`, and `tests/coverage_*.rs` (`coverage_algebra`, `coverage_api_complex`, `coverage_numeric_a`, `coverage_numeric_b`). GPU tests in `src/backend/device/tests.rs` require `--features gpu-wgpu` and an adapter.
-- **Generated bindings & benchmarks**: `bazel test //:generated_sources_check_test //:contracts_test` ([tools/rssn-api-gen/README.md](tools/rssn-api-gen/README.md)), `bazel run //:benchmark -- engine`. See [Bazel testing guide](docs/BAZEL.md) for fast filtered runs.
+- **Generated bindings & benchmarks**: `bazel test //:generated_sources_check_test //:contracts_test` ([tools/rssn-api-gen/README.md](tools/rssn-api-gen/README.md)), `bazel run //:benchmark -- engine`. See the [build guide](docs/BUILDING.md) for fast filtered runs.
 
 ## Where to Read Next
 
@@ -138,7 +138,7 @@ When an evaluator declines arguments, the engine leaves the call unreduced. `ker
 | [README.md](README.md) | Features and quick start |
 | [docs/KERNEL.md](docs/KERNEL.md) | Embedding kernel: manifest, dynamic ABI, plugins, units |
 | [docs/DIMENSIONS.md](docs/DIMENSIONS.md) | Dimension algebra, inference, and embedding API |
-| [docs/CALLBACKS.md](docs/CALLBACKS.md) · [docs/NUMERICAL_CALLBACKS.md](docs/NUMERICAL_CALLBACKS.md) | Host callbacks and numerical callback operators |
-| [docs/BUILDING.md](docs/BUILDING.md) | Rust and C artifacts, headers, build metadata |
-| [docs/MATH_COVERAGE.md](docs/MATH_COVERAGE.md) | Numerical edge-case conventions and coverage |
+| [docs/BACKENDS.md](docs/BACKENDS.md) | Execution backends, devices, GPU precision and simulation acceleration |
+| [docs/NUMERICS.md](docs/NUMERICS.md) | Numerical operators, callback-driven solvers and per-domain conventions |
+| [docs/BUILDING.md](docs/BUILDING.md) | Toolchain, targets, artifacts, release and benchmarks |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow and checks |

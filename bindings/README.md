@@ -65,7 +65,7 @@ end
 
 Query `available_backends` before choosing a device. The selection made by `set_default_backend` applies across sessions. Use `auto` to restore the automatic policy. Julia uses `set_default_backend!`, and the R functions take the `rssn_` prefix. Inspect the loaded manifest's `features.npy` before using the in-memory NumPy codec. [Backend guide](../docs/BACKENDS.md)
 
-A selected GPU also applies to eligible simulation calls through the same operator names, including `num_grid_dimensional_advance_transport_nd`, `num_grid_fdm_solve_heat_3d` and `num_native_fdtd_model_run_final`. Device selection preserves each operator's argument and result schema. [Simulation coverage](../docs/SIM_ACCELERATION.md)
+A selected GPU also applies to eligible simulation calls through the same operator names, including `num_grid_dimensional_advance_transport_nd`, `num_grid_fdm_solve_heat_3d` and `num_native_fdtd_model_run_final`. Device selection preserves each operator's argument and result schema. [Simulation coverage](../docs/BACKENDS.md#simulation-acceleration)
 
 ## Verification and regeneration
 

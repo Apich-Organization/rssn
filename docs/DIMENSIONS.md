@@ -100,7 +100,7 @@ Core arithmetic and comparisons offer symbolic signatures as well as literal num
 
 ## 11. Low-level numerical kernels
 
-Algorithms that operate on ordinary `f64` storage use the caller's coherent values. Typed numerical bindings supply dimensional evidence around those kernels. See [numerical callbacks](NUMERICAL_CALLBACKS.md) for dimensioned inputs, tolerances and results.
+Algorithms that operate on ordinary `f64` storage use the caller's coherent values. Typed numerical bindings supply dimensional evidence around those kernels. See [numerical callbacks](NUMERICS.md#callback-driven-solvers) for dimensioned inputs, tolerances and results.
 
 ## 12. Run a quantity example
 
