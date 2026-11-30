@@ -74,13 +74,13 @@ def zig_compiler(work, arch):
             source = f"os.execv({str(zig)!r}, [{str(zig)!r}, 'ar', *sys.argv[1:]])\n"
         else:
             source = f"""\
-# cc-rs and CMake can supply LLVM triples. Zig uses arch-os-abi.
+# cc-rs and CMake can supply LLVM triples, and rustc passes GCC's Cortex-A53 erratum flag.
 args = []
 remaining = iter(sys.argv[1:])
 for arg in remaining:
     if arg in ("--target", "-target"):
         next(remaining)
-    elif not arg.startswith(("--target=", "-target=")):
+    elif arg != "-mfix-cortex-a53-843419" and not arg.startswith(("--target=", "-target=")):
         args.append(arg)
 os.execv({str(zig)!r}, [{str(zig)!r}, {tool!r}, "-target", {zig_target!r}, *args])
 """
