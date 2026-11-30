@@ -1,190 +1,33 @@
-# Contributing to rssn
+# Contributing to RSSN
 
-First of all, thank you for considering contributing to **rssn**! We are thrilled to have you. This project aims to become a next-generation scientific computing ecosystem in Rust, and every contribution, no matter how small, helps us get there.
+[简体中文](CONTRIBUTING.zh-CN.md)
 
-We are building a friendly, open community and are committed to helping you get started.
+## Set up and run a focused test
 
----
+Use Rust 1.100 or newer, Python 3.11 or newer, and Bazelisk to select the Bazel version in `.bazelversion`. Run commands from the repository root. For example, this runs the integration tests for shape-preserving interpolation:
 
-## How Can I Contribute?
-
-**We welcome contributions across all areas of the project!** Whether you are a seasoned Rust developer, a numerical methods expert, a student learning symbolic math, or just someone who wants to fix a typo, there is a place for you here.
-
-Good places to start include:
-
-*   **Symbolic Engine**: Help expand our core CAS capabilities in `src/symbolic`. This could mean adding new simplification rules, improving polynomial algebra, or implementing new calculus functions.
-*   **Numerical Methods**: Add new algorithms or improve existing ones in `src/numerical`, such as optimizers, ODE solvers, or statistical tools.
-*   **Physics Simulations**: Contribute new models or solvers to the `src/physics` module.
-*   **Documentation**: Good documentation is as important as good code. Improving explanations, adding examples, and clarifying concepts is invaluable.
-*   **Testing**: Help us improve test coverage, add new regression tests for bugs, or create new benchmarks.
-
-If you have an idea, open an issue and we would be happy to discuss it!
-
----
-
-## Getting Started: It's Easy!
-
-We have designed the project to be as easy to set up as possible. You do not need any complex dependencies or special environment configuration.
-
-1.  **Install Rust**: If you don't have it already, install the Rust toolchain via [rustup](https://rustup.rs/).
-
-2.  **Fork and Clone**: Fork the repository on GitHub and clone it to your local machine.
-    ```bash
-    git clone https://github.com/YOUR-USERNAME/rssn.git
-    cd rssn
-    ```
-
-3.  **Build and Test**: Check that everything is working correctly by running the test suite.
-    ```bash
-    cargo test --all
-    ```
-
-That's it! You are now ready to start contributing.
-
----
-
-## 🔧 Development Workflow
-
-1. **Create a feature branch**:
-
-   ```bash
-   git checkout -b feature/my-new-feature
-   ```
-
-2. **Write your code**: Make your changes, and please add tests for any new functionality or bug fixes!
-
-3. **Code style & formatting**:
-
-   * All code must compile with **zero warnings** on the latest stable Rust.
-   * Additional **lint rules** are configured in `lib.rs` and must be respected.
-   * Before creating a pull request, please always run:
-
-     ```bash
-     cargo +nightly fmt --all
-     cargo clippy --all-targets -- -D warnings
-     cargo test --all
-     ```
-
-4. **Commit and Push**:
-
-   Commit your changes with a clear message and push them to your fork.
-
-   ```bash
-   git commit -m "feat(symbolic): add new integration method"
-   ```
-
-5. **Open a Pull Request**: Open a PR against the `main` branch of the `Apich-Organization/rssn` repository. Please provide a clear description of your changes.
-
----
-
-## 🚀 Roadmap: C++ Adapter for FFI
-
-We aim to provide a first-class experience for C++ users. While the C-style FFI is functional, it is not idiomatic for C++ developers. We are looking for contributors to help create a modern, header-only C++ wrapper library.
-
-### Goal
-
-The goal is to create a `rssn.hpp` that provides a clean, object-oriented C++ interface over the raw C FFI.
-
-<details>
-<summary>Click for C++ Adapter Design Details</summary>
-
-### Core Design: `RssnExpr` Class
-
-The central piece of the adapter would be a `RssnExpr` class that wraps the `*mut Expr` handle.
-
-```cpp
-#include <string>
-#include <memory>
-#include <stdexcept> 
-
-// Forward declarations of the C FFI functions
-extern "C" {
-    struct Expr;
-    Expr* expr_from_json(const char* json_ptr);
-    void expr_free(Expr* handle);
-    char* expr_to_string(Expr* handle);
-    // ... other functions
-}
-
-class RssnExpr {
-private:
-    Expr* handle_ = nullptr;
-
-public:
-    // Constructor is private to force creation via factory methods
-    explicit RssnExpr(Expr* handle) : handle_(handle) {}
-
-    // RAII: Destructor to automatically free the Rust object
-    ~RssnExpr() {
-        if (handle_) {
-            expr_free(handle_);
-        }
-    }
-
-    // Disable copy constructor and assignment to prevent double-freeing
-    RssnExpr(const RssnExpr&) = delete;
-    RssnExpr& operator=(const RssnExpr&) = delete;
-
-    // Enable move semantics
-    RssnExpr(RssnExpr&& other) noexcept : handle_(other.handle_) {
-        other.handle_ = nullptr; // Prevent the moved-from object from freeing the handle
-    }
-    RssnExpr& operator=(RssnExpr&& other) noexcept {
-        if (this != &other) {
-            if (handle_) {
-                expr_free(handle_);
-            }
-            handle_ = other.handle_;
-            other.handle_ = nullptr;
-        }
-        return *this;
-    }
-
-    // Static factory method
-    static RssnExpr fromJson(const std::string& json_str) {
-        Expr* handle = expr_from_json(json_str.c_str());
-        if (!handle) {
-            throw std::runtime_error("Failed to create Expr from JSON");
-        }
-        return RssnExpr(handle);
-    }
-
-    // Method to wrap an FFI function
-    RssnExpr simplify() {
-        Expr* new_handle = expr_simplify(handle_);
-        if (!new_handle) {
-            throw std::runtime_error("Failed to simplify expression");
-        }
-        return RssnExpr(new_handle);
-    }
-
-    // Method to wrap a function that returns a string
-    std::string toString() {
-        char* c_str = expr_to_string(handle_);
-        std::string str(c_str);
-        free_string(c_str); // Remember to free the string from Rust
-        return str;
-    }
-};
+```console
+cargo test --locked -p rssn --test interp_shape_preserving
 ```
 
-### Key Responsibilities for the Contributor
+For a change to a numerical algorithm, include a reference value, residual, conservation law or limiting case that would detect the failure. For a performance change, report the input size, build profile, backend and before/after timings on the same machine.
 
-1.  **RAII and Memory Management**: Implement robust RAII to ensure that no memory is leaked.
-2.  **JSON Integration**: The C++ adapter will need a dependency on a JSON library (like `nlohmann/json`) to construct and parse JSON strings.
-3.  **Error Handling**: Translate FFI error-reporting (e.g., via JSON) into idiomatic C++ exceptions or error codes.
-4.  **API Design**: Design an intuitive C++ API that hides the complexity of the underlying C FFI.
-5.  **Build System Integration**: Provide a simple CMake/Makefile example to show how a C++ project can use the adapter.
+## Find the implementation and its checks
 
-If you are interested in leading this effort, please open an issue on GitHub to discuss the design further!
+| Change | Sources | Relevant CI checks |
+|---|---|---|
+| Rewrites, assumptions, units | `src/rules`, `src/graph`, `src/dim` | `bazel test //:rust_all_features_test //:contracts_test` |
+| Numerical methods, simulation, execution | `src/kernels`, `src/sim`, `src/backend` | `bazel test //:rust_all_features_test`. For device changes, run `bazel test //:gpu_test` on a wgpu adapter. |
+| Host operators and generated contracts | `src/kernel`, `tools/rssn-api-gen` | `bazel test //:api_generator_test //:contracts_test` |
+| C ABI and language bindings | `src/ffi`, `bindings` | `bazel test //:headers_check_test //:ffi_native_clients_test //:bindings_check_test //:bindings_test` |
+| Guides and runnable examples | `docs`, `examples` | `bazel test //:docs_test` |
 
-</details>
+Keep published operator names and keys stable. For a generated numerical operator, register its Rust path and dimensional policy in `tools/rssn-api-gen/codec-policy.tsv`. For a directly registered operator, supply its dimension rule, signature or dynamic typing reason, and manifest documentation. After a C ABI change, regenerate the headers with `bazel run //:refresh_headers`. [Operator generation](tools/rssn-api-gen/README.md) · [Host contract](docs/KERNEL.md)
 
----
+Run `bazel test //:fmt_test //:clippy_test` for Rust changes. The build guide lists the formatting toolchain, language runtimes, and smaller test batches for machines with limited disk space. [Build guide](docs/BUILDING.md) · [Architecture](ARCHITECTURE.md)
 
-## 🙏 Acknowledgements
+## Submit the change
 
-Contributors are credited in release notes and on the GitHub page.
-We value every contribution, from fixing typos to implementing new solvers.
+Keep the pull request focused. Include the problem, the relevant behavior before and after the change, and the test command you ran. For confidential reports, use the [security policy](SECURITY.md).
 
-Thank you for making **rssn** better!
+To submit a signed commit with a Developer Certificate of Origin (DCO) sign-off, review the certificate, configure your Git identity and signing key, and run `git commit -s -S` after staging your change. Lowercase `-s` adds your `Signed-off-by` trailer. Uppercase `-S` signs the commit with your configured key. Inspect both with `git log -1 --show-signature --format=full`. [DCO 1.1](https://developercertificate.org/) · [Git commit options](https://git-scm.com/docs/git-commit)
