@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include "bench_clock.h"
 
 enum { ROWS = 256 };
 extern double pack_live_scalars(double *);
@@ -14,13 +14,6 @@ double opaque_scale(double *input) {
   input[0] += 0.125;
   input[1] += 0.0625;
   return scale;
-}
-
-static uint64_t now_ns(void) {
-  struct timespec ts;
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-    exit(EXIT_FAILURE);
-  return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec;
 }
 
 int main(int argc, char **argv) {

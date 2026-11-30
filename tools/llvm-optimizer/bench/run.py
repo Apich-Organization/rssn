@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+from affinity import available_cpus, pin_cpu
 from callback_ir import kernel
 
 BENCH = Path(__file__).resolve().parent
@@ -80,23 +81,24 @@ def ir_build(args, root, suite, ir, runner, symbol):
     )
 
     def emit(ir, mode):
-        binary = root / f"{suite}-{mode}"
+        binary = root / f"{suite}-{mode}{args.exe_suffix}"
         asm = binary.with_suffix(".s")
         obj = binary.with_suffix(".o")
         opts = [args.llc, "-mcpu=native", "-O3", ir]
         build([*opts, "-o", asm], env=tool_env)
         build([*opts, "-filetype=obj", "-o", obj], env=tool_env)
-        build([args.cc, "-O3", BENCH / runner, obj, "-o", binary])
+        target = [f"--target={args.host}"] if os.name == "nt" else []
+        build([args.cc, *target, "-O3", BENCH / runner, obj, "-o", binary], env=tool_env)
         return binary, stack_counts(asm, symbol)
 
     return emit(base, "off"), emit(optimized, "transform")
 
 
 def abi_build(args, root, mode):
-    executable = root / f"abi-{mode}"
+    executable = root / f"abi-{mode}{args.exe_suffix}"
     asm, ir = executable.with_suffix(".s"), executable.with_suffix(".ll")
     env = dict(
-        os.environ,
+        os.environ | args.llvm_env,
         RUSTC_BOOTSTRAP="1",
         RSSN_SPILL_MODE="off",
         RSSN_SPILL_FILTER="rssn_abi_mix",
@@ -142,7 +144,7 @@ def fft_build(args, root, mode):
         "-Cllvm-args=-pass-remarks-analysis=rssn-spill-pressure",
     ]
     env = dict(
-        os.environ,
+        os.environ | args.llvm_env,
         RUSTC_BOOTSTRAP="1",
         RUSTC=args.rustc,
         RSSN_SPILL_MODE=mode,
@@ -166,7 +168,7 @@ def fft_build(args, root, mode):
         command.append("--offline")
     # Cargo may store intermediate outputs in a separate build directory.
     build([*command, "--", f"--emit=asm={asm},link"], env=env, log=root / f"rustfft-{mode}.log")
-    return target_dir / "release" / TARGET, stack_counts(asm, "7rustfft")
+    return target_dir / "release" / (TARGET + args.exe_suffix), stack_counts(asm, "7rustfft")
 
 
 def probe(binary, arguments, runner=()):
@@ -221,11 +223,11 @@ def main():
     parser.add_argument("--llvm-env", action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--rustc", default="rustc")
     parser.add_argument("--cargo", default="cargo")
-    parser.add_argument("--cc", default="cc")
+    parser.add_argument("--cc", default="clang" if os.name == "nt" else "cc")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--jobs", type=int, default=1)
-    cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else ()
-    parser.add_argument("--cpu", type=int, default=min(cpus) if cpus else None)
+    cpus = available_cpus()
+    parser.add_argument("--cpu", type=int, default=min(cpus) if cpus and sys.platform == "linux" else None)
     parser.add_argument("--pairs", type=int, default=11)
     parser.add_argument("--plan-width", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--fft-rounds", type=int, default=24000)
@@ -237,6 +239,13 @@ def main():
         parser.error("positive jobs and rounds and at least 3 pairs are required")
     if args.cpu is not None and args.cpu not in cpus:
         parser.error("--cpu must be in the current process affinity mask")
+    rustc_version = subprocess.check_output([args.rustc, "-vV"], text=True)
+    args.host = next(line.removeprefix("host: ") for line in rustc_version.splitlines() if line.startswith("host: "))
+    args.exe_suffix = ".exe" if "-windows-" in args.host else ""
+    # Only the regcall rewrite requires the Linux x86-64 calling convention.
+    abi_available = args.host.startswith("x86_64-") and "-linux-" in args.host
+    if args.suite == "abi" and not abi_available:
+        parser.error("the ABI rewrite benchmark requires an x86-64 Linux target")
     args.plugin = args.plugin.resolve(strict=True)
     args.work_dir.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="ab-", dir=args.work_dir.resolve()))
@@ -245,6 +254,8 @@ def main():
     setups = []
     stacks = {}
     for suite in ("callback", "lanes", "abi", "rustfft"):
+        if suite == "abi" and not abi_available:
+            continue
         if args.suite not in ("all", suite) and not (
             args.suite == "both" and suite in ("callback", "rustfft")
         ):
@@ -252,12 +263,15 @@ def main():
         start = time.monotonic()
         if suite == "callback":
             baseline, experiment = ir_build(
-                args, root, suite, kernel(), "callback_runner.c", "rssn_callback_kernel"
+                args, root, suite, kernel(target=args.host), "callback_runner.c", "rssn_callback_kernel"
             )
             cases = [(suite, [args.callback_rounds])]
         elif suite == "lanes":
             baseline, experiment = ir_build(
-                args, root, suite, (BENCH.parent / "tests/fusion.ll").read_text(),
+                args, root, suite,
+                (BENCH.parent / "tests/fusion.ll").read_text(encoding="utf-8").replace(
+                    'target triple = "x86_64-unknown-linux-gnu"', f'target triple = "{args.host}"', 1
+                ),
                 "lane_runner.c", "pack_live_scalars",
             )
             cases = [(suite, [args.callback_rounds])]
@@ -278,11 +292,15 @@ def main():
         setups.extend((name, baseline[0], experiment[0], opts) for name, opts in cases)
 
     if args.cpu is not None:
-        os.sched_setaffinity(0, {args.cpu})
+        try:
+            pin_cpu(args.cpu)
+        except (OSError, ValueError) as error:
+            parser.error(f"--cpu: {error}")
     results = {
         "cpu": args.cpu,
         "plan_width": args.plan_width,
-        "rustc": subprocess.check_output([args.rustc, "-vV"], text=True),
+        "rustc": rustc_version,
+        "skipped_suites": {"abi": "requires x86-64 Linux"} if args.suite == "all" and not abi_available else {},
         "stack_annotations": stacks,
         "timings": {},
     }

@@ -731,15 +731,16 @@ def llvm_count_exp_build(build, args):
 
 
 def llvm_benchmark_ci(build, args):
-    parser = argparse.ArgumentParser(description="Run the Linux LLVM benchmark suite")
+    parser = argparse.ArgumentParser(description="Run the LLVM benchmark suites supported by the host")
     parser.add_argument("--reports-dir", required=True, type=Path)
     options = parser.parse_args(args)
     build.assert_native()
-    if not (build.target.startswith("x86_64-") and "-linux-" in build.target):
-        parser.error("the LLVM CI suite requires x86-64 Linux")
     caller = Path(build.env.get("BUILD_WORKING_DIRECTORY", str(build.workspace)))
     reports = (caller / options.reports_dir).resolve()
     llvm_benchmark(build, ["--suite", "all", "--pairs", "3", "--work-dir", str(reports)])
+    if not (build.target.startswith("x86_64-") and "-linux-" in build.target):
+        print(f"The Linux x86-64 zstd and libm studies are unavailable on {build.target}.")
+        return
 
     rssn = build.root
     fixtures = rssn / "tests/fixtures"

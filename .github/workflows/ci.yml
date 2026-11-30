@@ -127,9 +127,23 @@ jobs:
         run: printf 'CARGO_TARGET_DIR=%s/cargo-matrix\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Install Linux target compiler and runtime
         if: runner.os == 'Linux'
-        run: bash .github/scripts/linux-target.sh "$RUST_TARGET"
+        run: python3 .github/scripts/prepare-target.py "$RUST_TARGET"
       - name: Verify that target binaries and their children execute
-        run: bash .github/scripts/verify-target.sh "$RUST_TARGET"
+        run: python .github/scripts/verify-target.py "$RUST_TARGET"
+      - name: Check portable maintainer entry points
+        if: matrix.channel == 'stable' && matrix.features == 'minimal'
+        run: |
+          python .github/scripts/release-linux-sdk.py --help
+          python tools/llvm-optimizer/bench/compare.py --help
+          python tools/llvm-optimizer/bench/callback_ir.py --target "$RUST_TARGET" > "$RUNNER_TEMP/callback.ll"
+      - name: Check PowerShell entry points
+        if: matrix.channel == 'stable' && matrix.features == 'minimal' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ./.github/scripts/verify-target.ps1 "$env:RUST_TARGET"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./.github/scripts/release-linux-sdk.ps1 --help
+          exit $LASTEXITCODE
       - name: Test, document and build the workspace
         run: |
           flags=(--compile-example backend_timing --compile-example engine_timing)

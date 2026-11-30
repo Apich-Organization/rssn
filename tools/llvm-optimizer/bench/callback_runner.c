@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include "bench_clock.h"
 
 enum { ELEMENTS = 48, ROWS = 256 };
 
@@ -14,13 +14,6 @@ double rssn_gain(uint64_t key) {
   key ^= key >> 17;
   key *= UINT64_C(0x9e3779b97f4a7c15);
   return 0.5 + (double)(key >> 52) * (1.0 / 4096.0);
-}
-
-static uint64_t now_ns(void) {
-  struct timespec ts;
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-    exit(EXIT_FAILURE);
-  return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec;
 }
 
 int main(int argc, char **argv) {

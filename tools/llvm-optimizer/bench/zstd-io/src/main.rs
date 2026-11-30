@@ -10,6 +10,7 @@ use std::hint::black_box;
 use std::path::Path;
 use std::time::Duration;
 
+#[cfg(unix)]
 fn time() -> Duration {
     let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
     assert_eq!(
@@ -21,6 +22,50 @@ fn time() -> Duration {
         ts.tv_sec.try_into().unwrap(),
         ts.tv_nsec.try_into().unwrap(),
     )
+}
+
+#[cfg(windows)]
+fn time() -> Duration {
+    use std::ffi::c_void;
+
+    // FILETIME is two DWORDs and records time in 100 ns ticks.
+    type FileTime = [u32; 2];
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn GetThreadTimes(
+            thread: *mut c_void,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    let (mut creation, mut exit, mut kernel, mut user) = ([0; 2], [0; 2], [0; 2], [0; 2]);
+    // The handle is the current-thread pseudo-handle. All outputs are writable FILETIMEs.
+    let result = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    assert_ne!(
+        result,
+        0,
+        "GetThreadTimes: {}",
+        std::io::Error::last_os_error()
+    );
+    let ticks = |value: FileTime| (u64::from(value[1]) << 32) | u64::from(value[0]);
+    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn time() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
 }
 
 fn generated_parquet() -> Vec<u8> {

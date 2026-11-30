@@ -75,3 +75,13 @@ bazel run --repo_env=RSSN_LLVM_CONFIG="$(command -v llvm-config-23)" \
 ```
 
 Supports `--opt`, `--llc`, `--jobs`, `--pairs`, `--work-dir`, and `--cpu`. Runs interleaved A/B and B/A builds in isolated directories with whole-array bitwise hash verification and LLVM `Spill`/`Reload` remark accounting.
+
+The benchmark drivers use the native Rust host triple on Linux, Windows, and
+macOS. Windows uses Clang for the C runners. The register-call rewrite and the
+preload-based libm probe still require their Linux ABIs. CPU pinning is optional
+and is available on Linux and Windows.
+
+The Linux SDK packaging entry point also accepts prebuilt libraries via
+`--libraries`. Run `python .github/scripts/release-linux-sdk.py --help` or
+`./.github/scripts/release-linux-sdk.ps1 --help`. The container engine must
+be able to run Linux images for the selected architecture.

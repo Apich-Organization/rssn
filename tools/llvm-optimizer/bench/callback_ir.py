@@ -1,13 +1,16 @@
 """Generate a late-IR SIMD kernel with independent data live across an ABI call."""
 
 import argparse
+import re
 
 LANES = 4
 
 
-def kernel(vectors=12):
+def kernel(vectors=12, target="x86_64-unknown-linux-gnu"):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", target):
+        raise ValueError(f"invalid LLVM target triple: {target!r}")
     ir = [
-        'target triple = "x86_64-unknown-linux-gnu"',
+        f'target triple = "{target}"',
         "declare double @rssn_gain(i64) nounwind nofree nosync willreturn memory(none)",
         "",
         "define void @rssn_callback_kernel(ptr noundef noalias readonly %input,",
@@ -36,4 +39,6 @@ def kernel(vectors=12):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vectors", type=int, default=12, choices=range(4, 17))
-    print(kernel(parser.parse_args().vectors), end="")
+    parser.add_argument("--target", default="x86_64-unknown-linux-gnu", help="LLVM target triple")
+    args = parser.parse_args()
+    print(kernel(args.vectors, args.target), end="")
