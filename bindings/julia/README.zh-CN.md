@@ -17,9 +17,20 @@ compute(diff(sin(x) * cos(x), x), cfg).value           # 1.0
 
 ## 安装
 
+从 Julia General Registry 安装：
+
+```julia
+# not run: the installation step
+using Pkg
+Pkg.add("RSSN")
+using RSSN
+```
+
+如需从源码仓库开发或指定自定义构建的动态库：
+
 ```sh
-julia --project=bindings/julia -e 'using Pkg; Pkg.instantiate()'
 export RSSN_LIB=/path/to/library-directory
+julia --project=bindings/julia -e 'using Pkg; Pkg.instantiate()'
 ```
 
 未设置 `RSSN_LIB` 时，包会依次查找 `lib/`、分发根目录、Bazel FFI 输出目录（`bazel-bin/ffi_distribution/ffi`、`bazel-bin/ffi_distribution_portable/ffi`、`bazel-bin/ffi_dev/ffi`）、Cargo 输出目录与系统加载路径。可通过 `RSSN.libpath()` 查看当前库路径，或在创建会话前调用 `RSSN.set_library!(path)`。

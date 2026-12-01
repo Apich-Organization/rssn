@@ -19,12 +19,23 @@ compute(diff(sin(x) * cos(x), x), cfg).value           # 1.0
 
 ## Install
 
-```sh
-julia --project=bindings/julia -e 'using Pkg; Pkg.instantiate()'
-export RSSN_LIB=/path/to/library-directory  # a full shared-library path also works
+Install from the Julia General Registry:
+
+```julia
+# not run: the installation step
+using Pkg
+Pkg.add("RSSN")
+using RSSN
 ```
 
-Or develop it into an environment:
+To develop from a source checkout or point at a custom shared-library build:
+
+```sh
+export RSSN_LIB=/path/to/library-directory  # a full shared-library path also works
+julia --project=bindings/julia -e 'using Pkg; Pkg.instantiate()'
+```
+
+Or develop the local checkout into an environment:
 
 ```julia
 # not run: the installation step
@@ -297,6 +308,6 @@ julia --project=bindings/julia bindings/julia/test/runtests.jl
 python bindings/tests/run_readme_examples.py julia   # every example in this file
 ```
 
-`test/runtests.jl` runs the cross-language table in `bindings/tests/cases.tsv`
-plus Julia-specific tests (the JSON codec, `Base` extensions, the row-major
-tensor, unit and constant tables).
+`test/runtests.jl` runs the cross-language table in `test/cases.tsv` (synced from
+`bindings/tests/cases.tsv`) plus Julia-specific tests (the JSON codec, `Base`
+extensions, the row-major tensor, unit and constant tables).

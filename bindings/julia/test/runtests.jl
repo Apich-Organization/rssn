@@ -24,7 +24,7 @@ using RSSN
     end
 end
 
-const CASES = normpath(joinpath(HERE, "..", "..", "tests", "cases.tsv"))
+const CASES = joinpath(HERE, "cases.tsv")
 
 struct Case
     name::String
