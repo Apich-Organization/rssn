@@ -47,7 +47,7 @@ RSSN's Rust API `kernels::oscillatory::levin_2d` integrates complex amplitudes o
 
 | Test | Measured result |
 |---|---|
-| Interior saddle, $e^{4096 ixy}$ on $[-1,1]^2$ | Absolute error $6.34\times10^{-15}$ against $4\operatorname{Si}(4096)/4096$. |
+| Interior saddle, $e^{4096 ixy}$ on $[-1,1]^2$ | Absolute error $6.34\times10^{-15}$ against $4\mathrm{Si}(4096)/4096$. |
 | Smooth coupled phase, frequency 2048 | **0.35 ms** with Levin and **20.2 ms** with tensor Gauss–Legendre. Both had absolute error below $2\times10^{-15}$. |
 
 The benchmark used 12 Chebyshev points per axis and precomputed Gauss nodes and weights. Times are nine-run single-thread medians on a Core Ultra 7 258V with Rust 1.100 and `opt-level=1`. Gauss–Legendre was faster on the saddle case and on the coupled-phase case at frequency 128. [Regression and benchmark](tests/levin_2d.rs) · [Chen et al., §5](https://arxiv.org/abs/2506.02424)
