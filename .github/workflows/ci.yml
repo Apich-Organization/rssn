@@ -404,7 +404,7 @@ jobs:
   llvm-benchmarks:
     name: LLVM benchmarks (Linux x86-64)
     if: github.event_name == 'workflow_dispatch' && inputs.llvm_benchmarks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -446,7 +446,7 @@ jobs:
 
   release-policy:
     name: Release CPU policy and LLVM optimizer regressions
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
