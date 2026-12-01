@@ -248,7 +248,7 @@ jobs:
           python .github/scripts/verify-target.py "$RUST_TARGET"
           cargo rustc --locked --target "$RUST_TARGET" --profile ffi --all-features --lib --crate-type staticlib,cdylib
           python .github/scripts/package-sdk.py "$RUST_TARGET" "$DIST_NAME" "$CARGO_TARGET_DIR/$RUST_TARGET/ffi" dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rssn-${{ matrix.target }}
           if-no-files-found: error
@@ -276,7 +276,7 @@ jobs:
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
@@ -420,7 +420,7 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only) }}
         with:
           path: dist
