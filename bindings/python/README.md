@@ -193,8 +193,8 @@ strict = (rssn.Config().dimension("x", "m").dimension("y", "s")
 try:
     s.compute("x + y", strict)
 except rssn.RssnError as error:
-    error.status.name                  # 'dimension'
-    error                              # dimension mismatch in `x + y`: Length vs Time
+    error.status.name                  # 'DIMENSION'
+    error                              # dimension: dimension mismatch in `x + y`: Length vs Time
 ```
 
 ## Workflow: choosing a backend
