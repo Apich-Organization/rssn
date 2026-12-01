@@ -19,16 +19,19 @@ compute(diff(sin(x) * cos(x), x), cfg).value           # 1.0
 
 ## Install
 
-Install from the Julia General Registry:
+Install from the GitHub repository (and point `RSSN_LIB` to a prebuilt shared library from [GitHub Releases](https://github.com/Apich-Organization/rssn/releases) or a local build):
 
 ```julia
 # not run: the installation step
 using Pkg
-Pkg.add("RSSN")
-using RSSN
+Pkg.add(url="https://github.com/Apich-Organization/rssn", subdir="bindings/julia")
 ```
 
-To develop from a source checkout or point at a custom shared-library build:
+```sh
+export RSSN_LIB=/path/to/library-directory  # a full shared-library path also works
+```
+
+To develop from a local source checkout:
 
 ```sh
 export RSSN_LIB=/path/to/library-directory  # a full shared-library path also works

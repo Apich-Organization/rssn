@@ -17,16 +17,19 @@ compute(diff(sin(x) * cos(x), x), cfg).value           # 1.0
 
 ## 安装
 
-从 Julia General Registry 安装：
+通过 GitHub 仓库地址安装（并配合 [GitHub Releases](https://github.com/Apich-Organization/rssn/releases) 的预编译动态库或本地构建设置 `RSSN_LIB`）：
 
 ```julia
 # not run: the installation step
 using Pkg
-Pkg.add("RSSN")
-using RSSN
+Pkg.add(url="https://github.com/Apich-Organization/rssn", subdir="bindings/julia")
 ```
 
-如需从源码仓库开发或指定自定义构建的动态库：
+```sh
+export RSSN_LIB=/path/to/library-directory
+```
+
+如需从本地源码仓库开发：
 
 ```sh
 export RSSN_LIB=/path/to/library-directory
