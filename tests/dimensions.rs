@@ -949,6 +949,12 @@ fn astronomy_and_cgs_units_carry_their_exact_si_scales() {
         (amps_per_metre / want - 1.0).abs() < 1e-15,
         "{amps_per_metre}"
     );
+    // The barye is the CGS pressure (`1 dyn/cm^2 = 0.1 Pa`), so it must carry
+    // the pressure dimension like the pascal; the registry had `Time^-1`
+    // instead of `Time^-2` in its exponent vector (#318).
+    let barye = rssn::dim::units::resolve("Ba").unwrap_or_else(|e| panic!("{e}"));
+    let pascal = rssn::dim::units::resolve("Pa").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(barye.dimension, pascal.dimension);
     // A prefixed astronomical unit of length works like any other.
     let kiloparsec = rssn::dim::units::resolve("kpc").unwrap_or_else(|e| panic!("{e}"));
     let parsec = rssn::dim::units::resolve("pc").unwrap_or_else(|e| panic!("{e}"));

@@ -34,7 +34,7 @@ inline constexpr UnitDef kUnits[] = {
      "0.1"},
     {"B", "B", "dimless", "8", "1", 0, nullptr, nullptr, false, true,
      "dimensionless", "0.1"},
-    {"Ba", "Ba", "Length^-1*Mass*Time^-1", "1", "10", 0, nullptr, nullptr,
+    {"Ba", "Ba", "Length^-1*Mass*Time^-2", "1", "10", 0, nullptr, nullptr,
      false, false, "derived", "0.1"},
     {"Bq", "Bq", "Time^-1", "1", "1", 0, nullptr, nullptr, false, true, "time",
      "0.1"},

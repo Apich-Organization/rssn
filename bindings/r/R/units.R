@@ -9,7 +9,7 @@ UNITS <- list()
 
 UNITS[["A"]] <- list(name = "A", display = "A", dimension = "Current", numer = "1", denom = "1", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c(), prefixable = TRUE, category = "current", since = "0.1")
 UNITS[["B"]] <- list(name = "B", display = "B", dimension = "dimless", numer = "8", denom = "1", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c("byte"), prefixable = TRUE, category = "dimensionless", since = "0.1")
-UNITS[["Ba"]] <- list(name = "Ba", display = "Ba", dimension = "Length^-1*Mass*Time^-1", numer = "1", denom = "10", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c(), prefixable = FALSE, category = "derived", since = "0.1")
+UNITS[["Ba"]] <- list(name = "Ba", display = "Ba", dimension = "Length^-1*Mass*Time^-2", numer = "1", denom = "10", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c(), prefixable = FALSE, category = "derived", since = "0.1")
 UNITS[["Bq"]] <- list(name = "Bq", display = "Bq", dimension = "Time^-1", numer = "1", denom = "1", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c(), prefixable = TRUE, category = "time", since = "0.1")
 UNITS[["C"]] <- list(name = "C", display = "C", dimension = "Time*Current", numer = "1", denom = "1", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c(), prefixable = TRUE, category = "derived", since = "0.1")
 UNITS[["Da"]] <- list(name = "Da", display = "Da", dimension = "Mass", numer = "8302695333", denom = "5000000000000000000000000000000000000", pi = 0L, offset_numer = NULL, offset_denom = NULL, affine = FALSE, aliases = c("u"), prefixable = TRUE, category = "mass", since = "0.1")
