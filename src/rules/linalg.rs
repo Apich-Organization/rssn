@@ -399,7 +399,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "lu",
             Arity::Fixed(1),
             Request::Lu,
-            "`lu(A)`: LU factorization `list(L, U, P)` with `P A = L U`.",
+            "`lu(A)`: LU factorization `list(P, L, U)` with `P A = L U`.",
         ),
         (
             "qr",

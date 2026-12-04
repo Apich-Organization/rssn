@@ -20780,7 +20780,7 @@ def lt(a, b, *, session=None):
 
 def lu(A, *, session=None):
     """
-    `lu(A)`: LU factorization `list(L, U, P)` with `P A = L U`.
+    `lu(A)`: LU factorization `list(P, L, U)` with `P A = L U`.
     Returns an unevaluated term; call ``Session.compute`` to reduce it.
     """
     return _apply("lu", (A,), session)
