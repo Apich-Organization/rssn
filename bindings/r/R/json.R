@@ -220,6 +220,7 @@ json_encode <- function(value, auto_unbox = TRUE) {
         position <- regexpr("[\\\\]u[0-9a-fA-F]{4}", token)
         if (position < 0L) break
         code <- strtoi(substr(token, position + 2L, position + 5L), 16L)
+        if (code == 0L) stop("U+0000 is not representable in an R string")
         token <- paste0(substr(token, 1L, position - 1L), intToUtf8(code),
                         substr(token, position + 6L, nchar(token)))
     }

@@ -35,5 +35,13 @@ check("large array member", identical(decoded[[5000L]]$v[[1L]], 1.5))
 check("large array null", is.null(decoded[[1L]]$v[[2L]]))
 check("large array string", identical(decoded[[1L]]$v[[3L]], "x"))
 check("round trip of the document", identical(json_decode(json_encode(decoded)), decoded))
+
+# U+0000 cannot be stored in an R string; decoding must not silently drop it.
+nul_escape <- paste0('"a', intToUtf8(92), 'u0000', 'b"')
+check("NUL escape rejected",
+      inherits(try(json_decode(nul_escape), silent = TRUE), "try-error"))
+nul_key <- paste0('{"a', intToUtf8(92), 'u0000', 'b":1}')
+check("NUL key rejected",
+      inherits(try(json_decode(nul_key), silent = TRUE), "try-error"))
 cat("all json checks pass
 ")
