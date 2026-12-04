@@ -41,7 +41,7 @@ class Unit:
 UNITS: dict[str, Unit] = {
     "A": Unit(name="A", display='A', dimension="Current", numer="1", denom="1", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=(), prefixable=True, category="current", since="0.1"),
     "B": Unit(name="B", display='B', dimension="dimless", numer="8", denom="1", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=('byte',), prefixable=True, category="dimensionless", since="0.1"),
-    "Ba": Unit(name="Ba", display='Ba', dimension="Length^-1*Mass*Time^-1", numer="1", denom="10", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=(), prefixable=False, category="derived", since="0.1"),
+    "Ba": Unit(name="Ba", display='Ba', dimension="Length^-1*Mass*Time^-2", numer="1", denom="10", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=(), prefixable=False, category="derived", since="0.1"),
     "Bq": Unit(name="Bq", display='Bq', dimension="Time^-1", numer="1", denom="1", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=(), prefixable=True, category="time", since="0.1"),
     "C": Unit(name="C", display='C', dimension="Time*Current", numer="1", denom="1", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=(), prefixable=True, category="derived", since="0.1"),
     "Da": Unit(name="Da", display='Da', dimension="Mass", numer="8302695333", denom="5000000000000000000000000000000000000", pi=0, offset_numer=None, offset_denom=None, affine=False, aliases=('u',), prefixable=True, category="mass", since="0.1"),

@@ -416,7 +416,7 @@ pub(crate) fn table() -> &'static HashMap<&'static str, Def> {
         add("St", [2, 0, -1, 0, 0, 0, 0], "1/10000", false);
         add("G", [0, 1, -2, -1, 0, 0, 0], "1/10000", false);
         add("Mx", [2, 1, -2, -1, 0, 0, 0], "1/100000000", false);
-        add("Ba", [-1, 1, -1, 0, 0, 0, 0], "1/10", false);
+        add("Ba", [-1, 1, -2, 0, 0, 0, 0], "1/10", false);
         // The oersted is `1000/(4 pi) A/m`, so its scale carries a power of pi
         // rather than a rational alone.
         t.insert(

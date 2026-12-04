@@ -25,7 +25,7 @@ end
 const UNITS = Dict{String, UnitDef}(
     "A" => UnitDef("A", "A", "Current", "1", "1", 0, nothing, nothing, false, [], true, "current", "0.1"),
     "B" => UnitDef("B", "B", "dimless", "8", "1", 0, nothing, nothing, false, ["byte"], true, "dimensionless", "0.1"),
-    "Ba" => UnitDef("Ba", "Ba", "Length^-1*Mass*Time^-1", "1", "10", 0, nothing, nothing, false, [], false, "derived", "0.1"),
+    "Ba" => UnitDef("Ba", "Ba", "Length^-1*Mass*Time^-2", "1", "10", 0, nothing, nothing, false, [], false, "derived", "0.1"),
     "Bq" => UnitDef("Bq", "Bq", "Time^-1", "1", "1", 0, nothing, nothing, false, [], true, "time", "0.1"),
     "C" => UnitDef("C", "C", "Time*Current", "1", "1", 0, nothing, nothing, false, [], true, "derived", "0.1"),
     "Da" => UnitDef("Da", "Da", "Mass", "8302695333", "5000000000000000000000000000000000000", 0, nothing, nothing, false, ["u"], true, "mass", "0.1"),
