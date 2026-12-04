@@ -437,6 +437,9 @@ pub enum ComputeError {
     NotNumeric(String),
     /// A dimension conflict in strict mode.
     Dimension(crate::graph::DimError),
+    /// Inputs fell outside the operator's domain (for instance a non-finite
+    /// initial objective or gradient in optimisation).
+    Domain(String),
     /// The rules derived that two different numbers are equal. This is a
     /// bug in a rule set; the session must be discarded.
     Inconsistent(String),
@@ -459,6 +462,7 @@ impl fmt::Display for ComputeError {
                 write!(f, "no numeric value could be determined for `{term}`")
             },
             | Self::Dimension(error) => write!(f, "{error}"),
+            | Self::Domain(what) => write!(f, "outside the domain of the operator: {what}"),
             | Self::Inconsistent(what) => write!(f, "rule set is unsound: derived {what}"),
         }
     }
@@ -915,6 +919,8 @@ impl Session {
     /// * [`ComputeError::ForeignTerm`] if `term` belongs to another session;
     /// * [`ComputeError::Rule`] if a rule set of `config` fails to install;
     /// * [`ComputeError::NotNumeric`] if a numeric target cannot be met;
+    /// * [`ComputeError::Dimension`] if a dimension conflict occurs in strict mode;
+    /// * [`ComputeError::Domain`] if an operator rejects inputs outside its domain;
     /// * [`ComputeError::Inconsistent`] if an unsound rule was detected.
     pub fn compute<'s>(
         &'s self,
@@ -1467,6 +1473,15 @@ fn run_job(
         }
         Some(answer.dimension)
     };
+    if failure.is_none()
+        && !reduced
+        && graph.has_domain_errors()
+        && let Some(message) = heavy_subterms(&graph, best)
+            .into_iter()
+            .find_map(|node| graph.class_domain_error(node).map(str::to_owned))
+    {
+        failure = Some(ComputeError::Domain(message));
+    }
     let numeric = if failure.is_none() && matches!(config.target, Target::Numeric { .. }) {
         // Prefer evaluating the chosen term; fall back to the kernel witness.
         graph

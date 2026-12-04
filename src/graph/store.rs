@@ -384,6 +384,7 @@ pub struct Graph {
     class_count: usize,
     unions: u64,
     conflicts: Vec<(Number, Number)>,
+    domain_errors: FastMap<NodeId, String>,
     scratch: Vec<u32>,
     /// Reused operand buffer of [`Graph::try_node`].
     operands: Vec<NodeId>,
@@ -438,6 +439,7 @@ impl Clone for Graph {
             class_count: self.class_count,
             unions: self.unions,
             conflicts: self.conflicts.clone(),
+            domain_errors: self.domain_errors.clone(),
             scratch: Vec::new(),
             operands: Vec::new(),
             assumptions: self.assumptions.clone(),
@@ -484,6 +486,7 @@ impl Graph {
             class_count: 0,
             unions: 0,
             conflicts: Vec::new(),
+            domain_errors: FastMap::default(),
             scratch: Vec::new(),
             operands: Vec::new(),
             assumptions: FastMap::default(),
@@ -730,6 +733,48 @@ impl Graph {
     #[must_use]
     pub fn conflicts(&self) -> &[(Number, Number)] {
         &self.conflicts
+    }
+
+    /// Records that reducing `node` failed because inputs fell outside the
+    /// operator's domain. Cleared automatically if `node` later reduces.
+    #[allow(clippy::single_call_fn)]
+    pub(crate) fn record_domain_error(
+        &mut self,
+        node: NodeId,
+        message: String,
+    ) {
+        self.domain_errors.insert(node, message);
+    }
+
+    /// Clears any recorded domain error for `node`.
+    #[allow(clippy::single_call_fn)]
+    pub(crate) fn clear_domain_error(
+        &mut self,
+        node: NodeId,
+    ) {
+        self.domain_errors.remove(&node);
+    }
+
+    /// Whether any node in the graph recorded a domain error.
+    #[must_use]
+    #[allow(clippy::single_call_fn)]
+    pub(crate) fn has_domain_errors(&self) -> bool {
+        !self.domain_errors.is_empty()
+    }
+
+    /// Recorded domain error for `node` or any member in its equivalence class.
+    #[must_use]
+    #[allow(clippy::single_call_fn)]
+    pub(crate) fn class_domain_error(
+        &self,
+        node: NodeId,
+    ) -> Option<&str> {
+        if let Some(message) = self.domain_errors.get(&node) {
+            return Some(message.as_str());
+        }
+        let class = self.find(node);
+        self.members(class)
+            .find_map(|member| self.domain_errors.get(&member).map(String::as_str))
     }
 
     /// All nodes built with `op`, in creation order (including redundant
