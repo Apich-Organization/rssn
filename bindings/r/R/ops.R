@@ -5094,7 +5094,7 @@ rssn_lt <- function(a, b, session = NULL) {
     .rssn_apply("lt", list(a, b), session)
 }
 
-# `lu(A)`: LU factorization `list(L, U, P)` with `P A = L U`.
+# `lu(A)`: LU factorization `list(P, L, U)` with `P A = L U`.
 rssn_lu <- function(A, session = NULL) {
     .rssn_apply("lu", list(A), session)
 }

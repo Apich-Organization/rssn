@@ -14009,7 +14009,7 @@ inline Term lt(const Term &a0, const Term &a1) {
   return apply("lt", args, 2);
 }
 
-/// `lu(A)`: LU factorization `list(L, U, P)` with `P A = L U`.
+/// `lu(A)`: LU factorization `list(P, L, U)` with `P A = L U`.
 inline Term lu(const Term &a0) {
   Term args[] = {a0};
   return apply("lu", args, 1);

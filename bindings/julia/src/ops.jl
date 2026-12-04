@@ -13625,7 +13625,7 @@ const OPERATOR_DOCS = Dict{String, String}(
     "lqr" => "`lqr(a, b, q, r)`: `list(K, P)`, the continuous linear-quadratic gain `K = R^-1 B' P` and the Riccati solution. Continuous linear-quadratic regulator: returns `(K, P)` with `K = R^{-1} B^T P`. # Errors As [`care`].\n\nReturns an unevaluated term; call `compute` to reduce it.",
     "lstsq" => "`lstsq(A, b)`: least-squares solution minimizing `||A x - b||_2`. Least-squares solution of `a x = b`.\n\nReturns an unevaluated term; call `compute` to reduce it.",
     "lt" => "`lt(a, b)`: strict less-than comparison `a < b`.\n\nReturns an unevaluated term; call `compute` to reduce it.",
-    "lu" => "`lu(A)`: LU factorization `list(L, U, P)` with `P A = L U`.\n\nReturns an unevaluated term; call `compute` to reduce it.",
+    "lu" => "`lu(A)`: LU factorization `list(P, L, U)` with `P A = L U`.\n\nReturns an unevaluated term; call `compute` to reduce it.",
     "lucas" => "`lucas(n)`: `n`-th Lucas number `L_n`.\n\nReturns an unevaluated term; call `compute` to reduce it.",
     "lyapunov_exponent" => "Computes the Lyapunov exponent `(1/n) * sum ln|f'(x_k)|` of 1D map `f` in `x` along the `n`-step orbit from `x0`. Estimates the Lyapunov exponent \$\\\\frac{1}{N} \\\\sum_{n=\\\\text{burn\\\\_in}}^{\\\\text{burn\\\\_in}+N-1} \\\\ln |f'(`z_n`)|\$. # Errors Returns an error for a zero step count or a zero or non-finite derivative along the orbit.\n\nReturns an unevaluated term; call `compute` to reduce it.",
     "m_e" => "`m_e`: electron rest mass in kg.\n\nReturns an unevaluated term; call `compute` to reduce it.",
