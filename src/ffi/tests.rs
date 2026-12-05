@@ -1690,3 +1690,62 @@ fn coherent_dimension_value_preserves_rank_shape_and_rejects_retagging() {
         rssn_session_free(session);
     }
 }
+
+#[test]
+fn optimization_domain_error_maps_to_invalid_argument_and_last_error() {
+    use std::mem::MaybeUninit;
+
+    let session = rssn_session_new();
+    // SAFETY: valid session handle and aligned stack outputs.
+    unsafe {
+        let mut answer = MaybeUninit::<RssnAnswer>::uninit();
+        for src in [
+            "nminimize(ln(x), list(x), list(-1))",
+            "nminimize(sqrt(x), list(x), list(-1))",
+            "nminimize(asin(x), list(x), list(2))",
+            "nmaximize(ln(x), list(x), list(-1))",
+        ] {
+            let term = rssn_term_parse(session, c(src).as_ptr());
+            assert_ne!(term, RSSN_NO_TERM);
+            assert_status(
+                rssn_compute(session, term, std::ptr::null(), answer.as_mut_ptr()),
+                RssnStatus::InvalidArgument,
+            );
+            assert!(
+                last_error().contains("outside the domain of the operator"),
+                "unexpected error for `{src}`: {}",
+                last_error()
+            );
+        }
+
+        let good = rssn_term_parse(session, c("nminimize(ln(x), list(x), list(1))").as_ptr());
+        let bad = rssn_term_parse(session, c("nminimize(ln(x), list(x), list(-1))").as_ptr());
+        let terms = [good, bad];
+        let mut answers = MaybeUninit::<[RssnAnswer; 2]>::uninit();
+        let mut statuses = MaybeUninit::<[RssnStatus; 2]>::uninit();
+        let mut metadata = MaybeUninit::<[RssnAnswerMetadata; 2]>::uninit();
+        assert_ok(rssn_compute_all_with_metadata(
+            session,
+            terms.as_ptr(),
+            terms.len(),
+            std::ptr::null(),
+            answers.as_mut_ptr().cast(),
+            statuses.as_mut_ptr().cast(),
+            metadata.as_mut_ptr().cast(),
+        ));
+        let statuses = statuses.assume_init();
+        assert_eq!(statuses, [RssnStatus::Ok, RssnStatus::InvalidArgument]);
+        let [first_answer, _] = answers.assume_init();
+        assert!(first_answer.reduced);
+        let [good_meta, bad_meta] = metadata.assume_init();
+        assert!(good_meta.message.is_null());
+        if !good_meta.dimension.is_null() {
+            let _ = owned(good_meta.dimension);
+        }
+        if !good_meta.diagnostic_codes.is_null() {
+            let _ = owned(good_meta.diagnostic_codes);
+        }
+        assert!(owned(bad_meta.message).contains("outside the domain of the operator"));
+        rssn_session_free(session);
+    }
+}

@@ -66,7 +66,8 @@
 //!    decoder to reject truncation.
 //! 3. **`RssnStatus` is the whole error vocabulary, and it is coarse.** Every
 //!    [`ComputeError`] variant maps to one code (`Rule`, `Parse`,
-//!    `UnknownOperator`, `NotNumeric`, `Dimension`, `Inconsistent`) as do the
+//!    `UnknownOperator`, `NotNumeric`, `Dimension`, `Inconsistent`, or
+//!    `InvalidArgument` for [`ComputeError::Domain`]) as do the
 //!    boundary errors (`NullArgument`, `InvalidUtf8`, `NoSuchTerm`, `NoValue`,
 //!    `InvalidArgument`, `Simulation`, `Panic`). The message is for humans
 //!    only: rssn makes no promise about its wording, so a host branches on
@@ -243,6 +244,7 @@ pub(crate) const fn status_of(e: &ComputeError) -> RssnStatus {
         | ComputeError::UnknownOperator(_) => RssnStatus::UnknownOperator,
         | ComputeError::NotNumeric(_) => RssnStatus::NotNumeric,
         | ComputeError::Dimension(_) => RssnStatus::Dimension,
+        | ComputeError::Domain(_) => RssnStatus::InvalidArgument,
         | ComputeError::Inconsistent(_) => RssnStatus::Inconsistent,
     }
 }

@@ -1891,8 +1891,20 @@ impl Kernel for Minimize {
         let &[f, vars, start] = cx.graph.children(node) else {
             return Outcome::Pass;
         };
-        self.minimize(cx, f, vars, start)
-            .map_or(Outcome::Pass, Outcome::Equal)
+        match self.minimize(cx, f, vars, start) {
+            | Ok(Some(reduced)) => {
+                cx.graph.clear_domain_error(node);
+                Outcome::Equal(reduced)
+            },
+            | Ok(None) => {
+                cx.graph.clear_domain_error(node);
+                Outcome::Pass
+            },
+            | Err(message) => {
+                cx.graph.record_domain_error(node, message);
+                Outcome::Pass
+            },
+        }
     }
 
     fn revisit(&self) -> bool {
@@ -1903,36 +1915,53 @@ impl Kernel for Minimize {
 }
 
 /// Bounds of a box `list(list(lo, hi), ...)`.
+#[allow(clippy::single_call_fn)]
 fn bounds(
     cx: &mut Cx<'_>,
     node: NodeId,
     dimension: usize,
-) -> Option<Vec<(f64, f64)>> {
-    let items = list_items(cx.graph, node)?;
+) -> Result<Option<Vec<(f64, f64)>>, String> {
+    let Some(items) = list_items(cx.graph, node) else {
+        return Ok(None);
+    };
     if items.len() != dimension {
-        return None;
+        return Ok(None);
     }
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let pair = list_items(cx.graph, item)?;
-        let &[lo, hi] = pair.as_slice() else {
-            return None;
+        let Some(pair) = list_items(cx.graph, item) else {
+            return Ok(None);
         };
-        let (lo, hi) = (value(cx, lo)?, value(cx, hi)?);
+        let &[lo, hi] = pair.as_slice() else {
+            return Ok(None);
+        };
+        let (Some(lo), Some(hi)) = (value(cx, lo)?, value(cx, hi)?) else {
+            return Ok(None);
+        };
         if lo >= hi {
-            return None;
+            return Err(format!(
+                "lower bound ({lo}) must be strictly less than upper bound ({hi})"
+            ));
         }
         out.push((lo, hi));
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 fn value(
     cx: &mut Cx<'_>,
     node: NodeId,
-) -> Option<f64> {
-    let term = best(cx.graph, node)?;
-    cx.graph.eval(term, cx.env).filter(|v| v.is_finite())
+) -> Result<Option<f64>, String> {
+    let Some(term) = best(cx.graph, node) else {
+        return Ok(None);
+    };
+    let Some(v) = cx.graph.eval(term, cx.env) else {
+        return Ok(None);
+    };
+    if !v.is_finite() {
+        return Err(format!("non-finite numeric value `{v}`"));
+    }
+    Ok(Some(v))
 }
 
 impl Minimize {
@@ -1942,13 +1971,23 @@ impl Minimize {
         f: NodeId,
         vars: NodeId,
         start: NodeId,
-    ) -> Option<NodeId> {
-        let vars = list_items(cx.graph, vars)?;
-        let symbols: Vec<SymbolId> = vars
+    ) -> Result<Option<NodeId>, String> {
+        let Some(vars) = list_items(cx.graph, vars) else {
+            return Ok(None);
+        };
+        let Some(symbols) = vars
             .iter()
             .map(|&v| cx.graph.symbol_of(v))
-            .collect::<Option<_>>()?;
-        let objective = best(cx.graph, f)?;
+            .collect::<Option<Vec<SymbolId>>>()
+        else {
+            return Ok(None);
+        };
+        if symbols.is_empty() {
+            return Ok(None);
+        }
+        let Some(objective) = best(cx.graph, f) else {
+            return Ok(None);
+        };
         // Every other free symbol must be bound.
         let bindings: Vec<(SymbolId, f64)> = cx
             .env
@@ -1962,23 +2001,30 @@ impl Minimize {
             .iter()
             .any(|s| !symbols.contains(s) && !bindings.iter().any(|(b, _)| b == s))
         {
-            return None;
+            return Ok(None);
         }
         let mut roots = vec![objective];
         for &x in &vars {
-            let partial = derivative(cx.graph, objective, x)?;
+            let Some(partial) = derivative(cx.graph, objective, x) else {
+                return Ok(None);
+            };
             let partial = cx.simplify(partial);
-            roots.push(best(cx.graph, partial)?);
+            let Some(simplified) = best(cx.graph, partial) else {
+                return Ok(None);
+            };
+            roots.push(simplified);
         }
         let params: Vec<SymbolId> = bindings.iter().map(|(s, _)| *s).collect();
         let values: Vec<f64> = bindings.iter().map(|(_, v)| *v).collect();
-        let compiled = crate::backend::current()
+        let Ok(compiled) = crate::backend::current()
             .compile_multi(cx.graph, &roots, &symbols, &params)
-            .ok()?;
+        else {
+            return Ok(None);
+        };
         let n = symbols.len();
         let sign = self.sign;
         let run = |x: &[f64]| {
-            let mut out = vec![0.0; n + 1];
+            let mut out = vec![0.0; n.saturating_add(1)];
             compiled.eval(x, &values, &mut out);
             out
         };
@@ -1991,7 +2037,9 @@ impl Minimize {
                 .collect::<Vec<f64>>()
         };
         let x0 = if self.global {
-            let bounds = bounds(cx, start, n)?;
+            let Some(bounds) = bounds(cx, start, n)? else {
+                return Ok(None);
+            };
             let guarded = |x: &[f64]| {
                 let v = objective(x);
                 if v.is_finite() {
@@ -2000,27 +2048,54 @@ impl Minimize {
                     f64::INFINITY
                 }
             };
-            let population = (15 * n).max(20);
+            let population = 15_usize.saturating_mul(n).max(20);
             optim::differential_evolution(guarded, &bounds, population, 300, 0x5eed).x
         } else {
-            let items = list_items(cx.graph, start)?;
+            let Some(items) = list_items(cx.graph, start) else {
+                return Ok(None);
+            };
             if items.len() != n {
-                return None;
+                return Ok(None);
             }
-            items
-                .into_iter()
-                .map(|e| value(cx, e))
-                .collect::<Option<Vec<f64>>>()?
+            let mut x0 = Vec::with_capacity(items.len());
+            let mut missing = false;
+            for item in items {
+                match value(cx, item)? {
+                    | Some(v) => x0.push(v),
+                    | None => missing = true,
+                }
+            }
+            if missing {
+                return Ok(None);
+            }
+            x0
         };
+        let at_start = run(&x0);
+        let raw_f0 = at_start.first().copied().unwrap_or(f64::NAN);
+        if !raw_f0.is_finite() {
+            let location = if self.global {
+                "across bounds"
+            } else {
+                "at start point"
+            };
+            return Err(format!("objective is not finite {location} ({raw_f0})"));
+        }
+        if !self.global
+            && at_start
+                .get(1..)
+                .is_some_and(|grad| grad.iter().any(|g| !g.is_finite()))
+        {
+            return Err("gradient is not finite at start point".to_owned());
+        }
         let result = optim::bfgs(objective, Some(&gradient), &x0, TOLERANCE, MAX_ITERATIONS);
         let fx = sign * result.fx;
         if !fx.is_finite() || result.x.iter().any(|v| !v.is_finite()) {
-            return None;
+            return Err("optimization did not converge to a finite point and value".to_owned());
         }
         let point: Vec<NodeId> = result.x.iter().map(|&v| cx.graph.float(v)).collect();
         let point = cx.graph.node(core::LIST, &point);
         let fx = cx.graph.float(fx);
-        Some(cx.graph.node(core::LIST, &[point, fx]))
+        Ok(Some(cx.graph.node(core::LIST, &[point, fx])))
     }
 }
 
@@ -2087,5 +2162,132 @@ mod numeric_tests {
         let (out, reduced) =
             reduce_with(&[optimize()], "nminimize((x - a)^2, list(x), list(0))", &[]);
         assert!(!reduced && out.starts_with("nminimize("), "{out}");
+    }
+
+    #[test]
+    fn non_finite_initial_objective_errors_in_compute() {
+        use crate::api::ComputeError;
+        use crate::api::Config;
+        use crate::api::Session;
+
+        let s = Session::new();
+        let cfg = Config::new();
+        for bad in [
+            "nminimize(ln(x), list(x), list(-1))",
+            "nminimize(sqrt(x), list(x), list(-1))",
+            "nminimize(asin(x), list(x), list(2))",
+            "nmaximize(ln(x), list(x), list(-1))",
+            "nminimize(ln(x), list(x), list(0))",
+            "nminimize(1/x, list(x), list(0))",
+            "nminimize(abs(x - 1) + (x - 2)^2, list(x), list(1))",
+            "nminimize(ln(x), list(x), list(ln(-1)))",
+        ] {
+            let term = s.parse(bad).unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
+            let err = match s.compute(term, &cfg) {
+                | Err(err) => err,
+                | Ok(ans) => panic!("expected domain error for `{bad}`, got {}", ans.term),
+            };
+            assert!(
+                matches!(&err, ComputeError::Domain(_)),
+                "expected Domain error for `{bad}`, got {err:?}"
+            );
+            assert!(
+                err.to_string().contains("outside the domain of the operator"),
+                "unexpected message for `{bad}`: {err}"
+            );
+        }
+
+        let valid = s
+            .parse("nminimize(ln(x), list(x), list(1))")
+            .unwrap_or_else(|e| panic!("parse valid: {e}"));
+        let ans = s
+            .compute(valid, &cfg)
+            .unwrap_or_else(|e| panic!("valid run failed: {e}"));
+        assert!(ans.reduced, "expected valid log(x) from 1 to reduce");
+
+        let symbolic = s
+            .parse("nminimize((x - a)^2, list(x), list(0))")
+            .unwrap_or_else(|e| panic!("parse symbolic: {e}"));
+        let sym_ans = s
+            .compute(symbolic, &cfg)
+            .unwrap_or_else(|e| panic!("symbolic run failed: {e}"));
+        assert!(!sym_ans.reduced);
+    }
+
+    #[test]
+    fn global_optimization_invalid_or_out_of_domain_bounds_errors() {
+        use crate::api::ComputeError;
+        use crate::api::Config;
+        use crate::api::Session;
+
+        let s = Session::new();
+        let cfg = Config::new();
+        for bad in [
+            "nminimize_global(ln(x), list(x), list(list(-5, -1)))",
+            "nmaximize_global(ln(x), list(x), list(list(-5, -1)))",
+            "nminimize_global(x^2, list(x), list(list(5, 1)))",
+        ] {
+            let term = s.parse(bad).unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
+            let err = match s.compute(term, &cfg) {
+                | Err(err) => err,
+                | Ok(ans) => panic!("expected domain error for `{bad}`, got {}", ans.term),
+            };
+            assert!(
+                matches!(err, ComputeError::Domain(_)),
+                "expected Domain error for `{bad}`, got {err:?}"
+            );
+        }
+
+        let boundary = s
+            .parse("nminimize_global(sqrt(x), list(x), list(list(0, 4)))")
+            .unwrap_or_else(|e| panic!("parse boundary global: {e}"));
+        let ans = s
+            .compute(boundary, &cfg)
+            .unwrap_or_else(|e| panic!("valid boundary global failed: {e}"));
+        assert!(ans.reduced, "expected boundary global sqrt(x) to reduce");
+    }
+
+    #[test]
+    fn egraph_revisit_and_dead_branch_domain_error_handling() {
+        use crate::api::ComputeError;
+        use crate::api::Config;
+        use crate::api::Session;
+
+        let s = Session::new();
+        let cfg = Config::new();
+
+        // Surviving domain error inside a larger unreduced expression still fails.
+        let nested = s
+            .parse("1 + nminimize(ln(x), list(x), list(-1))")
+            .unwrap_or_else(|e| panic!("parse nested: {e}"));
+        assert!(matches!(
+            s.compute(nested, &cfg),
+            Err(ComputeError::Domain(_))
+        ));
+
+        // Dead branch eliminated by Normalize (`0 * ?a => 0`) must not fail.
+        let dead = s
+            .parse("0 * nminimize(ln(x), list(x), list(-1))")
+            .unwrap_or_else(|e| panic!("parse dead branch: {e}"));
+        let dead_ans = s
+            .compute(dead, &cfg)
+            .unwrap_or_else(|e| panic!("dead branch failed: {e}"));
+        assert!(dead_ans.reduced);
+        assert_eq!(dead_ans.value, Some(0.0));
+
+        // Objective / start terms that fail iter 0 Reduce before Normalize folds `0 * ln(-1)`
+        // must succeed on iter 1 revisit rather than aborting prematurely.
+        for deferred in [
+            "nminimize(ln(x + 0 * ln(-1)), list(x), list(1))",
+            "nminimize(ln(x), list(x), list(1 + 0 * ln(-1)))",
+        ] {
+            let term = s
+                .parse(deferred)
+                .unwrap_or_else(|e| panic!("parse `{deferred}`: {e}"));
+            let ans = s
+                .compute(term, &cfg)
+                .unwrap_or_else(|e| panic!("deferred `{deferred}` failed: {e}"));
+            assert!(ans.reduced, "expected `{deferred}` to reduce");
+        }
     }
 }

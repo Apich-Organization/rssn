@@ -335,7 +335,8 @@ impl Session {
     }
 
     /// Why the call `term` does not reduce, when it is a table-driven numeric
-    /// operator applied to arguments its evaluator rejects.
+    /// operator applied to arguments its evaluator rejects, or an
+    /// optimisation request whose inputs fall outside the objective domain.
     ///
     /// `None` means there is nothing to explain: the term would reduce, or its
     /// head is not an operator that records reasons, or the term belongs to
@@ -349,8 +350,26 @@ impl Session {
         if !term.belongs_to(self) {
             return None;
         }
-        let inner = self.inner.borrow();
-        crate::rules::numeric::explain(&inner.graph, NodeId::from_raw(term.id()))
+        let op_name = {
+            let inner = self.inner.borrow();
+            let node = NodeId::from_raw(term.id());
+            if let Some(diag) = crate::rules::numeric::explain(&inner.graph, node) {
+                return Some(diag);
+            }
+            let name = &inner.graph.ops().get(inner.graph.op(node)).name;
+            matches!(
+                name.as_ref(),
+                "nminimize" | "nmaximize" | "nminimize_global" | "nmaximize_global"
+            )
+            .then(|| name.as_ref().to_owned())
+        };
+        if let Some(op_name) = op_name
+            && let Err(crate::api::ComputeError::Domain(message)) =
+                self.compute(term, &Config::new())
+        {
+            return Some(Diag::new(DiagKind::Domain, message).in_op(op_name));
+        }
+        None
     }
 
     /// Solves `equation = 0` for `variable` and returns a structured answer.
@@ -1167,6 +1186,7 @@ fn op_error(error: crate::api::ComputeError) -> OpError {
         },
         | crate::api::ComputeError::NotNumeric(what) => OpError::NotNumeric(what),
         | crate::api::ComputeError::Dimension(error) => OpError::Dimension(error),
+        | crate::api::ComputeError::Domain(what) => OpError::Domain(what),
         | crate::api::ComputeError::Inconsistent(what) => OpError::Internal(what),
         | crate::api::ComputeError::Parse(error) => OpError::Domain(error.to_string()),
         | crate::api::ComputeError::Rule(error) => OpError::Domain(error.to_string()),
@@ -2946,5 +2966,54 @@ mod tests {
         assert!(manifest.verify());
         assert!(manifest.ops.len() > 1000);
         assert_ne!(s.manifest_json(), "");
+    }
+
+    #[test]
+    fn optimization_domain_failures_explain_and_error_cleanly() {
+        let s = Session::new();
+        let f = s.parse("ln(x)").unwrap_or_else(|e| panic!("{e}"));
+        let vars = s.parse("list(x)").unwrap_or_else(|e| panic!("{e}"));
+        let bad_start = s.parse("list(-1)").unwrap_or_else(|e| panic!("{e}"));
+        let args = [
+            s.value_of(f).unwrap_or_else(|e| panic!("{e}")),
+            s.value_of(vars).unwrap_or_else(|e| panic!("{e}")),
+            s.value_of(bad_start).unwrap_or_else(|e| panic!("{e}")),
+        ];
+
+        let err = match s.call_value("nminimize", &args, &CallCtx::new()) {
+            | Err(err) => err,
+            | Ok(val) => panic!("expected OpError::Domain, got {val:?}"),
+        };
+        assert!(
+            matches!(&err, OpError::Domain(_)),
+            "expected OpError::Domain, got {err:?}"
+        );
+        assert!(err.to_string().contains("outside the domain of the operator"));
+
+        let diag = match s.apply_diag("nminimize", &args, &CallCtx::new()) {
+            | Err(diag) => diag,
+            | Ok(val) => panic!("expected Diag::Domain, got {val:?}"),
+        };
+        assert_eq!(diag.kind, DiagKind::Domain);
+        assert_eq!(diag.op, "nminimize");
+
+        let bad_term = s
+            .parse("nminimize(ln(x), list(x), list(-1))")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let explained = s
+            .explain(bad_term)
+            .unwrap_or_else(|| panic!("expected Diag explanation for domain error"));
+        assert_eq!(explained.kind, DiagKind::Domain);
+        assert_eq!(explained.op, "nminimize");
+
+        let symbolic_term = s
+            .parse("nminimize((x - a)^2, list(x), list(0))")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(s.explain(symbolic_term), None);
+
+        let valid_term = s
+            .parse("nminimize(ln(x), list(x), list(1))")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(s.explain(valid_term), None);
     }
 }
