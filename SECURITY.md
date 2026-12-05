@@ -4,9 +4,10 @@
 
 ## Supported Versions
 
-| Version | Security updates |
-|---|---|
-| `0.3.0` | Supported |
+| Version   | Security Updates |
+| :-------- | :--------------- |
+| `>= 0.3.0`| Supported        |
+| `< 0.3.0` | Unsupported      |
 
 ## Reporting a Vulnerability
 
