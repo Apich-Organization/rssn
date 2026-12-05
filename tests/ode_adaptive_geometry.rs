@@ -3,6 +3,73 @@ use rssn::kernels::ode_geom::*;
 use std::cell::Cell;
 
 #[test]
+fn atol_zero_is_relative_only_control_and_negative_atol_stays_out() {
+    // #383: `num_ode_rk4_adaptive` refused `atol = 0` while accepting
+    // `rtol = 0`, and its sibling `num_ode_dopri5` accepts both. An absolute
+    // tolerance of zero is the normal way to ask for relative-only control;
+    // the step is still governed by `rtol` and by `h_min`/`h_max`.
+    let solve = |atol: f64| {
+        solve_adaptive_geometric(
+            &mut |_: f64, y: &[f64]| vec![-y[0]],
+            &[1.0],
+            (0.0, 1.0),
+            GeometricMethod::Rk4,
+            AdaptiveGeomOptions {
+                rtol: 1e-9,
+                atol,
+                ..Default::default()
+            },
+            &[],
+            &mut |_, _, _| 1.0,
+            &Cell::new(false),
+        )
+    };
+    let relative_only = solve(0.0).unwrap();
+    let last = relative_only.y.last().unwrap()[0];
+    assert!((last - 1f64.exp().recip()).abs() < 1e-6, "{last}");
+
+    // Both tolerances zero only ever accept an exact step: the dopri5
+    // contract refuses the pair, and so does this one.
+    assert!(matches!(
+        solve_adaptive_geometric(
+            &mut |_: f64, y: &[f64]| vec![-y[0]],
+            &[1.0],
+            (0.0, 1.0),
+            GeometricMethod::Rk4,
+            AdaptiveGeomOptions {
+                rtol: 0.0,
+                atol: 0.0,
+                ..Default::default()
+            },
+            &[],
+            &mut |_, _, _| 1.0,
+            &Cell::new(false),
+        ),
+        Err(OdeGeomError::Domain(_))
+    ));
+
+    // A negative tolerance is still outside the domain, for both tolerances.
+    assert!(matches!(solve(-1e-9), Err(OdeGeomError::Domain(_))));
+    assert!(matches!(
+        solve_adaptive_geometric(
+            &mut |_: f64, y: &[f64]| vec![-y[0]],
+            &[1.0],
+            (0.0, 1.0),
+            GeometricMethod::Rk4,
+            AdaptiveGeomOptions {
+                rtol: -1e-9,
+                atol: 1e-9,
+                ..Default::default()
+            },
+            &[],
+            &mut |_, _, _| 1.0,
+            &Cell::new(false),
+        ),
+        Err(OdeGeomError::Domain(_))
+    ));
+}
+
+#[test]
 fn every_requested_geometric_method_refines_for_accuracy_and_keeps_dense_output() {
     for method in [
         GeometricMethod::Rk4,

@@ -17,7 +17,8 @@ use std::cell::Cell;
 pub struct AdaptiveGeomOptions {
     /// Relative componentwise local-error tolerance.
     pub rtol: f64,
-    /// Positive absolute componentwise local-error tolerance.
+    /// Non-negative absolute componentwise local-error tolerance. Zero asks
+    /// for relative-only control, as `num_ode_dopri5` accepts too (#383).
     pub atol: f64,
     /// Initial trial step; zero selects one hundredth of the span.
     pub h0: f64,
@@ -48,7 +49,11 @@ impl AdaptiveGeomOptions {
         if !self.rtol.is_finite()
             || self.rtol < 0.0
             || !self.atol.is_finite()
-            || self.atol <= 0.0
+            || self.atol < 0.0
+            // Both tolerances zero would only ever accept an exact step; the
+            // dopri5 contract refuses the pair, and this matches it (#383).
+            || (crate::kernels::exact_eq(self.rtol, 0.0)
+                && crate::kernels::exact_eq(self.atol, 0.0))
             || !self.h0.is_finite()
             || self.h0 < 0.0
             || !self.h_min.is_finite()
