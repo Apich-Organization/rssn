@@ -211,19 +211,27 @@ json_encode <- function(value, auto_unbox = TRUE) {
                    "n" = "\n", "r" = "\r", "t" = "\t")
 
 .json_unescape <- function(token) {
-    # The simple escapes first, then `\uXXXX`, which is rare and needs a
-    # conversion per occurrence.
-    for (escape in names(.JSON_ESCAPES)) {
-        token <- gsub(paste0("\\", escape), .JSON_ESCAPES[[escape]], token, fixed = TRUE)
+    # Find escapes in the original token so decoded backslashes stay literal.
+    start <- gregexpr("\\\\(?:u[0-9a-fA-F]{4}|.)", token, perl = TRUE)[[1L]]
+    if (start[1L] < 0L) return(token)
+    width <- attr(start, "match.length")
+    end <- start + width - 1L
+
+    replacement <- substring(token, start, end)
+    escape <- substring(replacement, 2L)
+    simple <- .JSON_ESCAPES[escape]
+    known <- !is.na(simple)
+    replacement[known] <- simple[known]
+
+    unicode <- width == 6L
+    if (any(unicode)) {
+        code <- strtoi(substring(escape[unicode], 2L), 16L)
+        if (any(code == 0L)) stop("U+0000 is not representable in an R string")
+        replacement[unicode] <- intToUtf8(code, multiple = TRUE)
     }
-    repeat {
-        position <- regexpr("[\\\\]u[0-9a-fA-F]{4}", token)
-        if (position < 0L) break
-        code <- strtoi(substr(token, position + 2L, position + 5L), 16L)
-        token <- paste0(substr(token, 1L, position - 1L), intToUtf8(code),
-                        substr(token, position + 6L, nchar(token)))
-    }
-    token
+
+    before <- substring(token, c(1L, end[-length(end)] + 1L), start - 1L)
+    paste0(paste0(before, replacement, collapse = ""), substring(token, end[length(end)] + 1L))
 }
 
 .json_word <- function(state) {
