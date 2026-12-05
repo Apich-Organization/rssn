@@ -146,25 +146,25 @@ libloading = { version = "0.9", optional = true }
 # GPU execution through wgpu (`rssn::backend::device::gpu`, feature `gpu-wgpu`).
 # Enabled by default. Device discovery and initialization happen on demand.
 # Each platform compiles only the backend it can use.
-wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl"] }
+wgpu = { version = "31", optional = true, default-features = false, features = ["wgsl"] }
 
 pollster = { version = "1", optional = true }
 bytemuck = { version = "1", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies.wgpu]
-version = "30"
+version = "31"
 optional = true
 default-features = false
 features = ["wgsl", "vulkan", "dx12"]
 
 [target.'cfg(target_os = "macos")'.dependencies.wgpu]
-version = "30"
+version = "31"
 optional = true
 default-features = false
 features = ["wgsl", "metal"]
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies.wgpu]
-version = "30"
+version = "31"
 optional = true
 default-features = false
 features = ["wgsl", "vulkan"]
