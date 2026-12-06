@@ -385,7 +385,7 @@ impl Graph {
 
     /// Number of deduplicated justification nodes in the active proof trace.
     #[must_use]
-    pub(crate) fn justification_count(&self) -> usize {
+    pub fn justification_count(&self) -> usize {
         self.proof_trace
             .as_ref()
             .map_or(0, |trace| trace.justifications.len())

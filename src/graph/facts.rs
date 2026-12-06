@@ -209,6 +209,16 @@ impl Graph {
                 facts = facts | self.node_facts(member, memo);
             }
         }
+        if !facts.has(Facts::POSITIVE) && !facts.has(Facts::NEGATIVE) {
+            for member in self.members(class) {
+                if !self.is_redundant(member) {
+                    facts = facts | self.infer_polynomial_facts(member);
+                    if facts.has(Facts::POSITIVE) || facts.has(Facts::NEGATIVE) {
+                        break;
+                    }
+                }
+            }
+        }
         facts
     }
 

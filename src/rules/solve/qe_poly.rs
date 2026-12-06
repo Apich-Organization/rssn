@@ -21,7 +21,8 @@
     clippy::must_use_candidate,
     clippy::option_if_let_else,
     clippy::redundant_pub_crate,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "retained for diagnostics, verification, or tests"
 )]
 
 use std::collections::BTreeMap;
@@ -118,7 +119,7 @@ fn mono_div(
 
 /// A sparse polynomial with rational coefficients.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct MPoly {
+pub struct MPoly {
     terms: BTreeMap<Mono, BigRational>,
 }
 

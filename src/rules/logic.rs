@@ -170,7 +170,11 @@ impl Cmp {
 /// A count (`count_models`, `bdd_size`) is a pure number. The argument is a
 /// formula or a diagram and keeps whatever dimension its Boolean structure
 /// has, so it is deliberately unconstrained.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -378,6 +382,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ops,
         },
     );
+    i.rewrites(
+        Tier::Normalize,
+        &["logic/neg-exact-ite: -exact_ite(?c, ?a, ?b) => exact_ite(?c, -?a, -?b)"],
+    )?;
 
     let lt: EvalFn = |a| compare2(a, |x, y| x < y);
     let le: EvalFn = |a| compare2(a, |x, y| x <= y);
@@ -588,6 +596,11 @@ impl Kernel for Conditional {
             });
         }
         let is_refinement = op == self.guarded;
+        if cx.graph.same(yes, no) {
+            cx.graph
+                .propose_proof(node, yes, crate::graph::EqualitySupport::default());
+            return Outcome::Equal(yes);
+        }
         // A classical proof cannot make a partial selector decidable at
         // runtime. When bindings are needed, keep the exact condition and
         // use its premises only inside the guarded arms.
@@ -2511,7 +2524,10 @@ impl Extension {
         Some(Problem { formulas, atoms })
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn answer(
         &self,
         graph: &mut Graph,

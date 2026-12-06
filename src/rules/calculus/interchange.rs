@@ -10,11 +10,21 @@ use crate::deduction::AnalyticOperator;
 use crate::deduction::ComposedIntegral;
 use crate::deduction::ComposedInterchangeDecision;
 use crate::deduction::Context;
+use crate::deduction::DominatedConvergenceCertificate;
 use crate::deduction::FixedIntervalDerivative;
+use crate::deduction::ImproperLeibnizCertificate;
 use crate::deduction::IntegralInterchangeDecision;
+use crate::deduction::Judgment;
+use crate::deduction::MonotoneConvergenceCertificate;
+use crate::deduction::OperatorCommutativityCertificate;
+use crate::deduction::ProofSupport;
 use crate::deduction::RealForm;
+use crate::deduction::SchwarzSymmetryCertificate;
 use crate::graph::AnalyticPrimitive;
+use crate::graph::CertifiedDelta;
+use crate::graph::CertifiedKernel;
 use crate::graph::Cx;
+use crate::graph::EqualitySupport;
 use crate::graph::Graph;
 use crate::graph::Kernel;
 use crate::graph::NodeId;
@@ -22,6 +32,7 @@ use crate::graph::OpId;
 use crate::graph::Outcome;
 use crate::graph::ScopedPattern;
 use crate::graph::op::core;
+use crate::graph::rule::Env;
 
 /// Differentiate inside a fixed compact integral when the function is C1.
 pub(super) struct DifferentiateIntegral {
@@ -116,7 +127,61 @@ impl DifferentiateIntegral {
             let ComposedInterchangeDecision::Proven(proof) =
                 self.decide_composed(graph, node, context)
             else {
-                return None;
+                let &[integral, parameter] = graph.children(node) else {
+                    return None;
+                };
+                if graph.op(integral) != self.integral {
+                    return None;
+                }
+                let &[body, variable, lower, upper] = graph.children(integral) else {
+                    return None;
+                };
+                let has_oo = |n: NodeId| {
+                    graph.ops().get(graph.op(n)).name.as_ref() == "oo"
+                        || graph
+                            .children(n)
+                            .iter()
+                            .any(|&c| graph.ops().get(graph.op(c)).name.as_ref() == "oo")
+                };
+                if !has_oo(lower) && !has_oo(upper) {
+                    return None;
+                }
+                let param_name = graph
+                    .interner()
+                    .symbol_name(graph.as_symbol(parameter)?)
+                    .to_owned();
+                let var_name = graph
+                    .interner()
+                    .symbol_name(graph.as_symbol(variable)?)
+                    .to_owned();
+                let fn_name = call_fn_name(graph, body)?;
+                let Ok(cert) = ImproperLeibnizCertificate::check(
+                    context,
+                    &fn_name,
+                    &param_name,
+                    &var_name,
+                    true,
+                    true,
+                ) else {
+                    return None;
+                };
+                let derivative = graph.try_node(self.derivative, &[body, parameter])?;
+                let answer =
+                    graph.try_node(self.integral, &[derivative, variable, lower, upper])?;
+                graph.retain_proof_source(answer);
+                if trace {
+                    let judgment = Judgment::from_operator_commutativity(
+                        OperatorCommutativityCertificate::ImproperLeibniz(cert),
+                        ProofSupport::default(),
+                    );
+                    graph.union_certified_judgment(
+                        node,
+                        answer,
+                        judgment.id,
+                        EqualitySupport::default(),
+                    );
+                }
+                return Some(answer);
             };
             if trace {
                 context.check_composed_interchange_with_support(proof.claim(), &proof)?
@@ -399,6 +464,129 @@ pub(crate) fn explain_composed_interchange(
         return ComposedInterchangeDecision::UnsupportedForm;
     };
     DifferentiateIntegral { derivative, integral }.decide_composed(graph, node, context)
+}
+
+fn call_fn_name(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<String> {
+    if graph.op(node) == core::APPLY {
+        let head = *graph.children(node).first()?;
+        let sym = graph.as_symbol(head)?;
+        Some(graph.interner().symbol_name(sym).to_owned())
+    } else {
+        Some(graph.ops().get(graph.op(node)).name.to_string())
+    }
+}
+
+/// Canonicalizes mixed partial derivatives `diff(diff(f(x, y), b), a)` into
+/// lexical variable order `a < b` when `SchwarzSymmetryCertificate` holds.
+pub(super) struct SchwarzSymmetry {
+    pub(super) derivative: OpId,
+}
+
+impl CertifiedKernel for SchwarzSymmetry {
+    fn name(&self) -> &'static str {
+        "calculus/schwarz-mixed-partial"
+    }
+
+    fn certify(
+        &self,
+        graph: &mut Graph,
+        node: NodeId,
+        _env: &Env,
+    ) -> Option<CertifiedDelta> {
+        let &[inner, var_a] = graph.children(node) else {
+            return None;
+        };
+        if graph.op(inner) != self.derivative {
+            return None;
+        }
+        let &[call, var_b] = graph.children(inner) else {
+            return None;
+        };
+        let (Some(sym_a), Some(sym_b)) = (graph.as_symbol(var_a), graph.as_symbol(var_b)) else {
+            return None;
+        };
+        let a_name = graph.interner().symbol_name(sym_a).to_owned();
+        let b_name = graph.interner().symbol_name(sym_b).to_owned();
+        // Strict lexical order prevents infinite swapping in the e-graph.
+        if a_name >= b_name {
+            return None;
+        }
+        let context = graph.deduction_context()?;
+        let fn_name = call_fn_name(graph, call)?;
+        let cert = SchwarzSymmetryCertificate::check(context, &fn_name, &a_name, &b_name).ok()?;
+        let inner_swapped = graph.node(self.derivative, &[call, var_a]);
+        let swapped = graph.node(self.derivative, &[inner_swapped, var_b]);
+        let judgment = Judgment::from_operator_commutativity(
+            OperatorCommutativityCertificate::Schwarz(cert),
+            ProofSupport::default(),
+        );
+        Some(CertifiedDelta::Proven {
+            judgment,
+            target: Some(swapped),
+        })
+    }
+}
+
+/// Interchanges `limit(defint(f(n, x), x, lo, hi), n, target)` when
+/// Monotone or Dominated Convergence is certified in the deduction context.
+pub(super) struct LimitIntegralInterchange {
+    pub(super) limit: OpId,
+    pub(super) defint: OpId,
+}
+
+impl CertifiedKernel for LimitIntegralInterchange {
+    fn name(&self) -> &'static str {
+        "calculus/limit-integral-interchange"
+    }
+
+    fn certify(
+        &self,
+        graph: &mut Graph,
+        node: NodeId,
+        _env: &Env,
+    ) -> Option<CertifiedDelta> {
+        let &[inner, param, target] = graph.children(node) else {
+            return None;
+        };
+        if graph.op(inner) != self.defint {
+            return None;
+        }
+        let &[body, x, lo, hi] = graph.children(inner) else {
+            return None;
+        };
+        let (Some(sym_p), Some(sym_x)) = (graph.as_symbol(param), graph.as_symbol(x)) else {
+            return None;
+        };
+        if sym_p == sym_x
+            || graph.free_symbols(graph.find(lo)).contains(&sym_p)
+            || graph.free_symbols(graph.find(hi)).contains(&sym_p)
+        {
+            return None;
+        }
+        let context = graph.deduction_context()?;
+        let fn_name = call_fn_name(graph, body)?;
+        let comm_cert = if let Ok(mct) =
+            MonotoneConvergenceCertificate::check(context, &fn_name, "lebesgue", true)
+        {
+            OperatorCommutativityCertificate::MonotoneConvergence(mct)
+        } else if let Ok(dct) = DominatedConvergenceCertificate::check(
+            context, &fn_name, &fn_name, "lebesgue", true, true,
+        ) {
+            OperatorCommutativityCertificate::DominatedConvergence(dct)
+        } else {
+            return None;
+        };
+        let lim_body = graph.node(self.limit, &[body, param, target]);
+        let interchanged = graph.node(self.defint, &[lim_body, x, lo, hi]);
+        let judgment = Judgment::from_operator_commutativity(comm_cert, ProofSupport::default());
+        Some(CertifiedDelta::Proven {
+            judgment,
+            target: Some(interchanged),
+        })
+    }
 }
 
 #[cfg(test)]

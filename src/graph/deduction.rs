@@ -855,6 +855,171 @@ pub trait CertifiedKernel: Send + Sync {
     ) -> Option<CertifiedDelta>;
 }
 
+/// Automatic e-graph [`Kernel`](super::Kernel) adapter for any [`CertifiedKernel`].
+///
+/// Executes `certify`, verifies the resulting [`Judgment`] against the active
+/// [`Context`] when present, records it in the proof trace DAG, and emits
+/// `Outcome::Equal(target)`.
+pub struct CertifiedKernelBridge<K> {
+    /// Operators that trigger this kernel.
+    pub ops: Vec<super::OpId>,
+    /// Underlying certified tactic kernel.
+    pub inner: K,
+}
+
+impl<K: CertifiedKernel + 'static> super::Kernel for CertifiedKernelBridge<K> {
+    fn ops(&self) -> Vec<super::OpId> {
+        self.ops.clone()
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut super::Cx<'_>,
+        node: NodeId,
+    ) -> super::Outcome {
+        let Some(CertifiedDelta::Proven {
+            judgment,
+            target: Some(target),
+        }) = self.inner.certify(cx.graph, node, cx.env)
+        else {
+            return super::Outcome::Pass;
+        };
+        if let Some(ctx) = cx.graph.deduction_context()
+            && judgment.verify(ctx).is_err()
+        {
+            return super::Outcome::Pass;
+        }
+        if cx.graph.traces_proofs() {
+            cx.graph.union_certified_judgment(
+                node,
+                target,
+                judgment.id,
+                EqualitySupport::default(),
+            );
+        }
+        super::Outcome::Equal(target)
+    }
+}
+
+impl Graph {
+    /// Attempts fast `O(n)` diagonal sum-of-squares (SOS) sign inference on
+    /// bounded polynomial e-nodes whose symbol leaves are known real.
+    pub(crate) fn infer_polynomial_facts(
+        &self,
+        node: NodeId,
+    ) -> Facts {
+        use crate::deduction::PolySignChecker;
+        use crate::deduction::PolySignWitness;
+        use crate::deduction::try_diagonal_sos;
+        use crate::rules::solve::qe_poly::MPoly;
+        use num_traits::ToPrimitive as _;
+
+        let op = self.op(node);
+        if op != core::ADD && op != core::MUL && op != core::POW {
+            return Facts::NONE;
+        }
+
+        fn lower_mpoly(
+            graph: &Graph,
+            node: NodeId,
+            vars: &mut Vec<SymbolId>,
+            fuel: &mut usize,
+        ) -> Option<MPoly> {
+            *fuel = fuel.checked_sub(1)?;
+            if let Some(num) = graph.number_of(node) {
+                return Some(MPoly::constant(num.to_rational()?));
+            }
+            if let Some(sym) = graph.as_symbol(node) {
+                let name = graph.interner().symbol_name(sym);
+                let is_real = graph.local_assumption(sym).has(Facts::REAL)
+                    || graph.deduction_context().is_some_and(|ctx| {
+                        matches!(
+                            ctx.decide_predicate(&Predicate::Domain(DomainClaim::Real(Arc::from(
+                                name
+                            )))),
+                            Decision::Proven(_)
+                        )
+                    });
+                if !is_real {
+                    return None;
+                }
+                let idx = if let Some(pos) = vars.iter().position(|&s| s == sym) {
+                    u32::try_from(pos).ok()?
+                } else {
+                    let pos = u32::try_from(vars.len()).ok()?;
+                    vars.push(sym);
+                    pos
+                };
+                return Some(MPoly::variable(idx));
+            }
+            let op = graph.op(node);
+            let kids = graph.children(node);
+            if op == core::ADD {
+                let mut acc = MPoly::zero();
+                for &k in kids {
+                    acc = acc.add(&lower_mpoly(graph, k, vars, fuel)?);
+                    if acc.len() > 16 {
+                        return None;
+                    }
+                }
+                return Some(acc);
+            }
+            if op == core::MUL {
+                let mut acc = MPoly::constant(Rational::one());
+                for &k in kids {
+                    let rhs = lower_mpoly(graph, k, vars, fuel)?;
+                    acc = acc.mul(&rhs, 16)?;
+                }
+                return Some(acc);
+            }
+            if op == core::POW && kids.len() == 2 {
+                let exp_rat = graph.number_of(kids[1])?.to_rational()?;
+                if !exp_rat.is_integer() || exp_rat.is_negative() {
+                    return None;
+                }
+                let exp = exp_rat.numer().to_u32()?;
+                if exp > 8 {
+                    return None;
+                }
+                let base = lower_mpoly(graph, kids[0], vars, fuel)?;
+                let mut acc = MPoly::constant(Rational::one());
+                for _ in 0..exp {
+                    acc = acc.mul(&base, 16)?;
+                }
+                return Some(acc);
+            }
+            None
+        }
+
+        let mut vars = Vec::new();
+        let mut fuel = 24usize;
+        let Some(poly) = lower_mpoly(self, node, &mut vars, &mut fuel) else {
+            return Facts::NONE;
+        };
+        if let Some(sos) = try_diagonal_sos(&poly) {
+            if PolySignChecker::verify(&sos, &poly, &[], Relation::Gt).is_ok() {
+                return Facts::POSITIVE;
+            }
+            if PolySignChecker::verify(&sos, &poly, &[], Relation::Ge).is_ok() {
+                return Facts::NONNEGATIVE;
+            }
+            if matches!(sos, PolySignWitness::Sos { .. }) {
+                return Facts::NONNEGATIVE;
+            }
+        }
+        let neg_poly = poly.scale(&(-Rational::one()));
+        if let Some(neg_sos) = try_diagonal_sos(&neg_poly) {
+            if PolySignChecker::verify(&neg_sos, &neg_poly, &[], Relation::Gt).is_ok() {
+                return Facts::NEGATIVE;
+            }
+            if PolySignChecker::verify(&neg_sos, &neg_poly, &[], Relation::Ge).is_ok() {
+                return Facts::NONPOSITIVE;
+            }
+        }
+        Facts::NONE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

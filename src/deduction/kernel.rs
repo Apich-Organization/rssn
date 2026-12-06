@@ -17,6 +17,7 @@ use super::DisintegrationCertificate;
 use super::FloatClassTest;
 use super::FloatClasses;
 use super::MeasureIntegralCertificate;
+use super::OperatorCommutativityCertificate;
 use super::PolySignChecker;
 use super::PolySignWitness;
 use super::Predicate;
@@ -120,6 +121,8 @@ pub enum JudgmentClaim {
         /// The mathematical scope ruled out.
         scope: IntegrationObstructionScope,
     },
+    /// An operator commutativity or analytic interchange claim.
+    OperatorCommutativity(String),
     /// A composite claim derived by kernel combinators.
     Compound(String),
 }
@@ -150,6 +153,8 @@ pub enum ProofTerm {
     },
     /// Graph-independent elementary nonintegrability certificate.
     IntegrationObstruction(Box<IntegrationCertificate>),
+    /// Operator commutativity / analytic interchange certificate.
+    OperatorCommutativity(OperatorCommutativityCertificate),
     /// Compositional rule application over already-verified judgments.
     Compose {
         /// Name of the composition rule.
@@ -359,6 +364,20 @@ impl Judgment {
         }
     }
 
+    /// Wraps an [`OperatorCommutativityCertificate`] as a unified [`Judgment`].
+    #[must_use]
+    pub fn from_operator_commutativity(
+        certificate: OperatorCommutativityCertificate,
+        support: ProofSupport,
+    ) -> Self {
+        Self {
+            id: alloc_judgment_id(),
+            claim: JudgmentClaim::OperatorCommutativity(certificate.description()),
+            proof: ProofTerm::OperatorCommutativity(certificate),
+            support,
+        }
+    }
+
     /// Composes multiple verified judgments into a new [`Judgment`], merging
     /// their [`ProofSupport`].
     #[must_use]
@@ -452,6 +471,9 @@ impl Judgment {
                             .with_attempted("TPK::FloatTransfer"),
                     )
                 }
+            },
+            | (JudgmentClaim::OperatorCommutativity(_), ProofTerm::OperatorCommutativity(cert)) => {
+                cert.check(context)
             },
             | (_, ProofTerm::Compose { premises, .. }) => {
                 for p in premises {

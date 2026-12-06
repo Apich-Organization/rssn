@@ -1238,6 +1238,23 @@ impl<'g> Installer<'g> {
         });
     }
 
+    /// Installs a [`CertifiedKernel`](super::deduction::CertifiedKernel) via
+    /// [`CertifiedKernelBridge`](super::deduction::CertifiedKernelBridge),
+    /// automatically verifying judgments and recording proof-trace edges.
+    pub fn certified_kernel<K: super::deduction::CertifiedKernel + 'static>(
+        &mut self,
+        tier: Tier,
+        ops: Vec<OpId>,
+        kernel: K,
+    ) {
+        let name = kernel.name();
+        self.kernel(
+            name,
+            tier,
+            super::deduction::CertifiedKernelBridge { ops, inner: kernel },
+        );
+    }
+
     /// Adds a window pass, run during local optimisation of tree windows.
     pub fn pass(
         &mut self,

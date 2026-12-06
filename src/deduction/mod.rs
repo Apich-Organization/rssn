@@ -6,11 +6,13 @@
 //! outside this theory.
 
 mod analytic;
+mod branch;
 mod convergence;
 mod diagnostic;
 mod disintegration;
 mod domain;
 pub mod higher_order;
+mod interchange_ext;
 mod kernel;
 mod lemmas;
 mod linear;
@@ -24,6 +26,7 @@ mod regularity;
 mod series;
 mod support;
 
+pub use crate::rules::solve::qe_poly::MPoly;
 pub use analytic::ComposedIntegral;
 pub use analytic::ComposedInterchange;
 pub use analytic::ComposedInterchangeDecision;
@@ -32,6 +35,12 @@ pub use analytic::FixedIntervalDerivative;
 pub use analytic::IntegralInterchange;
 pub use analytic::IntegralInterchangeDecision;
 pub use analytic::InterchangeRequirement;
+pub use branch::BranchDecision;
+pub use branch::CaseMergeResult;
+pub use branch::decide_branch;
+pub use branch::lift_piecewise_unary;
+pub use branch::refine_for_branch;
+pub use branch::try_case_merge;
 pub use convergence::AffineNullHyperplane;
 pub use convergence::ConvergenceCertificate;
 pub use convergence::ConvergenceClaim;
@@ -66,6 +75,11 @@ pub use domain::DomainClaim;
 pub use domain::DomainUse;
 pub use domain::ScalarDomain;
 pub use higher_order::SearchResult as HigherOrderSearchResult;
+pub use interchange_ext::DominatedConvergenceCertificate;
+pub use interchange_ext::ImproperLeibnizCertificate;
+pub use interchange_ext::MonotoneConvergenceCertificate;
+pub use interchange_ext::OperatorCommutativityCertificate;
+pub use interchange_ext::SchwarzSymmetryCertificate;
 pub use kernel::FloatTransferWitness;
 pub use kernel::Judgment;
 pub use kernel::JudgmentClaim;
@@ -94,6 +108,7 @@ pub use poly_sign::CadCellWitness;
 pub use poly_sign::PolySignChecker;
 pub use poly_sign::PolySignWitness;
 pub use poly_sign::prove_poly_sign;
+pub use poly_sign::prove_sparse_poly_sign;
 pub use poly_sign::try_diagonal_sos;
 pub use propositional::AnalyticPredicate;
 pub use propositional::Predicate;
@@ -498,6 +513,59 @@ enum Proof {
     },
 }
 
+/// Lightweight per-`Context` memoization cache for repeated predicate and
+/// comparison decisions. Cleared automatically on clone or mutation.
+#[derive(Debug, Default)]
+struct DecisionCache(std::sync::Mutex<Vec<(Predicate, Decision)>>);
+
+impl Clone for DecisionCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for DecisionCache {
+    fn eq(
+        &self,
+        _other: &Self,
+    ) -> bool {
+        true
+    }
+}
+
+impl Eq for DecisionCache {}
+
+impl DecisionCache {
+    fn get(
+        &self,
+        key: &Predicate,
+    ) -> Option<Decision> {
+        let guard = self.0.lock().ok()?;
+        guard
+            .iter()
+            .find_map(|(k, v)| (k == key).then(|| v.clone()))
+    }
+
+    fn insert(
+        &self,
+        key: Predicate,
+        value: Decision,
+    ) {
+        if let Ok(mut guard) = self.0.lock() {
+            if guard.len() >= 128 {
+                guard.remove(0);
+            }
+            guard.push((key, value));
+        }
+    }
+
+    fn clear(&mut self) {
+        if let Ok(mut guard) = self.0.lock() {
+            guard.clear();
+        }
+    }
+}
+
 /// A persistent scope with exact scalar and compositional hypotheses.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
@@ -514,6 +582,7 @@ pub struct Context {
     continuous_binary: BTreeSet<Arc<str>>,
     geometric_majorants: Vec<GeometricMajorant>,
     learned: Vec<Arc<CheckedLemma>>,
+    decision_cache: DecisionCache,
 }
 
 impl Context {
@@ -524,6 +593,7 @@ impl Context {
         premise: Comparison,
     ) -> Self {
         if !self.assumptions.contains(&premise) {
+            self.decision_cache.clear();
             premise.form.collect_symbols(&mut self.reals);
             self.assumptions.push(premise);
         }
@@ -542,6 +612,7 @@ impl Context {
             | Predicate::Comparison(comparison) => self.assuming(comparison),
             | premise => {
                 if !self.predicates.contains(&premise) {
+                    self.decision_cache.clear();
                     premise.visit_atoms(|atom| {
                         match atom {
                             | Predicate::Comparison(comparison) => {
@@ -915,14 +986,19 @@ impl Context {
         if let Predicate::Comparison(comparison) = goal {
             return self.decide(comparison);
         }
-        if let Some(proof) = self.contradiction() {
-            return Decision::Inconsistent(proof);
+        if let Some(cached) = self.decision_cache.get(goal) {
+            return cached;
         }
-        if let Some(proof) = self.prove_predicate(goal) {
-            return Decision::Proven(proof);
-        }
-        self.prove_predicate(&goal.negate())
-            .map_or(Decision::Unknown, Decision::Refuted)
+        let decision = if let Some(proof) = self.contradiction() {
+            Decision::Inconsistent(proof)
+        } else if let Some(proof) = self.prove_predicate(goal) {
+            Decision::Proven(proof)
+        } else {
+            self.prove_predicate(&goal.negate())
+                .map_or(Decision::Unknown, Decision::Refuted)
+        };
+        self.decision_cache.insert(goal.clone(), decision.clone());
+        decision
     }
 
     /// Search for a proof of the given goal. Search and checking use distinct

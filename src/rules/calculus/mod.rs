@@ -236,7 +236,11 @@ pub(crate) fn partials(
 
 /// The recurrence produced by `zeilberger` has dimensionless coefficients and
 /// certificate; its arguments (the summand) are deliberately unconstrained.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -323,6 +327,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             derivative: diff_op,
             integral: defint,
         },
+    );
+    i.certified_kernel(
+        Tier::Reduce,
+        vec![diff_op],
+        interchange::SchwarzSymmetry { derivative: diff_op },
     );
     let infinity = i.op(OpDescriptor::new("oo", Arity::Fixed(0))
         .eval(|_| f64::INFINITY)
@@ -412,6 +421,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     };
     i.graph().ops_mut().set_attr(limit, symbolic_limit);
     i.kernel("calculus/limit", Tier::Reduce, symbolic_limit);
+    i.certified_kernel(
+        Tier::Reduce,
+        vec![limit],
+        interchange::LimitIntegralInterchange { limit, defint },
+    );
     i.kernel(
         "calculus/limit-numeric",
         Tier::Reduce,
