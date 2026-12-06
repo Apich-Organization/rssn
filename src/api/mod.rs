@@ -181,6 +181,11 @@ pub use crate::kernel::call::Target;
 mod cache;
 mod value;
 
+pub use crate::rules::calculus::IntegrationCertificate;
+pub use crate::rules::calculus::IntegrationDecision;
+pub use crate::rules::calculus::IntegrationMethod;
+pub use crate::rules::calculus::IntegrationObstructionScope;
+pub use crate::rules::calculus::IntegrationUnknown;
 pub use cache::CachePolicy;
 pub use cache::CacheStats;
 pub use value::MergeError;
@@ -1350,6 +1355,108 @@ impl Session {
                 .deduction_context()
                 .unwrap_or(&crate::deduction::Context::default()),
         ))
+    }
+
+    /// Analyze an indefinite integral, including supported special functions.
+    /// Expression handles in the decision belong to this session.
+    ///
+    /// # Errors
+    /// Reports an invalid request, incompatible configuration or cancellation.
+    pub fn analyze_integral<'s>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+    ) -> Result<IntegrationDecision<Term<'s>>, ComputeError> {
+        self.analyze_integral_with(input, variable, config, rules::calculus::analyze_integral)
+    }
+
+    /// Analyze elementary integrability in the supported exact fragments.
+    ///
+    /// # Errors
+    /// Reports an invalid request, incompatible configuration or cancellation.
+    pub fn analyze_elementary_integral<'s>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+    ) -> Result<IntegrationDecision<Term<'s>>, ComputeError> {
+        self.analyze_integral_with(
+            input,
+            variable,
+            config,
+            rules::calculus::analyze_elementary_integral,
+        )
+    }
+
+    /// Replay evidence of elementary nonintegrability against the original
+    /// problem and its configuration.
+    ///
+    /// # Errors
+    /// Reports an invalid request, incompatible configuration or cancellation.
+    pub fn check_integration_obstruction<'s>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+        certificate: &IntegrationCertificate,
+    ) -> Result<bool, ComputeError> {
+        let (_, _, valid) =
+            self.with_integral_request(input, variable, config, |cx, input, variable| {
+                certificate.check(cx, input, variable)
+            })?;
+        crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
+        Ok(valid)
+    }
+
+    fn analyze_integral_with<'s>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+        analyze: fn(&mut crate::graph::Cx<'_>, NodeId, NodeId) -> IntegrationDecision,
+    ) -> Result<IntegrationDecision<Term<'s>>, ComputeError> {
+        let (mut graph, names, decision) =
+            self.with_integral_request(input, variable, config, analyze)?;
+        let mut inner = self.inner.borrow_mut();
+        Ok(decision.map_terms(|node| {
+            let node = graph.restore_scoped_binders(node, &names);
+            self.term(inner.graph.import(&graph, node))
+        }))
+    }
+
+    fn with_integral_request<'s, T>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+        analyze: impl FnOnce(&mut crate::graph::Cx<'_>, NodeId, NodeId) -> T,
+    ) -> Result<(Graph, BinderRenames, T), ComputeError> {
+        crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
+        let request = self.call("integral", &[input, variable])?;
+        let config = config.clone().symbolic();
+        config.check_deduction()?;
+        let (template, mut job) = {
+            let mut inner = self.inner.borrow_mut();
+            let index = template_index(&mut inner, &config)?;
+            let template = inner
+                .templates
+                .get(index)
+                .cloned()
+                .ok_or_else(|| ComputeError::UnknownOperator("integral".to_owned()))?;
+            let (job, _) = prepare(&template, &inner.graph, request.node, &config, false, &[])?;
+            (template, job)
+        };
+        let &[input, variable] = job.graph.children(job.root) else {
+            return Err(ComputeError::UnknownOperator("integral".to_owned()));
+        };
+        let mut cx = crate::graph::Cx {
+            graph: &mut job.graph,
+            env: &job.env,
+            engine: &template.engine,
+        };
+        let decision = analyze(&mut cx, input, variable);
+        Ok((job.graph, job.binder_renames, decision))
     }
 
     /// Reduces `term` to the target phase of `config`.

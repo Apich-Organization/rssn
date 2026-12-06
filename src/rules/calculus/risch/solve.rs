@@ -18,6 +18,65 @@ pub fn solve_field<F: Coeff>(
     rhs: &mut [F],
     columns: usize,
 ) -> Option<Vec<F>> {
+    let pivots = row_reduce(rows, rhs, columns)?;
+    if rhs[pivots.len()..].iter().any(|value| !value.is_zero()) {
+        return None;
+    }
+    let mut out = vec![F::zero(); columns];
+    for (i, &c) in pivots.iter().enumerate() {
+        out[c] = rhs[i].clone();
+    }
+    Some(out)
+}
+
+
+/// One nonzero kernel vector, or a full-column-rank decision.
+pub(super) fn null_vector_field<F: Coeff>(
+    rows: &mut [Vec<F>],
+    columns: usize,
+) -> Option<Option<Vec<F>>> {
+    let mut rhs = vec![F::zero(); rows.len()];
+    let pivots = row_reduce(rows, &mut rhs, columns)?;
+    let Some(free) = (0..columns).find(|column| pivots.binary_search(column).is_err()) else {
+        return Some(None);
+    };
+    let mut result = vec![F::zero(); columns];
+    result[free] = F::one();
+    for (row, column) in pivots.into_iter().enumerate() {
+        result[column] = rows[row][free].neg();
+    }
+    Some(Some(result))
+}
+
+/// Solve an invertible square system with several right-hand sides.
+/// Reducing the augmented columns together is also the full-rank check.
+pub(super) fn solve_square_columns<F: Coeff, const N: usize>(
+    rows: &mut [Vec<F>],
+    targets: [Vec<F>; N],
+) -> Option<[Vec<F>; N]> {
+    let width = rows.len();
+    if rows.iter().any(|row| row.len() != width)
+        || targets.iter().any(|column| column.len() != width)
+    {
+        return None;
+    }
+    let mut dummy = vec![F::zero(); width];
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.extend(targets.iter().map(|column| column[index].clone()));
+    }
+    if row_reduce(rows, &mut dummy, width)?.len() != width {
+        return None;
+    }
+    Some(std::array::from_fn(|i| {
+        rows.iter().map(|row| row[width + i].clone()).collect()
+    }))
+}
+
+fn row_reduce<F: Coeff>(
+    rows: &mut [Vec<F>],
+    rhs: &mut [F],
+    columns: usize,
+) -> Option<Vec<usize>> {
     let m = rows.len();
     let mut pivots: Vec<usize> = Vec::new();
     let mut r = 0;
@@ -33,15 +92,21 @@ pub fn solve_field<F: Coeff>(
             *v = v.mul(&inv);
         }
         rhs[r] = rhs[r].mul(&inv);
-        for i in 0..m {
-            if i != r && !rows[i][c].is_zero() {
-                let factor = rows[i][c].clone();
-                let pivot = rows[r].clone();
-                for (v, pv) in rows[i].iter_mut().zip(&pivot) {
+        let (before, pivot_and_after) = rows.split_at_mut(r);
+        let (pivot, after) = pivot_and_after.split_first_mut()?;
+        let (rhs_before, rhs_pivot_and_after) = rhs.split_at_mut(r);
+        let (pivot_rhs, rhs_after) = rhs_pivot_and_after.split_first_mut()?;
+        for (row, value) in before
+            .iter_mut()
+            .chain(after)
+            .zip(rhs_before.iter_mut().chain(rhs_after))
+        {
+            if !row[c].is_zero() {
+                let factor = row[c].clone();
+                for (v, pv) in row.iter_mut().skip(c).zip(pivot.iter().skip(c)) {
                     *v = v.sub(&factor.mul(pv));
                 }
-                let pr = rhs[r].clone();
-                rhs[i] = rhs[i].sub(&factor.mul(&pr));
+                *value = value.sub(&factor.mul(pivot_rhs));
             }
         }
         pivots.push(c);
@@ -50,14 +115,5 @@ pub fn solve_field<F: Coeff>(
             break;
         }
     }
-    for i in r..m {
-        if !rhs[i].is_zero() {
-            return None;
-        }
-    }
-    let mut out = vec![F::zero(); columns];
-    for (i, &c) in pivots.iter().enumerate() {
-        out[c] = rhs[i].clone();
-    }
-    Some(out)
+    Some(pivots)
 }

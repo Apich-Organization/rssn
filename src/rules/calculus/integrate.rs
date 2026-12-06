@@ -6,11 +6,11 @@
 //! * [`Antiderivative`] is a staged heuristic integrator: linearity, a table
 //!   of standard forms with linear arguments, exact partial fractions for
 //!   rational functions, powers of sines and cosines, substitution by
-//!   "derivative divides", and integration by parts. Whatever it returns
-//!   is **checked**: the result is differentiated and compared with the
-//!   integrand at sample points, and a disagreement discards it. A wrong
-//!   antiderivative therefore cannot enter the graph through a heuristic
-//!   that misfired.
+//!   "derivative divides", and integration by parts. The exact routes
+//!   check their differential identities. The compatibility heuristic
+//!   differentiates its candidate and rejects it if numerical samples
+//!   disagree. For a result requiring exact evidence, use
+//!   [`crate::api::Session::analyze_integral`].
 //! * [`Definite`] evaluates antiderivatives at the bounds and recognizes
 //!   classical definite integrals through exact formulas.
 //! * [`Quadrature`] answers a definite integral numerically, with an error
@@ -82,6 +82,48 @@ pub type TableFn = fn(&mut Cx<'_>, NodeId, NodeId) -> Option<NodeId>;
 /// for instance, belong to the special functions).
 #[derive(Clone, Debug, Default)]
 pub struct IntegralTable(pub Vec<TableFn>);
+
+/// Additional rules for the exact residual after a differential tower
+/// reduction. A contributed candidate is used only when its symbolic
+/// derivative is established by the current graph context.
+#[derive(Clone, Debug, Default)]
+pub struct NormalizedSpecialTable(pub Vec<TableFn>);
+
+pub(super) fn integrate_normalized_special(
+    cx: &mut Cx<'_>,
+    functions: Functions,
+    residual: NodeId,
+    x: NodeId,
+) -> Option<NodeId> {
+    // These built-ins each verify their coefficient-field reduction and
+    // use the differentiated identity of the selected special function.
+    if let Some(answer) = super::risch::integrate_hyperexponential(cx, functions, residual, x)
+        .or_else(|| super::risch::logarithmic_integral(cx, functions, residual, x))
+        .or_else(|| super::risch::integrate_kummer(cx, functions, residual, x))
+        .or_else(|| super::risch::integrate_curve_special(cx, functions, residual, x))
+    {
+        return Some(answer);
+    }
+    let integral = cx.graph.ops().lookup("integral")?;
+    let additional = cx
+        .graph
+        .ops()
+        .attr::<NormalizedSpecialTable>(integral)?
+        .0
+        .clone();
+    for rule in additional {
+        crate::cancellation::checkpoint().ok()?;
+        if let Some(candidate) = rule(cx, residual, x) {
+            let derivative = cx.graph.node(functions.diff, &[candidate, x]);
+            let derivative = cx.simplify(derivative);
+            let residual = cx.simplify(residual);
+            if cx.graph.same(derivative, residual) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
 
 /// The square root of a polynomial that is a perfect square with a
 /// positive leading coefficient, by the schoolbook algorithm on the
@@ -300,7 +342,13 @@ impl Integrator<'_, '_> {
         if op == core::ADD {
             let mut parts = Vec::with_capacity(children.len());
             for child in children {
-                parts.push(self.integrate(child, depth)?);
+                let Some(primitive) = self.integrate(child, depth) else {
+                    // Integrating terms separately can lose cancellations
+                    // in the differential tower, including the constants
+                    // fixed by limited integration in a primitive layer.
+                    return super::risch::integrate(self.cx, self.f, f, self.x);
+                };
+                parts.push(primitive);
             }
             return Some(self.add(&parts));
         }
@@ -785,16 +833,14 @@ impl Integrator<'_, '_> {
                 c.pop();
             }
             match c.as_slice() {
-                | [c0, b, a] => {
-                    (|| {
-                        let four_ac = a.mul(c0, 4096)?.scale(&Number::from(4));
-                        let delta = four_ac.sub(&b.mul(b, 4096)?);
-                        if let Some(r) = poly_sqrt(&delta) {
-                            return Some((1, to_term(self.cx.graph, &gens, &r)));
-                        }
-                        poly_sqrt(&delta.neg()).map(|r| (-1, to_term(self.cx.graph, &gens, &r)))
-                    })()
-                },
+                | [c0, b, a] => (|| {
+                    let four_ac = a.mul(c0, 4096)?.scale(&Number::from(4));
+                    let delta = four_ac.sub(&b.mul(b, 4096)?);
+                    if let Some(r) = poly_sqrt(&delta) {
+                        return Some((1, to_term(self.cx.graph, &gens, &r)));
+                    }
+                    poly_sqrt(&delta.neg()).map(|r| (-1, to_term(self.cx.graph, &gens, &r)))
+                })(),
                 | _ => None,
             }
         };
@@ -1416,13 +1462,11 @@ impl Integrator<'_, '_> {
             return Some(1);
         }
         match *graph.children(factor) {
-            | [base, exp] if op == core::POW && base == self.x => {
-                graph
-                    .number_of(exp)
-                    .and_then(Number::to_i64)
-                    .filter(|&n| n > 0)
-                    .map(|_| 1)
-            },
+            | [base, exp] if op == core::POW && base == self.x => graph
+                .number_of(exp)
+                .and_then(Number::to_i64)
+                .filter(|&n| n > 0)
+                .map(|_| 1),
             | _ => None,
         }
     }
@@ -1844,7 +1888,7 @@ impl Integrator<'_, '_> {
     }
 }
 
-/// Finds a checked antiderivative of the best form of `integrand`.
+/// Finds an antiderivative using the exact routes and legacy heuristic tables.
 pub(super) fn antiderivative(
     cx: &mut Cx<'_>,
     functions: Functions,
@@ -1872,6 +1916,11 @@ pub(super) fn antiderivative(
     }
     let _level = Level;
     let symbol = cx.graph.symbol_of(variable)?;
+    if let Some(answer) =
+        super::risch::integrate_hyperexponential(cx, functions, integrand, variable)
+    {
+        return Some(answer);
+    }
     // The tables and the by-parts / substitution search know no
     // antiderivative of a Bessel or Hankel function of the variable, and
     // the search for one is expensive on the nested Weber integrands of
@@ -1892,6 +1941,28 @@ pub(super) fn antiderivative(
         return integrator.verified(term, candidate).then_some(candidate);
     }
     let term = cx.simplify(integrand);
+    if term != integrand
+        && let Some(answer) =
+            super::risch::integrate_hyperexponential(cx, functions, term, variable)
+    {
+        return Some(answer);
+    }
+    if let Some(Ok(answer)) =
+        super::risch::analyze_algebraic_exponential(cx, functions, term, variable)
+    {
+        return Some(answer);
+    }
+    if let Some(answer) = super::risch::integrate_curve_special(cx, functions, term, variable) {
+        return Some(answer);
+    }
+    if let Some(answer) = super::risch::logarithmic_integral(cx, functions, term, variable) {
+        return Some(answer);
+    }
+    if let Some(answer) =
+        super::risch::integrate_mixed_hyperexponential(cx, functions, term, variable)
+    {
+        return Some(answer);
+    }
     let term = reciprocal_trig_as_cos_sin(cx, functions, term, false);
     if opaque_in(cx.graph, term, symbol, functions.diff) {
         return None;
@@ -1915,10 +1986,39 @@ pub(super) fn antiderivative(
             term = alternative;
         }
     }
-    let candidate = found?;
-    if !integrator.verified(term, candidate) {
-        return None;
-    }
+    let Some(candidate) = found.filter(|&answer| integrator.verified(term, answer)) else {
+        return super::trager::integrate(integrator.cx, term, variable)
+            .or_else(|| {
+                match super::risch::analyze_quadratic_curve(
+                    integrator.cx,
+                    functions,
+                    term,
+                    variable,
+                )? {
+                    | super::trager::TragerDecision::Solved {
+                        primitive,
+                        elementary: true,
+                    } => Some(primitive),
+                    | _ => None,
+                }
+            })
+            .or_else(|| super::risch::integrate_kummer(integrator.cx, functions, term, variable))
+            .or_else(|| {
+                let (primitive, residual) =
+                    super::risch::reduce_expression(integrator.cx, functions, term, variable)?;
+                if integrator
+                    .cx
+                    .graph
+                    .number_of(residual)
+                    .is_some_and(Number::is_zero)
+                {
+                    return Some(primitive);
+                }
+                let special =
+                    integrate_normalized_special(integrator.cx, functions, residual, variable)?;
+                Some(integrator.add(&[primitive, special]))
+            });
+    };
     // The constructions above leave exact numeric radicals (`4^(1/2)`,
     // `1^(1/2)`) and odd arguments (`asin(-t)`) unsimplified; the answer is
     // handed on in normal form so that parity and constant folding apply to
@@ -2001,7 +2101,12 @@ impl Kernel for Antiderivative {
         let &[integrand, variable] = cx.graph.children(node) else {
             return Outcome::Pass;
         };
+        // The calculus request chooses one representative. A second
+        // independent kernel for the same request could merge primitives
+        // which differ by an integration constant.
         antiderivative(cx, self.functions, integrand, variable)
+            .or_else(|| super::algebraic::integrate_algebraic(cx, integrand, variable))
+            .filter(|&answer| answer != node)
             .map_or(Outcome::Pass, Outcome::Equal)
     }
 }
@@ -2077,16 +2182,17 @@ impl Kernel for Definite {
             return integrate_ext::by_residues(cx, integrand, variable, lower, upper)
                 .map_or(Outcome::Pass, Outcome::Equal);
         };
+        if !super::risch::has_continuous_real_arguments(cx.graph, primitive, variable) {
+            return Outcome::Pass;
+        }
         let graph = &mut *cx.graph;
         // An improper integral is the difference of the antiderivative's
         // limits at the infinite ends.
         let limit = graph.ops().lookup("limit");
-        let at = |graph: &mut Graph, bound: NodeId, is_infinite: bool| {
-            match (is_infinite, limit) {
-                | (true, Some(limit)) => Some(graph.node(limit, &[primitive, variable, bound])),
-                | (true, None) => None,
-                | (false, _) => Some(graph.substitute(primitive, variable, bound)),
-            }
+        let at = |graph: &mut Graph, bound: NodeId, is_infinite: bool| match (is_infinite, limit) {
+            | (true, Some(limit)) => Some(graph.node(limit, &[primitive, variable, bound])),
+            | (true, None) => None,
+            | (false, _) => Some(graph.substitute(primitive, variable, bound)),
         };
         let (Some(at_upper), Some(at_lower)) = (
             at(graph, upper, upper_infinite),

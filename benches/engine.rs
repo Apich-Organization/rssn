@@ -20,11 +20,20 @@ fn symbolic(c: &mut Criterion) {
         ("integral", "integral(x^2*exp(x), x)"),
         // The Risch–Bronstein tower: a nested logarithm, and a repeated
         // pole in an exponential extension.
-        (
-            "integral_tower_nested",
-            "integral(ln(ln(x))/(x*ln(x)), x)",
-        ),
+        ("integral_tower_nested", "integral(ln(ln(x))/(x*ln(x)), x)"),
         ("integral_tower_pole", "integral(1/(exp(x) + 1)^2, x)"),
+        (
+            "integral_tower_radical_exponential",
+            "integral(x*exp(atan(x))/(1+x^2)^(3/2), x)",
+        ),
+        (
+            "integral_tangent_special_pole",
+            "integral((1-4*x^2*tan(x^2))/(1+tan(x^2)^2), x)",
+        ),
+        (
+            "integral_algebraic_divisor",
+            "integral(1/(x*sqrt(1-x^3)), x)",
+        ),
         ("definite_integral", "defint(exp(-x^2), x, -oo, oo)"),
         ("gosper_sum", "sum(k*2^k, k, 0, n)"),
         ("solve_quadratic", "solve(x^2 - 5*x + 6, x)"),
@@ -456,6 +465,32 @@ fn jit(c: &mut Criterion) {
 #[cfg(not(feature = "jit"))]
 fn jit(_: &mut Criterion) {}
 
+fn integration_towers(c: &mut Criterion) {
+    let mut group = c.benchmark_group("integration_towers");
+    let session = Session::new();
+    session.set_cache_policy(CachePolicy::off());
+    let x = session.sym("x");
+    let config = Config::new();
+    for (name, expression) in [
+        ("coupled_primitive", "ln(x)/x+ln(x+1)/x+ln(x)/(x+1)"),
+        ("exponential_normal_place", "exp(x)/(ln(x)+x)"),
+        (
+            "kummer_exponential_normal_place",
+            "sqrt(x+2)*exp(x)/(ln(x)+x)",
+        ),
+    ] {
+        let input = session.parse(expression).expect("parses");
+        group.bench_function(name, |bench| {
+            bench.iter(|| {
+                session
+                    .analyze_elementary_integral(black_box(input), x, &config)
+                    .expect("analyzes")
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     symbolic,
@@ -476,6 +511,7 @@ criterion_group!(
     economy_qr,
     kalman_history,
     rolling_window,
+    integration_towers,
     jit
 );
 criterion_main!(benches);

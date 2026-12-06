@@ -32,12 +32,14 @@ mod evaluate_at;
 mod gosper;
 pub mod indefinite;
 mod integrate;
+mod integration_result;
 mod interchange;
 mod limits;
 mod general_measure;
 mod joint_measure;
 mod measure_interchange;
 mod multiseries;
+mod poly_eval;
 mod powerseries;
 mod rectangle_interchange;
 mod recurrence;
@@ -49,6 +51,7 @@ mod series_interchange;
 mod tensor;
 #[cfg(test)]
 mod tests;
+mod trager;
 mod zeilberger;
 
 use crate::graph::Arity;
@@ -75,8 +78,15 @@ use super::elementary::elementary;
 use super::poly::poly;
 
 pub use diff::Partials;
-pub use integrate::IntegralTable;
+pub use integrate::{IntegralTable, NormalizedSpecialTable};
 pub use integrate::TableFn;
+pub use integration_result::IntegrationCertificate;
+pub use integration_result::IntegrationDecision;
+pub use integration_result::IntegrationMethod;
+pub use integration_result::IntegrationObstructionScope;
+pub use integration_result::IntegrationUnknown;
+pub use integration_result::analyze_elementary_integral;
+pub use integration_result::analyze_integral;
 pub(crate) use interchange::explain_composed_interchange;
 pub(crate) use interchange::explain_integral_interchange;
 pub(crate) use general_measure::{check as check_measure_integral, explain as explain_measure_integral};
@@ -232,6 +242,7 @@ fn dimensionless_value(
 
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     evaluate_at::install(i)?;
+    poly_eval::install(i)?;
     let diff_op = i.op(OpDescriptor::new("diff", Arity::Fixed(2))
         .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
         .cost(100)
@@ -655,10 +666,14 @@ impl crate::graph::Kernel for RealIntegral {
         let Some(term) = crate::rules::poly::best(cx.graph, primitive) else {
             return crate::graph::Outcome::Pass;
         };
+        if !risch::has_continuous_real_arguments(cx.graph, term, x) {
+            return crate::graph::Outcome::Pass;
+        }
         let mut logs = Vec::new();
         let mut stack = vec![term];
         while let Some(n) = stack.pop() {
-            if cx.graph.op(n) == ln
+            let op = cx.graph.op(n);
+            if op == ln
                 && let Some(&u) = cx.graph.children(n).first()
                 && !cx.graph.facts(u).has(crate::graph::Facts::POSITIVE)
                 && cx.graph.op(u) != abs

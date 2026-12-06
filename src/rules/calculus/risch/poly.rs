@@ -34,10 +34,7 @@ pub fn degree<F: Coeff>(p: &[F]) -> Option<usize> {
     trim_ref(p).len().checked_sub(1)
 }
 
-pub fn add<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Vec<F> {
+pub fn add<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
     let mut out: Vec<F> = a.to_vec();
     out.resize(a.len().max(b.len()), F::zero());
     for (slot, x) in out.iter_mut().zip(b) {
@@ -50,17 +47,11 @@ pub fn neg<F: Coeff>(a: &[F]) -> Vec<F> {
     a.iter().map(Coeff::neg).collect()
 }
 
-pub fn sub<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Vec<F> {
+pub fn sub<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
     add(a, &neg(b))
 }
 
-pub fn scale<F: Coeff>(
-    a: &[F],
-    c: &F,
-) -> Vec<F> {
+pub fn scale<F: Coeff>(a: &[F], c: &F) -> Vec<F> {
     if c.is_zero() {
         return Vec::new();
     }
@@ -70,10 +61,7 @@ pub fn scale<F: Coeff>(
     trim(a.iter().map(|x| x.mul(c)).collect())
 }
 
-pub fn mul<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Vec<F> {
+pub fn mul<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
     let a = trim_ref(a);
     let b = trim_ref(b);
     if a.is_empty() || b.is_empty() {
@@ -97,10 +85,7 @@ pub fn mul<F: Coeff>(
     trim(out)
 }
 
-pub fn divrem<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Option<(Vec<F>, Vec<F>)> {
+pub fn divrem<F: Coeff>(a: &[F], b: &[F]) -> Option<(Vec<F>, Vec<F>)> {
     let b = trim_ref(b);
     if b.is_empty() {
         return None;
@@ -122,6 +107,11 @@ pub fn divrem<F: Coeff>(
         while r.last().is_some_and(Coeff::is_zero) {
             r.pop();
         }
+        // Exact division must cancel its leading term. In particular,
+        // bounded coefficient fields may signal unfinished arithmetic.
+        if r.len() >= d + b.len() {
+            return None;
+        }
         if d == 0 {
             break;
         }
@@ -129,62 +119,131 @@ pub fn divrem<F: Coeff>(
     Some((trim(quo), trim(r)))
 }
 
-pub fn exact_div<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Option<Vec<F>> {
+pub fn exact_div<F: Coeff>(a: &[F], b: &[F]) -> Option<Vec<F>> {
     let (quo, rem) = divrem(a, b)?;
-    if rem.is_empty() {
-        Some(quo)
-    } else {
-        None
+    if rem.is_empty() { Some(quo) } else { None }
+}
+
+/// Inverse of `a` in the quotient by `modulus`, certified by the extended
+/// Euclidean identity. A nonunit has no inverse in that quotient.
+pub fn inverse_mod<F: Coeff>(a: &[F], modulus: &[F]) -> Option<Vec<F>> {
+    let mut left = trim_ref(modulus).to_vec();
+    let mut right = divrem(a, &left)?.1;
+    let mut lcoef = Vec::new();
+    let mut rcoef = vec![F::one()];
+    while !right.is_empty() {
+        if let [unit] = right.as_slice() {
+            let inverse = scale(&rcoef, &unit.inv()?);
+            return Some(divrem(&inverse, modulus)?.1);
+        }
+        let (quotient, remainder) = divrem(&left, &right)?;
+        let coefficient = sub(&lcoef, &mul(&quotient, &rcoef));
+        (left, right) = (right, remainder);
+        (lcoef, rcoef) = (rcoef, coefficient);
     }
+    let [lead] = left.as_slice() else { return None };
+    Some(divrem(&scale(&lcoef, &lead.inv()?), modulus)?.1)
+}
+
+/// Minimal polynomial of an element in the finite residue algebra F[x]/p.
+/// Incremental elimination of powers avoids repeated resultant evaluation
+/// or factorization over the coefficient field.
+pub fn residue_minimal_polynomial<F: Coeff>(
+    residue: &[F],
+    modulus: &[F],
+    max_degree: usize,
+) -> Option<Vec<F>> {
+    let one = F::one();
+    if residue.len() <= 1 {
+        return Some(vec![residue.first().map_or_else(F::zero, Coeff::neg), one]);
+    }
+    let dimension = degree(modulus)?;
+    if dimension > max_degree {
+        return None;
+    }
+    let mut basis: Vec<(usize, Vec<F>, Vec<F>)> = Vec::new();
+    let mut power = vec![one.clone()];
+    for index in 0..=dimension {
+        crate::cancellation::checkpoint().ok()?;
+        let mut row = power.clone();
+        let mut relation = vec![F::zero(); index];
+        relation.push(one.clone());
+        for (pivot, values, coefficients) in &basis {
+            if let Some(coefficient) = row.get(*pivot).filter(|c| !c.is_zero()) {
+                relation = sub(&relation, &scale(coefficients, coefficient));
+                row = sub(&row, &scale(values, coefficient));
+            }
+        }
+        let Some(pivot) = degree(&row) else {
+            return Some(relation);
+        };
+        let inverse = row.get(pivot)?.inv()?;
+        basis.push((pivot, scale(&row, &inverse), scale(&relation, &inverse)));
+        power = divrem(&mul(&power, residue), modulus)?.1;
+    }
+    None
 }
 
 pub fn monic<F: Coeff>(p: &[F]) -> Vec<F> {
     let p = trim_ref(p);
     match p.last() {
-        | Some(lead) => {
+        Some(lead) => {
             if lead.is_one() {
                 return p.to_vec();
             }
             match lead.inv() {
-                | Some(inv) => p.iter().map(|c| c.mul(&inv)).collect(),
-                | None => p.to_vec(),
+                Some(inv) => p.iter().map(|c| c.mul(&inv)).collect(),
+                None => p.to_vec(),
             }
-        },
-        | None => Vec::new(),
+        }
+        None => Vec::new(),
     }
 }
 
 /// Monic gcd over the coefficient field.
-pub fn gcd<F: Coeff>(
-    a: &[F],
-    b: &[F],
-) -> Vec<F> {
+pub fn gcd<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
+    checked_gcd(a, b).unwrap_or_else(|| vec![F::one()])
+}
+
+/// A GCD suitable for reasoning about coprimeness. If polynomial division
+/// fails or reaches its limit, report failure instead of assuming coprime.
+pub(super) fn checked_gcd<F: Coeff>(a: &[F], b: &[F]) -> Option<Vec<F>> {
     let (mut x, mut y) = (trim_ref(a).to_vec(), trim_ref(b).to_vec());
     if x.is_empty() {
-        return monic(&y);
+        return checked_monic(&y);
     }
     if y.is_empty() {
-        return monic(&x);
+        return checked_monic(&x);
     }
     if x.len() == 1 || y.len() == 1 {
-        return vec![F::one()];
+        return Some(vec![F::one()]);
     }
     let mut guard = 0;
     while !y.is_empty() {
         guard += 1;
         if guard > 2048 {
-            return vec![F::one()];
+            return None;
         }
-        let Some((_, r)) = divrem(&x, &y) else {
-            return vec![F::one()];
-        };
+        let (_, r) = divrem(&x, &y)?;
+        if r.len() == 1 {
+            return Some(vec![F::one()]);
+        }
+        if r.len() >= y.len() {
+            return None;
+        }
         x = y;
         y = r;
     }
-    monic(&x)
+    checked_monic(&x)
+}
+
+fn checked_monic<F: Coeff>(p: &[F]) -> Option<Vec<F>> {
+    let p = monic(p);
+    if p.last().is_none_or(Coeff::is_one) {
+        Some(p)
+    } else {
+        None
+    }
 }
 
 /// Formal derivative with respect to the polynomial variable.
@@ -201,75 +260,18 @@ pub fn formal_derivative<F: Coeff>(p: &[F]) -> Vec<F> {
         .collect()
 }
 
-/// `d/dx` of a polynomial in `theta` with `theta' = slope*theta + constant`.
-pub fn derivative_x<F: Coeff>(
-    p: &[F],
-    slope: &F,
-    constant: &F,
+/// Total derivative of a polynomial in the generator at this level.
+pub fn derivative_x(
+    p: &[super::elem::Elem],
+    level: usize,
     tower: &super::tower::Tower,
-) -> Vec<F> {
-    let mut out = Vec::with_capacity(p.len());
-    for (i, c) in p.iter().enumerate() {
-        let mut term = c.deriv(tower);
-        if i > 0 {
-            let k = F::from_q(&num_rational::BigRational::from_integer(
-                num_bigint::BigInt::from(i),
-            ));
-            term = term.add(&k.mul(&slope.mul(c)));
-        }
-        if let Some(next) = p.get(i + 1) {
-            let k = F::from_q(&num_rational::BigRational::from_integer(
-                num_bigint::BigInt::from(i + 1),
-            ));
-            term = term.add(&k.mul(&constant.mul(next)));
-        }
-        out.push(term);
-    }
-    trim(out)
-}
-
-/// `(D_sqf, D_2)` with `D = D_sqf * D_2`, `D_sqf` squarefree and `D_2 = gcd(D, D')`.
-pub fn squarefree_parts<F: Coeff>(d: &[F]) -> (Vec<F>, Vec<F>) {
-    let g = gcd(d, &formal_derivative(d));
-    let sqf = exact_div(d, &g).unwrap_or_else(|| d.to_vec());
-    (monic(&sqf), g)
-}
-
-/// Sylvester resultant over the coefficient field.
-pub fn resultant<F: Coeff>(
-    p: &[F],
-    r: &[F],
-) -> Option<F> {
-    let (mut left, mut right) = (trim_ref(p).to_vec(), trim_ref(r).to_vec());
-    if left.is_empty() || right.is_empty() {
-        return None;
-    }
-    let mut value = F::one();
-    let mut guard = 0;
-    while right.len() > 1 {
-        guard += 1;
-        if guard > 2048 {
-            return None;
-        }
-        let m = left.len() - 1;
-        let n = right.len() - 1;
-        if m % 2 == 1 && n % 2 == 1 {
-            value = value.neg();
-        }
-        if m < n {
-            std::mem::swap(&mut left, &mut right);
-            continue;
-        }
-        let (_, remainder) = divrem(&left, &right)?;
-        if remainder.is_empty() {
-            return Some(F::zero());
-        }
-        let rr = remainder.len() - 1;
-        let lead = right.last()?.clone();
-        let e = i64::try_from(m - rr).ok()?;
-        value = value.mul(&lead.pow_i(e)?);
-        (left, right) = (right, remainder);
-    }
-    let e = i64::try_from(left.len() - 1).ok()?;
-    Some(value.mul(&right.first()?.pow_i(e)?))
+) -> Vec<super::elem::Elem> {
+    let coefficients: Vec<_> = p.iter().map(|value| value.deriv(tower)).collect();
+    let (a, b) = tower.monomial(level);
+    let generator = if tower.kind(level) == super::tower::Kind::Tangent {
+        vec![b.clone(), a, b]
+    } else {
+        vec![b, a]
+    };
+    add(&coefficients, &mul(&formal_derivative(p), &generator))
 }

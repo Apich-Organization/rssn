@@ -62,12 +62,9 @@ use num_traits::Zero;
 
 use crate::graph::Cx;
 use crate::graph::Graph;
-use crate::graph::Kernel;
 use crate::graph::NodeId;
 use crate::graph::Number;
-use crate::graph::Outcome;
 use crate::graph::RuleError;
-use crate::graph::Tier;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
 use crate::rules::poly::univariate;
@@ -82,16 +79,14 @@ use super::algebraic_term as term;
 use field::Element;
 use field::Frac;
 
-/// Registers the `integral` kernel and teaches the ordinary integrator the
-/// algebraic entry point.
+/// Teaches the staged integrator the closed algebraic entry point.
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
-    let integral = i.graph().ops().lookup("integral").ok_or_else(|| {
+    i.graph().ops().lookup("integral").ok_or_else(|| {
         RuleError::Invalid {
             rule: "calculus/algebraic".to_owned(),
             reason: "the `integral` operator is missing",
         }
     })?;
-    i.kernel("calculus/algebraic", Tier::Reduce, Algebraic { integral });
     // The staged integrator consults the table for integrands its own
     // methods cannot decide.  Only radicands of degree three or more are
     // offered: for a quadratic radicand the staged integrator's own conic
@@ -147,31 +142,6 @@ fn contains_integral(
         stack.extend_from_slice(graph.children(node));
     }
     false
-}
-
-/// Kernel on `integral(f, x)`.
-struct Algebraic {
-    integral: crate::graph::OpId,
-}
-
-impl Kernel for Algebraic {
-    fn ops(&self) -> Vec<crate::graph::OpId> {
-        vec![self.integral]
-    }
-
-    fn reduce(
-        &self,
-        cx: &mut Cx<'_>,
-        node: NodeId,
-    ) -> Outcome {
-        let &[integrand, variable] = cx.graph.children(node) else {
-            return Outcome::Pass;
-        };
-        match integrate_algebraic(cx, integrand, variable) {
-            | Some(answer) if answer != node => Outcome::Equal(answer),
-            | _ => Outcome::Pass,
-        }
-    }
 }
 
 thread_local! {

@@ -28,12 +28,19 @@ fn check_tower(src: &str) {
     check_tower_at(src, &[0.37, 0.91, 1.63, 2.3]);
 }
 
+#[test]
+fn tangent_extension_handles_normal_and_special_places_directly() {
+    check_tower("(x - tan(x))/tan(x)^2");
+    check_tower("(1 - 4*x^2*tan(x^2))/(1 + tan(x^2)^2)");
+    check_tower("(1 - 2*tan(ln(x)))/(1 + tan(ln(x))^2)");
+}
+
 /// As [`check_tower`], sampling at caller-chosen points (a deep logarithm
 /// tower is only real above `e^e`, `e^(e^e)`, ...).
 fn check_tower_at(
     src: &str,
     points: &[f64],
-) {
+) -> (usize, usize) {
     let mut graph = Graph::new();
     let engine = Engine::install(&mut graph, &[calculus()]).unwrap();
     let integrand = graph.parse(src).unwrap();
@@ -53,6 +60,7 @@ fn check_tower_at(
     };
     let derivative = Differentiate { diff: functions.diff }.derive(&mut graph, answer, symbol, x);
     let mut checked = 0;
+    let mut real_primitives = 0;
     for &point in points {
         let mut values = Env::numeric(0.0);
         values.bind(symbol, point);
@@ -68,9 +76,13 @@ fn check_tower_at(
                 "{src}: the derivative is {got}, not {want}"
             );
             checked += 1;
+            if graph.eval(answer, &values).is_some_and(f64::is_finite) {
+                real_primitives += 1;
+            }
         }
     }
     assert!(checked > 0, "{src}: no sample point was usable");
+    (checked, real_primitives)
 }
 
 /// The tower declines an integrand that is not elementary in the tower.
@@ -101,8 +113,7 @@ fn rational_functions() {
     check_tower("(2*x + 1)/(x^2 + x + 1)");
     check_tower("2*x/(x^2 + 1)");
     check_tower("x/(x^2 + 1)^2");
-    // Irrational residues: the logarithmic part needs an algebraic
-    // extension, so the module declines instead of inventing a form.
+    // Nonreal residues are outside the real RootOf rendering path.
     declines("1/(x^2 + 1)");
 }
 
@@ -115,8 +126,28 @@ fn exponential_extension() {
     check_tower("1/(exp(x) + 1)");
     check_tower("1/(exp(x) - 1)");
     check_tower("exp(x)/(exp(x) + 1)^2");
+    // d(x/(1+exp(x))) at the normal place exp(x)=-1. The derivative of
+    // the lower-field numerator is part of the Hermite remainder.
+    check_tower("1/(1+exp(x))-x*exp(x)/(1+exp(x))^2");
     // `exp(x)/x` is the exponential integral: not elementary.
     declines("exp(x)/x");
+}
+
+#[test]
+fn algebraic_real_residues_in_rational_and_exponential_towers() {
+    let points = [-3.0, -0.5, 0.2, 0.9, 1.3, 1.9, 2.7];
+    for integrand in ["1/(x^2-2)", "1/(x^3-3*x+1)", "exp(x)/(exp(x)^2-2)"] {
+        assert_eq!(
+            check_tower_at(integrand, &points),
+            (points.len(), points.len()),
+            "{integrand}: primitive and derivative evaluate on every sampled regular branch"
+        );
+    }
+}
+
+#[test]
+fn varying_power_retains_its_implicit_logarithmic_generator() {
+    check_tower("x^x*((ln(x)+1)*ln(x)^4/(1+x) + 4*ln(x)^3/(x*(1+x)) - ln(x)^4/(1+x)^2)");
 }
 
 #[test]
