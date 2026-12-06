@@ -181,6 +181,10 @@ pub use crate::kernel::call::Target;
 mod cache;
 mod value;
 
+pub use crate::deduction::Judgment;
+pub use crate::deduction::JudgmentClaim;
+pub use crate::deduction::ProofDiagnostic;
+pub use crate::deduction::ProofTerm;
 pub use crate::rules::calculus::IntegrationCertificate;
 pub use crate::rules::calculus::IntegrationDecision;
 pub use crate::rules::calculus::IntegrationMethod;
@@ -1419,6 +1423,38 @@ impl Session {
             })?;
         crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
         Ok(valid)
+    }
+
+    /// Verifies a unified [`Judgment`] against the deduction context of `config`.
+    ///
+    /// # Errors
+    /// Returns a structured [`ProofDiagnostic`] if any sub-proof fails verification.
+    pub fn verify_judgment(
+        &self,
+        judgment: &Judgment,
+        config: &Config,
+    ) -> Result<(), ProofDiagnostic> {
+        let default_ctx = crate::deduction::Context::default();
+        let ctx = config.deduction.as_deref().unwrap_or(&default_ctx);
+        judgment.verify(ctx)
+    }
+
+    /// Analyzes an indefinite integral and returns a structured [`ProofDiagnostic`]
+    /// summarizing the outcome, attempted strategies, and any obstruction or
+    /// missing premise.
+    ///
+    /// # Errors
+    /// Reports an invalid request, incompatible configuration or cancellation.
+    pub fn diagnose_integral<'s>(
+        &'s self,
+        input: Term<'s>,
+        variable: Term<'s>,
+        config: &Config,
+    ) -> Result<ProofDiagnostic, ComputeError> {
+        let goal = format!("integral({input}, {variable})");
+        let (_, _, decision) =
+            self.with_integral_request(input, variable, config, rules::calculus::analyze_integral)?;
+        Ok(decision.diagnostic(goal))
     }
 
     fn analyze_integral_with<'s>(
