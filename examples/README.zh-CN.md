@@ -8,6 +8,7 @@
 |---|---|
 | [quickstart](quickstart.rs) | 会话、符号与数值目标 |
 | [symbolic_calculus](symbolic_calculus.rs)、[solve_equations](solve_equations.rs) | 重写、微积分与方程求解 |
+| [automated_proving_and_interchange](automated_proving_and_interchange.rs) | 默认 CERG–TPK 融合、PolySign SOS/CAD 证明、分支细化与可核查算子交换 |
 | [creative_telescoping](creative_telescoping.rs) | 推导 Franel 数的二阶递推关系，并用精确求和核对 19 项 |
 | [units_and_dimensions](units_and_dimensions.rs) | 物理单位与量纲检查 |
 | [linear_algebra](linear_algebra.rs)、[numeric_kernels](numeric_kernels.rs) | 矩阵分解、数值求解与实数 FFT 重建 |

@@ -8,6 +8,7 @@ Run a Rust example from the repository root with `bazel run //:example -- NAME`.
 |---|---|
 | [quickstart](quickstart.rs) | Sessions, symbolic and numeric targets |
 | [symbolic_calculus](symbolic_calculus.rs), [solve_equations](solve_equations.rs) | Rewrites, calculus, and equations |
+| [automated_proving_and_interchange](automated_proving_and_interchange.rs) | Default CERG–TPK fusion, PolySign SOS/CAD proving, branch refinement, and certified operator commutativity |
 | [creative_telescoping](creative_telescoping.rs) | Derive the order-two recurrence for the Franel numbers and check 19 terms by direct exact summation |
 | [units_and_dimensions](units_and_dimensions.rs) | Physical units and dimension checks |
 | [linear_algebra](linear_algebra.rs), [numeric_kernels](numeric_kernels.rs) | Matrix factorizations, solvers, and real FFT reconstruction |

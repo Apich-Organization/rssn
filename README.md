@@ -39,6 +39,29 @@ fn main() -> Result<(), ComputeError> {
 
 `Session::compute` can integrate `x*exp(atan(x))/(1+x^2)^(3/2)` as a mixed differential-field problem. Rust callers can ask `Session::analyze_integral` for a checked primitive, an exact residual, or a scoped obstruction with a replayable certificate. The same session supplies lexical premises for conditional rewrites and measure-interchange checks. [Examples and supported fragments](docs/SYMBOLIC_REASONING.md)
 
+## Automated proving and certified operator interchange
+
+RSSN fuses its Conditional E-graph (`CERG`) with the Trusted Proof Kernel (`TPK`) inside `Session::compute`. Polynomial sum-of-squares (`PolySign`) facts unlock conditional rewrites automatically, `CertifiedKernelBridge` verifies Schwarz mixed-partial symmetry, dominated/monotone convergence, and improper Leibniz interchange certificates, and branch refinement merges equal conditional arms on the e-graph.
+
+```rust
+use std::sync::Arc;
+use rssn::api::*;
+use rssn::deduction::{AnalyticPredicate, Context, Predicate};
+
+let ctx = Context::default()
+    .with_real("x")
+    .with_real("y")
+    .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from("K"))));
+let s = Session::new();
+let cfg = Config::new().with_deduction(ctx);
+
+// Schwarz symmetry cancels mixed partial derivatives automatically in compute().
+let expr = s.parse("diff(diff(K(x, y), y), x) - diff(diff(K(x, y), x), y)").unwrap();
+assert_eq!(s.compute(expr, &cfg).unwrap().term.to_string().trim(), "0");
+```
+
+[Runnable Rust example](examples/automated_proving_and_interchange.rs) · [Architecture](ARCHITECTURE.md) · [Symbolic reasoning guide](docs/SYMBOLIC_REASONING.md)
+
 ## Exact integration and obstructions on high-genus curves
 
 Pass an expression and a curve to `Session::reduce_abelian`. It works in the differential field defined by $D(z)=1$, $D(t)=y$, $y^2=q(t)$ and $D(y)=q'(t)/2$, with a square-free polynomial $q(t)\in\mathbb{Q}[t]$ of degree at least three. The result gives $F=D(G)+R$ in exact rational arithmetic. A zero $R$ certifies a rational primitive. A sufficiently high-degree polynomial part of $R$ certifies that an elementary antiderivative cannot exist.
