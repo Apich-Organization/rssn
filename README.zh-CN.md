@@ -35,6 +35,10 @@ fn main() -> Result<(), ComputeError> {
 }
 ```
 
+## 可核查的符号积分判定
+
+`Session::compute` 可在混合微分域上积分 `x*exp(atan(x))/(1+x^2)^(3/2)`。Rust 调用方可通过 `Session::analyze_integral` 获取经核查的原函数、精确余项，或带可重放证书的作用域障碍。同一会话也为条件重写和测度换序提供词法前提。[示例与支持范围](docs/SYMBOLIC_REASONING.zh.md)
+
 ## 高属曲线上的精确积分与不可初等积分证明
 
 `Session::reduce_abelian` 对 $D(z)=1$、$D(t)=y$、$y^2=q(t)$、$D(y)=q'(t)/2$ 定义的微分域做约化，其中 $q$ 是次数至少为三、系数为有理数的无平方因子多项式。它以精确有理数运算返回 $F=D(G)+R$。$R=0$ 证明存在域内原函数。若 $R$ 的多项式部分次数超过论文给出的界，则可证明不存在初等原函数。

@@ -35,6 +35,10 @@ fn main() -> Result<(), ComputeError> {
 }
 ```
 
+## Symbolic integration with checked decisions
+
+`Session::compute` can integrate `x*exp(atan(x))/(1+x^2)^(3/2)` as a mixed differential-field problem. Rust callers can ask `Session::analyze_integral` for a checked primitive, an exact residual, or a scoped obstruction with a replayable certificate. The same session supplies lexical premises for conditional rewrites and measure-interchange checks. [Examples and supported fragments](docs/SYMBOLIC_REASONING.md)
+
 ## Exact integration and obstructions on high-genus curves
 
 Pass an expression and a curve to `Session::reduce_abelian`. It works in the differential field defined by $D(z)=1$, $D(t)=y$, $y^2=q(t)$ and $D(y)=q'(t)/2$, with a square-free polynomial $q(t)\in\mathbb{Q}[t]$ of degree at least three. The result gives $F=D(G)+R$ in exact rational arithmetic. A zero $R$ certifies a rational primitive. A sufficiently high-degree polynomial part of $R$ certifies that an elementary antiderivative cannot exist.

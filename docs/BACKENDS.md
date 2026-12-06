@@ -301,6 +301,8 @@ valid. `Module::interpret` is the reference implementation, and `lir_jit`
 compiles modules with Cranelift when `jit` is enabled.
 [LIR](../src/backend/lir.rs) · [LIR code generation](../src/backend/lir_jit.rs)
 
+When a front end elides a binary64 domain check, `Module::check_float_contracts` can independently verify the required value classes at the instruction. It propagates facts through reachable branches and validates any return-class summaries used at module-local call sites. Front ends can retain an ordinary checked path for inputs outside a verified guard. [Machine verifier](../src/backend/lir_domains.rs) · [Replay tests](../tests/lir_domains.rs)
+
 | Front end | LIR use |
 |---|---|
 | Tape | `lir::batch_from_tape` places eligible instructions in a loop over column slices; the Cranelift batch path requests background compilation from 64 rows. |
