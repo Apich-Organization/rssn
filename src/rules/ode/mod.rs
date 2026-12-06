@@ -349,6 +349,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.dim(hyper1f1, DimRule::Dimensionless);
     i.dim(hyper2f1, DimRule::Dimensionless);
     i.dim(hyperpfq, DimRule::Dimensionless);
+    super::calculus::partials(i, "hyper1f1", &["", "", "?a/?b * hyper1f1(?a+1, ?b+1, ?c)"])?;
     // Darboux polynomials and the Jacobi last multiplier of a planar
     // autonomous polynomial system (additive API: two report operators).
     let darboux = i.op(OpDescriptor::new("ode_darboux", Arity::Variadic)
@@ -2451,7 +2452,10 @@ type Rhs<'a> = &'a dyn Fn(f64, &[f64], &mut [f64]);
 
 /// Integrates with Radau IIA(5) and the compiled symbolic Jacobian;
 /// returns the final state and the number of steps.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn stiff(
     graph: &mut Graph,
     terms: &[NodeId],

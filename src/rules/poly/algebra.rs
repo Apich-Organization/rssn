@@ -279,7 +279,7 @@ fn integer_power(
 }
 
 /// `resultant(p, q, x)`: `dim(p)^deg(q) * dim(q)^deg(p) / dim(x)^(deg(p) deg(q))`.
-#[allow(clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // `DimRule::Custom` signature
 fn dim_resultant(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -302,7 +302,7 @@ fn dim_resultant(
 }
 
 /// `discriminant(p, x)`: `dim(p)^(2n-2) / dim(x)^(n(n-1))` for degree `n`.
-#[allow(clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // `DimRule::Custom` signature
 fn dim_discriminant(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -347,7 +347,7 @@ fn univariate_variable(
 /// the coefficient is reported with the polynomial's dimension, which is
 /// exact when the variables are dimensionless (the setting of a Gröbner
 /// basis computation).
-#[allow(clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // `DimRule::Custom` signature
 fn dim_leading_coeff(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -371,7 +371,7 @@ fn dim_leading_coeff(
 ///
 /// For a multivariate order the monomial is reported as dimensionless, which
 /// is exact when the variables are dimensionless.
-#[allow(clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // `DimRule::Custom` signature
 fn dim_leading_monomial(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],

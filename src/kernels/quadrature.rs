@@ -279,7 +279,10 @@ pub fn integrate_gk_par<F: Fn(f64) -> f64 + Sync>(
 /// # Errors
 /// Returns an error for invalid endpoints, tolerances or breakpoints, an
 /// insufficient initial panel budget, a nonfinite estimate, or cancellation.
-#[allow(clippy::too_many_arguments)] // same explicit controls as [`integrate_gk`] plus breakpoints
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // same explicit controls as [`integrate_gk`] plus breakpoints
 pub fn integrate_gk_breakpoints<F: Fn(f64) -> f64>(
     f: F,
     a: f64,
@@ -2368,7 +2371,7 @@ const fn midpoint(
 
 /// Splits a triangle into its four congruent corner/central children by the
 /// edge midpoints.
-#[allow(clippy::single_call_fn)] // one adaptive loop; the split is a geometric fact
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // one adaptive loop; the split is a geometric fact
 const fn split_triangle(vertices: &[[f64; 2]; 3]) -> [[[f64; 2]; 3]; 4] {
     let [a, b, c] = *vertices;
     let ab = midpoint(a, b);
@@ -2473,13 +2476,17 @@ mod quad_cubature_tests {
     //! width 0.1 at the origin) and `(xy)^(-1/2) = 4` (a product corner
     //! singularity).
 
-    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    #![allow(clippy::single_call_fn)]
+    #![allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
+    #![allow(clippy::single_call_fn, reason = "factored helper for readability")]
 
     use super::*;
 
     /// `(name, integrand, exact value)` for the reference problems.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "intentional lint suppression")]
     fn reference_cases() -> [(&'static str, fn(&[f64]) -> f64, f64); 3] {
         [
             (
@@ -2592,7 +2599,7 @@ mod quad_cubature_tests {
         // The 2-D run uses the corner singularity so that the partition is
         // actually split (hundreds of regions); the 3-D run checks the
         // tensor-grid initial split and its further bisections.
-        #[allow(clippy::type_complexity)]
+        #[allow(clippy::type_complexity, reason = "intentional lint suppression")]
         let runs: [(&[f64], &[f64], fn(&[f64]) -> f64, f64); 2] = [
             (
                 &[0.0, 0.0],
@@ -2727,8 +2734,12 @@ mod monte_variance_tests {
     //! are known: `exp(x)` and `x` on `[0, 1]`, a square wave of one period per
     //! stratum, and `x^2` against a standard Gaussian target.
 
-    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    #![allow(clippy::single_call_fn)]
+    #![allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
+    #![allow(clippy::single_call_fn, reason = "factored helper for readability")]
 
     use super::*;
 
@@ -2950,8 +2961,12 @@ mod triangle_tests {
     //! Dunavant/midpoint pair, the affine map on a general triangle, adaptive
     //! convergence at a corner singularity and the evaluation budget.
 
-    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    #![allow(clippy::single_call_fn)]
+    #![allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
+    #![allow(clippy::single_call_fn, reason = "factored helper for readability")]
 
     use super::*;
 
@@ -3012,7 +3027,7 @@ mod triangle_tests {
     }
 
     #[test]
-    #[allow(clippy::type_complexity)] // (name, integrand, exact value) cases in one table
+    #[allow(clippy::type_complexity, reason = "intentional lint suppression")] // (name, integrand, exact value) cases in one table
     fn the_affine_map_integrates_a_general_triangle() {
         // Vertices (1,1), (4,1), (1,3): area 3, centroid (2, 5/3).
         let vertices = [[1.0, 1.0], [4.0, 1.0], [1.0, 3.0]];
@@ -3099,7 +3114,11 @@ mod triangle_tests {
 mod rule_cache_and_parallel_tests {
     //! Cached quadrature rules and the parallel rule evaluators.
 
-    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    #![allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
 
     use super::*;
 

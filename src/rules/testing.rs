@@ -1,7 +1,7 @@
 //! Helpers shared by the rule sets' unit tests.
 
 // Each domain uses a different subset.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 
 use crate::graph::Budget;
 use crate::graph::ClosedForm;

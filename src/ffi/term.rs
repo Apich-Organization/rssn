@@ -347,7 +347,10 @@ pub unsafe extern "C" fn rssn_term_to_latex(
     session: *const RssnSession,
     term: u32,
 ) -> *mut c_char {
-    #[allow(clippy::redundant_closure_for_method_calls)]
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "intentional lint suppression"
+    )]
     // fn-pointer param needs a higher-ranked closure
     render(session, term, |t| t.to_latex())
 }
@@ -361,7 +364,10 @@ pub unsafe extern "C" fn rssn_term_to_typst(
     session: *const RssnSession,
     term: u32,
 ) -> *mut c_char {
-    #[allow(clippy::redundant_closure_for_method_calls)]
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "intentional lint suppression"
+    )]
     // fn-pointer param needs a higher-ranked closure
     render(session, term, |t| t.to_typst())
 }
@@ -375,7 +381,10 @@ pub unsafe extern "C" fn rssn_term_to_pretty(
     session: *const RssnSession,
     term: u32,
 ) -> *mut c_char {
-    #[allow(clippy::redundant_closure_for_method_calls)]
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "intentional lint suppression"
+    )]
     // fn-pointer param needs a higher-ranked closure
     render(session, term, |t| t.to_pretty())
 }

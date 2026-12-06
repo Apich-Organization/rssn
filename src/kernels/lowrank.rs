@@ -1320,7 +1320,8 @@ mod tests {
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
-        clippy::float_cmp
+        clippy::float_cmp,
+        reason = "invariant guaranteed by preceding validation"
     )]
 
     use super::*;

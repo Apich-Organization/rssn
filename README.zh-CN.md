@@ -35,6 +35,33 @@ fn main() -> Result<(), ComputeError> {
 }
 ```
 
+## 可核查的符号积分判定
+
+`Session::compute` 可在混合微分域上积分 `x*exp(atan(x))/(1+x^2)^(3/2)`。Rust 调用方可通过 `Session::analyze_integral` 获取经核查的原函数、精确余项，或带可重放证书的作用域障碍。同一会话也为条件重写和测度换序提供词法前提。[示例与支持范围](docs/SYMBOLIC_REASONING.zh.md)
+
+## 自动化证明与可核查算子交换
+
+RSSN 在 `Session::compute` 中将条件 E-图（`CERG`）与可信证明内核（`TPK`）融合：多项式平方和（`PolySign`）自动解锁条件重写，`CertifiedKernelBridge` 在内核中核查 Schwarz 混合偏导对称、控制/单调收敛及反常 Leibniz 交换证书，并在分支细化后于 E-图上自动合并等价条件分支。
+
+```rust
+use std::sync::Arc;
+use rssn::api::*;
+use rssn::deduction::{AnalyticPredicate, Context, Predicate};
+
+let ctx = Context::default()
+    .with_real("x")
+    .with_real("y")
+    .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from("K"))));
+let s = Session::new();
+let cfg = Config::new().with_deduction(ctx);
+
+// 在 compute() 中依据 C1(K) 自动应用 Schwarz 对称性消去混合偏导差。
+let expr = s.parse("diff(diff(K(x, y), y), x) - diff(diff(K(x, y), x), y)").unwrap();
+assert_eq!(s.compute(expr, &cfg).unwrap().term.to_string().trim(), "0");
+```
+
+[可运行 Rust 示例](examples/automated_proving_and_interchange.rs) · [架构文档](ARCHITECTURE.zh-CN.md) · [符号推理指南](docs/SYMBOLIC_REASONING.zh.md)
+
 ## 高属曲线上的精确积分与不可初等积分证明
 
 `Session::reduce_abelian` 对 $D(z)=1$、$D(t)=y$、$y^2=q(t)$、$D(y)=q'(t)/2$ 定义的微分域做约化，其中 $q$ 是次数至少为三、系数为有理数的无平方因子多项式。它以精确有理数运算返回 $F=D(G)+R$。$R=0$ 证明存在域内原函数。若 $R$ 的多项式部分次数超过论文给出的界，则可证明不存在初等原函数。

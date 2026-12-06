@@ -443,7 +443,10 @@ pub(crate) fn split(
     split_term(graph, ops, term, &mut memo, 0)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn split_term(
     graph: &mut Graph,
     ops: Ops,
@@ -1093,7 +1096,7 @@ fn register_complex_evals(graph: &mut Graph) {
 /// Evaluates the concrete term `node` over the complex numbers; see
 /// [`Graph::eval_complex`].
 #[must_use]
-#[allow(clippy::implicit_hasher)] // delegates to `Graph::eval_complex`, which fixes the default hasher
+#[allow(clippy::implicit_hasher, reason = "intentional lint suppression")] // delegates to `Graph::eval_complex`, which fixes the default hasher
 pub fn eval_complex(
     graph: &Graph,
     node: NodeId,

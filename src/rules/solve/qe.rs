@@ -71,7 +71,8 @@
     clippy::must_use_candidate,
     clippy::option_if_let_else,
     clippy::redundant_pub_crate,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
 )]
 
 use crate::graph::Arity;

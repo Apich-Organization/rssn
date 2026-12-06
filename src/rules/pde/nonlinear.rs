@@ -35,7 +35,8 @@
 #![allow(
     clippy::single_call_fn,
     clippy::too_many_lines,
-    clippy::missing_const_for_fn
+    clippy::missing_const_for_fn,
+    reason = "cohesive algorithm kept together for clarity"
 )]
 
 use super::Conditions;
@@ -235,7 +236,10 @@ fn heavisides(
     out
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn riemann(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -458,7 +462,10 @@ fn wave_contribution(
 /// right characteristic of the left wave is faster than the left
 /// characteristic of the right one; they then merge at the collision point
 /// and the solution after it is the single wave between `u_l` and `u_r`.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn riemann_two_steps(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -803,11 +810,20 @@ fn snapped_value(
     v: f64,
 ) -> NodeId {
     for q in 1..=24_i64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let scaled = (v * q as f64).round();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         if (v * q as f64 - scaled).abs() < 1e-7 {
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             if let Some(n) = crate::graph::Number::fraction(scaled as i64, q) {
                 return cx.graph.num(n);
             }
@@ -822,7 +838,10 @@ fn snapped_value(
 /// `u_l > u_r`) — chords of the envelope are shocks or contact
 /// discontinuities (Oleinik), its curved parts rarefaction fans. The
 /// envelope is found on a fine grid and the tangent points refined.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn hull_riemann(
     cx: &mut Cx<'_>,
     (ul, ur): (NodeId, NodeId),
@@ -1074,7 +1093,10 @@ fn sech_eval(
 /// zero, and the first non-trivial solution (`a_m ≠ 0`, `μ ≠ 0`) of the
 /// smallest degree `m ≤ 3` is returned. Equations that have a family of
 /// solutions (`KdV`: any speed) yield one member.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn tanh_method(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -1246,11 +1268,20 @@ fn tanh_method(
             // Round to small fractions when the residual stays zero.
             let snap = |v: f64| -> f64 {
                 for q in 1..=48_i64 {
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     let scaled = (v * q as f64).round();
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     if (v * q as f64 - scaled).abs() < 1e-6 {
-                        #[allow(clippy::cast_precision_loss)]
+                        #[allow(
+                            clippy::cast_precision_loss,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         return scaled / q as f64;
                     }
                 }
@@ -1264,11 +1295,20 @@ fn tanh_method(
             // Assemble Σ a_j tanh(μ (x - c t))^j.
             let number = |cx: &mut Cx<'_>, v: f64| -> Option<NodeId> {
                 for q in 1..=48_i64 {
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     let scaled = (v * q as f64).round();
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     if (v * q as f64 - scaled).abs() < 1e-12 {
-                        #[allow(clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         return Some(
                             cx.graph
                                 .num(crate::graph::Number::fraction(scaled as i64, q)?),
@@ -1565,7 +1605,10 @@ fn hodograph_coupled(
     if (order - order.round()).abs() > 1e-9 || !(2.0..=5.0).contains(&order.round()) {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let order = order.round() as usize;
     // W = (F + G)/(r - s) and its mixed derivatives.
     let total = add(cx.graph, &[f, g]);

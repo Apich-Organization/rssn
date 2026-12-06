@@ -342,7 +342,11 @@ fn boundary_list(
         })
         .collect()
 }
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // One normalized frame/validation path serves genuine native dimensional variants.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // One normalized frame/validation path serves genuine native dimensional variants.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "The typed native ABI transfers decoded arguments by value; this shared dispatcher mirrors its explicit source signature."

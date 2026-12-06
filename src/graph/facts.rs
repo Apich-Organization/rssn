@@ -130,7 +130,7 @@ impl Graph {
         symbol: SymbolId,
         facts: Facts,
     ) {
-        let old = self.assumption(symbol);
+        let old = self.local_assumption(symbol);
         self.set_assumption(symbol, old | facts);
     }
 
@@ -209,6 +209,16 @@ impl Graph {
                 facts = facts | self.node_facts(member, memo);
             }
         }
+        if !facts.has(Facts::POSITIVE) && !facts.has(Facts::NEGATIVE) {
+            for member in self.members(class) {
+                if !self.is_redundant(member) {
+                    facts = facts | self.infer_polynomial_facts(member);
+                    if facts.has(Facts::POSITIVE) || facts.has(Facts::NEGATIVE) {
+                        break;
+                    }
+                }
+            }
+        }
         facts
     }
 
@@ -256,6 +266,7 @@ impl Graph {
         if let Some(symbol) = self.as_symbol(node) {
             return self.assumption(symbol);
         }
+        let contextual = self.contextual_facts(node);
         let children = self.children(node);
         let mut all_facts = Facts(u8::MAX);
         let mut any_facts = Facts::NONE;
@@ -355,9 +366,59 @@ impl Graph {
                 if let Some(always) = self.ops().attr::<Always>(op) {
                     facts = facts | always.0;
                 }
+                if self.ops().get(op).name.as_ref() == "atan2" && children.len() == 2 {
+                    let (y, x) = (first, second);
+                    if y.has(Facts::REAL)
+                        && x.has(Facts::REAL)
+                        && (y.has(Facts::NONZERO) || x.has(Facts::POSITIVE))
+                    {
+                        facts = facts | Facts::REAL;
+                        if y.has(Facts::POSITIVE) {
+                            facts = facts | Facts::POSITIVE;
+                        } else if y.has(Facts::NEGATIVE) {
+                            facts = facts | Facts::NEGATIVE;
+                        }
+                    }
+                }
             },
         }
-        facts
+        facts | contextual
+    }
+}
+
+/// Rigorous interval-enclosure sign checker for graph expressions over input
+/// boxes, supporting `tan`, `atan2`, periodic trig range reduction, and
+/// singularity splitting.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct IntervalEncloseChecker;
+
+impl IntervalEncloseChecker {
+    /// Computes an outward-rounded interval enclosure of `node` over `boxes`.
+    #[must_use]
+    pub fn enclose(
+        graph: &Graph,
+        node: NodeId,
+        boxes: &[(SymbolId, crate::backend::tape::Interval)],
+    ) -> Option<Ball> {
+        graph.approx_interval(node, boxes)
+    }
+
+    /// Derives [`Facts`] for `node` over `boxes` from its rigorous enclosure.
+    #[must_use]
+    pub fn sign(
+        graph: &Graph,
+        node: NodeId,
+        boxes: &[(SymbolId, crate::backend::tape::Interval)],
+    ) -> Facts {
+        let Some(ball) = Self::enclose(graph, node, boxes) else {
+            return Facts::NONE;
+        };
+        match ball.sign() {
+            | Some(Ordering::Greater) => Facts::POSITIVE,
+            | Some(Ordering::Less) => Facts::NEGATIVE,
+            | _ if ball.bounds().0.is_finite() && ball.bounds().1.is_finite() => Facts::REAL,
+            | _ => Facts::NONE,
+        }
     }
 }
 

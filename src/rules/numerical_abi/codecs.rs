@@ -946,13 +946,13 @@ macro_rules! binding {
      ($($arg:ident : $argty:ty),* $(,)?) -> $ret:ty, $body:expr) => {
         mod $module {
             // Descriptor bodies use different subsets of these names.
-            #[allow(unused_imports)]
+            #[allow(unused_imports, reason = "intentional lint suppression")]
             use super::{Arg, Output, CodecExport, Signature, Value, OpError, Stability,
                 DimensionPolicy, dense, dense_error, special, Qr, SymmetricEigen, TrainResult, TrainCores};
             fn signature() -> Signature { Signature::new(vec![$(<$argty as Arg>::ty()),*], <$ret as Output>::ty()) }
             fn call(args: &[Value]) -> Result<Value, OpError> {
                 // A zero-arity export has no argument bindings.
-                #[allow(unused_mut)]
+                #[allow(unused_mut, reason = "intentional lint suppression")]
                 let mut index = 0usize;
                 let _ = args;
                 $(let $arg: $argty = { let value = <$argty as Arg>::decode(&args[index], index)?; index += 1; value };)*

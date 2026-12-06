@@ -68,10 +68,8 @@ fn special_values_are_exact() {
 
 #[test]
 fn si_integral_is_closed() {
-    let o = sym("defint(sin(t)/t, t, 0, 1)");
-    assert!(o.reduced, "{o:?}");
-    assert!(!o.text.contains("si(0)"), "{}", o.text);
-    assert_eq!(o.text, "si(1)");
+    exact("defint(sin(t)/t, t, 0, 1)", "si(1)");
+    exact("defint(sin(t)/t, t, -1, 0)", "si(1)");
 }
 
 // ---- 4. parity

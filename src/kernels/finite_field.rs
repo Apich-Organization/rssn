@@ -1084,7 +1084,10 @@ impl Mul for PrimeFieldElement {
     }
 }
 
-#[allow(clippy::suspicious_arithmetic_impl)]
+#[allow(
+    clippy::suspicious_arithmetic_impl,
+    reason = "intentional lint suppression"
+)]
 impl Div for PrimeFieldElement {
     type Output = Self;
 

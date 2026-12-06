@@ -3072,18 +3072,16 @@ const PRIMES: [u64; 24] = [
 
 /// Irreducible factors over `Z` of a primitive square-free polynomial with
 /// positive leading coefficient.
-fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
+fn factor_square_free(f: &[BigInt]) -> Option<Vec<ZPoly>> {
     let n = degree(f).unwrap_or(0);
     if n <= 1 {
-        return if n == 1 {
+        return Some(if n == 1 {
             vec![f.to_vec()]
         } else {
             Vec::new()
-        };
+        });
     }
-    let Some(lead) = f.last() else {
-        return Vec::new();
-    };
+    let lead = f.last()?;
     // Choose the prime giving the fewest modular factors among a few
     // admissible ones: fewer factors, fewer recombinations.
     let mut best: Option<(Fp, Vec<PPoly>)> = None;
@@ -3137,19 +3135,21 @@ fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
             }
         }
     }
-    let Some((fp, modular)) = best else {
-        return vec![f.to_vec()];
-    };
+    let (fp, modular) = best?;
+    if modular.is_empty() {
+        return None;
+    }
     if modular.len() == 1 {
-        return vec![f.to_vec()];
+        return Some(vec![f.to_vec()]);
     }
     // Landau–Mignotte: a factor's coefficients are bounded by 2^n * |f|_2;
     // candidates are scaled by the leading coefficient.
     let norm_squared: BigInt = f.iter().map(|c| c * c).sum();
     let bound = (norm_squared.sqrt() + 1) * (BigInt::one() << n) * lead.abs() * 2;
-    let Some((lifted, modulus)) = hensel_all(fp, f, &modular, &bound) else {
-        return vec![f.to_vec()];
-    };
+    let (lifted, modulus) = hensel_all(fp, f, &modular, &bound)?;
+    if lifted.len() != modular.len() {
+        return None;
+    }
 
     let half_mod = &modulus >> 1;
     let mut out = Vec::new();
@@ -3173,6 +3173,7 @@ fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
         };
         let mut exhausted = false;
         while !exhausted && found.is_none() {
+            crate::cancellation::checkpoint().ok()?;
             let mut subsets: Vec<Vec<usize>> = Vec::with_capacity(batch);
             while subsets.len() < batch {
                 let mut viable = true;
@@ -3251,7 +3252,7 @@ fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
                     // the quotient is what remains.
                     let lead_now = work.last().cloned().unwrap_or_else(BigInt::one);
                     let scaled: ZPoly = work.iter().map(|c| c * &lead_now).collect();
-                    work = z_primitive(&exact_div(&scaled, &factor).unwrap_or_default());
+                    work = z_primitive(&exact_div(&scaled, &factor)?);
                 }
                 out.push(factor);
                 for &i in choice.iter().rev() {
@@ -3264,7 +3265,7 @@ fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
     if degree(&work).is_some_and(|d| d > 0) {
         out.push(z_primitive(&work));
     }
-    out
+    Some(out)
 }
 
 /// Complete factorisation over `Q`.
@@ -3274,13 +3275,30 @@ fn factor_square_free(f: &[BigInt]) -> Vec<ZPoly> {
 /// coefficient. Factors are ordered by degree, then by coefficients.
 #[must_use]
 pub fn factor(p: &[BigRational]) -> (BigRational, Vec<(ZPoly, u32)>) {
+    factor_with_fallback(p, true).unwrap_or_default()
+}
+
+/// Factorization for proofs requiring that every returned factor be
+/// irreducible. An unavailable modular image, failed lift or interrupted
+/// recombination leaves the caller without a decision.
+pub(crate) fn factor_checked(p: &[BigRational]) -> Option<(BigRational, Vec<(ZPoly, u32)>)> {
+    factor_with_fallback(p, false)
+}
+
+fn factor_with_fallback(
+    p: &[BigRational],
+    allow_unresolved: bool,
+) -> Option<(BigRational, Vec<(ZPoly, u32)>)> {
     let (content, _) = primitive(p);
     let mut out = Vec::new();
     for (part, multiplicity) in square_free(p) {
         let (_, integer_part) = primitive(&part);
-        for factor in factor_square_free(&integer_part) {
-            out.push((factor, multiplicity));
-        }
+        let factors = match factor_square_free(&integer_part) {
+            | Some(factors) => factors,
+            | None if allow_unresolved => vec![integer_part],
+            | None => return None,
+        };
+        out.extend(factors.into_iter().map(|factor| (factor, multiplicity)));
     }
     out.sort_by(|(a, ea), (b, eb)| {
         a.len()
@@ -3297,14 +3315,25 @@ pub fn factor(p: &[BigRational]) -> (BigRational, Vec<(ZPoly, u32)>) {
         | Some(lead) => lead / BigRational::from_integer(lead_of_product),
         | None => content,
     };
-    (unit, out)
+    Some((unit, out))
 }
 
 /// The rational roots of `p`, each once, ascending.
 #[must_use]
 pub fn rational_roots(p: &[BigRational]) -> Vec<BigRational> {
-    let mut roots: Vec<BigRational> = factor(p)
-        .1
+    roots_from_factors(factor(p).1)
+}
+
+/// Rational roots for a proof that must account for every possible root.
+pub(crate) fn rational_roots_checked(p: &[BigRational]) -> Option<Vec<BigRational>> {
+    if degree(p).is_none() {
+        return None;
+    }
+    Some(roots_from_factors(factor_checked(p)?.1))
+}
+
+fn roots_from_factors(factors: Vec<(ZPoly, u32)>) -> Vec<BigRational> {
+    let mut roots: Vec<BigRational> = factors
         .into_iter()
         .filter_map(|(f, _)| {
             match f.as_slice() {
@@ -3331,6 +3360,19 @@ mod tests {
 
     fn z(coeffs: &[i64]) -> ZPoly {
         coeffs.iter().map(|&c| BigInt::from(c)).collect()
+    }
+
+    #[test]
+    fn unavailable_modular_images_cannot_claim_irreducibility() {
+        let multiple = PRIMES.into_iter().map(BigInt::from).product::<BigInt>();
+        let polynomial = vec![
+            BigRational::zero(),
+            BigRational::from_integer(-multiple),
+            BigRational::one(),
+        ];
+        assert_eq!(factor(&polynomial).1.len(), 1);
+        assert!(factor_checked(&polynomial).is_none());
+        assert!(rational_roots_checked(&polynomial).is_none());
     }
 
     #[test]

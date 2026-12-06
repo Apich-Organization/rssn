@@ -108,7 +108,10 @@ impl EvalDyn for Scalar {
         )
     }
 
-    #[allow(clippy::too_many_lines)] // Native dispatch alternatives retain their exact, independently audited call signatures.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Native dispatch alternatives retain their exact, independently audited call signatures.
     fn eval(
         &self,
         args: &[Value],

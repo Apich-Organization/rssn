@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native spin and quantum Monte Carlo use explicit exchange-energy reference and Kelvin/kBT conversion.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native spin and quantum Monte Carlo use explicit exchange-energy reference and Kelvin/kBT conversion.
 use super::*;
 use crate::kernels::random::Rng;
 use crate::rules::numerical_abi::codecs::Arg;

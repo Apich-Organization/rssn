@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Site forces and molecular rigid degrees of freedom use the same native physical frame.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Site forces and molecular rigid degrees of freedom use the same native physical frame.
 use super::*;
 use crate::sim::md_rigid;
 struct Rigid {

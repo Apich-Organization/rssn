@@ -1059,7 +1059,10 @@ impl Expander<'_, '_> {
                 .skip(level.saturating_add(1))
                 .enumerate()
             {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let offset = index as f64 * 0.2;
                 env.bind(other, sample + offset);
             }
@@ -1704,6 +1707,11 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // keep the dimension of their first argument.
     i.dim(mseries, DimRule::Same(0));
     i.dim(mtaylor, DimRule::Same(0));
+    for op in [mseries, mtaylor] {
+        i.graph()
+            .ops_mut()
+            .set_attr(op, crate::graph::VaryingArguments(&[1]));
+    }
     let infinity = i.graph().ops().lookup("oo");
     i.kernel(
         "calculus/multiseries",

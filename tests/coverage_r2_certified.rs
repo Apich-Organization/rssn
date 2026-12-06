@@ -3,7 +3,7 @@
 //! complex-coefficient entry points) and `kernels::holonomic`.
 //! Public API only; every input is deterministic.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 use num_bigint::BigInt;
 use num_complex::Complex64 as Cx;

@@ -605,7 +605,10 @@ fn is_infinity(
         .is_some_and(|op| cx.graph.op(node) == op)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn solve_layout(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -841,7 +844,11 @@ fn solve_layout(
 /// (Sommerfeld radiation condition, time factor `e^{-iωt}`: Hankel functions
 /// of the first kind); the angular dependence is expanded as in the interior
 /// and each harmonic is multiplied by its decaying radial profile.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn exterior(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -1022,7 +1029,11 @@ fn harmonic_interior(
 /// The heat (or wave) equation outside a ball for radial data: `v = r u`
 /// solves the one-dimensional equation on `x = r - R > 0` with the
 /// Dirichlet value `R g(t)`, solved by the half-line formulas.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn exterior_evolution(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -1375,7 +1386,10 @@ fn harmonics(
 /// integrated against `g_i` alone (`∫_0^t M(t - τ) g_i(τ) dτ`, resolved on
 /// that small integrand), instead of a triple `ρ, k, τ` integral per mode; a
 /// non-separable source falls back to the nested form.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn weber_exterior(
     cx: &mut Cx<'_>,
     p: &Problem,

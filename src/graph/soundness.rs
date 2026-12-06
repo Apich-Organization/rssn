@@ -89,7 +89,10 @@ impl Lcg {
         lo: f64,
         hi: f64,
     ) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let unit = (self.next() % 1_000_003) as f64 / 1_000_003.0;
         lo + unit * (hi - lo)
     }
@@ -97,7 +100,10 @@ impl Lcg {
 
 /// What the guards of a rule require of one variable.
 #[derive(Copy, Clone, Default)]
-#[allow(clippy::struct_excessive_bools)] // independent guard flags, not a state machine
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent guard flags, not a state machine"
+)] // independent guard flags, not a state machine
 struct Need {
     number: bool,
     integer: bool,
@@ -400,7 +406,10 @@ pub fn check_rewrite(
             // the generator instead.
             let near = adversarial_value(round, var, need, first_symbol);
             let node = if need.integer {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let value = if adversarial {
                     // Integer arguments index recursions and powers: keep them
                     // small so an adversarial sample cannot ask a special
@@ -416,7 +425,10 @@ pub fn check_rewrite(
                 };
                 graph.int(value)
             } else if need.number {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let numer = (if adversarial {
                     near
                 } else {

@@ -391,7 +391,10 @@ struct MatrixAdapter {
     contract: DimContract,
     signature: Signature,
 }
-#[allow(clippy::too_many_lines)] // Reviewed signature and dimension cases remain adjacent.
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)] // Reviewed signature and dimension cases remain adjacent.
 fn matrix_adapter(
     method: MatrixMethod,
     exact: bool,
@@ -561,7 +564,10 @@ fn matrix_adapter(
     }
 }
 impl MatrixAdapter {
-    #[allow(clippy::too_many_lines)] // Native dispatch shared by both scalar specializations.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Native dispatch shared by both scalar specializations.
     fn run<T: Scalar>(
         &self,
         args: &[Value],
@@ -726,7 +732,10 @@ impl EvalDyn for MatrixAdapter {
         self.signature.clone()
     }
 
-    #[allow(clippy::too_many_lines)] // Keep native method validation beside dispatch.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Keep native method validation beside dispatch.
     fn eval(
         &self,
         args: &[Value],
@@ -1138,7 +1147,10 @@ struct PolynomialAdapter {
     signature: Signature,
     contract: DimContract,
 }
-#[allow(clippy::too_many_lines)] // Reviewed signature and dimension cases remain adjacent.
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)] // Reviewed signature and dimension cases remain adjacent.
 fn polynomial_adapter(method: PolynomialMethod) -> PolynomialAdapter {
     use PolynomialMethod as P;
     let model = polynomial_type();
@@ -1298,7 +1310,10 @@ impl EvalDyn for PolynomialAdapter {
         self.signature.clone()
     }
 
-    #[allow(clippy::too_many_lines)] // Keep native method validation beside dispatch.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Keep native method validation beside dispatch.
     fn eval(
         &self,
         args: &[Value],
@@ -1770,7 +1785,10 @@ struct ApproxAdapter {
 }
 const D2: DimFormula = DimFormula::Mul(&[D, DimFormula::Pow(&X, -2, 1)]);
 const D3: DimFormula = DimFormula::Mul(&[D, DimFormula::Pow(&X, -3, 1)]);
-#[allow(clippy::too_many_lines)] // Reviewed signature and dimension cases remain adjacent.
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)] // Reviewed signature and dimension cases remain adjacent.
 fn approximation_adapter(method: ApproxMethod) -> ApproxAdapter {
     use ApproxMethod as A;
     let curve = matches!(
@@ -1931,7 +1949,10 @@ impl EvalDyn for ApproxAdapter {
         self.signature.clone()
     }
 
-    #[allow(clippy::too_many_lines)] // Keep native method validation beside dispatch.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Keep native method validation beside dispatch.
     fn eval(
         &self,
         args: &[Value],

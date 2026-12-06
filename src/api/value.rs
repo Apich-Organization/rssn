@@ -19,6 +19,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::api::ComputeError;
 use crate::api::Config;
 use crate::api::Session;
 use crate::api::Term;
@@ -34,6 +35,7 @@ use crate::kernel::call::CallCtx;
 use crate::kernel::call::Kernel;
 use crate::kernel::call::OpError;
 use crate::kernel::call::Target;
+use crate::kernel::contract::OperatorContract;
 use crate::kernel::diag::Diag;
 use crate::kernel::diag::DiagKind;
 use crate::kernel::manifest::KernelManifest;
@@ -51,6 +53,8 @@ use crate::kernel::value::TensorValue;
 use crate::kernel::value::TermRef;
 use crate::kernel::value::UnitValue;
 use crate::kernel::value::Value;
+
+mod contract;
 
 /// Why two sessions could not be merged.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +126,22 @@ impl Session {
     #[must_use]
     pub fn manifest_json(&self) -> String {
         self.manifest().to_json()
+    }
+
+    /// Semantic contracts for this session's installed overloads. Their
+    /// schema has its own version and leaves existing ABI overload keys intact.
+    #[must_use]
+    pub fn operator_contracts(&self) -> crate::kernel::contract::ContractCatalog {
+        self.inner.borrow().graph.operator_contracts()
+    }
+
+    /// Look up the semantic contract of a pinned overload in this session.
+    #[must_use]
+    pub fn operator_contract(
+        &self,
+        key: &crate::kernel::OpKey,
+    ) -> Option<crate::kernel::contract::OperatorContract> {
+        self.inner.borrow().graph.operator_contract(key).cloned()
     }
 
     /// The id other sessions use to reject this session's handles.
@@ -674,7 +694,12 @@ impl Session {
     ) -> Result<Value, OpError> {
         let ctx = clone_ctx(ctx);
         let op = self.op_for_key(key, args, &ctx, diagnose)?;
-        self.call_op(op, &key.name, args, &ctx)
+        let contract = self.inner.borrow().graph.enforced_operator_contract(
+            op,
+            Some(key.signature_hash),
+            &[],
+        )?;
+        self.call_op(op, &key.name, args, &ctx, contract.as_deref())
     }
 
     /// The registration `key` names, for these arguments.
@@ -740,11 +765,13 @@ impl Session {
         let combined = callback_arguments(args, fns, &ctx)?;
         let args = combined.as_deref().unwrap_or(args);
         let types = ctx.argument_types(args)?;
-        let op = {
+        let (op, contract) = {
             let inner = self.inner.borrow();
-            resolve_op_types(&inner.graph, name, &types)?
+            let op = resolve_op_types(&inner.graph, name, &types)?;
+            let contract = inner.graph.enforced_operator_contract(op, None, &types)?;
+            (op, contract)
         };
-        self.call_op(op, name, args, &ctx)
+        self.call_op(op, name, args, &ctx, contract.as_deref())
     }
 
     /// Calls the registration `op`, which has already been resolved.
@@ -754,6 +781,7 @@ impl Session {
         name: &str,
         args: &[Value],
         ctx: &CallCtx<'_>,
+        contract: Option<&OperatorContract>,
     ) -> Result<Value, OpError> {
         crate::cancellation::checkpoint()?;
         let mut scoped_context = clone_ctx(ctx);
@@ -770,13 +798,21 @@ impl Session {
             );
         }
         if let Some(evaluator) = evaluator {
+            let deduction = if ctx.deduction.is_some() || contract.is_some() {
+                let config = config_for(Arc::default(), ctx);
+                config.check_deduction().map_err(op_error)?;
+                config.deduction_context()
+            } else {
+                None
+            };
+            contract::require(self, contract, name, args, deduction.as_deref())?;
             ctx.trace("dispatch", "native evaluator");
             let result = evaluator.eval(args, ctx);
             crate::cancellation::checkpoint()?;
-            return result;
+            return contract::guarantee(self, contract, name, args, result?, deduction.as_deref());
         }
         let manifest = self.manifest();
-        let (term, sets) = {
+        let (term, sets, instantiated) = {
             let mut inner = self.inner.borrow_mut();
             let descriptor = inner.graph.ops().get(op);
             let arity = descriptor.arity;
@@ -817,6 +853,20 @@ impl Session {
                     *node = inner.graph.substitute(*node, from, to);
                 }
             }
+            let instantiated = contract.map(|_| {
+                nodes
+                    .iter()
+                    .zip(args)
+                    .map(|(&node, arg)| {
+                        if matches!(arg, Value::Term(_) | Value::Symbol(_)) {
+                            literal_value(&inner.graph, node)
+                                .unwrap_or_else(|| Value::Term(self.handle(self.term(node))))
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
             let node = inner.graph.try_node(op, &nodes).ok_or_else(|| {
                 OpError::Arity {
                     expected: ArityInfo::from_arity(arity),
@@ -827,14 +877,29 @@ impl Session {
                 .templates
                 .first()
                 .map_or_default(|template| Arc::clone(&template.rule_sets));
-            (self.term(node), sets)
+            (self.term(node), sets, instantiated)
         };
         let config = config_for(sets, ctx);
+        let args = instantiated.as_deref().unwrap_or(args);
+        let deduction = if contract.is_some() {
+            config.check_symbolic_scope().map_err(op_error)?;
+            config.deduction_context()
+        } else {
+            None
+        };
+        contract::require(self, contract, name, args, deduction.as_deref())?;
         let answer = self.compute(term, &config).map_err(op_error)?;
         if ctx.trace.is_some() {
             ctx.trace("compute", format!("reduced={}", answer.reduced));
         }
-        self.value_of(answer.term)
+        contract::guarantee(
+            self,
+            contract,
+            name,
+            args,
+            self.value_of(answer.term)?,
+            deduction.as_deref(),
+        )
     }
 
     /// Loads a plugin from a shared library and registers it.
@@ -1080,7 +1145,12 @@ impl Kernel for Session {
         let combined = callback_arguments(args, fns, &ctx)?;
         let args = combined.as_deref().unwrap_or(args);
         let registration = self.op_for_key(op, args, &ctx, false)?;
-        self.call_op(registration, &op.name, args, &ctx)
+        let contract = self.inner.borrow().graph.enforced_operator_contract(
+            registration,
+            Some(op.signature_hash),
+            &[],
+        )?;
+        self.call_op(registration, &op.name, args, &ctx, contract.as_deref())
     }
 
     fn register(
@@ -1098,6 +1168,7 @@ fn clone_ctx<'a>(ctx: &CallCtx<'a>) -> CallCtx<'a> {
         budget: ctx.budget.clone(),
         dimension_mode: ctx.dimension_mode,
         assumptions: ctx.assumptions.clone(),
+        deduction: ctx.deduction,
         bindings: ctx.bindings.clone(),
         substitutions: ctx.substitutions.clone(),
         callbacks: ctx.callbacks.clone(),
@@ -1127,6 +1198,9 @@ fn config_for(
     }
     for assumption in &ctx.assumptions {
         config = config.assume(&assumption.symbol, assumption.facts);
+    }
+    if let Some(context) = ctx.deduction {
+        config = config.with_deduction(context.clone());
     }
     config
 }
@@ -1281,12 +1355,7 @@ fn check_arg_types(
     })
 }
 
-/// The registration that `args` should reach.
-///
-/// Arity filters first, then the declared signatures decide by type, most
-/// specific first. When none of the candidates declares a signature the first
-/// arity match wins, which is the behaviour an untyped operator has always
-/// had; a tie between typed candidates is refused rather than guessed.
+/// Resolve the overload by arity and the most specific declared signature.
 fn resolve_op_types(
     graph: &Graph,
     name: &str,
@@ -2013,6 +2082,45 @@ impl Term<'_> {
             session: self.session,
             node,
         }
+    }
+
+    /// Apply a symbolic calculus result at a point. If an unresolved operator
+    /// still needs its coordinate, retain a scoped `evaluate_at` request.
+    /// # Errors
+    /// Reports foreign handles, an invalid coordinate, or missing calculus operations.
+    pub fn apply_at(
+        self,
+        coordinate: Term<'_>,
+        point: Term<'_>,
+    ) -> Result<Self, ComputeError> {
+        coordinate.check_owner(self.session)?;
+        point.check_owner(self.session)?;
+        let mut inner = self.session.inner.borrow_mut();
+        let graph = &mut inner.graph;
+        if graph.as_symbol(coordinate.node).is_none() {
+            return Err(ComputeError::Domain(
+                "evaluation at a point requires a symbolic coordinate".to_owned(),
+            ));
+        }
+        let node = if let Some(substituted) =
+            graph.substitute_at(self.node, coordinate.node, point.node)
+        {
+            substituted
+        } else {
+            let operator = graph
+                .ops()
+                .lookup("evaluate_at")
+                .ok_or_else(|| ComputeError::UnknownOperator("evaluate_at".to_owned()))?;
+            graph
+                .try_node(operator, &[self.node, coordinate.node, point.node])
+                .ok_or_else(|| {
+                    ComputeError::Domain("cannot represent this point evaluation".to_owned())
+                })?
+        };
+        Ok(Self {
+            session: self.session,
+            node,
+        })
     }
 
     /// The names of the symbols this term may depend on, sorted.
@@ -2988,7 +3096,10 @@ mod tests {
             matches!(&err, OpError::Domain(_)),
             "expected OpError::Domain, got {err:?}"
         );
-        assert!(err.to_string().contains("outside the domain of the operator"));
+        assert!(
+            err.to_string()
+                .contains("outside the domain of the operator")
+        );
 
         let diag = match s.apply_diag("nminimize", &args, &CallCtx::new()) {
             | Err(diag) => diag,

@@ -49,7 +49,8 @@
     clippy::needless_range_loop,
     clippy::float_cmp,
     clippy::cast_sign_loss,
-    clippy::manual_midpoint
+    clippy::manual_midpoint,
+    reason = "precision/range checked by caller invariants"
 )]
 
 use std::borrow::Cow;

@@ -31,7 +31,7 @@ pub(in crate::kernels) fn combine<const N: usize>(
             assert_eq!(rate.len(), n);
         }
         // SAFETY: the runtime probe covers AVX; the slices have matching lengths.
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
         unsafe {
             combine_avx(out, base, scale, zero, &terms)
         }
@@ -55,7 +55,7 @@ pub(in crate::kernels) fn combine<const N: usize>(
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx")]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 unsafe fn combine_avx<const N: usize>(
     out: &mut [f64],
     base: Base<'_>,
@@ -63,9 +63,11 @@ unsafe fn combine_avx<const N: usize>(
     zero: f64,
     terms: &[(&[f64], f64); N],
 ) -> usize {
-    use std::arch::x86_64::{
-        _mm256_add_pd, _mm256_loadu_pd, _mm256_mul_pd, _mm256_set1_pd, _mm256_storeu_pd,
-    };
+    use std::arch::x86_64::_mm256_add_pd;
+    use std::arch::x86_64::_mm256_loadu_pd;
+    use std::arch::x86_64::_mm256_mul_pd;
+    use std::arch::x86_64::_mm256_set1_pd;
+    use std::arch::x86_64::_mm256_storeu_pd;
     let weights = terms.map(|(_, weight)| _mm256_set1_pd(weight));
     let scale = _mm256_set1_pd(scale);
     let zero = _mm256_set1_pd(zero);

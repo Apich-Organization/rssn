@@ -4,17 +4,25 @@
 //! compiled backend must agree with: walk the term bottom-up and apply each
 //! operator's [`EvalFn`](super::op::EvalFn).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use num_complex::Complex64;
 
+use super::Payload;
+use super::deduction::LogicalForm;
+use super::id::FastMap;
 use super::id::NodeId;
 use super::id::SymbolId;
+use super::number::Number;
+use super::op::OpFlags;
 use super::op::core;
 use super::rule::Env;
 use super::store::Ball;
 use super::store::Graph;
 use crate::backend::tape::Interval;
+use crate::deduction::Predicate;
+use crate::deduction::Rational;
 
 /// Operator attribute: the operator's value over the complex numbers.
 /// Operators without it are evaluated by [`Graph::eval_complex`] with their
@@ -22,7 +30,171 @@ use crate::backend::tape::Interval;
 #[derive(Copy, Clone, Debug)]
 pub struct ComplexEval(pub fn(&[Complex64]) -> Option<Complex64>);
 
+/// Control flow whose operands must be visited lazily.
+#[derive(Clone, Copy)]
+pub(crate) enum BranchMode {
+    Piecewise,
+    ExactPiecewise,
+    Refinement,
+}
+
+enum BranchDecision {
+    Selected(NodeId),
+    UnknownExact,
+    NumericSelector {
+        condition: NodeId,
+        yes: NodeId,
+        no: NodeId,
+    },
+}
+
+enum Visit {
+    Value(NodeId),
+    Operands(NodeId),
+    Select {
+        node: NodeId,
+        condition: NodeId,
+        yes: NodeId,
+        no: NodeId,
+    },
+    Copy {
+        node: NodeId,
+        source: NodeId,
+    },
+}
+
 impl Graph {
+    /// Interpret a concrete predicate in the exact-real model with optional
+    /// binary64 inputs. Nonfinite values are outside that model. A missing
+    /// input can leave an atom unknown without blocking a decisive sibling.
+    pub(crate) fn exact_condition(
+        &self,
+        condition: NodeId,
+        lookup: &impl Fn(&str) -> Option<f64>,
+    ) -> Option<bool> {
+        fn evaluate(
+            graph: &Graph,
+            node: NodeId,
+            lookup: &impl Fn(&str) -> Option<f64>,
+            results: &mut FastMap<NodeId, Option<bool>>,
+            fuel: &mut usize,
+            depth: usize,
+        ) -> Option<bool> {
+            if let Some(&known) = results.get(&node) {
+                return known;
+            }
+            *fuel = fuel.checked_sub(1)?;
+            let depth = depth.checked_sub(1)?;
+            let form = graph.ops().attr::<LogicalForm>(graph.op(node));
+            let mut visit = |child| evaluate(graph, child, lookup, results, fuel, depth);
+            let value = match (form, graph.children(node)) {
+                | (Some(LogicalForm::Not), &[child]) => visit(child).map(|value| !value),
+                | (Some(LogicalForm::And | LogicalForm::Or), children) => {
+                    let decisive = matches!(form, Some(LogicalForm::Or));
+                    let mut truth = Some(!decisive);
+                    for &child in children {
+                        truth = Predicate::evaluate_junction(decisive, truth, || visit(child));
+                        if truth == Some(decisive) {
+                            break;
+                        }
+                    }
+                    truth
+                },
+                | (Some(LogicalForm::Implies | LogicalForm::Iff), &[left, right]) => {
+                    let a = visit(left);
+                    let b = visit(right);
+                    let forward = Predicate::evaluate_junction(true, a.map(|value| !value), || b);
+                    if matches!(form, Some(LogicalForm::Iff)) {
+                        Predicate::evaluate_junction(false, forward, || {
+                            Predicate::evaluate_junction(true, b.map(|value| !value), || a)
+                        })
+                    } else {
+                        forward
+                    }
+                },
+                | (Some(LogicalForm::Domain(domain)), &[subject]) => {
+                    if let Some(symbol) = graph.as_symbol(subject) {
+                        lookup(graph.interner().symbol_name(symbol))
+                            .map(|value| domain.contains_binary64(value))
+                    } else if let Some(Number::Float(value)) = graph.as_number(subject) {
+                        Some(domain.contains_binary64(*value))
+                    } else {
+                        let form = graph.exact_real_form(subject, |name| {
+                            lookup(name).is_some_and(f64::is_finite)
+                        })?;
+                        let value = form.evaluate(&|name| Rational::from_float(lookup(name)?))?;
+                        Some(domain.contains_rational(&value))
+                    }
+                },
+                | _ => {
+                    let available = Cell::new(true);
+                    let predicate = graph.lower_real_predicate(node, &|name| {
+                        // Keep this atom's original inputs even when its
+                        // normalized exact form cancels their occurrences.
+                        if !lookup(name).is_some_and(f64::is_finite) {
+                            available.set(false);
+                        }
+                        true
+                    });
+                    predicate.filter(|_| available.get()).and_then(|predicate| {
+                        predicate.evaluate(&|name| Rational::from_float(lookup(name)?))
+                    })
+                },
+            };
+            results.insert(node, value);
+            value
+        }
+        evaluate(
+            self,
+            condition,
+            lookup,
+            &mut FastMap::default(),
+            &mut 192,
+            128,
+        )
+    }
+
+    fn branch_decision(
+        &self,
+        node: NodeId,
+        env: &Env,
+    ) -> Option<BranchDecision> {
+        let &[condition, yes, no] = self.children(node) else {
+            return None;
+        };
+        let op = self.op(node);
+        if !self.ops().get(op).flags.has(OpFlags::DEFER_BRANCHES) {
+            return None;
+        }
+        let mode = self.ops().attr::<BranchMode>(op)?;
+        if matches!(mode, BranchMode::Piecewise) {
+            return Some(BranchDecision::NumericSelector { condition, yes, no });
+        }
+        let bound_value = |name: &str| env.value(self.interner().find_symbol(name)?);
+        match self.exact_condition(condition, &bound_value) {
+            | Some(truth) => Some(BranchDecision::Selected(if truth { yes } else { no })),
+            | None if matches!(mode, BranchMode::Refinement) => Some(BranchDecision::Selected(no)),
+            | None => Some(BranchDecision::UnknownExact),
+        }
+    }
+
+    pub(crate) fn numeric_branch(
+        &self,
+        node: NodeId,
+        env: &Env,
+    ) -> Option<NodeId> {
+        match self.branch_decision(node, env)? {
+            | BranchDecision::Selected(arm) => Some(arm),
+            | BranchDecision::UnknownExact => None,
+            | BranchDecision::NumericSelector { condition, yes, no } => {
+                let truth = self
+                    .eval(condition, env)
+                    .filter(|number| !number.is_nan())?;
+                Some(if truth == 0.0 { no } else { yes })
+            },
+        }
+    }
+
     /// Evaluates the concrete term `node` to a float under the bindings of
     /// `env`.
     ///
@@ -35,36 +207,72 @@ impl Graph {
         node: NodeId,
         env: &Env,
     ) -> Option<f64> {
-        let mut values: super::id::FastMap<NodeId, f64> = super::id::FastMap::default();
-        let mut stack = vec![(node, false)];
+        let mut values: FastMap<NodeId, f64> = FastMap::default();
+        let mut stack = vec![Visit::Value(node)];
         let mut args: Vec<f64> = Vec::new();
-        while let Some((cur, expanded)) = stack.pop() {
-            if values.contains_key(&cur) {
-                continue;
-            }
-            let children = self.children(cur);
-            if children.is_empty() {
-                let value = match (self.as_number(cur), self.as_symbol(cur)) {
-                    | (Some(n), _) => n.to_f64(),
-                    | (None, Some(s)) => env.value(s)?,
-                    | (None, None) => (self.ops().get(self.op(cur)).eval?)(&[]),
-                };
-                values.insert(cur, value);
-            } else if expanded {
-                let eval = self.ops().get(self.op(cur)).eval?;
-                args.clear();
-                for child in children {
-                    args.push(*values.get(child)?);
-                }
-                values.insert(cur, eval(&args));
-            } else {
-                stack.push((cur, true));
-                stack.extend(
-                    children
-                        .iter()
-                        .filter(|c| !values.contains_key(c))
-                        .map(|&c| (c, false)),
-                );
+        while let Some(visit) = stack.pop() {
+            match visit {
+                | Visit::Value(node) if values.contains_key(&node) => {},
+                | Visit::Value(node) => {
+                    if let Some(decision) = self.branch_decision(node, env) {
+                        match decision {
+                            | BranchDecision::Selected(source) => {
+                                stack.push(Visit::Copy { node, source });
+                                stack.push(Visit::Value(source));
+                            },
+                            | BranchDecision::UnknownExact => return None,
+                            | BranchDecision::NumericSelector { condition, yes, no } => {
+                                stack.push(Visit::Select {
+                                    node,
+                                    condition,
+                                    yes,
+                                    no,
+                                });
+                                stack.push(Visit::Value(condition));
+                            },
+                        }
+                    } else if self.children(node).is_empty() {
+                        let value = match self.payload(node) {
+                            | Some(Payload::Num(number)) => number.to_f64(),
+                            | Some(Payload::Bool(truth)) => {
+                                if *truth {
+                                    1.0
+                                } else {
+                                    0.0
+                                }
+                            },
+                            | Some(Payload::Sym(symbol)) => env.value(*symbol)?,
+                            | _ => (self.ops().get(self.op(node)).eval?)(&[]),
+                        };
+                        values.insert(node, value);
+                    } else {
+                        stack.push(Visit::Operands(node));
+                        stack.extend(self.children(node).iter().copied().map(Visit::Value));
+                    }
+                },
+                | Visit::Operands(node) => {
+                    let eval = self.ops().get(self.op(node)).eval?;
+                    args.clear();
+                    for child in self.children(node) {
+                        args.push(*values.get(child)?);
+                    }
+                    values.insert(node, eval(&args));
+                },
+                | Visit::Select {
+                    node,
+                    condition,
+                    yes,
+                    no,
+                } => {
+                    let truth = values.get(&condition).copied().filter(|v| !v.is_nan())?;
+                    let source = if truth == 0.0 { no } else { yes };
+                    stack.push(Visit::Copy { node, source });
+                    stack.push(Visit::Value(source));
+                },
+                | Visit::Copy { node, source } => {
+                    let value = *values.get(&source)?;
+                    values.insert(node, value);
+                },
             }
         }
         values.get(&node).copied()
@@ -92,9 +300,61 @@ impl Graph {
         let inputs: Vec<SymbolId> = boxes.iter().map(|&(symbol, _)| symbol).collect();
         let values: Vec<Interval> = boxes.iter().map(|&(_, interval)| interval).collect();
         let tape = crate::backend::tape::lower(self, &[node], &inputs, &[]).ok()?;
-        let first = tape.enclose(&values, &[]).first().copied()?;
+        let first = enclose_with_splitting(&tape, &values, 3)?;
         Ball::from_interval(first.lo, first.hi)
     }
+}
+
+fn enclose_with_splitting(
+    tape: &crate::backend::tape::Tape,
+    values: &[Interval],
+    depth: usize,
+) -> Option<Interval> {
+    let direct = tape.enclose(values, &[]).first().copied()?;
+    if depth == 0 || values.is_empty() {
+        return Some(direct);
+    }
+    // Split on wide boxes when enclosure crosses zero or hits [-inf, inf]
+    // (e.g. near poles/branch cuts or cancellation).
+    let needs_split = !direct.lo.is_finite()
+        || !direct.hi.is_finite()
+        || (direct.lo <= 0.0 && direct.hi >= 0.0 && direct.lo < direct.hi);
+    if !needs_split {
+        return Some(direct);
+    }
+    let (split_idx, split_box) = values
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.lo.is_finite() && b.hi.is_finite() && b.hi > b.lo)
+        .max_by(|(_, a), (_, b)| (a.hi - a.lo).total_cmp(&(b.hi - b.lo)))?;
+    let mid = if split_box.lo < 0.0 && split_box.hi > 0.0 {
+        0.0
+    } else {
+        f64::midpoint(split_box.lo, split_box.hi)
+    };
+    if mid <= split_box.lo || mid >= split_box.hi {
+        return Some(direct);
+    }
+    let mut left = values.to_vec();
+    left[split_idx] = Interval {
+        lo: split_box.lo,
+        hi: mid,
+    };
+    let mut right = values.to_vec();
+    right[split_idx] = Interval {
+        lo: mid,
+        hi: split_box.hi,
+    };
+    let l = enclose_with_splitting(tape, &left, depth - 1)?;
+    let r = enclose_with_splitting(tape, &right, depth - 1)?;
+    let hull = Interval {
+        lo: l.lo.min(r.lo),
+        hi: l.hi.max(r.hi),
+    };
+    Some(Interval {
+        lo: direct.lo.max(hull.lo),
+        hi: direct.hi.min(hull.hi),
+    })
 }
 
 impl Graph {
@@ -138,7 +398,10 @@ impl Graph {
                             && exponent.re.fract() == 0.0
                             && exponent.re.abs() <= 1024.0
                         {
-                            #[allow(clippy::cast_possible_truncation)]
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "precision/range checked by caller invariants"
+                            )]
                             base.powi(exponent.re as i32)
                         } else if base.im == 0.0 && base.re > 0.0 && exponent.im == 0.0 {
                             Complex64::new(base.re.powf(exponent.re), 0.0)
@@ -218,7 +481,10 @@ mod tests {
         i: usize,
         n: usize,
     ) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let t = i as f64 / n.saturating_sub(1).max(1) as f64;
         lo + t * (hi - lo)
     }

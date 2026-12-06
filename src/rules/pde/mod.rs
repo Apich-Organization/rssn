@@ -1023,7 +1023,10 @@ impl Kernel for Pde {
                     },
                     | Request::GreensRobin => {
                         match modes::exact_value(cx, first) {
-                            #[allow(clippy::cast_possible_truncation)]
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "precision/range checked by caller invariants"
+                            )]
                             | Some(d) => poisson::greens_robin(cx, d.round() as i64, second),
                             | None => None,
                         }
@@ -1045,7 +1048,10 @@ impl Kernel for Pde {
                 let Some(d) = modes::exact_value(cx, dimension) else {
                     return Outcome::Pass;
                 };
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 poisson::greens_ball(cx, radius, d.round() as i64)
                     .map_or(Outcome::Pass, Outcome::Pinned)
             },
@@ -1056,7 +1062,10 @@ impl Kernel for Pde {
                 let Some(d) = modes::exact_value(cx, dimension) else {
                     return Outcome::Pass;
                 };
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 poisson::greens_ball_neumann(cx, radius, d.round() as i64)
                     .map_or(Outcome::Pass, Outcome::Pinned)
             },
@@ -1067,7 +1076,10 @@ impl Kernel for Pde {
                 let Some(d) = modes::exact_value(cx, dimension) else {
                     return Outcome::Pass;
                 };
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 poisson::greens_exterior_robin(cx, radius, h, d.round() as i64)
                     .map_or(Outcome::Pass, Outcome::Pinned)
             },
@@ -2758,7 +2770,10 @@ fn transport_with_data(
 /// the linear ODE `du/dx + (c/a) u = f/a`, whose solution carries the
 /// arbitrary function `F(C)`; then `C` is replaced by its expression in
 /// `x` and `y`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn lagrange_charpit_linear(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -3467,7 +3482,7 @@ fn laplace_box(
             projection = mul(cx.graph, &[projection, m]);
         }
         let mut factors = Vec::new();
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for j in 0..d - 1 {
             projection = cx

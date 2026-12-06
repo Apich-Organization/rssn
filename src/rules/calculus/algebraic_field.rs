@@ -5,12 +5,26 @@
 //! until a candidate antiderivative is checked numerically.
 
 use num_bigint::BigInt;
+use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::Signed;
 use num_traits::Zero;
 
 use crate::rules::poly::univariate as uni;
 use crate::rules::poly::univariate::QPoly;
+
+/// Absolute irreducibility of Y^degree = radical over C(x). The order at
+/// infinity is the negative sum of finite geometric orders, so the
+/// finite absolute valuations suffice for the Kummer criterion.
+pub(super) fn kummer_geometrically_irreducible(
+    degree: usize,
+    orders: impl IntoIterator<Item = u32>,
+) -> bool {
+    orders
+        .into_iter()
+        .fold(degree, |gcd, order| gcd.gcd(&(order as usize)))
+        == 1
+}
 
 /// `1`.
 pub(super) fn one() -> BigRational {
@@ -251,6 +265,15 @@ impl Frac {
         &self,
         other: &Self,
     ) -> Option<Self> {
+        if self.is_zero() {
+            return Some(other.clone());
+        }
+        if other.is_zero() {
+            return Some(self.clone());
+        }
+        if self.den == other.den {
+            return Self::new(&add(&self.num, &other.num), &self.den);
+        }
         let n = add(&mul(&self.num, &other.den), &mul(&other.num, &self.den));
         let d = mul(&self.den, &other.den);
         Self::new(&n, &d)
@@ -269,6 +292,15 @@ impl Frac {
         &self,
         other: &Self,
     ) -> Option<Self> {
+        if other.is_zero() {
+            return Some(self.clone());
+        }
+        if self.is_zero() {
+            return Some(other.neg());
+        }
+        if self.den == other.den {
+            return Self::new(&sub(&self.num, &other.num), &self.den);
+        }
         let n = sub(&mul(&self.num, &other.den), &mul(&other.num, &self.den));
         let d = mul(&self.den, &other.den);
         Self::new(&n, &d)
@@ -291,6 +323,18 @@ impl Frac {
             num: neg(&self.num),
             den: self.den.clone(),
         }
+    }
+
+    /// Derivative with respect to the rational function's variable.
+    pub(super) fn derivative(&self) -> Option<Self> {
+        if self.den.len() == 1 {
+            return Some(Self::polynomial(&derivative(&self.num)));
+        }
+        let num = sub(
+            &mul(&derivative(&self.num), &self.den),
+            &mul(&self.num, &derivative(&self.den)),
+        );
+        Self::new(&num, &mul(&self.den, &self.den))
     }
 
     /// Product with a polynomial.

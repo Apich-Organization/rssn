@@ -2,7 +2,7 @@
 //! the dense rational helpers. Public API only; independent implementations
 //! (dense rational, sparse rational, modular, black-box) are cross-checked.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 use num_bigint::BigInt;
 use num_rational::BigRational;

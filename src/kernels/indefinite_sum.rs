@@ -71,7 +71,10 @@ pub fn numeric_taylor_coefficients(
     radius: f64,
     terms: usize,
 ) -> Vec<f64> {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let nodes: Vec<f64> = (0..terms)
         .map(|j| (std::f64::consts::PI * (2 * j + 1) as f64 / (2 * terms) as f64).cos())
         .collect();
@@ -307,11 +310,17 @@ fn euler_maclaurin_difference(
         (g(x + 2.0 * H) - 2.0 * g(x + H) + 2.0 * g(x - H) - g(x - 2.0 * H)) / (2.0 * H.powi(3))
     };
     // Composite 5-point Gauss-Legendre on panels of width `(b - a) / panels`.
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let width = (b - a) / panels as f64;
     let integral: f64 = (0..panels)
         .map(|i| {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let left = a + width * i as f64;
             gauss_legendre_quadrature(g, (left, left + width))
         })
@@ -327,11 +336,17 @@ fn shifted_euler_maclaurin(
     shift: usize,
     panels: usize,
 ) -> f64 {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let n = shift as f64;
     let head: f64 = (0..shift)
         .map(|j| {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let j = j as f64;
             g(j) - g(u + j)
         })
@@ -350,7 +365,10 @@ fn euler_work(
     u: f64,
     shift: usize,
 ) -> Option<(usize, usize, usize)> {
-    #[allow(clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let panels = usize::try_from((u.abs() * 4.0).ceil() as u64).ok()?.max(1);
     let second_shift = shift.checked_add(10)?;
     if u64::try_from(second_shift).ok()? > MAX_EXACT_LATTICE_INDEX {
@@ -367,7 +385,10 @@ fn lattice_sum(
     n: i64,
 ) -> f64 {
     let sum = |range: std::ops::Range<i64>| -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         range.map(|k| g(start + k as f64)).sum()
     };
     if n >= 0 {
@@ -388,7 +409,10 @@ fn taylor_strategy(
     let y = u - whole;
     let coefficients = numeric_taylor_coefficients(g, 0.5, 0.5, terms);
     let base = PolynomialAntidifference::new(&coefficients, 0.5).difference(0.0, y);
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let n = whole as i64;
     base + lattice_sum(g, y, n)
 }
@@ -444,7 +468,10 @@ pub fn indefinite_sum_with_budget(
     let coordinate = |u: f64| config.step.mul_add(u, config.h);
     let nearest = u.round();
     if (u - nearest).abs() < 1e-12 {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let n = nearest as i64;
         if usize::try_from(n.unsigned_abs())
             .ok()
@@ -520,7 +547,11 @@ fn fractional_sum(
     if config.taylor_terms > MAX_TAYLOR_TERMS {
         return Err("indefinite sum: Taylor fallback requires at most 64 terms".to_string());
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let steps = u.floor().abs() as u64;
     let taylor_cost = usize::try_from(steps)
         .ok()

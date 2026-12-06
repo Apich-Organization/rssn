@@ -570,7 +570,10 @@ pub(super) fn read_poly(
 
 // ---------------- prime field ----------------
 
-#[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "intentional lint suppression"
+)] // signature is shared with the other rule-table entries / call sites
 fn scalar2(
     cx: &mut Cx<'_>,
     a: &[NodeId],
@@ -615,7 +618,10 @@ fn gf_pow(
     Some(V::Int(base.modpow(&e.abs(), &p)))
 }
 
-#[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "intentional lint suppression"
+)] // signature is shared with the other rule-table entries / call sites
 fn gf_is(
     cx: &mut Cx<'_>,
     a: &[NodeId],
@@ -633,7 +639,10 @@ fn gf_is(
 
 // ---------------- polynomials ----------------
 
-#[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "intentional lint suppression"
+)] // signature is shared with the other rule-table entries / call sites
 fn poly2(
     cx: &mut Cx<'_>,
     a: &[NodeId],
@@ -760,7 +769,10 @@ fn gfx_reduce(
     Some(poly_value(reduce(&f, &m, &p)?))
 }
 
-#[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "intentional lint suppression"
+)] // signature is shared with the other rule-table entries / call sites
 fn gfx2(
     cx: &mut Cx<'_>,
     a: &[NodeId],

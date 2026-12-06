@@ -2,7 +2,7 @@
 //! homology (Smith normal form, standard spaces, persistence, cubical).
 //! Public API only; known tables and independent identities are used.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 use std::collections::HashMap;
 

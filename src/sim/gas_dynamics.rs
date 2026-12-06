@@ -232,7 +232,11 @@ fn residual(
 /// [`crate::sim::euler_nd`] (1D case); grids with fewer than six cells or a
 /// CFL number outside `(0, 1)` use the compact reference implementation.
 #[must_use]
-#[allow(clippy::too_many_arguments, clippy::option_if_let_else)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::option_if_let_else,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_euler_1d<I>(
     initial: I,
     x0: f64,
@@ -310,7 +314,10 @@ where
 /// SSP-RK3, HLLC fluxes, MUSCL reconstruction with `limiter`, CFL number
 /// `cfl`. Returns the cell centres and the primitive states.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn solve_euler_1d_reference<I>(
     initial: I,
     x0: f64,

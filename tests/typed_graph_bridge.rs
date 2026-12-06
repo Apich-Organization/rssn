@@ -1,0 +1,386 @@
+//! Normal graph candidates replayed as higher-order proofs in an explicit scope.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use rssn::deduction::Comparison;
+use rssn::deduction::Context;
+use rssn::deduction::PremiseOrigin;
+use rssn::deduction::RealForm;
+use rssn::deduction::Relation;
+use rssn::deduction::higher_order::Certificate;
+use rssn::deduction::higher_order::CheckError;
+use rssn::deduction::higher_order::Goal;
+use rssn::deduction::higher_order::Limits;
+use rssn::deduction::higher_order::SearchResult;
+use rssn::deduction::higher_order::Sort;
+use rssn::deduction::higher_order::Term;
+use rssn::deduction::higher_order::Theory;
+use rssn::deduction::higher_order::UnknownReason;
+use rssn::deduction::higher_order::check;
+use rssn::deduction::higher_order::prove;
+use rssn::graph::Arity;
+use rssn::graph::Budget;
+use rssn::graph::Engine;
+use rssn::graph::Env;
+use rssn::graph::Graph;
+use rssn::graph::NodeId;
+use rssn::graph::OpDescriptor;
+use rssn::graph::Saturate;
+use rssn::graph::TypedGraphQuery;
+use rssn::graph::TypedGraphResult;
+use rssn::graph::op::core;
+use rssn::graph::prove_typed_graph_candidate;
+
+fn function_sort() -> Sort {
+    Sort::arrow(Sort::Real, Sort::Real)
+}
+
+fn register_application_law() -> Theory {
+    let mut theory = Theory::default();
+    let function = Term::Bound(2);
+    let a = Term::Bound(1);
+    let b = Term::Bound(0);
+    let body = a
+        .clone()
+        .equal(b.clone())
+        .implies(function.clone().apply(a).equal(function.apply(b)));
+    let law = Term::forall(
+        function_sort(),
+        Term::forall(Sort::Real, Term::forall(Sort::Real, body)),
+    );
+    let SearchResult::Proven(certificate) =
+        prove(&theory, &Goal::closed(law.clone()), Limits::default()).unwrap()
+    else {
+        panic!("expected a checked application law");
+    };
+    theory
+        .register("apply-equality", law, &certificate, Limits::default())
+        .unwrap();
+    theory
+}
+
+fn comparison(
+    graph: &Graph,
+    left: NodeId,
+    relation: Relation,
+    right: NodeId,
+) -> Comparison {
+    let real =
+        |node| RealForm::symbol(graph.interner().symbol_name(graph.as_symbol(node).unwrap()));
+    Comparison::new(real(left), relation, &real(right))
+}
+
+#[test]
+fn a_saturated_application_candidate_yields_a_reusable_typed_proof_and_actual_origins() {
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &[]).unwrap();
+    let f = graph.sym("f");
+    let a = graph.sym("a");
+    let b = graph.sym("b");
+    let unused = graph.sym("unused");
+    let left = graph.node(core::APPLY, &[f, a]);
+    let right = graph.node(core::APPLY, &[f, b]);
+    let guard = graph.node(core::EQ, &[a, b]);
+    let irrelevant = graph.node(core::EQ, &[unused, unused]);
+    graph.union(a, b);
+    engine.run(
+        &mut graph,
+        &[left, right],
+        &Env::symbolic(),
+        &Saturate,
+        &Budget::default(),
+    );
+    assert!(graph.same(left, right));
+
+    let context = Context::default()
+        .with_real("unused")
+        .assuming_from(
+            comparison(&graph, a, Relation::Le, b),
+            PremiseOrigin::Lexical(12),
+        )
+        .assuming_from(
+            comparison(&graph, b, Relation::Le, a),
+            PremiseOrigin::Lexical(37),
+        );
+    let bindings = [
+        (f, function_sort()),
+        (a, Sort::Real),
+        (b, Sort::Real),
+        (unused, Sort::Real),
+    ];
+    let premises = [irrelevant, guard];
+    let query = TypedGraphQuery {
+        left,
+        right,
+        bindings: &bindings,
+        premises: &premises,
+    };
+    let theory = register_application_law();
+    let graph_size = graph.len();
+    let TypedGraphResult::Proven(proof) =
+        prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()).unwrap()
+    else {
+        panic!("expected a checked graph candidate");
+    };
+    assert_eq!(graph.len(), graph_size);
+    assert_eq!(
+        proof
+            .typed_support
+            .theorems()
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["apply-equality"]
+    );
+    let [source] = proof.premises.as_slice() else {
+        panic!("expected only the used equality")
+    };
+    assert_eq!(source.index, 1);
+    assert_eq!(source.node, guard);
+    assert!(context.check(&source.comparison, &source.certificate));
+    assert_eq!(
+        source
+            .support
+            .real_inputs
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(
+        source
+            .support
+            .premises
+            .uses()
+            .iter()
+            .map(|used| {
+                match used.origin() {
+                    | PremiseOrigin::Lexical(index) => index,
+                    | other => panic!("expected a lexical source, got {other:?}"),
+                }
+            })
+            .collect::<BTreeSet<_>>(),
+        [12, 37].into_iter().collect()
+    );
+    check(&theory, &proof.goal, &proof.certificate, Limits::default()).unwrap();
+
+    let query_goal = proof.goal;
+    let call = |index| Term::Parameter(0).apply(Term::Parameter(index));
+    let predicate = Term::Parameter(4);
+    let mut goal = Goal {
+        conclusion: predicate.clone().apply(call(2)),
+        ..query_goal
+    };
+    goal.parameters.push(Sort::arrow(Sort::Real, Sort::Prop));
+    let source_index = goal.premises.len() as u32;
+    goal.premises.push(predicate.clone().apply(call(1)));
+    let transported = Certificate::Substitute {
+        equality: Arc::clone(&proof.certificate),
+        motive: predicate,
+        evidence: Arc::new(Certificate::Hypothesis(source_index)),
+    };
+    check(&theory, &goal, &transported, Limits::default()).unwrap();
+}
+
+#[test]
+fn ordinary_arithmetic_rewrites_propose_an_application_equality_for_typed_replay() {
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &[rssn::rules::arith()]).unwrap();
+    let f = graph.sym("f");
+    let x = graph.sym("x");
+    let two = graph.int(2);
+    let twice_as_sum = graph.node(core::ADD, &[x, x]);
+    let twice_as_product = graph.node(core::MUL, &[two, x]);
+    let left = graph.node(core::APPLY, &[f, twice_as_sum]);
+    let right = graph.node(core::APPLY, &[f, twice_as_product]);
+    assert!(!graph.same(left, right));
+    let bindings = [(f, function_sort()), (x, Sort::Real)];
+    let query = TypedGraphQuery {
+        left,
+        right,
+        bindings: &bindings,
+        premises: &[],
+    };
+    let context = Context::default().with_real("x");
+    let theory = Theory::default();
+    assert!(matches!(
+        prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+        Ok(TypedGraphResult::Unknown(UnknownReason::Unresolved))
+    ));
+    engine.run(
+        &mut graph,
+        &[left, right],
+        &Env::symbolic(),
+        &Saturate,
+        &Budget::default(),
+    );
+    assert!(graph.same(left, right));
+    let TypedGraphResult::Proven(proof) =
+        prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()).unwrap()
+    else {
+        panic!("expected replay of f(x + x) = f(2 * x)");
+    };
+    assert!(proof.premises.is_empty());
+    check(&theory, &proof.goal, &proof.certificate, Limits::default()).unwrap();
+}
+
+#[test]
+fn the_same_graph_class_cannot_import_a_guard_from_another_branch() {
+    let mut graph = Graph::new();
+    let f = graph.sym("f");
+    let a = graph.sym("a");
+    let b = graph.sym("b");
+    let left = graph.node(core::APPLY, &[f, a]);
+    let right = graph.node(core::APPLY, &[f, b]);
+    let guard = graph.node(core::EQ, &[a, b]);
+    graph.union(a, b);
+    graph.rebuild();
+    assert!(graph.same(left, right));
+    let bindings = [(f, function_sort()), (a, Sort::Real), (b, Sort::Real)];
+    let query = TypedGraphQuery {
+        left,
+        right,
+        bindings: &bindings,
+        premises: &[guard],
+    };
+    let active = Context::default().assuming_from(
+        comparison(&graph, a, Relation::Eq, b),
+        PremiseOrigin::Lexical(44),
+    );
+    let sibling = Context::default().assuming_from(
+        comparison(&graph, a, Relation::Lt, b),
+        PremiseOrigin::Lexical(45),
+    );
+    let theory = register_application_law();
+    assert!(matches!(
+        prove_typed_graph_candidate(&graph, &active, &theory, &query, Limits::default()),
+        Ok(TypedGraphResult::Proven(_))
+    ));
+    assert!(matches!(
+        prove_typed_graph_candidate(&graph, &sibling, &theory, &query, Limits::default()),
+        Ok(TypedGraphResult::Unknown(UnknownReason::Unresolved))
+    ));
+    assert!(matches!(
+        prove_typed_graph_candidate(
+            &graph,
+            &active,
+            &theory,
+            &query,
+            Limits { steps: 0, depth: 32 }
+        ),
+        Ok(TypedGraphResult::Unknown(UnknownReason::Budget))
+    ));
+}
+
+#[test]
+fn lowering_uses_nominal_identities_even_when_aliases_share_an_eclass() {
+    let mut graph = Graph::new();
+    let f = graph.sym("f");
+    let name = graph.interner_mut().fresh_symbol("x");
+    let original = graph.symbol_node(name);
+    let name = graph.interner_mut().fresh_symbol("x");
+    let other = graph.symbol_node(name);
+    assert_ne!(original, other);
+    let expected = graph.sym("expected");
+    let left = graph.node(core::APPLY, &[f, other]);
+    let right = graph.node(core::APPLY, &[f, expected]);
+    let original_guard = graph.node(core::EQ, &[original, expected]);
+    let impostor_guard = graph.node(core::EQ, &[other, expected]);
+    graph.union(original, other);
+    graph.union(other, expected);
+    graph.rebuild();
+    let context = Context::default().assuming_from(
+        comparison(&graph, original, Relation::Eq, expected),
+        PremiseOrigin::Lexical(99),
+    );
+    let bindings = [
+        (f, function_sort()),
+        (other, Sort::Real),
+        (expected, Sort::Real),
+    ];
+    let query = TypedGraphQuery {
+        left,
+        right,
+        bindings: &bindings,
+        premises: &[impostor_guard],
+    };
+    assert!(matches!(
+        prove_typed_graph_candidate(
+            &graph,
+            &context,
+            &Theory::default(),
+            &query,
+            Limits::default()
+        ),
+        Ok(TypedGraphResult::Unknown(UnknownReason::Unresolved))
+    ));
+    let unmapped = TypedGraphQuery {
+        premises: &[original_guard],
+        ..query
+    };
+    assert!(matches!(
+        prove_typed_graph_candidate(
+            &graph,
+            &context,
+            &Theory::default(),
+            &unmapped,
+            Limits::default()
+        ),
+        Err(CheckError::Unbound)
+    ));
+    let duplicate = [
+        (f, function_sort()),
+        (other, Sort::Real),
+        (other, Sort::Real),
+    ];
+    let duplicate = TypedGraphQuery {
+        bindings: &duplicate,
+        ..unmapped
+    };
+    assert!(matches!(
+        prove_typed_graph_candidate(
+            &graph,
+            &context,
+            &Theory::default(),
+            &duplicate,
+            Limits::default()
+        ),
+        Err(CheckError::Duplicate)
+    ));
+}
+
+#[test]
+fn an_ordinary_binder_cannot_be_lowered_or_mapped_as_a_free_parameter() {
+    let mut graph = Graph::new();
+    let binder = graph
+        .ops_mut()
+        .register(OpDescriptor::new("bind_here", Arity::Fixed(2)).binder(0, 0b10))
+        .unwrap();
+    let x = graph.sym("x");
+    let scoped = graph.node(binder, &[x, x]);
+    graph.union(scoped, x);
+    graph.rebuild();
+    let bindings = [(x, Sort::Real)];
+    let query = TypedGraphQuery {
+        left: scoped,
+        right: x,
+        bindings: &bindings,
+        premises: &[],
+    };
+    let context = Context::default().with_real("x");
+    let theory = Theory::default();
+    assert!(matches!(
+        prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+        Err(CheckError::Rule)
+    ));
+    let forged = [(scoped, Sort::Real), (x, Sort::Real)];
+    let query = TypedGraphQuery {
+        bindings: &forged,
+        ..query
+    };
+    assert!(matches!(
+        prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+        Err(CheckError::Type)
+    ));
+}

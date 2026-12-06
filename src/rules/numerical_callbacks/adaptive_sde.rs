@@ -283,7 +283,10 @@ impl EvalDyn for Adapter {
         effectful(signature)
     }
 
-    #[allow(clippy::too_many_lines)] // preflight, shared callback lifetime and final error precedence are one audited transaction
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // preflight, shared callback lifetime and final error precedence are one audited transaction
     fn eval(
         &self,
         args: &[Value],

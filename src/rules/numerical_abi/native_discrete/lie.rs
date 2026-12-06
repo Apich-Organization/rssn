@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Exact algebra in explicitly normalized bases and lattice coordinates.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Exact algebra in explicitly normalized bases and lattice coordinates.
 use super::qmatrix::QMatrix;
 use super::qmatrix::{
     self,

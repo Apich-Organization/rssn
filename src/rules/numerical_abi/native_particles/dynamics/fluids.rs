@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native dissipative/SPH fluid states retain mixed physical dimensions.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native dissipative/SPH fluid states retain mixed physical dimensions.
 use super::*;
 use crate::rules::numerical_abi::codecs::Output;
 use crate::sim::dpd;

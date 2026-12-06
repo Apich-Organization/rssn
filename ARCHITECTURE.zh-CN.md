@@ -71,6 +71,63 @@
 - **并行分层与性能剖析**：`Engine::apply_tier` 在 512 个候选节点以上并行搜索重写批次，并按确定性顺序串行提交。两阶段内核（`Kernel::two_phase`）并行执行 `PreparedWork` 后按节点顺序提交。设置 `RSSN_PROFILE_RULES=1` 开启逐规则计时统计（`graph::profile`、`examples/engine_timing.rs`）。
 - **取消机制**：运行在达到不动点、预算上限或协作式 `rssn::cancellation` 检查点时终止。
 
+## 作用域推导与积分判定
+
+[作用域推理指南](docs/SYMBOLIC_REASONING.zh.md)介绍公共入口。[递归积分设计](docs/RECURSIVE_INTEGRATION.zh.md)记录各精确求解器和证书适用的数学模型。
+
+`deduction::Context` 保存精确实数前提、标量定义域和分析声明。旧 `Config::assume` 入口将有来源的声明添加到同一上下文。独立检查器重建有界命题搜索的分支覆盖，检查分析声明之间的蕴含关系，并逐分支重放算术与定义域证书。`Session` 把上下文装入请求的私有图，并纳入答案缓存键。等价图先展开影响作用域的定义，再为遮蔽外层符号的绑定变量分配独立标识。微分、Taylor 展开等算子声明各自需要改变的坐标。求解保留定义域声明，并将逐点前提投影到独立坐标上。
+
+`Session::compute_with_support` 将选定结果追溯到具体源项。检查器记录推导实际采用的前提和原始语法所需的有限实输入。回放沿受检等式、对应的同余关系及已提交的窗口改写取出依赖。分支和盒域前提由引入它们的定理实例消解。证据链不足的结果携带完整请求作用域。
+
+`ScopedPattern` 检查模式捕获项能引用哪些绑定位置。符号 `exact_ite` 的各分支将语法项导入独立的图，并在对应前提下求解。提取只将带守卫的分支传回外层图，分支内的等价关系留在原作用域。惰性分支的选择器在同余合并和提取中保留原始语法。`ite` 以 binary64 运算求值选择器，`exact_ite` 在精确实数模型中判断命题，`guarded` 在命题未知时使用原式。固定区间的积分号下求导与级数逐项积分规则分别与 `Session::explain_integral_interchange` 和 `Session::explain_series_interchange` 共用匹配器与定理检查器。级数检查依据连续性、一致几何控制和端点包含证书。
+
+组合式被积函数的正则性证书保留具体表达式，按词法位置抽象变化的坐标，并在盒域上检查每个部分定义的运算。调度器只把原始语法和经过独立验证的派生项交给这条证明路径。内建算子的分析性质随实现登记。固定区间的积分号下求导需要一个包含当前参数点的开邻域。逐点前提可以证明当前点属于该邻域，被积函数的正则性则在整个邻域内单独检查。带几何因子的级数可以使用在两个坐标上连续且一致有界的系数项，例如紧积分区间上的 `sin(k*t)/(1+t^2)`。交错级数检查公比的绝对值，出现负指数时还要求公比非零。两个定积分的边界独立且原始被积函数在紧矩形上连续时，可以交换积分次序。若乘积的因子按坐标分离，图还可以生成两个一元积分的乘积。组合定理的诊断会给出缺失的定义域或正则性前提。
+
+LIR 前端可以声明一条指令需要的 binary64 值类别。后端根据生成的控制流检查该要求，包括传给汇合块的实参。值类别区分 ±1 两侧的有限区间、端点、带符号的零、无穷与 NaN，因此能根据分支比较证明反函数的开区间和闭区间定义域。布尔前提绑定到比较时的值，寄存器重新赋值后不会继承旧前提。循环回边后的检查从未受限制的寄存器值重新开始。前提无法验证时，前端可以保留运行时检查。
+
+数值求值只访问选中的分支。`guarded` 化简项在当前绑定能精确确认守卫时选用候选表达式，其余情况由调度器和求值器使用原项。守卫中的有限 binary64 绑定按精确有理数处理。
+
+`Installer::scoped_theorem` 注册高阶绑定模式、候选模板和可选条件，供预算限制下的搜索使用。注册阶段校验模式结构，每次应用时无捕获地实例化，再用可独立检查的精确实数、代入或同余证据推出等式。搜索可以尝试同一等价类中代价较低且顶层算子匹配的代表项，并重放到原操作数的已证路径。积分换序等解析定理在各自检查器重放后也提供这种路径。普通重写的依赖记录单独保留。Aevia 通过 `verified = true` 的字面 `@rule` 声明发布同一类定理模式。
+
+### CERG–TPK 融合架构（默认计算图原生接入）
+
+自动证明与演绎内核已直接融入 `Session::compute` 的默认饱和化闭环中：
+
+```mermaid
+flowchart LR
+    Graph["Graph (等价图 + Prop 共图)"] -->|"Facts::derive_facts + O(n) SOS"| Facts["按修订号缓存的 Facts"]
+    Facts -->|"schedule::propagate_props"| CoGraph["Prop True/False 共图"]
+    Ctx["deduction::Context + DecisionCache"] -->|"exact_condition / decide_predicate"| CoGraph
+    CoGraph -->|"try_case_merge"| Cond["Conditional 内核 (exact_ite / guarded)"]
+    CoGraph -->|"解锁条件重写"| Rules["条件规则 (abs, sqrt, atan, ln)"]
+    Ctx -->|"DifferentiateIntegral / Schwarz / LimitIntegral"| Interchange["默认微积分换序内核"]
+    Interchange -->|"Judgment::from_operator_commutativity"| TPK["证明轨迹 DAG (union_certified_judgment)"]
+    Rules -->|"PolySignChecker (SOS/CAD) & ProofDiagnostic"| TPK
+```
+
+- **多项式 SOS 符号自动推断（`graph/deduction.rs`、`graph/facts.rs`）**：`Graph::derive_facts` 对已知实数叶子的有界多项式节点执行 `O(n)` 对角平方和（`try_diagonal_sos`）检查，并将 `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` 结论按图修订号缓存，自动解锁 `abs`、`sqrt`、`atan`、`ln` 等条件规则。
+- **共图传播与分支合并（`graph/schedule.rs`、`deduction/branch.rs`、`rules/logic.rs`）**：`propagate_props` 增量将 `deduction::Context` 判定同步到 `Prop` 共图，`Conditional` 内核优先通过 `try_case_merge` 折叠真假已决或两臂等价的 `exact_ite`/`guarded`。
+- **默认微积分换序内核（`rules/calculus/interchange.rs`、`deduction/interchange_ext.rs`）**：`DifferentiateIntegral`（固定区间与广义积分 `ImproperLeibnizCertificate`）、`SchwarzSymmetry`（按字典序规范化混合偏导）与 `LimitIntegralInterchange`（MCT/DCT 控制/单调收敛）作为默认 `Tier::Reduce` 内核运行；其中 `SchwarzSymmetry` 与 `LimitIntegralInterchange` 实现 `CertifiedKernel` 并通过 `Installer::certified_kernel`（`CertifiedKernelBridge`）自动完成 `Judgment` 校验与证明轨迹记录。
+- **统一 Risch–Trager–Bronstein 积分塔（`rules/calculus/risch/`、`trager/`）**：共享 `TowerCache`、小矩阵 `rref_small` 与 `modular_linear` Dixon 提升、`SpecialResidualRegistry` 以及 `Session::diagnose_integral` 诊断入口。
+
+测度层处理有限个独立区间测度的乘积。`lebesgue_integral` 和 `counting_integral` 保留扩展实数语义，并区分连续坐标与整数坐标。Tonelli 需要联合 Borel 可测和非负性。带符号的 Fubini 由有限乘积上的有界性、已声明的绝对可积性，或可重放的绝对收敛比较证明。收敛检查覆盖有限核心、各轴尾部和受支持的反常积分有限奇异端点，可用精确有理多项式、指数或几何比较取得支配证据和有理尾界。一维积分和级数也可依据 Dirichlet 或 Abel 证书判定部分振荡情形。普通收敛、条件收敛、绝对发散和普通发散分别记录。 [Tao《测度论》§1.7.4](https://terrytao.wordpress.com/wp-content/uploads/2012/12/gsm-126-tao5-measure-book.pdf#page=218)
+
+在某点应用形式微积分结果时，保留尚未求解的算子所使用的变化坐标。`evaluate_at` 绑定该坐标，直到内层运算可以求解。结果允许无捕获代入时，直接使用代入后的表达式。
+
+`Session::analyze_integral` 和 `analyze_elementary_integral` 返回已验证原函数、精确部分约化、已证障碍或未判定结果。在已认证独立的有理原始扩张与有理函数指数扩张组成的塔中，正常留数约化和联立 Risch 微分方程可给出障碍证书。代数路径在支持的扩张上执行 Trager 约化并检查留数。常数留数用精确实根隔离表示复共轭对，并在有理基域上去除反正切表达式引入的伪分支跳跃。超出求解预算或遇到暂不支持的扩张时，保留已经验证的约化或返回未判定。[Bronstein](https://doi.org/10.1007/b138171) · [Trager](https://hdl.handle.net/1721.1/15391) · [Rioboo 反正切方法](https://www.csd.uwo.ca/~mmorenom/Publications/Symbolic-Numeric-Integration-of-Rational-Functions.pdf)
+
+在代数系数域上，基底上的微分连接将一个指数模态转化为有理线性微分方程组。精确消耦以及有限处与无穷远处的极点界给出有理解空间的界，求解器把所得向量代回原始方程组检查。多项式求值节点在符号归一化、求导和数值求值中紧凑保留数域多项式和有理参数化代入。
+
+代数系数域上的独立原始扩张也可位于指数层之下。当外层对数导数是该原始生成元的正次数多项式时，各指数模态使用有限正常处的 Hermite 约化和无穷远次数界，检查可解系数或确认障碍。
+
+系数随变量变化的显式 `root_of` 可以在支持的曲线与分支上进入同一个微分商域。曲线具有 `A(y)*x + B(y) = 0` 形式的有理投影时，可在 `y` 坐标复用有理约化。其他受支持的曲线可从齐次微分连接的非零解取得对数候选，并在商域中验证。特殊函数路径利用精确换元、留数约化与 Kummer 矩处理部分指数和振荡相位。
+
+对定义在 `Q` 上且留数为有理数的光滑超椭圆曲线，Trager 路径在正规化后的有限点和无穷远处构造留数除子。两个不同剩余特征的好约化给出消去 Jacobian 挠子群的倍数。精确的 Riemann–Roch 计算为倍乘后的除子构造对数参数，或证出相应空间为零维。即使除子是主除子，也要继续检查剩余微分是否形成初等可积性障碍。
+
+相同的除子判定也用于受支持的、留数为有理数的光滑平面模型。证书携带规范化的定义方程、微分、选定的两个好约化以及零维空间证明。对 `root_of` 所指定的微分重放时，检查器直接核对这些数据，无需重新搜索素数或主除子倍数。
+
+对有理超指数或一对复共轭的 Fourier 模态，障碍证书携带 `Q` 或 `Q(i)` 上的线性泛函。它消去极点界所确定的微分方程的每一列，并在右端取非零值。重放重建有理方程及其次界后，直接逐列验算该泛函。Aevia 的 RSSN 适配层使用会话内的表达式句柄重放同一证书。
+
 ## 嵌入：`kernel` 与 `dim`
 
 宿主读取 `Session::manifest`（算子、签名、单位、常数与构建能力的确定性可哈希目录），并通过 `Session::call_value`、`call_key` 或 `call_ho` 调用算子。每个算子必须具备类型签名或 `DynamicReason`（`bazel run //:signature_audit`）。签名由测试轨迹（`signatures.witnessed.json`）与人工覆写（`signatures.overlay.json`）共同提供，`build.rs` 要求两者均存在。

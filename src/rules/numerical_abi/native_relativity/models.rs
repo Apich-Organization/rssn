@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Geometrized model parameters use the same measured relativity frame as the native integrators.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Geometrized model parameters use the same measured relativity frame as the native integrators.
 use super::*;
 use crate::sim::models_geodesic_relativity as model;
 use std::num::NonZeroUsize;

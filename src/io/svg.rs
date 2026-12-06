@@ -62,7 +62,7 @@ fn parse_svg_length(raw: &str) -> Result<f64, String> {
 }
 
 /// Converts a `roxmltree::Node` element into an [`SvgElement`] recursively.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn element_from_node(node: roxmltree::Node<'_, '_>) -> SvgElement {
     let tag = node.tag_name().name().to_owned();
     let attributes = node

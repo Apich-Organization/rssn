@@ -26,6 +26,7 @@ use crate::graph::DimRule;
 use crate::graph::Facts;
 use crate::graph::Graph;
 use crate::graph::Kernel;
+use crate::graph::LogicalForm;
 use crate::graph::NodeId;
 use crate::graph::Number;
 use crate::graph::OpDescriptor;
@@ -39,6 +40,7 @@ use crate::graph::Tier;
 use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
 use crate::graph::dim::DimTerm;
+use crate::graph::eval::BranchMode;
 use crate::graph::op::EvalFn;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
@@ -105,6 +107,18 @@ enum Cmp {
 }
 
 impl Cmp {
+    const fn relation(self) -> crate::deduction::Relation {
+        use crate::deduction::Relation;
+        match self {
+            | Self::Lt => Relation::Lt,
+            | Self::Le => Relation::Le,
+            | Self::Gt => Relation::Gt,
+            | Self::Ge => Relation::Ge,
+            | Self::Ne => Relation::Ne,
+            | Self::Eq => Relation::Eq,
+        }
+    }
+
     /// The same comparison with its operands swapped.
     const fn flip(self) -> Self {
         match self {
@@ -156,7 +170,11 @@ impl Cmp {
 /// A count (`count_models`, `bdd_size`) is a pure number. The argument is a
 /// formula or a diagram and keeps whatever dimension its Boolean structure
 /// has, so it is deliberately unconstrained.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -223,6 +241,151 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         tru,
         fals,
     };
+    for (op, form) in [
+        (and, LogicalForm::And),
+        (or, LogicalForm::Or),
+        (not, LogicalForm::Not),
+        (implies, LogicalForm::Implies),
+        (iff, LogicalForm::Iff),
+        (tru, LogicalForm::Truth(true)),
+        (fals, LogicalForm::Truth(false)),
+    ] {
+        i.graph().ops_mut().set_attr(op, form);
+    }
+    for (name, domain, doc) in [
+        (
+            "assumption_real",
+            crate::deduction::ScalarDomain::Real,
+            "Whether a scalar is a finite real.",
+        ),
+        (
+            "assumption_integer",
+            crate::deduction::ScalarDomain::Integer,
+            "Whether a scalar is a finite exact integer.",
+        ),
+        (
+            "assumption_scalar_nonzero",
+            crate::deduction::ScalarDomain::NonZero,
+            "Whether a scalar is distinct from zero.",
+        ),
+    ] {
+        let op = i.op(OpDescriptor::new(name, Arity::Fixed(1))
+            .flags(OpFlags::PREDICATE)
+            .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+            .doc(doc))?;
+        i.dim(op, DimRule::NonMetric);
+        i.graph()
+            .ops_mut()
+            .set_attr(op, LogicalForm::Domain(domain));
+    }
+    let c1 = i.op(OpDescriptor::new("assumption_c1", Arity::Fixed(1))
+        .flags(OpFlags::PREDICATE)
+        .doc("Whether the identified real binary function is jointly C1."))?;
+    let continuous = i.op(OpDescriptor::new("assumption_continuous", Arity::Fixed(1))
+        .flags(OpFlags::PREDICATE)
+        .doc("Whether the identified real binary function is jointly continuous."))?;
+    let measurable = i.op(OpDescriptor::new("assumption_measurable", Arity::Fixed(1))
+        .flags(OpFlags::PREDICATE)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Whether the identified real binary function is jointly Borel measurable."))?;
+    let nonnegative = i.op(OpDescriptor::new("assumption_nonnegative", Arity::Fixed(1))
+        .flags(OpFlags::PREDICATE)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Whether the identified real binary function is everywhere nonnegative."))?;
+    let integrable = i.op(OpDescriptor::new("assumption_absolutely_integrable", Arity::Fixed(1))
+        .flags(OpFlags::PREDICATE)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Whether the identified real binary function is measurable and absolutely Lebesgue integrable on the plane."))?;
+    let measure_sigma_finite = i.op(OpDescriptor::new(
+        "assumption_measure_sigma_finite",
+        Arity::Fixed(1),
+    )
+    .flags(OpFlags::PREDICATE)
+    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .doc("Whether the identified positive Borel measure is sigma-finite."))?;
+    let measure_mass_at_most = i.op(OpDescriptor::new(
+        "assumption_measure_mass_at_most",
+        Arity::Fixed(2),
+    )
+    .flags(OpFlags::PREDICATE)
+    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .doc(
+        "Whether a positive Borel measure has total mass bounded by an exact nonnegative number.",
+    ))?;
+    let measure_lebesgue_dominated = i.op(OpDescriptor::new("assumption_measure_lebesgue_dominated", Arity::Fixed(2))
+        .flags(OpFlags::PREDICATE)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Whether a positive Borel measure is dominated by an exact nonnegative multiple of Lebesgue measure."))?;
+    let geometric = i.op(OpDescriptor::new("assumption_geometric", Arity::Fixed(6))
+        .flags(OpFlags::PREDICATE)
+        .doc(
+            "Whether the identified binary function obeys a specified uniform geometric majorant.",
+        ))?;
+    for (op, form) in [
+        (c1, LogicalForm::C1Binary),
+        (continuous, LogicalForm::ContinuousBinary),
+        (measurable, LogicalForm::MeasurableBinary),
+        (integrable, LogicalForm::AbsolutelyIntegrableBinary),
+        (nonnegative, LogicalForm::NonnegativeBinary),
+        (geometric, LogicalForm::GeometricMajorant),
+        (measure_sigma_finite, LogicalForm::MeasureSigmaFinite),
+        (measure_mass_at_most, LogicalForm::MeasureMassAtMost),
+        (
+            measure_lebesgue_dominated,
+            LogicalForm::MeasureLebesgueDominated,
+        ),
+    ] {
+        i.dim(op, DimRule::NonMetric);
+        i.graph().ops_mut().set_attr(op, form);
+    }
+    i.kernel(
+        "logic/analytic-predicates",
+        Tier::Normalize,
+        CheckedPredicates([
+            c1,
+            continuous,
+            measurable,
+            nonnegative,
+            integrable,
+            geometric,
+            measure_sigma_finite,
+            measure_mass_at_most,
+            measure_lebesgue_dominated,
+        ]),
+    );
+    let ite = i.op(OpDescriptor::new("ite", Arity::Fixed(3))
+        .flags(OpFlags::DEFER_BRANCHES)
+        .cost(8)
+        .doc("Select a branch using the ordinary numerical truth value of the condition."))?;
+    let exact_ite = i.op(OpDescriptor::new("exact_ite", Arity::Fixed(3))
+        .flags(OpFlags::DEFER_BRANCHES)
+        .cost(8)
+        .doc("Select a branch only when its exact-real proposition can be decided."))?;
+    let guarded = i.op(OpDescriptor::new("guarded", Arity::Fixed(3))
+        .flags(OpFlags::DEFER_BRANCHES)
+        .cost(8)
+        .doc("Use a verified replacement when its condition holds, otherwise evaluate the original expression."))?;
+    i.graph().ops_mut().set_attr(ite, BranchMode::Piecewise);
+    i.graph()
+        .ops_mut()
+        .set_attr(exact_ite, BranchMode::ExactPiecewise);
+    i.graph()
+        .ops_mut()
+        .set_attr(guarded, BranchMode::Refinement);
+    i.kernel(
+        "logic/conditional",
+        Tier::Normalize,
+        Conditional {
+            ite,
+            exact_ite,
+            guarded,
+            ops,
+        },
+    );
+    i.rewrites(
+        Tier::Normalize,
+        &["logic/neg-exact-ite: -exact_ite(?c, ?a, ?b) => exact_ite(?c, -?a, -?b)"],
+    )?;
 
     let lt: EvalFn = |a| compare2(a, |x, y| x < y);
     let le: EvalFn = |a| compare2(a, |x, y| x <= y);
@@ -269,6 +432,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         comparisons.push((op, cmp));
     }
     comparisons.push((core::EQ, Cmp::Eq));
+    for &(op, comparison) in &comparisons {
+        i.graph()
+            .ops_mut()
+            .set_attr(op, LogicalForm::Comparison(comparison.relation()));
+    }
     i.kernel("logic/compare", Tier::Normalize, Compare { comparisons });
 
     let request = |name: &str, doc: &str| {
@@ -368,21 +536,116 @@ fn truth_literal(
     graph.lit(Payload::Bool(value))
 }
 
+struct Conditional {
+    ite: OpId,
+    exact_ite: OpId,
+    guarded: OpId,
+    ops: Ops,
+}
+
+struct CheckedPredicates([OpId; 9]);
+
+impl Kernel for CheckedPredicates {
+    fn ops(&self) -> Vec<OpId> {
+        self.0.to_vec()
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        cx.graph
+            .decide_scoped_predicate(node)
+            .map_or(Outcome::Pass, |answer| {
+                Outcome::Equal(truth_literal(cx.graph, answer))
+            })
+    }
+}
+
+impl Kernel for Conditional {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.ite, self.exact_ite, self.guarded]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let &[condition, yes, no] = cx.graph.children(node) else {
+            return Outcome::Pass;
+        };
+        if cx.env.numeric {
+            return cx
+                .graph
+                .numeric_branch(node, cx.env)
+                .and_then(|arm| cx.graph.approx(cx.graph.find(arm)))
+                .map_or(Outcome::Pass, Outcome::Approx);
+        }
+        let op = cx.graph.op(node);
+        if op == self.ite {
+            // A symbolic exact-real proof does not decide a condition
+            // whose intermediate arithmetic runs in binary64.
+            let truth = literal_truth(cx.graph, &self.ops, condition).or_else(|| {
+                let number = cx.graph.as_number(condition)?.to_f64();
+                (!number.is_nan()).then_some(is_true(number))
+            });
+            return truth.map_or(Outcome::Pass, |answer| {
+                Outcome::Equal(if answer { yes } else { no })
+            });
+        }
+        let is_refinement = op == self.guarded;
+        if cx.graph.same(yes, no) {
+            cx.graph
+                .propose_proof(node, yes, crate::graph::EqualitySupport::default());
+            return Outcome::Equal(yes);
+        }
+        // A classical proof cannot make a partial selector decidable at
+        // runtime. When bindings are needed, keep the exact condition and
+        // use its premises only inside the guarded arms.
+        let decision = cx.graph.exact_condition(condition, &|_| None);
+        match decision {
+            | Some(answer) => {
+                let selected = if answer { yes } else { no };
+                cx.graph
+                    .propose_proof(node, selected, crate::graph::EqualitySupport::default());
+                Outcome::Equal(selected)
+            },
+            | None if is_refinement => Outcome::Pass,
+            | None => {
+                cx.specialize_cases(node, condition, [yes, no])
+                    .map_or(Outcome::Pass, Outcome::Equal)
+            },
+        }
+    }
+
+    fn revisit(&self) -> bool {
+        true
+    }
+}
+
 /// The truth value `node` is known to equal, if any.
 fn constant(
     graph: &Graph,
     ops: &Ops,
     node: NodeId,
 ) -> Option<bool> {
-    let of = |n: NodeId| {
-        match graph.payload(n) {
-            | Some(Payload::Bool(b)) if graph.op(n) == core::LIT => Some(*b),
-            | _ if graph.op(n) == ops.tru => Some(true),
-            | _ if graph.op(n) == ops.fals => Some(false),
-            | _ => None,
-        }
-    };
+    let of = |n| literal_truth(graph, ops, n);
     of(node).or_else(|| graph.enodes(graph.find(node)).find_map(of))
+}
+
+fn literal_truth(
+    graph: &Graph,
+    ops: &Ops,
+    node: NodeId,
+) -> Option<bool> {
+    match graph.payload(node) {
+        | Some(Payload::Bool(b)) if graph.op(node) == core::LIT => Some(*b),
+        | _ if graph.op(node) == ops.tru => Some(true),
+        | _ if graph.op(node) == ops.fals => Some(false),
+        | _ => None,
+    }
 }
 
 /// An application of `op` that `node` is known to equal.
@@ -518,7 +781,14 @@ impl Boolean {
 
 impl Kernel for Boolean {
     fn ops(&self) -> Vec<OpId> {
-        vec![self.ops.and, self.ops.or, self.ops.xor, self.ops.not]
+        vec![
+            self.ops.and,
+            self.ops.or,
+            self.ops.xor,
+            self.ops.not,
+            self.ops.implies,
+            self.ops.iff,
+        ]
     }
 
     fn reduce(
@@ -528,13 +798,13 @@ impl Kernel for Boolean {
     ) -> Outcome {
         let graph = &mut *cx.graph;
         let op = graph.op(node);
-        if op == self.ops.and {
+        let outcome = if op == self.ops.and {
             self.lattice(graph, node, true)
         } else if op == self.ops.or {
             self.lattice(graph, node, false)
         } else if op == self.ops.xor {
             self.exclusive(graph, node)
-        } else {
+        } else if op == self.ops.not {
             let Some(&arg) = graph.children(node).first() else {
                 return Outcome::Pass;
             };
@@ -547,6 +817,21 @@ impl Kernel for Boolean {
                 | Some(inner) => Outcome::Equal(inner),
                 | None => Outcome::Pass,
             }
+        } else {
+            Outcome::Pass
+        };
+        if matches!(outcome, Outcome::Pass) {
+            graph
+                .decide_scoped_predicate(node)
+                .map_or(Outcome::Pass, |answer| {
+                    let result = truth_literal(graph, answer);
+                    if let Some(support) = graph.predicate_support(node, answer) {
+                        graph.propose_proof(node, result, support);
+                    }
+                    Outcome::Equal(result)
+                })
+        } else {
+            outcome
         }
     }
 
@@ -590,14 +875,20 @@ impl Kernel for Compare {
         ) else {
             return Outcome::Pass;
         };
-        let decided = match (graph.number_of(a), graph.number_of(b)) {
-            | (Some(x), Some(y)) => order(x, y).map(|o| cmp.holds(o)),
-            | (None, Some(y)) if y.is_zero() => cmp.against_zero(graph.facts(a)),
-            | (Some(x), None) if x.is_zero() => cmp.flip().against_zero(graph.facts(b)),
-            | _ => None,
-        };
+        let decided = graph.decide_scoped_real(a, cmp.relation(), b).or_else(|| {
+            match (graph.number_of(a), graph.number_of(b)) {
+                | (Some(x), Some(y)) => order(x, y).map(|o| cmp.holds(o)),
+                | (None, Some(y)) if y.is_zero() => cmp.against_zero(graph.facts(a)),
+                | (Some(x), None) if x.is_zero() => cmp.flip().against_zero(graph.facts(b)),
+                | _ => None,
+            }
+        });
         decided.map_or(Outcome::Pass, |value| {
-            Outcome::Equal(truth_literal(graph, value))
+            let result = truth_literal(graph, value);
+            if let Some(support) = graph.predicate_support(node, value) {
+                graph.propose_proof(node, result, support);
+            }
+            Outcome::Equal(result)
         })
     }
 
@@ -2233,7 +2524,10 @@ impl Extension {
         Some(Problem { formulas, atoms })
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn answer(
         &self,
         graph: &mut Graph,

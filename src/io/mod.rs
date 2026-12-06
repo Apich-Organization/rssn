@@ -81,7 +81,8 @@ pub mod colormap;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod frame;
 pub mod gif;
@@ -115,7 +116,8 @@ pub mod gif;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod hdf5;
 pub mod latex;
@@ -150,7 +152,8 @@ pub(crate) mod markup;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod netcdf;
 pub mod npy;
@@ -184,7 +187,8 @@ pub mod npy;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod parquet;
 pub mod plot;

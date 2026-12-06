@@ -1,6 +1,9 @@
 //! Regression coverage for filtered simplicial events and binary reduction.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 
 use std::collections::BTreeMap;
 

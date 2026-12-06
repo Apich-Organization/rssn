@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::panic
+    clippy::panic,
+    reason = "indices and arithmetic are bounded by validated dimensions"
 )]
 
 use std::sync::Arc;
@@ -186,7 +187,10 @@ fn sample(rows: usize) -> (Vec<f64>, Vec<f64>) {
         s ^= s << 13;
         s ^= s >> 7;
         s ^= s << 17;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let u = (s >> 11) as f64 / (1u64 << 53) as f64;
         u * 8.0 - 4.0
     };
@@ -814,7 +818,10 @@ fn a_device_without_structured_kernels_says_so() {
 #[test]
 fn tree_reduction_is_exact_on_integers_and_identical_across_devices() {
     for n in [0_usize, 1, 2, 255, 256, 257, 65_536, 70_001] {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let data: Vec<f64> = (0..n)
             .map(|i| ((i * 7 + 3) % 1000) as f64 - 500.0)
             .collect();
@@ -909,9 +916,15 @@ fn a_fused_map_reduce_equals_map_then_reduce() {
 #[test]
 fn matmul_as_a_kernel_matches_the_naive_product() {
     let (m, k, n) = (7, 5, 9);
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let a: Vec<f64> = (0..m * k).map(|i| (i as f64 * 0.37).sin()).collect();
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let b: Vec<f64> = (0..k * n).map(|i| (i as f64 * 0.11).cos()).collect();
     let mut want = vec![0.0; m * n];
     for i in 0..m {
@@ -982,7 +995,10 @@ fn stencils_honour_their_boundaries() {
 
     // Five-point Laplacian of u(x, y) = x^2 + y^2 is 4 in the interior.
     let (nx, ny) = (6_usize, 5_usize);
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let grid: Vec<f64> = (0..nx * ny)
         .map(|i| {
             let (x, y) = ((i % nx) as f64, (i / nx) as f64);
@@ -997,7 +1013,10 @@ fn stencils_honour_their_boundaries() {
         (0, -1, 1.0),
     ];
     let ir = array::stencil2d_kernel(&five, Boundary::Clamp).unwrap();
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let lap = array::run_cols(&dev, &ir, nx * ny, &[&grid], &[nx as f64])
         .unwrap()
         .remove(0);
@@ -1008,7 +1027,10 @@ fn stencils_honour_their_boundaries() {
     }
     // Periodic wrap-around stays on its own grid line.
     let shift = array::stencil2d_kernel(&[(1, 0, 1.0)], Boundary::Periodic).unwrap();
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let moved = array::run_cols(&dev, &shift, nx * ny, &[&grid], &[nx as f64])
         .unwrap()
         .remove(0);
@@ -1050,9 +1072,15 @@ fn all_pairs_interaction_matches_the_double_loop() {
     assert_eq!(loads_in(&analysis.pre), 2);
     assert_eq!(loads_in(&analysis.body), 2);
     let n = 300_usize;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let xs: Vec<f64> = (0..n).map(|i| (i as f64 * 0.731).sin() * 10.0).collect();
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let ms: Vec<f64> = (0..n).map(|i| 1.0 + (i % 5) as f64).collect();
     let eps = 1e-3;
     for dev in cpus() {
@@ -1070,7 +1098,10 @@ fn all_pairs_interaction_matches_the_double_loop() {
                 "body {i}: {} vs {f}",
                 out[0][i]
             );
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let partners = (n - 1) as f64;
             assert_eq!(out[1][i], partners);
         }

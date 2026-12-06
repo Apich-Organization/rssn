@@ -362,7 +362,10 @@ impl Geodesic {
     ///
     /// # Errors
     /// Fails when the constraint has no real solution (forbidden region).
-    #[allow(clippy::too_many_arguments)] // kept for API compatibility; prefer `from_init`
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // kept for API compatibility; prefer `from_init`
     pub fn new(
         metric: KerrNewman,
         r: f64,

@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native split-step wave solvers with hbar and independent physical coordinate/time references.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native split-step wave solvers with hbar and independent physical coordinate/time references.
 mod linear;
 mod models;
 use super::*;

@@ -243,7 +243,10 @@ fn massive_descent(
 
 /// Initial-value problems for the wave equation (with damping, mass and
 /// sources) on whole space and half-spaces.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn wave(
     cx: &mut Cx<'_>,
     p: &Problem,

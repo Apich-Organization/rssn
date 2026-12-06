@@ -22,6 +22,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use super::EqualitySupport;
 use super::id::FastSet;
 use super::id::NodeId;
 use super::id::OpId;
@@ -36,6 +37,7 @@ use super::store::Graph;
 pub type CellId = u32;
 
 const NIL: CellId = u32::MAX;
+const MAX_PROOF_MATCHES: u8 = 64;
 
 #[derive(Clone, Debug)]
 struct Cell {
@@ -77,6 +79,8 @@ pub struct TreeWindow {
     free: Vec<CellId>,
     root: CellId,
     live: usize,
+    proof_matches: u8,
+    proof_steps: Vec<(NodeId, NodeId, EqualitySupport)>,
 }
 
 impl TreeWindow {
@@ -99,17 +103,17 @@ impl TreeWindow {
             free: Vec::new(),
             root: NIL,
             live: 0,
+            proof_matches: 0,
+            proof_steps: Vec::new(),
         };
         // (node, parent cell); children are pushed in reverse to keep order.
         let mut stack = vec![(root, NIL)];
         while let Some((node, parent)) = stack.pop() {
             let children = graph.children(node);
-            let transparent = graph
-                .ops()
-                .get(graph.op(node))
-                .flags
-                .has(OpFlags::TRANSPARENT);
-            let inline = !children.is_empty()
+            let flags = graph.ops().get(graph.op(node)).flags;
+            let transparent = flags.has(OpFlags::TRANSPARENT);
+            let inline = !flags.has(OpFlags::DEFER_BRANCHES)
+                && !children.is_empty()
                 && (parent == NIL
                     || (window.live < max_cells
                         && (transparent || graph.has_single_parent(graph.find(node)))));
@@ -685,6 +689,39 @@ impl TreeWindow {
         self.node_of(graph, self.root)
     }
 
+    /// Contribute the proof steps of the chosen window. A beam alternative
+    /// owns its proof steps until its result is selected for commitment.
+    pub(super) fn record_committed_proof(
+        &self,
+        graph: &mut Graph,
+    ) {
+        for (from, to, support) in &self.proof_steps {
+            graph.record_checked_step(*from, *to, support.clone());
+        }
+    }
+
+    /// Replace a subtree by a structurally checked identity supplied by a
+    /// built-in pass, carrying the equality through the enclosing window.
+    pub(crate) fn replace_proven(
+        &mut self,
+        graph: &mut Graph,
+        old: CellId,
+        new: CellId,
+    ) {
+        if !graph.traces_proofs() || self.proof_matches >= MAX_PROOF_MATCHES {
+            self.replace(old, new);
+            return;
+        }
+        self.proof_matches = self.proof_matches.saturating_add(1);
+        let before = self.commit(graph);
+        self.replace(old, new);
+        let after = self.commit(graph);
+        if before != after {
+            self.proof_steps
+                .push((before, after, EqualitySupport::default()));
+        }
+    }
+
     // ------------------------------------------------------------------
     // Generic normalisation
     // ------------------------------------------------------------------
@@ -851,6 +888,7 @@ impl TreeWindow {
         cell: CellId,
         found: &WindowMatch,
     ) -> Option<CellId> {
+        let proof = self.prepare_proof(graph, rewrite, cell, found);
         let mut built = self.instantiate(graph, &rewrite.rhs, found)?;
         if !found.rest.is_empty() {
             let mut children = vec![built];
@@ -860,7 +898,40 @@ impl TreeWindow {
             built = self.new_node(self.op(cell), &children);
         }
         self.replace(cell, built);
+        if let Some((before, support)) = proof {
+            let after = self.commit(graph);
+            self.proof_steps.push((before, after, support));
+        }
         Some(built)
+    }
+
+    fn prepare_proof(
+        &mut self,
+        graph: &mut Graph,
+        rewrite: &Rewrite,
+        cell: CellId,
+        found: &WindowMatch,
+    ) -> Option<(NodeId, EqualitySupport)> {
+        graph.proof_trace.as_ref()?;
+        if self.proof_matches >= MAX_PROOF_MATCHES
+            || !found.rest.is_empty()
+            || found.subst.iter().any(|cells| cells.len() > 1)
+        {
+            return None;
+        }
+        self.proof_matches = self.proof_matches.saturating_add(1);
+        let substitution = found
+            .subst
+            .iter()
+            .map(|cells| {
+                cells
+                    .first()
+                    .map_or(NodeId::NONE, |&bound| self.node_of(graph, bound))
+            })
+            .collect::<Vec<_>>();
+        let local = self.node_of(graph, cell);
+        let support = rewrite.instantiation_support(graph, local, &substitution)?;
+        Some((self.commit(graph), support))
     }
 
     fn instantiate(
@@ -957,17 +1028,21 @@ impl TreeWindow {
         let mut post_stack = Vec::new();
         let mut order = Vec::with_capacity(self.live);
         let mut match_scratch = WindowMatchScratch::default();
+        let prefer_proof = graph.traces_proofs();
         loop {
             rounds = rounds.saturating_add(1);
             let mut changed = self.flatten(graph);
-            for pass in passes {
-                changed |= pass.run(graph, self);
+            if !prefer_proof {
+                for pass in passes {
+                    changed |= pass.run(graph, self);
+                }
             }
             if changed {
                 steps = steps.saturating_add(1);
             }
             let revision = graph.revision();
             self.post_order_into(&mut post_stack, &mut order);
+            let mut applied_rewrite = false;
             'cells: for &cell in &order {
                 if self.atom(cell).is_some() {
                     continue;
@@ -998,6 +1073,7 @@ impl TreeWindow {
                             .is_some()
                     {
                         changed = true;
+                        applied_rewrite = true;
                         steps = steps.saturating_add(1);
                         // The cell list is stale now; restart the sweep.
                         break 'cells;
@@ -1009,6 +1085,19 @@ impl TreeWindow {
                     let state = self.cell_mut(cell);
                     state.clean_rules = by_op.id;
                     state.clean_revision = revision;
+                }
+            }
+            // A custom pass can erase a concrete match when it replaces a
+            // class by a leaf. Give replayable steps the first opportunity
+            // in a proof request, then use the same passes to make progress.
+            if prefer_proof && !applied_rewrite {
+                let mut pass_changed = false;
+                for pass in passes {
+                    pass_changed |= pass.run(graph, self);
+                }
+                if pass_changed {
+                    changed = true;
+                    steps = steps.saturating_add(1);
                 }
             }
             // `rounds` also bounds passes that keep reporting changes.
@@ -1026,7 +1115,10 @@ impl TreeWindow {
     /// `depth` rounds (or when no new state appears) the cheapest window
     /// ever seen is returned — possibly the start.
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     pub fn beam(
         &self,
         graph: &mut Graph,
@@ -1184,7 +1276,10 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn assign<'p>(
         &mut self,
         pats: &'p [Pat],
@@ -1660,7 +1755,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+    #[allow(
+        clippy::tuple_array_conversions,
+        reason = "destructuring separate values, not a conversion"
+    )] // false positive: the tuple is a destructuring of separate values, not a conversion
     fn fingerprint_ignores_commutative_order() {
         let mut g = graph();
         let (a, b) = (g.sym("a"), g.sym("b"));

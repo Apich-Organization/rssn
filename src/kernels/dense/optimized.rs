@@ -155,7 +155,7 @@ pub fn solve(
 /// # Errors
 /// Invalid shapes or parameters, non-finite inputs, or numerical solver failure.
 // The established decomposition API returns the three P, L, U factors together.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")]
 pub fn lu(
     rows: usize,
     cols: usize,

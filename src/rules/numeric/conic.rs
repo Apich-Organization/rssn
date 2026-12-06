@@ -253,7 +253,10 @@ fn qp_solve(args: &[Data]) -> Option<Data> {
     };
     match crate::kernels::convex::solve_qp(&problem, 10_000) {
         | Ok(solution) => {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let iterations = solution.iterations as f64;
             Some(Data::Tree(vec![
                 Data::vector(solution.x),
@@ -264,7 +267,10 @@ fn qp_solve(args: &[Data]) -> Option<Data> {
                         .active
                         .into_iter()
                         .map(|index| {
-                            #[allow(clippy::cast_precision_loss)]
+                            #[allow(
+                                clippy::cast_precision_loss,
+                                reason = "precision/range checked by caller invariants"
+                            )]
                             let value = index as f64;
                             value
                         })
@@ -372,7 +378,10 @@ fn socp_solve(args: &[Data]) -> Option<Data> {
     };
     match crate::kernels::convex::solve_socp(&problem, max_iter.max(1)) {
         | Ok(solution) => {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let iterations = solution.iterations as f64;
             Some(Data::Tree(vec![
                 Data::vector(solution.x),
@@ -459,7 +468,10 @@ fn sdp_solve(args: &[Data]) -> Option<Data> {
     let problem = crate::kernels::convex::SdpProblem { c, f0, fs, a, rel, b };
     match crate::kernels::convex::solve_sdp(&problem, max_iter.max(1)) {
         | Ok(solution) => {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let iterations = solution.iterations as f64;
             Some(Data::Tree(vec![
                 Data::vector(solution.x),

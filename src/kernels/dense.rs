@@ -2588,7 +2588,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::assert_is_empty)]
+    #[allow(clippy::assert_is_empty, reason = "intentional lint suppression")]
     fn eigen_general_residuals() {
         let a = mat(&[
             &[4.0, 1.0, 2.0, 0.0, 1.0],

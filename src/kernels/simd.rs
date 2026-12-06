@@ -8,7 +8,7 @@
 //! Every reduction uses a fixed lane tree so results are deterministic across
 //! runs on the same host.
 
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 
 pub(crate) mod particle;
 pub(crate) mod stencil;

@@ -1114,7 +1114,10 @@ fn solve_dixon_dense_multi(
 /// Attempts Wang rational reconstruction on every column of `x_acc` modulo `p_pow`
 /// and certifies $A_{\text{int}} X = B_{\text{int}}$ exactly by clearing the reconstructed
 /// column denominator.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 #[must_use]
 fn try_reconstruct_and_certify(
     a_int: &[Vec<BigInt>],

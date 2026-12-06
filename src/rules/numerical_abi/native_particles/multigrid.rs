@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Fixed-domain native multigrid uses explicit coordinate/solution references.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Fixed-domain native multigrid uses explicit coordinate/solution references.
 use super::*;
 use crate::rules::numerical_abi::codecs::Arg;
 use crate::rules::numerical_abi::codecs::Output;

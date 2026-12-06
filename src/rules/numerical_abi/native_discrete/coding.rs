@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Method declarations share checked object/codec helpers.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Method declarations share checked object/codec helpers.
 use super::*;
 use crate::kernels::error_correction::Bch;
 use crate::kernels::error_correction::PolyGF256;

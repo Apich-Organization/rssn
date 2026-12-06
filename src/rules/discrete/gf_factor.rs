@@ -242,7 +242,7 @@ fn powmod_u64_limbs(
     Some(acc)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn powmod_u64(
     f: &[u64],
     e: &BigInt,
@@ -276,7 +276,7 @@ fn powmod(
 
 /// The polynomial `g` with `g(x^p) = c(x)` when only degrees divisible by
 /// `p` occur in `c`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn p_th_root(
     c: &Poly,
     p: usize,
@@ -478,7 +478,7 @@ impl Rng {
 
     /// Produces the exact same residue modulo `barrett.modulus() < 2^62` as
     /// [`Self::below`], consuming two 64-bit RNG words per draw.
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     fn below_u64(
         &mut self,
         barrett: BarrettMod,
@@ -563,7 +563,7 @@ impl EdfExponent {
         Some(Self::Big(limbs))
     }
 
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     fn limbs(&self) -> &[u64] {
         match self {
             | Self::CharTwo => &[],
@@ -737,7 +737,7 @@ enum SplitMethod {
 
 /// Complete factorisation over `u64` residues: leading coefficient and
 /// `(factor, multiplicity)` pairs ordered by degree then lexicographically.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn factor_u64(
     f: &[u64],
     barrett: BarrettMod,
@@ -772,7 +772,7 @@ fn factor_u64(
 }
 
 /// Complete factorisation (`BigInt` reference fallback for `p >= 2^62`).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn factor_bigint(
     f: &Poly,
     p: &BigInt,
@@ -997,7 +997,7 @@ fn ascending(
 }
 
 /// Berlekamp's algorithm for a monic squarefree polynomial (`BigInt` reference).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn berlekamp_split_bigint(
     g: &Poly,
     p: &BigInt,

@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use rssn::kernels::optimize::EquationOptimizer;
+use rssn::kernels::optimize::FnProblem;
 use rssn::kernels::optimize::LinearRegression;
 use rssn::kernels::optimize::MinimizeOptions;
 use rssn::kernels::optimize::OptimizationConfig;
@@ -173,6 +174,67 @@ fn sphere_gradient_descent_reaches_the_origin() {
         "best {:?}",
         res.x
     );
+}
+
+#[test]
+fn minimize_reports_the_selected_point_after_a_worse_final_step() {
+    let options = MinimizeOptions {
+        max_iter: 1,
+        tolerance: 0.0,
+        ..MinimizeOptions::default()
+    };
+    // The full step goes from 2 to -4, raising the objective from 4 to 16.
+    let result = minimize(
+        &Sphere::problem(1),
+        &[2.0],
+        SolverKind::GradientDescent { step: 1.5 },
+        &options,
+    )
+    .expect("one gradient step");
+    assert_eq!(result.iterations, 1);
+    assert_eq!(result.x, vec![2.0]);
+    assert_eq!(result.cost, 4.0);
+    assert!(!result.converged);
+}
+
+#[test]
+fn minimize_preserves_the_final_point_and_cost_without_a_selection() {
+    let problem = FnProblem::new(|_| f64::INFINITY, Some(|_: &[f64]| vec![0.0]), 1, None);
+    let options = MinimizeOptions {
+        max_iter: 0,
+        ..MinimizeOptions::default()
+    };
+    let result = minimize(
+        &problem,
+        &[3.0],
+        SolverKind::GradientDescent { step: 0.25 },
+        &options,
+    )
+    .expect("an infinite objective is an evaluated value");
+    assert_eq!(result.x, vec![3.0]);
+    assert_eq!(result.cost, f64::INFINITY);
+    assert!(!result.converged);
+}
+
+#[test]
+fn gradient_tolerance_uses_the_euclidean_norm() {
+    let options = MinimizeOptions {
+        max_iter: 1,
+        tolerance: 0.0,
+        gradient_tolerance: 1.0,
+        ..MinimizeOptions::default()
+    };
+    // The initial gradient is (0.75, 0.75). Only its Euclidean norm
+    // exceeds the threshold, so the solver must take a step.
+    let result = minimize(
+        &Sphere::problem(2),
+        &[0.375, 0.375],
+        SolverKind::GradientDescent { step: 0.25 },
+        &options,
+    )
+    .expect("one gradient step");
+    assert_eq!(result.iterations, 1);
+    assert_eq!(result.x, vec![0.1875, 0.1875]);
 }
 
 #[test]

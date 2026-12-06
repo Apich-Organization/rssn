@@ -327,21 +327,21 @@ fn harmonic_mean(data: &[f64]) -> Result<f64, String> {
 }
 // These infallible functions implement fallible adapter slots shared with
 // other kernels in the same family.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn covariance(
     a: &[f64],
     b: &[f64],
 ) -> Result<f64, String> {
     Ok(stats::covariance(a, b))
 }
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn correlation(
     a: &[f64],
     b: &[f64],
 ) -> Result<f64, String> {
     Ok(stats::correlation(a, b))
 }
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn transpose(a: &dense::Mat) -> Result<dense::Mat, dense::DenseError> {
     Ok(a.transpose())
 }

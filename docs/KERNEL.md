@@ -122,6 +122,10 @@ A manifest built from the same operator table and the same rule sets is byte-ide
 
 A host keys caches on `(manifest_hash, OpKey, target)`.
 
+### Semantic contracts
+
+`Session::operator_contracts` exposes the semantic contract catalog. A plugin attaches an `OperatorContract` to a registered overload through `register_operator_contract`. Predicates refer to actual arguments, results and supported function properties. A condition on a guarantee limits when that guarantee applies. Pinned and dynamic calls check the same contract, and only verified facts can be used as evidence in a later transformation. The catalog describes mathematical premises alongside the ordinary overload signatures. [Scoped reasoning guide](SYMBOLIC_REASONING.md)
+
 ## Calling an operator
 
 ```rust

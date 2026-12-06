@@ -384,7 +384,10 @@ fn mpc_plan(args: &[Data]) -> Option<Data> {
     };
     match crate::kernels::control::mpc_step(&space, &start, &reference, &options) {
         | Ok(step) => {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let iterations = step.iterations as f64;
             Some(Data::Tree(vec![
                 Data::vector(step.u),

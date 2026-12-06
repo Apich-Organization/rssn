@@ -1323,7 +1323,11 @@ fn requested_degree(
         .map(Number::to_f64)
         .filter(|value| value.is_finite() && *value >= 1.0)
         .map_or(DARBOUX_DEGREE, |value| {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let degree = value.floor() as u32;
             degree.min(MAX_DARBOUX_DEGREE)
         })

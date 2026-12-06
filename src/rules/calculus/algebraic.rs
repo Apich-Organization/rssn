@@ -62,12 +62,9 @@ use num_traits::Zero;
 
 use crate::graph::Cx;
 use crate::graph::Graph;
-use crate::graph::Kernel;
 use crate::graph::NodeId;
 use crate::graph::Number;
-use crate::graph::Outcome;
 use crate::graph::RuleError;
-use crate::graph::Tier;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
 use crate::rules::poly::univariate;
@@ -82,16 +79,14 @@ use super::algebraic_term as term;
 use field::Element;
 use field::Frac;
 
-/// Registers the `integral` kernel and teaches the ordinary integrator the
-/// algebraic entry point.
+/// Teaches the staged integrator the closed algebraic entry point.
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
-    let integral = i.graph().ops().lookup("integral").ok_or_else(|| {
+    i.graph().ops().lookup("integral").ok_or_else(|| {
         RuleError::Invalid {
             rule: "calculus/algebraic".to_owned(),
             reason: "the `integral` operator is missing",
         }
     })?;
-    i.kernel("calculus/algebraic", Tier::Reduce, Algebraic { integral });
     // The staged integrator consults the table for integrands its own
     // methods cannot decide.  Only radicands of degree three or more are
     // offered: for a quadratic radicand the staged integrator's own conic
@@ -149,31 +144,6 @@ fn contains_integral(
     false
 }
 
-/// Kernel on `integral(f, x)`.
-struct Algebraic {
-    integral: crate::graph::OpId,
-}
-
-impl Kernel for Algebraic {
-    fn ops(&self) -> Vec<crate::graph::OpId> {
-        vec![self.integral]
-    }
-
-    fn reduce(
-        &self,
-        cx: &mut Cx<'_>,
-        node: NodeId,
-    ) -> Outcome {
-        let &[integrand, variable] = cx.graph.children(node) else {
-            return Outcome::Pass;
-        };
-        match integrate_algebraic(cx, integrand, variable) {
-            | Some(answer) if answer != node => Outcome::Equal(answer),
-            | _ => Outcome::Pass,
-        }
-    }
-}
-
 thread_local! {
     /// Non-zero while [`integrate_algebraic`] runs on this thread; the
     /// entry point also sits in the integrator's table, and must not call
@@ -196,7 +166,7 @@ impl Drop for Running {
 /// The result may still contain an `integral` when Hermite reduction
 /// succeeded but the remaining integral is not elementary (see the module
 /// documentation); it is always an identity, verified by differentiation.
-#[allow(clippy::redundant_pub_crate)] // the entry point is crate-visible by design
+#[allow(clippy::redundant_pub_crate, reason = "intentional lint suppression")] // the entry point is crate-visible by design
 pub(crate) fn integrate_algebraic(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -273,7 +243,10 @@ fn rational_part_term(
 /// denominator that are co-prime to `D`, which keeps the rational function
 /// handed to the conic parametrisation as small as possible), then the
 /// conic parametrisation itself.
-#[allow(clippy::too_many_arguments)] // the integrand, the radicand and its quotient form
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the integrand, the radicand and its quotient form
 fn low_degree(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -311,7 +284,10 @@ fn low_degree(
 
 /// The second half of a radicand of degree three or more: Hermite
 /// reduction, then the logarithmic part when it closes.
-#[allow(clippy::too_many_arguments)] // the integrand, the radicand and its quotient form
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the integrand, the radicand and its quotient form
 fn higher_degree(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -729,7 +705,10 @@ fn verifies(
             let value = if symbol == target {
                 point
             } else {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 {
                     0.6 + 0.17 * k as f64
                 }

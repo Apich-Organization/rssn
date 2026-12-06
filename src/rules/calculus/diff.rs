@@ -93,6 +93,8 @@ impl Differentiate {
     ) -> NodeId {
         let zero = graph.int(0);
         let one = graph.int(1);
+        let poly_eval = graph.ops().lookup(super::poly_eval::NAME);
+        let root_of = graph.ops().lookup("root_of");
         let mut done = FastMap::default();
         // Pat::instantiate needs a mutable graph. Copy the pattern definitions
         // once per operator so identical subcalls can share them.
@@ -116,7 +118,11 @@ impl Differentiate {
                 done.insert(node, one);
                 continue;
             }
-            let chain = if elementwise || matches!(op, core::ADD | core::MUL) {
+            let chain = if elementwise
+                || matches!(op, core::ADD | core::MUL)
+                || Some(op) == poly_eval
+                || Some(op) == root_of
+            {
                 None
             } else {
                 let attr = partials.entry(op).or_insert_with(|| {
@@ -170,6 +176,14 @@ impl Differentiate {
                     product_tree(graph, &children, &derivs, zero, one).1
                 },
                 | core::MUL => expanded_product_rule(graph, &children, &derivs, zero, one),
+                | op if Some(op) == root_of => {
+                    algebraic_root_derivative(graph, node, &children, &derivs, zero)
+                        .unwrap_or_else(|| graph.node(self.diff, &[node, var]))
+                },
+                | op if Some(op) == poly_eval => {
+                    super::poly_eval::derivative(graph, &children, &derivs, zero)
+                        .unwrap_or_else(|| graph.node(self.diff, &[node, var]))
+                },
                 | _ => {
                     chain_rule(graph, &children, &derivs, chain.unwrap_or(&[]), zero, one)
                         .unwrap_or_else(|| graph.node(self.diff, &[node, var]))
@@ -179,6 +193,29 @@ impl Differentiate {
         }
         done.get(&root).copied().unwrap_or(zero)
     }
+}
+
+/// Implicit differentiation on a simple root branch of P(x,Y):
+/// D Y = -D_x P(x,Y)/P_Y(x,Y).
+fn algebraic_root_derivative(
+    graph: &mut Graph,
+    root: NodeId,
+    children: &[NodeId],
+    derivatives: &[NodeId],
+    zero: NodeId,
+) -> Option<NodeId> {
+    let (&index, coefficients) = children.split_first()?;
+    let (&index_derivative, changes) = derivatives.split_first()?;
+    let index = usize::try_from(graph.number_of(index)?.to_i64()?).ok()?;
+    if index_derivative != zero || index >= coefficients.len().checked_sub(1)? {
+        return None;
+    }
+    let partial = super::poly_eval::formal_derivative(graph, coefficients)?;
+    let dy = super::poly_eval::node(graph, root, &partial);
+    let dx = super::poly_eval::node(graph, root, changes);
+    let negative_one = graph.int(-1);
+    let inverse = graph.node(core::POW, &[dy, negative_one]);
+    Some(graph.node(core::MUL, &[negative_one, dx, inverse]))
 }
 
 fn sum(

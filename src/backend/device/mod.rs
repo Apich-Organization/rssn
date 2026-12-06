@@ -200,7 +200,10 @@ impl DeviceKind {
 /// The operations a device implements. A launch of an unsupported one
 /// returns [`DeviceError::Unsupported`]; nothing is emulated silently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[allow(clippy::struct_excessive_bools)] // independent capability flags of a serialized public type
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)] // independent capability flags of a serialized public type
 pub struct DeviceOps {
     /// [`Device::launch`] of elementwise kernels.
     pub elementwise: bool,

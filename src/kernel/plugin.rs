@@ -337,7 +337,8 @@ impl<'g> Registry<'g> {
             .map_err(|e| OpError::Plugin(PluginError::Registration(e.to_string())))
     }
 
-    /// Adds declarative rewrites, one per entry.
+    /// Adds legacy declarative identities for ordinary rewriting.
+    /// Use scoped theorem registration for independently checked equalities.
     ///
     /// # Errors
     /// Fails on the first entry that does not parse or is not a valid
@@ -348,8 +349,38 @@ impl<'g> Registry<'g> {
         texts: &[&str],
     ) -> Result<(), OpError> {
         self.installer
-            .rewrites(tier, texts)
+            .plugin_rewrites(tier, texts)
             .map_err(|e| OpError::Plugin(PluginError::Registration(e.to_string())))
+    }
+
+    /// Adds a binder-aware theorem proposal. The equality checker
+    /// independently verifies every application during saturation.
+    ///
+    /// # Errors
+    /// Reports an invalid operator, binder, metavariable or schema size.
+    pub fn register_scoped_theorem(
+        &mut self,
+        name: &str,
+        theorem: crate::graph::ScopedTheorem,
+    ) -> Result<(), OpError> {
+        self.installer
+            .scoped_theorem(name, theorem)
+            .map_err(|error| OpError::Plugin(PluginError::Registration(error.to_string())))
+    }
+
+    /// Publish semantic statements checked at this operator's call boundary.
+    ///
+    /// # Errors
+    /// Reports an invalid overload, an ill-typed schema, or a duplicate.
+    pub fn register_operator_contract(
+        &mut self,
+        op: OpId,
+        overload: usize,
+        contract: super::contract::OperatorContract,
+    ) -> Result<(), OpError> {
+        self.installer
+            .install_operator_contract(op, overload, contract, true)
+            .map_err(|error| OpError::Plugin(PluginError::Registration(error.to_string())))
     }
 
     /// Adds a definition (`name(a, b) := body`).

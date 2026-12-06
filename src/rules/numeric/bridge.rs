@@ -449,13 +449,13 @@ pub(super) fn rows(data: &Data) -> Option<Vec<Vec<f64>>> {
 }
 
 // reason: kept `Option` so every kernel body is a uniform `Option<Data>` expression.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 pub(super) const fn num(x: f64) -> Option<Data> {
     Some(Data::Scalar(x))
 }
 
 // reason: kept `Option` so every kernel body is a uniform `Option<Data>` expression.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 pub(super) fn vec_out(v: Vec<f64>) -> Option<Data> {
     Some(Data::vector(v))
 }
@@ -490,7 +490,7 @@ pub(super) fn text_opt(
 }
 
 // reason: kept `Option` so every kernel body is a uniform `Option<Data>` expression.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 pub(super) const fn text_out(text: String) -> Option<Data> {
     Some(Data::Text(text))
 }

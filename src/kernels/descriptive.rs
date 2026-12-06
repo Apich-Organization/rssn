@@ -5,7 +5,11 @@
 //! numeric representations without owning these numerical algorithms.
 // Slice indices follow explicit nonempty/length/range checks below. Rational
 // operations cannot overflow, and all divisors are checked positive counts.
-#![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 use super::exact_eq;
 use super::numeric_common::NumericError;
 use super::numeric_common::scale_product;

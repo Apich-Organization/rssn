@@ -120,6 +120,8 @@ pub struct CallCtx<'a> {
     pub dimension_mode: DimensionMode,
     /// Facts the rules may rely on.
     pub assumptions: Vec<Assumption>,
+    /// Typed proof hypotheses supplied by the calling scope.
+    pub deduction: Option<&'a crate::deduction::Context>,
     /// Numeric values for free symbols.
     pub bindings: Vec<(String, f64)>,
     /// Exact replacements for free symbols, applied before the call.
@@ -144,6 +146,7 @@ impl fmt::Debug for CallCtx<'_> {
             .field("budget", &self.budget)
             .field("dimension_mode", &self.dimension_mode)
             .field("assumptions", &self.assumptions.len())
+            .field("deduction", &self.deduction.is_some())
             .field("bindings", &self.bindings.len())
             .field("substitutions", &self.substitutions.len())
             .field("callbacks", &self.callbacks.len())
@@ -167,6 +170,7 @@ impl<'a> CallCtx<'a> {
             budget: Budget::default(),
             dimension_mode: DimensionMode::Advisory,
             assumptions: Vec::new(),
+            deduction: None,
             bindings: Vec::new(),
             substitutions: Vec::new(),
             callbacks: crate::kernel::CallbackBank::new(),
@@ -238,6 +242,16 @@ impl<'a> CallCtx<'a> {
             symbol: symbol.to_owned(),
             facts,
         });
+        self
+    }
+
+    /// Evaluate symbolic operators in the specified exact-real context.
+    #[must_use]
+    pub const fn with_deduction(
+        mut self,
+        context: &'a crate::deduction::Context,
+    ) -> Self {
+        self.deduction = Some(context);
         self
     }
 

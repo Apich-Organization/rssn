@@ -28,7 +28,7 @@
 // this module; `pub(crate)` is already the widest visibility reachable from
 // the sibling implementation modules, so the lint's suggested `pub(super)` would force
 // re-exports at every use site.
-#![allow(clippy::redundant_pub_crate)]
+#![allow(clippy::redundant_pub_crate, reason = "explicit module visibility")]
 
 use std::collections::HashMap;
 use std::fmt;
@@ -1666,7 +1666,10 @@ fn base_alias(name: &str) -> &str {
 /// A name missing here is a coverage gap: the inference engine treats the
 /// operator as dimensionally unknown and the coverage scanner reports it.
 #[must_use]
-#[allow(clippy::match_same_arms)] // grouped by domain; identical bodies document families
+#[allow(
+    clippy::match_same_arms,
+    reason = "grouped by domain family for clarity"
+)] // grouped by domain; identical bodies document families
 pub fn default_rule(name: &str) -> Option<DimRule> {
     let rule = match name {
         // `piecewise` is deliberately absent: a piecewise term interleaves
@@ -1699,7 +1702,9 @@ pub fn default_rule(name: &str) -> Option<DimRule> {
         | "apply" => DimRule::UnknownFunction,
         | "diff" => DimRule::Diff { f: 0, x: 1 },
         | "diffn" => DimRule::DiffN { f: 0, x: 1, n: 2 },
-        | "integral" | "real_integral" | "defint" => DimRule::Integral { f: 0, x: 1 },
+        | "integral" | "real_integral" | "defint" | "lebesgue_integral" => {
+            DimRule::Integral { f: 0, x: 1 }
+        },
         | "sum" => DimRule::SumOver { f: 0, index: 1 },
         | "product" => DimRule::ProductOver { f: 0, index: 1 },
         | "quantity" => DimRule::Quantity,

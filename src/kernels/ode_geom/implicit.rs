@@ -37,7 +37,10 @@ fn checked<R: FnMut(f64, &[f64], &[f64]) -> Vec<f64> + ?Sized>(
 fn norm(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
-#[allow(clippy::too_many_arguments)] // One BDF history state, residual and Newton controls.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // One BDF history state, residual and Newton controls.
 fn step<R: FnMut(f64, &[f64], &[f64]) -> Vec<f64> + ?Sized>(
     f: &mut R,
     t: f64,

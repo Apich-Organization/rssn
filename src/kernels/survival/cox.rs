@@ -274,7 +274,7 @@ fn evaluate(
 /// or when `time[i] == time[j]` and observation `j` is censored (so `j`'s true
 /// event time exceeds `time[i]`). Pairs of tied events are not comparable, and
 /// tied risk scores contribute `0.5` to the concordant count.
-#[allow(clippy::float_cmp)] // exact comparison identifies tied observation times
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison identifies tied observation times
 fn concordance(
     x: &[Vec<f64>],
     time: &[f64],

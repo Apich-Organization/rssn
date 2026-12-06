@@ -197,7 +197,7 @@ pub(super) fn solve(
                 continue;
             }
             let factor = rows[r][col].div(&rows[row][col])?;
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for c in col..n {
                 let delta = factor.mul(&rows[row][c]);

@@ -2185,7 +2185,11 @@ fn matrix_op(
 
 /// A probability, entropy, test statistic or correlation: dimensionless by
 /// construction, whatever the dimension of the data it was computed from.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)]
 fn dimensionless_result(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -2195,7 +2199,7 @@ fn dimensionless_result(
 
 /// A density is a value per unit of its variable: `1 / dim(x)`. The
 /// variable must also live in the distribution's dimension.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn density_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -2208,7 +2212,7 @@ fn density_dimension(
 
 /// The raw or central moment of order `k` of data with dimension `d` is
 /// `d^k`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn moment_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -3615,7 +3619,8 @@ mod tests {
         let uniform = Uniform::new(-1.0, 2.0).unwrap_or_else(|e| panic!("{e}"));
         let chi = ChiSquared::new(5.0).unwrap_or_else(|e| panic!("{e}"));
         for t in [-0.6, -0.1, 0.2, 0.4] {
-            #[allow(clippy::type_complexity)] // one-off table of (name, integrand, lo, hi)
+            #[allow(clippy::type_complexity, reason = "intentional lint suppression")]
+            // one-off table of (name, integrand, lo, hi)
             let cases: [(&str, Box<dyn Fn(f64) -> f64>, f64, f64); 5] = [
                 (
                     "normal(0.5, 1.5)",
@@ -4286,7 +4291,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )] // operand is non-negative by construction (index/count)
     fn entropy_of_probability_lists() {
         assert_eq!(s("entropy(list(1/2, 1/2))"), "ln(2)");
         assert_eq!(s("entropy(list(1/4, 1/4, 1/4, 1/4))"), "2*ln(2)");
@@ -4445,7 +4453,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )] // operand is non-negative by construction (index/count)
     fn gini_impurity() {
         assert_eq!(s("gini(list(1/2, 1/4, 1/4))"), "5/8");
         assert_eq!(s("gini(list(1))"), "0");
@@ -5466,7 +5477,10 @@ fn regression_coefficients(
 }
 
 impl Extension {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

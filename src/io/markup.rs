@@ -318,7 +318,10 @@ impl<D: Dialect> Walker<'_, D> {
         nodes.iter().map(|&c| self.term(c, PREC_EQ)).collect()
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn term_bare(
         &self,
         node: NodeId,

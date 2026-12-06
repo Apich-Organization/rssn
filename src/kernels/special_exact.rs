@@ -4,7 +4,10 @@
 //! nonnegative degree.
 // Arbitrary-precision rational arithmetic cannot overflow; recurrence
 // denominators are the positive integer order+1.
-#![allow(clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::One;

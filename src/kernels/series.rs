@@ -75,7 +75,10 @@ pub fn sum_to_infinity(
     tolerance: f64,
     max_terms: usize,
 ) -> SeriesSum {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let terms = (from..=i64::MAX).map(|k| term(k as f64));
     sum_terms_to_infinity(terms, tolerance, max_terms)
 }

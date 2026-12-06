@@ -1077,7 +1077,10 @@ pub fn strain_energy(
 ///
 /// # Errors
 /// If an element inverts, Newton fails or the effective matrix is singular.
-#[allow(clippy::too_many_arguments)] // the scheme, state, step and solver are independent controls
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the scheme, state, step and solver are independent controls
 pub fn solve_dynamic(
     prob: &HyperProblem<'_>,
     scheme: TimeScheme,

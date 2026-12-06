@@ -122,7 +122,10 @@ fn euler_coefficients(
     Some((center, a, b))
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn euler(
     cx: &mut Cx<'_>,
     p: &Problem,

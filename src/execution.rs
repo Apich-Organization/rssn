@@ -155,7 +155,7 @@ impl HostEnvironment {
         self.parallel_min_work
     }
 
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     fn adjusted_min_items(
         &self,
         minimum: usize,
@@ -170,7 +170,7 @@ impl HostEnvironment {
         }
     }
 
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     fn from_env_inputs(
         rssn_mode: Option<&str>,
         rayon_num_threads: Option<&str>,
@@ -213,7 +213,7 @@ impl HostEnvironment {
         }
     }
 
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     fn probe() -> Self {
         let rssn_mode = std::env::var("RSSN_EXECUTION_MODE").ok();
         let rayon_num_threads = std::env::var("RAYON_NUM_THREADS").ok();
@@ -253,7 +253,7 @@ fn parse_positive_usize(raw: Option<&str>) -> Option<usize> {
         .map(NonZeroUsize::get)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn parse_execution_mode(
     rssn_mode: Option<&str>,
     rayon_num_threads: Option<&str>,
@@ -299,7 +299,7 @@ fn parse_positive_f64(raw: &str) -> Option<f64> {
         .filter(|factor| factor.is_finite() && *factor > 0.0)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn parse_parallel_min_work(raw: Option<&str>) -> ParallelMinWork {
     let Some(text) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
         return ParallelMinWork::Default;
@@ -341,7 +341,7 @@ fn scale_count(
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn should_split_work_with(
     items: usize,
     work_per_item: usize,
@@ -351,7 +351,7 @@ fn should_split_work_with(
     items >= 2 && threads > 1 && items.saturating_mul(work_per_item) >= min_work.max(1)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn choose_chunk_size_for(
     items: usize,
     min_chunk: usize,

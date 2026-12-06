@@ -251,7 +251,10 @@ pub fn signature_rule(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod tests {
     use super::*;
     use crate::kernel::signature::Rational;

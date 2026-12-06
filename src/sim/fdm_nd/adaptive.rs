@@ -194,7 +194,10 @@ fn checked_event(
 /// # Errors
 /// Invalid controls or state shape, exhausted budgets, underflow, a failed step
 /// kernel, or a non-finite event. Tolerance violations are never force-accepted.
-#[allow(clippy::too_many_arguments)] // Explicit independent controller contracts.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // Explicit independent controller contracts.
 pub fn adaptive_evolve<S, C>(
     initial: &[f64],
     order: u32,
@@ -680,7 +683,10 @@ pub(super) fn heat_step(
 ///
 /// # Errors
 /// Malformed grids/BCs, invalid controls, inconsistent state, or failed convergence.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn heat_adaptive(
     extents: &[usize],
     spacing: f64,
@@ -726,7 +732,10 @@ pub fn heat_adaptive(
 ///
 /// # Errors
 /// Malformed grid/BCs, invalid state/tolerances, or exhausted error/CFL budgets.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn wave_adaptive(
     extents: &[usize],
     spacing: f64,
@@ -796,7 +805,10 @@ pub fn wave_adaptive(
 ///
 /// # Errors
 /// Invalid grid, face data, velocities, controls, or exhausted temporal budgets.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn advection_adaptive(
     extents: &[usize],
     spacing: f64,

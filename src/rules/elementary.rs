@@ -5,6 +5,8 @@
 //! term. Structure-changing identities (angle addition, double angles) are
 //! in the exploring tier.
 
+use crate::deduction::AnalyticOperator;
+use crate::graph::AnalyticPrimitive;
 use crate::graph::Arity;
 use crate::graph::Cx;
 use crate::graph::DimRule;
@@ -61,7 +63,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             eval
         }};
     }
-    let functions: [(&str, EvalFn, Option<Parity>, Facts, &str); 28] = [
+    let functions: [(&str, EvalFn, Option<Parity>, Facts, &str); 29] = [
         (
             "exp",
             unary!(exp),
@@ -145,6 +147,13 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             None,
             Facts::NONE,
             "`sqrt(x)`: principal square root of `x`.",
+        ),
+        (
+            "cbrt",
+            unary!(cbrt),
+            Some(Parity::Odd),
+            Facts::REAL,
+            "`cbrt(x)`: real cube root of a real number `x`.",
         ),
         (
             "abs",
@@ -274,6 +283,33 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             .cost(cost)
             .eval(f)
             .doc(doc))?;
+        let is_builtin = i
+            .graph()
+            .ops()
+            .get(op)
+            .eval
+            .is_some_and(|installed| std::ptr::fn_addr_eq(installed, f));
+        if is_builtin {
+            register_real_contract(i, op, name)?;
+        }
+        let analytic = match name {
+            | "sqrt" => Some(AnalyticOperator::Sqrt),
+            | "cbrt" => Some(AnalyticOperator::Cbrt),
+            | "ln" => Some(AnalyticOperator::Log),
+            | "exp" => Some(AnalyticOperator::Exp),
+            | "sin" => Some(AnalyticOperator::Sin),
+            | "cos" => Some(AnalyticOperator::Cos),
+            | "atan" => Some(AnalyticOperator::Atan),
+            | "abs" => Some(AnalyticOperator::Abs),
+            | _ => None,
+        };
+        if let Some(analytic) = analytic
+            && is_builtin
+        {
+            i.graph()
+                .ops_mut()
+                .set_attr(op, AnalyticPrimitive(analytic));
+        }
         if let Some(parity) = parity {
             i.graph().ops_mut().set_attr(op, parity);
             with_parity.push(op);
@@ -389,7 +425,12 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "elementary/abs-nonneg: abs(?x) => ?x if nonnegative(?x)",
             "elementary/abs-neg: abs(?x) => -?x if negative(?x)",
             "elementary/sqrt-square: (?x ^ 2) ^ (1/2) => abs(?x) if real(?x)",
+            "elementary/sqrt-square-nonneg: (?x ^ 2) ^ (1/2) => ?x if nonnegative(?x)",
+            "elementary/sqrt-square-neg: (?x ^ 2) ^ (1/2) => -?x if negative(?x)",
+            "elementary/atan-recip-pos: atan(?x) + atan(1 / ?x) => pi / 2 if positive(?x)",
+            "elementary/atan-recip-neg: atan(?x) + atan(1 / ?x) => -pi / 2 if negative(?x)",
             "elementary/ln-prod: ln(?a * ?b) => ln(?a) + ln(?b) if positive(?a), positive(?b)",
+            "elementary/ln-quot: ln(?a / ?b) => ln(?a) - ln(?b) if positive(?a), positive(?b)",
             "elementary/pythagoras: sin(?x)^2 + cos(?x)^2 => 1",
             "elementary/pythagoras-scaled: ?c * sin(?x)^2 + ?c * cos(?x)^2 => ?c",
             "elementary/hyperbolic-scaled: ?c * cosh(?x)^2 - ?c * sinh(?x)^2 => ?c",
@@ -468,6 +509,63 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "elementary/atan2-left-down: atan2(?y, ?x) => atan(?y / ?x) - pi if negative(?x), negative(?y)",
         ],
     )
+}
+
+fn register_real_contract(
+    installer: &mut Installer<'_>,
+    op: OpId,
+    name: &str,
+) -> Result<(), RuleError> {
+    use crate::deduction::Relation as R;
+    use crate::deduction::ScalarDomain;
+    use crate::kernel::contract::ContractGuarantee;
+    use crate::kernel::contract::ContractPredicate as P;
+    use crate::kernel::contract::ContractTerm as T;
+    use crate::kernel::contract::OperatorContract;
+    use crate::kernel::signature::Rational;
+    use crate::kernel::signature::TypeExpr;
+
+    let argument = T::Argument(0);
+    let zero = T::Rational(Rational::int(0));
+    let compare = |relation, endpoint| P::Compare(argument.clone(), relation, endpoint);
+    let interval = |lower, upper| {
+        vec![
+            compare(lower, T::Rational(Rational::int(-1))),
+            compare(upper, T::Rational(Rational::int(1))),
+        ]
+    };
+    let mut requires = match name {
+        | "sqrt" => vec![compare(R::Ge, zero)],
+        | "ln" => vec![compare(R::Gt, zero)],
+        | "asin" | "acos" => interval(R::Ge, R::Le),
+        | "atanh" => interval(R::Gt, R::Lt),
+        | _ => return Ok(()),
+    };
+    requires.insert(0, P::Domain(ScalarDomain::Real, argument));
+    let contract = OperatorContract {
+        requires: requires.clone(),
+        ensures: vec![ContractGuarantee {
+            when: requires,
+            then: P::Domain(ScalarDomain::Real, T::Result),
+        }],
+    };
+    let overloads: Vec<_> = crate::kernel::infer::signature_view(installer.graph().ops().get(op))
+        .0
+        .iter()
+        .enumerate()
+        .filter_map(|(index, sig)| {
+            match (sig.params.as_slice(), &sig.ret) {
+                | ([TypeExpr::Real | TypeExpr::Float], TypeExpr::Real | TypeExpr::Float) => {
+                    Some(index)
+                },
+                | _ => None,
+            }
+        })
+        .collect();
+    for overload in overloads {
+        installer.operator_contract(op, overload, contract.clone())?;
+    }
+    Ok(())
 }
 
 /// `log(b, x)` for literal integers where `x` is an exact power of `b`.

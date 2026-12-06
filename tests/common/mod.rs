@@ -1,5 +1,5 @@
 //! Shared helpers of the symbolic-audit integration tests.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 
 use rssn::api::Config;
 use rssn::api::Session;

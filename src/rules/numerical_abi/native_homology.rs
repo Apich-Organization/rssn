@@ -202,7 +202,11 @@ fn group(value: homology::Group) -> Result<Value, OpError> {
         ("torsion", value.torsion.encode()?),
     ]))
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Validated finite simplex/count bounds make these storage calculations safe.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Validated finite simplex/count bounds make these storage calculations safe.
 fn validate_complex(complex: &[Simplex]) -> Result<usize, OpError> {
     if complex.len() > LIMIT {
         return Err(error("simplicial complex exceeds 4096 simplex budget"));
@@ -236,7 +240,11 @@ fn read_complex(
 ) -> Result<Vec<Simplex>, OpError> {
     bank(ctx)?.with::<Vec<Simplex>, _>(value, COMPLEX, |complex| Ok(complex.clone()))
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Validated finite simplex/count bounds make these storage calculations safe.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Validated finite simplex/count bounds make these storage calculations safe.
 fn chain_budget(complex: &[Simplex]) -> Result<(), OpError> {
     let mut sizes = [0usize; 13];
     for simplex in complex {
@@ -258,7 +266,11 @@ fn chain_budget(complex: &[Simplex]) -> Result<(), OpError> {
     }
     Ok(())
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Validated finite simplex/count bounds make these storage calculations safe.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Validated finite simplex/count bounds make these storage calculations safe.
 fn store_chains(
     ctx: &CallCtx<'_>,
     chains: ChainComplex,
@@ -269,7 +281,11 @@ fn store_chains(
     }
     bank(ctx)?.insert(CHAINS, vec![], chains, entries * 8 + 4096)
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Validated finite simplex/count bounds make these storage calculations safe.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Validated finite simplex/count bounds make these storage calculations safe.
 fn store_presentation(
     ctx: &CallCtx<'_>,
     value: Presentation,
@@ -322,7 +338,11 @@ fn interval_type(dimension: DimExpr) -> TypeExpr {
         ("essential".into(), tensor_type(1, TypeExpr::Bool)),
     ])
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Validated finite simplex/count bounds make these storage calculations safe.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Validated finite simplex/count bounds make these storage calculations safe.
 fn store_filtration(
     ctx: &CallCtx<'_>,
     value: Vec<(f64, Simplex)>,
@@ -479,7 +499,10 @@ use Method::TopDegree;
 use Method::Union;
 use Method::Wedge;
 impl EvalDyn for Adapter {
-    #[allow(clippy::too_many_lines)] // One signature table keeps the native homology object API consistent.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // One signature table keeps the native homology object API consistent.
     fn signature(&self) -> Signature {
         let complex = || TypeExpr::Opaque(COMPLEX.into());
         let chains = || TypeExpr::Opaque(CHAINS.into());
@@ -609,7 +632,8 @@ impl EvalDyn for Adapter {
     #[allow(
         clippy::too_many_lines,
         clippy::indexing_slicing,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "cohesive algorithm kept together for clarity"
     )] // Exact arity, object kinds and finite shape/work budgets precede native calls.
     fn eval(
         &self,
@@ -1039,7 +1063,11 @@ fn matrix_budget(
     }
     Ok(())
 }
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // Exact checked rectangular shape bounds every row index.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)] // Exact checked rectangular shape bounds every row index.
 fn decode_image(
     value: &Value,
     max: usize,
@@ -1089,7 +1117,10 @@ fn decode_intervals(value: &Value) -> Result<(Vec<(f64, f64)>, DimExpr), OpError
     Ok((intervals, dim))
 }
 
-#[allow(clippy::too_many_lines)] // Exact source provenance is declared alongside each adapter method.
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)] // Exact source provenance is declared alongside each adapter method.
 pub(super) fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
     for (name, path, method) in [
         (

@@ -1323,7 +1323,10 @@ enum ModularGcdFp {
 /// `main_var` is the primary variable; `aux_vars` are the remaining variables
 /// interpolated sequentially via Newton interpolation, with immediate
 /// degree-zero short-circuiting.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn gcd_multivariate_fp(
     a: &Poly,
     b: &Poly,
@@ -1377,7 +1380,10 @@ fn gcd_multivariate_fp(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn gcd_interp_rec_fp(
     a: &Poly,
     b: &Poly,
@@ -1720,7 +1726,7 @@ fn poly_gcd_prs_main_var(
 
 /// Removes the content in `other_vars` (viewed as coefficients of `main_var`)
 /// from a multivariate integer polynomial `p`.
-fn primitive_in_main_var(
+pub(crate) fn primitive_in_main_var(
     p: &Poly,
     main_var: u32,
 ) -> Option<(Poly, Poly)> {
@@ -2407,12 +2413,130 @@ pub fn factor(
     None
 }
 
+/// Factorization with a checked completion boundary over Q. A bounded
+/// search returns `None`, even if it has already found some factors.
+/// Unlike the form request, the returned factors may be used as evidence
+/// that no further rational factor occurs.
+pub(crate) fn factor_checked(
+    f: &Poly,
+    vars: &[u32],
+) -> Option<(Number, Vec<(Poly, u32)>)> {
+    if f.is_zero() {
+        return Some((Number::rat(BigRational::zero()), Vec::new()));
+    }
+    let lead = f.leading()?.1.clone();
+    let content = f.monomial_content();
+    let mut pending = vec![f.div_monomial(&content).scale(&lead.recip()?)];
+    let mut irreducible = content
+        .into_iter()
+        .map(|(variable, exponent)| {
+            (
+                Poly::monomial(vec![(variable, 1)], Number::from(1)),
+                exponent,
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut work = 0usize;
+    while let Some(polynomial) = pending.pop() {
+        crate::cancellation::checkpoint().ok()?;
+        if polynomial.as_constant().is_some() {
+            continue;
+        }
+        if let Some((left, right)) = split_with_completion(&polynomial, vars, &mut work)? {
+            pending.push(left);
+            pending.push(right);
+        } else if let Some((_, exponent)) = irreducible
+            .iter_mut()
+            .find(|(factor, _)| *factor == polynomial)
+        {
+            *exponent = exponent.checked_add(1)?;
+        } else {
+            irreducible.push((polynomial, 1));
+        }
+    }
+    irreducible.sort_by_key(|(factor, _)| (factor.total_degree(), factor.len()));
+    Some((lead, irreducible))
+}
+
+/// The Kronecker image is injective on the degree box of the input.
+/// If a rational factor exists, both factors have degree vectors in
+/// this box and their degree vectors sum to the input's vector. Both
+/// images then occur as complementary products of the checked complete
+/// univariate factorization. This gives a finite exact test without a
+/// polynomial division whose failure could indicate coefficient swell.
+fn split_with_completion(
+    f: &Poly,
+    vars: &[u32],
+    work: &mut usize,
+) -> Option<Option<(Poly, Poly)>> {
+    let w = weights(f, vars)?;
+    let dense = image(f, vars, &w)?;
+    let (_, factors) = univariate::factor_checked(&dense)?;
+    let pieces = factors
+        .iter()
+        .flat_map(|(p, order)| std::iter::repeat_n(p.as_slice(), *order as usize))
+        .collect::<Vec<_>>();
+    let n = pieces.len();
+    if n > MAX_PIECES {
+        return None;
+    }
+    let degrees = vars.iter().map(|&v| f.degree_in(v)).collect::<Vec<_>>();
+    for size in 1..=n / 2 {
+        let mut subset = (0..size).collect::<Vec<_>>();
+        loop {
+            crate::cancellation::checkpoint().ok()?;
+            *work = work.checked_add(1)?;
+            if *work > MAX_SUBSETS {
+                return None;
+            }
+            let mut left = vec![BigInt::one()];
+            let mut right = vec![BigInt::one()];
+            for (index, piece) in pieces.iter().enumerate() {
+                if subset.binary_search(&index).is_ok() {
+                    left = z_mul(&left, piece);
+                } else {
+                    right = z_mul(&right, piece);
+                }
+            }
+            if let (Some(left), Some(right)) = (
+                preimage_checked(&left, vars, &w, &degrees),
+                preimage_checked(&right, vars, &w, &degrees),
+            ) && left.as_constant().is_none()
+                && right.as_constant().is_none()
+                && vars.iter().zip(&degrees).all(|(&var, &degree)| {
+                    left.degree_in(var).checked_add(right.degree_in(var)) == Some(degree)
+                })
+            {
+                let left = left.scale(&left.leading()?.1.recip()?);
+                let right = right.scale(&right.leading()?.1.recip()?);
+                return Some(Some((left, right)));
+            }
+            if !next_combination(&mut subset, n) {
+                break;
+            }
+        }
+    }
+    Some(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn zpoly(coeffs: &[i64]) -> ZPoly {
         coeffs.iter().map(|&c| BigInt::from(c)).collect()
+    }
+
+    #[test]
+    fn checked_factorization_rejects_spurious_kronecker_factors() {
+        let x2 = Poly::monomial(vec![(0, 2)], Number::from(1));
+        let y2 = Poly::monomial(vec![(1, 2)], Number::from(1));
+        let sum = x2.add(&y2);
+        let difference = x2.sub(&y2);
+        assert_eq!(factor_checked(&sum, &[0, 1]).unwrap().1, vec![(sum, 1)]);
+        let (_, factors) = factor_checked(&difference, &[0, 1]).unwrap();
+        assert_eq!(factors.len(), 2);
+        assert_eq!(factors[0].0.mul(&factors[1].0, 32).unwrap(), difference);
     }
 
     #[test]

@@ -121,6 +121,8 @@ LIR 是供指令带批处理、CPU 内核与语言前端共用的 CPU 中间表�
 
 受检查的整数运算与浮点到整数转换可返回 `Outcome::Bailed`，`Term::Bail` 或超过 `MAX_CALL_DEPTH`（512）的模块调用同样如此；读取仍然有效时宿主可重跑该计算。`Module::interpret` 是参考实现，启用 `jit` 时 `lir_jit` 用 Cranelift 编译模块。[LIR](../src/backend/lir.rs) · [LIR 代码生成](../src/backend/lir_jit.rs)
 
+前端省去 binary64 定义域检查时，可用 `Module::check_float_contracts` 独立验证指令处所需的取值类别。检查器沿可达分支传播事实，并验证模块内调用所使用的返回值类别。守卫之外的输入可继续走普通受检路径。[机器验证器](../src/backend/lir_domains.rs) · [重放测试](../tests/lir_domains.rs)
+
 | 前端 | LIR 用法 |
 |---|---|
 | 指令带 | `lir::batch_from_tape` 把符合条件的指令放进列切片循环；Cranelift 批处理路径从 64 行起请求后台编译。 |

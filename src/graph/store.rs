@@ -121,7 +121,10 @@ pub struct Ball {
 // method names carry the enclosure semantics (`add` is outward-rounded on the
 // closed interval, `div` returns `ENTIRE` on a zero-containing divisor), which
 // operator syntax would hide. Call sites read as interval operations.
-#[allow(clippy::should_implement_trait)]
+#[allow(
+    clippy::should_implement_trait,
+    reason = "helper signature differs from standard trait semantics"
+)]
 impl Ball {
     /// The whole line: no finite enclosure is available.
     pub const ENTIRE: Self = Self {
@@ -389,6 +392,15 @@ pub struct Graph {
     /// Reused operand buffer of [`Graph::try_node`].
     operands: Vec<NodeId>,
     assumptions: FastMap<SymbolId, Facts>,
+    pub(super) deduction: Option<std::sync::Arc<crate::deduction::Context>>,
+    pub(super) point_context: Option<(NodeId, std::sync::Arc<crate::deduction::Context>)>,
+    pub(super) proved_equalities:
+        Vec<(crate::deduction::Comparison, crate::deduction::Certificate)>,
+    pub(super) proof_roots: Vec<NodeId>,
+    pub(super) proof_members: OnceLock<super::id::FastSet<NodeId>>,
+    pub(super) proof_trace: Option<super::proof_trace::ProofTrace>,
+    pub(super) certified_search: bool,
+    scoped_search: Option<ScopedSearch>,
     /// Interned base dimensions, exponent atoms and dimension variables.
     pub(crate) dims: std::sync::Arc<std::sync::RwLock<crate::graph::dim::DimArena>>,
     /// Declared dimensions of symbols.
@@ -403,6 +415,19 @@ pub struct Graph {
     revision: u64,
     /// Answers of [`Graph::facts`] at `revision`, by root class.
     pub(super) facts_cache: FactsCache,
+    /// Alpha-equivalence buckets for binder-headed e-nodes.
+    alpha_binders: FastMap<u64, Vec<NodeId>>,
+    /// Canonical `true` literal node, lazily initialized.
+    true_node: NodeId,
+    /// Canonical `false` literal node, lazily initialized.
+    false_node: NodeId,
+}
+
+/// Free-slot signature carried by an e-class.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlotSignature {
+    /// Sorted free symbol slots that the e-class may depend on.
+    pub free: Vec<SymbolId>,
 }
 
 /// Memoised [`Graph::facts`] answers; valid while the revision is unchanged.
@@ -412,6 +437,22 @@ pub struct Graph {
 #[derive(Debug, Default)]
 pub(super) struct FactsCache {
     pub(super) table: std::sync::RwLock<(u64, super::id::FastMap<u32, Facts>)>,
+}
+
+/// Work shared by the root and every speculative branch of one request.
+#[derive(Debug)]
+struct ScopedSearch {
+    remaining: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    attempted: super::id::FastSet<NodeId>,
+}
+
+impl Default for ScopedSearch {
+    fn default() -> Self {
+        Self {
+            remaining: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(8)),
+            attempted: super::id::FastSet::default(),
+        }
+    }
 }
 
 impl Clone for Graph {
@@ -443,6 +484,14 @@ impl Clone for Graph {
             scratch: Vec::new(),
             operands: Vec::new(),
             assumptions: self.assumptions.clone(),
+            deduction: self.deduction.clone(),
+            point_context: self.point_context.clone(),
+            proved_equalities: self.proved_equalities.clone(),
+            proof_roots: self.proof_roots.clone(),
+            proof_members: OnceLock::new(),
+            proof_trace: self.proof_trace.clone(),
+            certified_search: self.certified_search,
+            scoped_search: self.deduction.as_ref().map(|_| ScopedSearch::default()),
             // Shared until written; see the note on this impl.
             dims: std::sync::Arc::clone(&self.dims),
             dim_assumptions: self.dim_assumptions.clone(),
@@ -450,6 +499,9 @@ impl Clone for Graph {
             epoch: self.epoch,
             revision: self.revision,
             facts_cache: FactsCache::default(),
+            alpha_binders: self.alpha_binders.clone(),
+            true_node: self.true_node,
+            false_node: self.false_node,
         }
     }
 }
@@ -470,8 +522,12 @@ impl Graph {
     /// Creates an empty graph using a prepared operator table.
     #[must_use]
     pub fn with_ops(ops: OpTable) -> Self {
+        Self::with_shared_ops(std::sync::Arc::new(ops))
+    }
+
+    fn with_shared_ops(ops: std::sync::Arc<OpTable>) -> Self {
         Self {
-            ops: std::sync::Arc::new(ops),
+            ops,
             interner: Interner::default(),
             nodes: Vec::new(),
             classes: Vec::new(),
@@ -490,12 +546,23 @@ impl Graph {
             scratch: Vec::new(),
             operands: Vec::new(),
             assumptions: FastMap::default(),
+            deduction: None,
+            point_context: None,
+            proved_equalities: Vec::new(),
+            proof_roots: Vec::new(),
+            proof_members: OnceLock::new(),
+            proof_trace: None,
+            certified_search: false,
+            scoped_search: None,
             dims: std::sync::Arc::new(std::sync::RwLock::new(crate::graph::dim::DimArena::new())),
             dim_assumptions: HashMap::new(),
             ascending: super::id::FastSet::default(),
             epoch: 1,
             revision: 0,
             facts_cache: FactsCache::default(),
+            alpha_binders: FastMap::default(),
+            true_node: NodeId::NONE,
+            false_node: NodeId::NONE,
         }
     }
 
@@ -721,6 +788,108 @@ impl Graph {
         self.class_count
     }
 
+    /// Free-slot symbols that `class` may depend on.
+    #[must_use]
+    pub fn free_slots(
+        &self,
+        class: ClassId,
+    ) -> &[SymbolId] {
+        self.free_symbols(class)
+    }
+
+    /// The full free-slot signature of `class`.
+    #[must_use]
+    pub fn slot_signature(
+        &self,
+        class: ClassId,
+    ) -> SlotSignature {
+        SlotSignature {
+            free: self.free_symbols(class).to_vec(),
+        }
+    }
+
+    /// Interns a boolean literal (`true` or `false`) in the co-graph.
+    pub fn bool(
+        &mut self,
+        value: bool,
+    ) -> NodeId {
+        let payload = self.interner.payload(Payload::Bool(value));
+        let id = self.intern(core::LIT, payload, &[]);
+        if value {
+            self.true_node = id;
+        } else {
+            self.false_node = id;
+        }
+        id
+    }
+
+    /// Returns the canonical `true` literal node, creating it if needed.
+    pub fn true_node(&mut self) -> NodeId {
+        if self.true_node.is_none() {
+            self.bool(true)
+        } else {
+            self.true_node
+        }
+    }
+
+    /// Returns the canonical `false` literal node, creating it if needed.
+    pub fn false_node(&mut self) -> NodeId {
+        if self.false_node.is_none() {
+            self.bool(false)
+        } else {
+            self.false_node
+        }
+    }
+
+    /// Returns the canonical `true` literal node if already interned.
+    #[must_use]
+    pub(crate) const fn find_true_node(&self) -> NodeId {
+        self.true_node
+    }
+
+    /// Returns the canonical `false` literal node if already interned.
+    #[allow(dead_code, reason = "retained for graph inspection and tests")]
+    #[must_use]
+    pub(crate) const fn find_false_node(&self) -> NodeId {
+        self.false_node
+    }
+
+    /// Whether `node` has been merged into the canonical `True` e-class.
+    #[must_use]
+    pub fn is_true(
+        &self,
+        node: NodeId,
+    ) -> bool {
+        !node.is_none() && !self.true_node.is_none() && self.same(node, self.true_node)
+    }
+
+    /// Whether `node` has been merged into the canonical `False` e-class.
+    #[must_use]
+    pub fn is_false(
+        &self,
+        node: NodeId,
+    ) -> bool {
+        !node.is_none() && !self.false_node.is_none() && self.same(node, self.false_node)
+    }
+
+    /// Merges a proposition node into the canonical `True` e-class.
+    pub fn assert_prop_true(
+        &mut self,
+        prop: NodeId,
+    ) -> bool {
+        let t = self.true_node();
+        self.union(prop, t)
+    }
+
+    /// Merges a proposition node into the canonical `False` e-class.
+    pub fn assert_prop_false(
+        &mut self,
+        prop: NodeId,
+    ) -> bool {
+        let f = self.false_node();
+        self.union(prop, f)
+    }
+
     /// Number of successful unions performed so far. Schedulers use the
     /// difference between two readings to detect a fixpoint.
     #[must_use]
@@ -737,7 +906,7 @@ impl Graph {
 
     /// Records that reducing `node` failed because inputs fell outside the
     /// operator's domain. Cleared automatically if `node` later reduces.
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn record_domain_error(
         &mut self,
         node: NodeId,
@@ -747,7 +916,7 @@ impl Graph {
     }
 
     /// Clears any recorded domain error for `node`.
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn clear_domain_error(
         &mut self,
         node: NodeId,
@@ -757,14 +926,14 @@ impl Graph {
 
     /// Whether any node in the graph recorded a domain error.
     #[must_use]
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn has_domain_errors(&self) -> bool {
         !self.domain_errors.is_empty()
     }
 
     /// Recorded domain error for `node` or any member in its equivalence class.
     #[must_use]
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn class_domain_error(
         &self,
         node: NodeId,
@@ -1032,9 +1201,16 @@ impl Graph {
         (!pin.is_none()).then_some(pin)
     }
 
-    /// What has been assumed about a symbol.
+    /// The active facts about this symbol from the request and graph model.
     #[must_use]
     pub fn assumption(
+        &self,
+        symbol: SymbolId,
+    ) -> Facts {
+        self.local_assumption(symbol) | self.contextual_symbol_facts(symbol)
+    }
+
+    pub(super) fn local_assumption(
         &self,
         symbol: SymbolId,
     ) -> Facts {
@@ -1051,6 +1227,103 @@ impl Graph {
     ) {
         self.revision = self.revision.wrapping_add(1);
         self.assumptions.insert(symbol, facts);
+    }
+
+    pub(super) fn remove_point_assumptions(
+        &mut self,
+        mut varies: impl FnMut(&str) -> bool,
+    ) -> bool {
+        let interner = &self.interner;
+        let mut changed = false;
+        self.assumptions.retain(|symbol, facts| {
+            if varies(interner.symbol_name(*symbol)) {
+                let keep = facts.and(Facts::REAL);
+                changed |= keep != *facts;
+                *facts = keep;
+            }
+            *facts != Facts::NONE
+        });
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Revert to assumption-free search when concrete scope preparation
+    /// cannot safely expose every definition in the request.
+    #[allow(
+        clippy::single_call_fn,
+        reason = "keeps graph-local proof state consistent when a scope is dropped"
+    )]
+    pub(super) fn clear_deduction_scope(&mut self) {
+        self.assumptions.clear();
+        self.deduction = None;
+        self.point_context = None;
+        self.proved_equalities.clear();
+        self.proof_trace = None;
+        self.scoped_search = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Install the exact-real assumptions on a fresh request graph.
+    pub(crate) fn set_deduction_context(
+        &mut self,
+        context: std::sync::Arc<crate::deduction::Context>,
+    ) {
+        // Kernel-generated local symbols must also be distinct from names
+        // that occur only in premises and have no expression node yet.
+        for symbol in context.referenced_symbols() {
+            self.interner.symbol(symbol);
+        }
+        self.scoped_search.get_or_insert_with(ScopedSearch::default);
+        self.proved_equalities.clear();
+        self.proof_trace = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.deduction = Some(context);
+    }
+
+    pub(super) fn begin_scoped_search(
+        &mut self,
+        node: NodeId,
+    ) -> bool {
+        self.scoped_search
+            .as_mut()
+            .is_some_and(|search| search.attempted.insert(node))
+    }
+
+    /// Create an empty, isolated graph for a branch. Operator definitions,
+    /// dimensions and the shared work budget cross the boundary. E-classes,
+    /// numeric witnesses and domain errors belong to their original scope.
+    pub(super) fn fork_scope(
+        &self,
+        context: crate::deduction::Context,
+    ) -> Option<Self> {
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+
+        let search = self.scoped_search.as_ref()?;
+        search
+            .remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .ok()?;
+        let mut branch = Self::with_shared_ops(Arc::clone(&self.ops));
+        branch.dims = Arc::clone(&self.dims);
+        for (&symbol, &facts) in &self.assumptions {
+            let symbol = branch.interner.symbol(self.interner.symbol_name(symbol));
+            branch.assumptions.insert(symbol, facts);
+        }
+        for (&symbol, dimension) in &self.dim_assumptions {
+            let symbol = branch.interner.symbol(self.interner.symbol_name(symbol));
+            branch.dim_assumptions.insert(symbol, dimension.clone());
+        }
+        branch.scoped_search = Some(ScopedSearch {
+            remaining: Arc::clone(&search.remaining),
+            attempted: super::id::FastSet::default(),
+        });
+        branch.set_deduction_context(Arc::new(context));
+        Some(branch)
     }
 
     /// Forgets every numeric witness. Witnesses depend on variable bindings,
@@ -1357,6 +1630,7 @@ impl Graph {
         self.canonical_key(id, &mut key);
         let chash = hash_key(op, payload, &key);
         if let Some(rep) = self.memo_lookup(chash, op, payload, &key) {
+            self.record_congruence(id, rep);
             // Congruent to an existing e-node: join its class as a redundant
             // member. The fresh singleton has no parents, so nothing needs
             // repairing.
@@ -1372,6 +1646,11 @@ impl Graph {
         } else {
             self.class_count = self.class_count.saturating_add(1);
             self.memo_insert(chash, id);
+            if self.ops.get(op).flags.has(OpFlags::DEFER_BRANCHES)
+                && let (Some(first), Some(&selector)) = (key.first_mut(), children.first())
+            {
+                *first = self.find(selector).raw();
+            }
             key.sort_unstable();
             key.dedup();
             for &child in &key {
@@ -1379,6 +1658,31 @@ impl Graph {
             }
         }
         self.scratch = key;
+        if op == core::LIT {
+            match self.interner.get(payload) {
+                | Some(Payload::Bool(true)) => self.true_node = id,
+                | Some(Payload::Bool(false)) => self.false_node = id,
+                | _ => {},
+            }
+        }
+        if self.ops.get(op).binder.is_some()
+            && let Some(fp) = self.alpha_fingerprint(id)
+        {
+            let existing = self.alpha_binders.get(&fp).and_then(|bucket| {
+                bucket
+                    .iter()
+                    .copied()
+                    .find(|&other| other != id && self.alpha_equivalent(id, other))
+            });
+            if let Some(other) = existing {
+                if !self.same(id, other) {
+                    self.record_checked_step(id, other, super::EqualitySupport::default());
+                    self.union(id, other);
+                }
+            } else {
+                self.alpha_binders.entry(fp).or_default().push(id);
+            }
+        }
         id
     }
 
@@ -1389,9 +1693,25 @@ impl Graph {
         out: &mut Vec<u32>,
     ) {
         out.clear();
-        out.extend(self.children(id).iter().map(|&c| self.find(c).0));
-        if self.ops.get(self.n(id).op).flags.has(OpFlags::COMMUTATIVE) {
-            out.sort_unstable();
+        let flags = self.ops.get(self.n(id).op).flags;
+        let selector = usize::from(flags.has(OpFlags::DEFER_BRANCHES)).min(self.children(id).len());
+        // A lazy selector retains its own evaluation theory. In particular,
+        // a real-algebra equality on a condition does not preserve IEEE
+        // control flow or which raw inputs an exact condition requires.
+        out.extend(
+            self.children(id)
+                .iter()
+                .take(selector)
+                .map(|child| child.raw()),
+        );
+        out.extend(
+            self.children(id)
+                .iter()
+                .skip(selector)
+                .map(|&c| self.find(c).0),
+        );
+        if flags.has(OpFlags::COMMUTATIVE) {
+            out[selector..].sort_unstable();
         }
     }
 
@@ -1409,15 +1729,23 @@ impl Graph {
             if n.op == op && n.payload == payload && n.child_len as usize == key.len() {
                 // Non-commutative nodes compare child by child, with no
                 // buffer; commutative ones need the sorted key.
-                let equal = if self.ops.get(op).flags.has(OpFlags::COMMUTATIVE) {
-                    self.canonical_key(cur, &mut other);
-                    other == key
-                } else {
-                    self.children(cur)
-                        .iter()
-                        .zip(key)
-                        .all(|(&c, &k)| self.find(c).0 == k)
-                };
+                let flags = self.ops.get(op).flags;
+                let equal =
+                    if flags.has(OpFlags::COMMUTATIVE) {
+                        self.canonical_key(cur, &mut other);
+                        other == key
+                    } else {
+                        self.children(cur).iter().zip(key).enumerate().all(
+                            |(index, (&child, &key))| {
+                                let member = if index == 0 && flags.has(OpFlags::DEFER_BRANCHES) {
+                                    child.raw()
+                                } else {
+                                    self.find(child).raw()
+                                };
+                                member == key
+                            },
+                        )
+                    };
                 if equal {
                     return Some(cur);
                 }
@@ -1804,6 +2132,7 @@ impl Graph {
             let chash = hash_key(op, payload, &key);
             if let Some(twin) = self.memo_lookup(chash, op, payload, &key) {
                 self.n_mut(user).flags |= REDUNDANT;
+                self.record_congruence(user, twin);
                 self.union(user, twin);
             } else {
                 self.memo_insert(chash, user);

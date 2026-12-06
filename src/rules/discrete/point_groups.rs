@@ -71,7 +71,8 @@
     clippy::needless_range_loop,
     clippy::float_cmp,
     clippy::cast_sign_loss,
-    clippy::manual_midpoint
+    clippy::manual_midpoint,
+    reason = "precision/range checked by caller invariants"
 )]
 
 use std::collections::HashMap;
@@ -609,7 +610,10 @@ impl PointGroup {
     }
 
     /// The group formed by `mats` (closed under multiplication).
-    #[allow(clippy::too_many_lines)] // class labels, ordering and irreps in one pass
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // class labels, ordering and irreps in one pass
     pub(crate) fn from_matrices(
         name: &str,
         mut mats: Vec<M3>,
@@ -2069,7 +2073,7 @@ fn point_group_crystal_system(
     Some(V::Node(cx.graph.sym(entry.2)))
 }
 
-#[allow(clippy::unnecessary_wraps)] // kernel signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // kernel signature
 fn crystallographic_point_groups(
     cx: &mut Cx<'_>,
     _a: &[NodeId],
@@ -2082,7 +2086,7 @@ fn crystallographic_point_groups(
     ))
 }
 
-#[allow(clippy::unnecessary_wraps)] // kernel signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // kernel signature
 fn crystal_systems(
     cx: &mut Cx<'_>,
     _a: &[NodeId],
@@ -2110,7 +2114,7 @@ fn crystal_systems(
     Some(V::List(rows))
 }
 
-#[allow(clippy::unnecessary_wraps)] // kernel signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // kernel signature
 fn bravais_lattices(
     cx: &mut Cx<'_>,
     _a: &[NodeId],

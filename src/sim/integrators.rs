@@ -313,7 +313,7 @@ pub struct SymplecticTrajectory {
 /// # Errors
 /// Returns an error when inputs are invalid, `mass <= 0`, states become
 /// non-finite, or the adaptive step budget or step floor is exceeded.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn solve_symplectic<A>(
     q0: &[f64],
     p0: &[f64],

@@ -110,7 +110,10 @@ fn helmholtz_form(
 }
 
 /// Half-space problems with images.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn half_space(
     cx: &mut Cx<'_>,
     p: &Problem,

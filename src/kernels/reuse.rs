@@ -510,7 +510,7 @@ impl<T> ScratchPool<T> {
         None
     }
 
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     // Keeps Scratch::drop focused on retention guards and TLS dispatch.
     fn return_to_shards(
         &self,
@@ -1559,7 +1559,7 @@ impl ComputeReusePool {
         }
     }
 
-    #[allow(clippy::single_call_fn)] // initializes the static GLOBAL_POOL with TLS fast-path hooks
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")] // initializes the static GLOBAL_POOL with TLS fast-path hooks
     const fn new_global() -> Self {
         Self {
             f64_pool: ScratchPool::with_tls(
@@ -2295,7 +2295,7 @@ pub(crate) fn build_gauss_legendre_rule(n: usize) -> (Vec<f64>, Vec<f64>) {
     (x, w)
 }
 
-#[allow(clippy::single_call_fn)] // isolated Neumann-Adams triple Legendre integral helper
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // isolated Neumann-Adams triple Legendre integral helper
 fn adams_triple_legendre(
     a: usize,
     b: usize,
@@ -2809,7 +2809,7 @@ fn build_prime_sieve(limit: usize) -> Vec<usize> {
         .collect()
 }
 
-#[allow(clippy::single_call_fn)] // isolates blake3 pattern hashing for sparse ordering cache keys
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // isolates blake3 pattern hashing for sparse ordering cache keys
 fn sparse_pattern_digest(
     kind: SparseOrderingKind,
     row_ptrs: &[usize],
@@ -2842,7 +2842,7 @@ fn sparse_pattern_digest(
     }
 }
 
-#[allow(clippy::single_call_fn)] // dedicated CSR Reverse Cuthill-McKee ordering builder
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // dedicated CSR Reverse Cuthill-McKee ordering builder
 fn build_reverse_cuthill_mckee(
     row_ptrs: &[usize],
     col_indices: &[usize],
@@ -2959,7 +2959,7 @@ fn build_reverse_cuthill_mckee(
     order
 }
 
-#[allow(clippy::single_call_fn)] // paired inverse permutation builder for SparseOrderingPlan
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // paired inverse permutation builder for SparseOrderingPlan
 fn invert_permutation(
     perm: &[usize],
     dim: usize,
@@ -2977,7 +2977,7 @@ fn invert_permutation(
 mod tests {
     use super::*;
 
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     const fn assert_send_sync<T: Send + Sync>() {}
 
     #[test]

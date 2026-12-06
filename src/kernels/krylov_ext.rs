@@ -376,7 +376,7 @@ where
     bicgstab_l_report(x, residual, it, tol)
 }
 
-#[allow(clippy::needless_bitwise_bool)] // An eager reduction can use vector instructions.
+#[allow(clippy::needless_bitwise_bool, reason = "intentional lint suppression")] // An eager reduction can use vector instructions.
 fn bicgstab_l_finite(values: &[f64]) -> bool {
     values
         .iter()
@@ -566,7 +566,10 @@ where
 
 /// [`idr_s_with`] with the options passed as separate arguments.
 #[deprecated(note = "use `idr_s_with` with `IdrOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn idr_s<A, M>(
     apply: A,
     precond: M,

@@ -70,7 +70,7 @@ where
 
 /// A zero absolute scale with a zero error means no error; a nonzero error
 /// at that scale cannot satisfy a relative-only tolerance.
-#[allow(clippy::float_cmp)] // Exact zero defines the zero-tolerance case.
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // Exact zero defines the zero-tolerance case.
 pub(super) fn scaled_ratio(
     value: f64,
     scale: f64,

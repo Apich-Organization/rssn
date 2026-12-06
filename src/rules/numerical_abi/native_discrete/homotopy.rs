@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Explicitly scaled polynomial homotopy and native proof objects.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Explicitly scaled polynomial homotopy and native proof objects.
 use super::ball::PolynomialSystem;
 use super::*;
 use crate::kernels::ball::CTerm;

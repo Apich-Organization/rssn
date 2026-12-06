@@ -296,7 +296,11 @@ impl Tape {
                 | Inst::Gather(base, reg) => {
                     let offset = values.get(reg as usize).map_or(f64::NAN, |x| x.0).trunc();
                     if offset.is_finite() && (0.0..=1e18).contains(&offset) {
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         if let Some(i) = (base as usize).checked_add(offset as usize)
                             && i < self.inputs
                         {
@@ -370,7 +374,7 @@ fn accumulate_register(
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn local_partial(
     inst: &Inst,
     values: &[Dual],
@@ -467,7 +471,7 @@ pub(super) fn integer_power_derivatives(
 }
 
 // These exact exponent identities prevent 0/0; nearby exponents must not use them.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub(super) fn power_partials(
     x: f64,
     b: f64,

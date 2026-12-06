@@ -68,16 +68,22 @@ use crate::graph::id::FastMap;
 use crate::graph::op::EvalFn;
 use crate::kernels::reuse::ScratchPool;
 
+#[path = "lir_domains.rs"]
+mod domains;
+
+pub use domains::FloatRequirement;
+pub use domains::FloatReturn;
+
 /// A register of a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Reg(pub u32);
 
 /// A basic block of a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u32);
 
 /// A function of a module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncId(pub u32);
 
 /// The type of a register.
@@ -1110,7 +1116,10 @@ pub fn f64_to_i64(x: f64) -> Option<i64> {
     if x.is_nan() || x >= LIMIT || x < -LIMIT {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     Some(x.trunc() as i64)
 }
 
@@ -1261,7 +1270,10 @@ impl Module {
 static INTERPRETER_REGISTERS: ScratchPool<Slot> = ScratchPool::new(8, 1024 * 1024);
 
 impl Interp<'_> {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn run(
         &mut self,
         func: FuncId,
@@ -1368,7 +1380,10 @@ impl Interp<'_> {
                     | Inst::Not(a) => Slot::B(!g(a).b()),
                     | Inst::And(a, c) => Slot::B(g(a).b() && g(c).b()),
                     | Inst::Or(a, c) => Slot::B(g(a).b() || g(c).b()),
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     | Inst::IToF(a) => Slot::F(g(a).i() as f64),
                     | Inst::FToI(a) => {
                         match f64_to_i64(g(a).f()) {

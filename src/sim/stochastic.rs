@@ -113,7 +113,7 @@ impl SdeError {
 
     // Reserved for capabilities that are genuinely missing (`sde.events`); no current
     // method/structure/step-policy combination produces it.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     fn unsupported(
         capability: &'static str,
         detail: impl Into<String>,
@@ -502,7 +502,10 @@ impl Options {
     /// Adaptive integration on `[t0,t1]` using bounded dyadic coupled noise.
     /// `cells=0` selects the default finest resolution for every method.
     #[must_use]
-    #[allow(clippy::too_many_arguments)] // the option record is the language's, not a builder
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // the option record is the language's, not a builder
     pub const fn adaptive(
         method: Method,
         structure: Structure,
@@ -1360,7 +1363,10 @@ fn map_sde_ext_err(err: crate::kernels::sde_ext::SdeExtError) -> SdeError {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn drift_implicit_core<D, F>(
     drift: &D,
     diffusion: &F,
@@ -2417,7 +2423,10 @@ pub struct MlmcResult {
 
 /// Evaluates a terminal path state using `method` on pre-sampled Brownian increments.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn simulate_terminal_with_increments<D, F>(
     drift: &D,
     diffusion: &F,

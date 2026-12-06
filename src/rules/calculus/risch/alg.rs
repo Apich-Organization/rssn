@@ -15,28 +15,51 @@ use std::collections::BTreeMap;
 use num_bigint::BigInt;
 
 use super::Q;
+use super::constant_residue::AlgebraicLog;
 use super::elem::Coeff;
 use super::elem::Elem;
 use super::flat;
 use super::flat::Flat;
 use super::flat::Mono;
 use super::poly;
-use super::solve;
 use super::tower::Kind;
 use super::tower::Tower;
+use super::tower_rde;
 use crate::rules::poly::univariate;
 
 /// Widest residue polynomial whose rational roots are looked for.
 const MAX_RESIDUE_DEGREE: usize = 32;
 
+/// A checked logarithmic term over either the base field or an algebraic
+/// constant extension of it.
+#[derive(Clone, Debug)]
+pub(super) enum LogTerm {
+    Rational(Q, Elem),
+    Algebraic(AlgebraicLog),
+}
+
+impl LogTerm {
+    pub(super) fn derivative(
+        &self,
+        tower: &Tower,
+    ) -> Option<Elem> {
+        match self {
+            | Self::Rational(coefficient, argument) => {
+                Some(Elem::from_q(coefficient).mul(&argument.deriv(tower).mul(&argument.inv()?)))
+            },
+            | Self::Algebraic(term) => term.derivative(tower),
+        }
+    }
+}
+
 /// The integral of an element: a rational part plus a sum of logarithms.
 #[derive(Clone, Debug)]
-pub struct Integral {
+pub(super) struct Integral {
     pub rational: Elem,
-    pub logs: Vec<(Q, Elem)>,
+    pub logs: Vec<LogTerm>,
 }
 /// `∫ f dx`, or `None` when the tower algorithm does not decide it.
-pub fn integrate(
+pub(super) fn integrate(
     f: &Elem,
     tower: &Tower,
 ) -> Option<Integral> {
@@ -46,11 +69,15 @@ pub fn integrate(
     integrate_level(f, tower.depth(), tower)
 }
 
-fn integrate_level(
+pub(super) fn integrate_level(
     f: &Elem,
     level: usize,
     tower: &Tower,
 ) -> Option<Integral> {
+    if tower.kind(level) == Kind::Tangent {
+        return super::tangent::integrate(f, level, tower)
+            .filter(|answer| verifies(f, answer, tower));
+    }
     let mut current = f.clone();
     let mut extra: Vec<(i64, Elem)> = Vec::new();
     if tower.kind(level) == Kind::Exp
@@ -63,7 +90,7 @@ fn integrate_level(
     let (q, r) = poly::divrem(a, d)?;
     let (g, r, d) = hermite(&r, d, level, tower)?;
     current = Elem::ratio(level, r, d)?;
-    let mut logs: Vec<(Q, Elem)> = Vec::new();
+    let mut logs = Vec::new();
     if !current.is_zero() {
         let (found, rest) = log_part(&current, level, tower)?;
         logs.extend(found);
@@ -91,15 +118,64 @@ fn integrate_level(
         push(*index, c);
     }
     coefficients.retain(|_, c| !c.is_zero());
-    let target = from_coefficients(&coefficients, level)?;
-    let polynomial = poly_part(&coefficients, level, tower)?;
-    if !polynomial.deriv(tower).sub(&target).is_zero() {
+    let polynomial = exponential_modes(&coefficients, level, tower).or_else(|| {
+        let target = from_coefficients(&coefficients, level)?;
+        tower_rde::solve(&Elem::zero(), &target, level, tower)
+            .or_else(|| poly_part(&coefficients, level, tower))
+            .map(|p| {
+                Integral {
+                    rational: p,
+                    logs: Vec::new(),
+                }
+            })
+    })?;
+    logs.extend(polynomial.logs);
+    let rational = g.add(&polynomial.rational);
+    let answer = Integral { rational, logs };
+    verifies(f, &answer, tower).then_some(answer)
+}
+
+pub(super) fn verifies(
+    f: &Elem,
+    answer: &Integral,
+    tower: &Tower,
+) -> bool {
+    let mut derivative = answer.rational.deriv(tower);
+    for logarithm in &answer.logs {
+        let Some(log_derivative) = logarithm.derivative(tower) else {
+            return false;
+        };
+        derivative = derivative.add(&log_derivative);
+    }
+    derivative.sub(f).is_zero()
+}
+
+/// Positive and negative powers solve independent Risch differential
+/// equations. This is cheaper than constructing a multivariate support
+/// ansatz for a whole exponential layer.
+fn exponential_modes(
+    coefficients: &BTreeMap<i64, Elem>,
+    level: usize,
+    tower: &Tower,
+) -> Option<Integral> {
+    if level < 2 || tower.kind(level) != Kind::Exp {
         return None;
     }
-    Some(Integral {
-        rational: g.add(&polynomial),
-        logs,
-    })
+    let (a, _) = tower.monomial(level);
+    let mut rational = Elem::zero_at(level);
+    let mut logs = Vec::new();
+    for (&degree, coefficient) in coefficients {
+        if degree == 0 {
+            let answer = integrate_level(&coefficient.embed(level - 1), level - 1, tower)?;
+            rational = rational.add(&answer.rational);
+            logs.extend(answer.logs);
+        } else {
+            let slope = a.mul(&Elem::from_q(&Q::from_integer(degree.into())));
+            let value = tower_rde::solve(&slope, coefficient, level - 1, tower)?;
+            rational = rational.add(&value.mul(&Elem::gen_at(level).pow_i(degree)?));
+        }
+    }
+    Some(Integral { rational, logs })
 }
 
 /// Builds `sum c_i theta^i` for a (possibly negative) exponent map.
@@ -118,80 +194,20 @@ fn from_coefficients(
     Some(out)
 }
 
-fn monomial_poly(
-    degree: usize,
-    level: usize,
-) -> Vec<Elem> {
-    let mut out = vec![Elem::zero_at(level - 1); degree];
-    out.push(Elem::one_at(level - 1));
-    out
-}
-
-/// `r/d = g' + r'/d'` with `d'` squarefree.
-fn hermite(
+/// `r/d = Dg + R/D` with `D` squarefree. The highest-pole congruence
+/// determines the numerator of each exact term. Differentiating that term
+/// afterwards accounts for derivatives of its lower-field coefficients,
+/// as well as a possible polynomial contribution in a tangent extension.
+pub(super) fn hermite(
     a: &[Elem],
     d: &[Elem],
     level: usize,
     tower: &Tower,
 ) -> Option<(Elem, Vec<Elem>, Vec<Elem>)> {
-    let d = poly::monic(d);
-    if poly::degree(&d).is_none_or(|degree| degree == 0) {
-        return Some((
-            Elem::zero_at(level),
-            Vec::new(),
-            vec![Elem::one_at(level - 1)],
-        ));
-    }
-    if poly::is_zero(a) {
-        return Some((Elem::zero_at(level), Vec::new(), d));
-    }
-    let (slope, constant) = tower.monomial(level);
-    let dd = poly::derivative_x(&d, &slope, &constant, tower);
-    let common = poly::gcd(&d, &dd);
-    if poly::degree(&common).is_none_or(|degree| degree == 0) {
-        return Some((Elem::zero_at(level), poly::trim(a.to_vec()), d));
-    }
-    let (d_sqf, d2) = poly::squarefree_parts(&d);
-    let n_b = poly::degree(&d2)?;
-    let n_c = poly::degree(&d_sqf)?;
-    let dd2 = poly::derivative_x(&d2, &slope, &constant, tower);
-    let mut columns: Vec<Vec<Elem>> = Vec::with_capacity(n_b + n_c);
-    for i in 0..n_b {
-        let xi = monomial_poly(i, level);
-        let dxi = poly::derivative_x(&xi, &slope, &constant, tower);
-        let first = poly::mul(&poly::mul(&dxi, &d2), &d_sqf);
-        let second = poly::mul(&poly::mul(&xi, &dd2), &d_sqf);
-        columns.push(poly::sub(&first, &second));
-    }
-    for j in 0..n_c {
-        let xj = monomial_poly(j, level);
-        columns.push(poly::mul(&xj, &poly::mul(&d2, &d2)));
-    }
-    let rhs = poly::mul(a, &d2);
-    let rows = columns
-        .iter()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0)
-        .max(rhs.len());
-    if rows == 0 {
-        return None;
-    }
-    let mut matrix = vec![vec![Elem::zero_at(level - 1); columns.len()]; rows];
-    for (j, column) in columns.iter().enumerate() {
-        for (i, c) in column.iter().enumerate() {
-            matrix[i][j] = c.clone();
-        }
-    }
-    let mut values = vec![Elem::zero_at(level - 1); rows];
-    for (i, c) in rhs.iter().enumerate() {
-        values[i] = c.clone();
-    }
-    let solution = solve::solve_field(&mut matrix, &mut values, columns.len())?;
-    let numerator = solution.get(..n_b)?.to_vec();
-    let remainder = solution.get(n_b..)?.to_vec();
-    let g = Elem::ratio(level, numerator, d2.clone())?;
-    Some((g, poly::trim(remainder), d_sqf))
+    let input = Elem::ratio(level, a.to_vec(), d.to_vec())?;
+    let (primitive, remainder) = tower_rde::hermite_normal(input, level, tower)?;
+    let (numerator, denominator) = remainder.parts()?;
+    Some((primitive, numerator.to_vec(), denominator.to_vec()))
 }
 
 type PrincipalPart = (Vec<(i64, Elem)>, Elem);
@@ -199,7 +215,7 @@ type PrincipalPart = (Vec<(i64, Elem)>, Elem);
 /// Splits the principal part at `theta = 0` off an element of an
 /// exponential extension: `f = sum c_k theta^{-k} + rest` with the
 /// denominator of `rest` coprime to `theta`.
-fn split_principal(
+pub(super) fn split_principal(
     f: &Elem,
     level: usize,
 ) -> Option<Option<PrincipalPart>> {
@@ -208,103 +224,149 @@ fn split_principal(
     if m == 0 {
         return Some(None);
     }
-    let d0 = d.get(m..)?.to_vec();
+    let d0 = d.get(m..)?;
+    let inverse_constant = d0.first()?.inv()?;
     let zero = Elem::zero_at(level - 1);
-    let d0_0 = d0.first().cloned().unwrap_or_else(|| zero.clone());
-    if d0_0.is_zero() {
-        return None;
-    }
-    let inv0 = d0_0.inv()?;
-    // `d0^{-1} mod theta^m`
-    let mut inverse = vec![zero.clone(); m];
-    inverse[0] = inv0.clone();
-    for j in 1..m {
-        let mut acc = zero.clone();
-        for i in 1..=j {
-            if let Some(di) = d0.get(i) {
-                acc = acc.add(&di.mul(&inverse[j - i]));
-            }
+    // P = a/d0 mod theta^m. Compute it by one triangular series solve,
+    // then remove the entire principal part in a single fraction.
+    let mut series = Vec::with_capacity(m);
+    for power in 0..m {
+        let mut coefficient = a.get(power).cloned().unwrap_or_else(|| zero.clone());
+        for (lower_power, previous) in series.iter().enumerate().rev().take(d0.len() - 1) {
+            coefficient = coefficient.sub(&d0[power - lower_power].mul(previous));
         }
-        inverse[j] = acc.neg().mul(&inv0);
+        series.push(coefficient.mul(&inverse_constant));
     }
-    // `a * d0^{-1} mod theta^m`
-    let mut series = vec![zero.clone(); m];
-    for i in 0..m.min(a.len()) {
-        for j in 0..m - i {
-            series[i + j] = series[i + j].add(&a[i].mul(&inverse[j]));
-        }
-    }
+    let numerator = poly::sub(a, &poly::mul(&series, d0));
+    debug_assert!(numerator.iter().take(m).all(Coeff::is_zero));
+    let rest = Elem::ratio(
+        level,
+        numerator.get(m..).unwrap_or_default().to_vec(),
+        d0.to_vec(),
+    )?;
     let mut principal = Vec::with_capacity(m);
-    let mut rest = f.clone();
-    let theta = Elem::gen_at(level);
-    for (j, c) in series.iter().enumerate() {
-        if c.is_zero() {
-            continue;
+    for (power, coefficient) in series.into_iter().enumerate() {
+        if !coefficient.is_zero() {
+            let exponent = -i64::try_from(m - power).ok()?;
+            principal.push((exponent, coefficient));
         }
-        let power = i64::try_from(m - j).ok()?;
-        rest = rest.sub(&c.mul(&theta.pow_i(-power)?));
-        principal.push((-power, c.clone()));
     }
     Some(Some((principal, rest)))
 }
 
 /// The logarithmic part of `f = a/d` with `d` squarefree.
-fn log_part(
+pub(super) fn log_part(
     f: &Elem,
     level: usize,
     tower: &Tower,
-) -> Option<(Vec<(Q, Elem)>, Elem)> {
-    let (a, d) = f.parts()?;
-    let d = poly::trim(d.to_vec());
-    if d.len() <= 1 {
+) -> Option<(Vec<LogTerm>, Elem)> {
+    if f.is_polynomial() {
         return Some((Vec::new(), f.clone()));
     }
-    let dd = poly::formal_derivative(&d);
-    if poly::degree(&poly::gcd(&d, &dd)).is_none_or(|degree| degree != 0) {
-        return None;
+    let normal = NormalResidues::new(f, level, tower)?;
+    normal.log_part(f, level, tower)
+}
+
+/// The exact residues in the squarefree normal quotient algebra.
+pub(super) struct NormalResidues {
+    modulus: Vec<Elem>,
+    residues: Vec<Elem>,
+    minimal: Vec<Elem>,
+}
+
+impl NormalResidues {
+    pub(super) fn new(
+        f: &Elem,
+        level: usize,
+        tower: &Tower,
+    ) -> Option<Self> {
+        let (numerator, denominator) = f.parts()?;
+        let derivative = poly::derivative_x(denominator, level, tower);
+        let inverse = poly::inverse_mod(&derivative, denominator)?;
+        let residues = poly::divrem(&poly::mul(numerator, &inverse), denominator)?.1;
+        let minimal = residue_polynomial(&residues, denominator)?;
+        Some(Self {
+            modulus: denominator.to_vec(),
+            residues,
+            minimal,
+        })
     }
-    let (slope, constant) = tower.monomial(level);
-    let theta_derivative = vec![constant, slope];
-    let e = poly::mul(&dd, &theta_derivative);
-    let m = poly::degree(&d)?;
-    let mut values = Vec::with_capacity(m + 1);
-    for k in 0..=m {
-        let kq = Q::from_integer(BigInt::from(k));
-        let shifted = poly::sub(a, &poly::scale(&e, &Elem::from_q(&kq)));
-        if poly::is_zero(&shifted) {
-            values.push(Elem::zero_at(level - 1));
+
+    pub(super) fn has_nonconstant(
+        &self,
+        tower: &Tower,
+    ) -> bool {
+        self.minimal
+            .iter()
+            .any(|coefficient| !coefficient.deriv(tower).is_zero())
+    }
+
+    pub(super) fn log_part(
+        self,
+        f: &Elem,
+        level: usize,
+        tower: &Tower,
+    ) -> Option<(Vec<LogTerm>, Elem)> {
+        let Self {
+            modulus: d,
+            residues: residue,
+            minimal,
+        } = self;
+        let (roots, algebraic) = if let Some(constant_polynomial) =
+            minimal.iter().map(Coeff::as_q).collect::<Option<Vec<_>>>()
+        {
+            let mut roots = Vec::new();
+            let mut extensions = Vec::new();
+            for (factor, _) in univariate::factor_checked(&constant_polynomial)?.1 {
+                if let [constant, linear] = factor.as_slice() {
+                    roots.push(Q::new(-constant, linear.clone()));
+                } else {
+                    extensions.push(factor);
+                }
+            }
+            (roots, extensions)
         } else {
-            values.push(poly::resultant(&d, &shifted)?);
+            (rational_roots_of(&minimal)?, Vec::new())
+        };
+        let mut logs = Vec::new();
+        let mut out = f.clone();
+        for c in roots {
+            let shifted = poly::sub(&residue, &[Elem::from_q(&c)]);
+            let factor = poly::gcd(&d, &shifted);
+            if poly::degree(&factor).is_none_or(|degree| degree == 0) {
+                continue;
+            }
+            let factor = poly::monic(&factor);
+            let argument = Elem::ratio(level, factor, vec![Elem::one_at(level - 1)])?;
+            let term = LogTerm::Rational(c, argument);
+            out = out.sub(&term.derivative(tower)?);
+            logs.push(term);
         }
-    }
-    let interpolated = interpolate(&values)?;
-    if interpolated.iter().all(Coeff::is_zero) {
-        return Some((Vec::new(), f.clone()));
-    }
-    let roots = rational_roots_of(&interpolated)?;
-    if roots.is_empty() {
-        return None;
-    }
-    let mut logs = Vec::new();
-    let mut out = f.clone();
-    for c in roots {
-        let shifted = poly::sub(a, &poly::scale(&e, &Elem::from_q(&c)));
-        let factor = poly::gcd(&d, &shifted);
-        if poly::degree(&factor).is_none_or(|degree| degree == 0) {
-            continue;
+        for factor in algebraic {
+            crate::cancellation::checkpoint().ok()?;
+            if let Some(extension) = AlgebraicLog::from_residue(factor, &d, &residue, level) {
+                let term = LogTerm::Algebraic(extension);
+                out = out.sub(&term.derivative(tower)?);
+                logs.push(term);
+            }
         }
-        let factor = poly::monic(&factor);
-        let argument = Elem::ratio(level, factor, vec![Elem::one_at(level - 1)])?;
-        let derivative = argument.deriv(tower).mul(&argument.inv()?);
-        out = out.sub(&Elem::from_q(&c).mul(&derivative));
-        logs.push((c, argument));
+        Some((logs, out))
     }
-    Some((logs, out))
+}
+
+/// Minimal polynomial of multiplication by the residue element in the
+/// normal squarefree residue algebra. Incremental elimination of its
+/// powers avoids one potentially large resultant per interpolation point.
+pub(super) fn residue_polynomial(
+    residue: &[Elem],
+    modulus: &[Elem],
+) -> Option<Vec<Elem>> {
+    poly::residue_minimal_polynomial(residue, modulus, MAX_RESIDUE_DEGREE)
 }
 
 /// Rational roots of a polynomial over the coefficient field, found after
 /// clearing the denominators of its coefficients.
-fn rational_roots_of(coefficients: &[Elem]) -> Option<Vec<Q>> {
+pub(super) fn rational_roots_of(coefficients: &[Elem]) -> Option<Vec<Q>> {
     // The rational root finder factors the polynomial; a wide resultant is
     // left to the partial-fraction paths instead.
     if coefficients.len() > MAX_RESIDUE_DEGREE {
@@ -315,7 +377,7 @@ fn rational_roots_of(coefficients: &[Elem]) -> Option<Vec<Q>> {
         .map(Coeff::as_q)
         .collect::<Option<Vec<Q>>>()
     {
-        return Some(univariate::rational_roots(&rational));
+        return univariate::rational_roots_checked(&rational);
     }
     let mut denominators: Vec<Flat> = Vec::new();
     let mut fractions: Vec<(Flat, usize)> = Vec::with_capacity(coefficients.len());
@@ -367,42 +429,7 @@ fn rational_roots_of(coefficients: &[Elem]) -> Option<Vec<Q>> {
             return Some(Vec::new());
         }
     }
-    Some(univariate::rational_roots(&common))
-}
-
-/// Lagrange interpolation at the nodes `0, 1, ..., n`.
-fn interpolate(values: &[Elem]) -> Option<Vec<Elem>> {
-    if values.is_empty() {
-        return None;
-    }
-    let m = values.len() - 1;
-    let mut out = vec![Elem::zero(); m + 1];
-    for k in 0..=m {
-        let mut basis: Vec<Q> = vec![Q::from_integer(BigInt::from(1))];
-        let mut denominator = Q::from_integer(BigInt::from(1));
-        for j in 0..=m {
-            if j == k {
-                continue;
-            }
-            let node = Q::from_integer(BigInt::from(j));
-            let mut next = vec![Q::from_integer(BigInt::from(0)); basis.len() + 1];
-            for (i, c) in basis.iter().enumerate() {
-                next[i + 1] += c;
-                next[i] -= c * &node;
-            }
-            basis = next;
-            denominator *= Q::from_integer(BigInt::from(k)) - node;
-        }
-        let inv = denominator.recip();
-        for (i, c) in basis.iter().enumerate() {
-            if num_traits::Zero::is_zero(c) {
-                continue;
-            }
-            let scale = c * &inv;
-            out[i] = out[i].add(&values[k].mul(&Elem::Const(scale)));
-        }
-    }
-    Some(out)
+    univariate::rational_roots_checked(&common)
 }
 
 /// Builds the monomial `prod theta_v^{e_v}`.
@@ -564,17 +591,7 @@ fn poly_part_with(
         let i = *rows.get(mono)?;
         rhs[i] = c.clone();
     }
-    let solution = match flat::solve_q(&mut matrix, &mut rhs, scaled.len()) {
-        | Some(v) => v,
-        | None => {
-            eprintln!(
-                "DBG poly_part: singular, rows={} cols={}",
-                rows.len(),
-                scaled.len()
-            );
-            return None;
-        },
-    };
+    let solution = flat::solve_q(&mut matrix, &mut rhs, scaled.len())?;
     let mut out = Elem::zero_at(level);
     for (c, m) in solution.iter().zip(&monomials) {
         if num_traits::Zero::is_zero(c) {

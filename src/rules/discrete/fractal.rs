@@ -322,7 +322,10 @@ fn mandelbrot_orbit(
     Some(V::nodes(&out))
 }
 
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 fn mandelbrot_fixed_points(
     cx: &mut Cx<'_>,
     a: &[NodeId],
@@ -390,7 +393,10 @@ fn stability(
 }
 
 /// `(1/n) sum ln abs(f'(x_k))`, evaluated in floating point.
-#[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "intentional lint suppression"
+)] // signature is shared with the other rule-table entries / call sites
 fn numeric_lyapunov(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -770,7 +776,8 @@ fn moran_dimension(
     }
     let f = |d: f64| r.iter().map(|x| x.powf(d)).sum::<f64>() - 1.0;
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-    #[allow(clippy::while_float)] // bracket doubling, bounded by the `hi > 1e6` bail-out
+    #[allow(clippy::while_float, reason = "intentional lint suppression")]
+    // bracket doubling, bounded by the `hi > 1e6` bail-out
     while f(hi) > 0.0 {
         hi *= 2.0;
         if hi > 1e6 {

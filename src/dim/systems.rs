@@ -658,7 +658,11 @@ pub fn from_system(
     Ok(value * system.reduce(dimension)?.factor_f64(system))
 }
 
-#[allow(clippy::unwrap_used, clippy::panic)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "invariant guaranteed by preceding validation"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

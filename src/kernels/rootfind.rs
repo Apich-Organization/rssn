@@ -300,7 +300,7 @@ where
 /// [`RootError::Invalid`] for non-finite inputs, function or derivative values,
 /// or a non-positive tolerance.
 // Equality detects an unrepresentable step/interval endpoint, not approximate convergence.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn newton_bracketed<F: Fn(f64) -> f64, D: Fn(f64) -> f64>(
     f: F,
     df: D,

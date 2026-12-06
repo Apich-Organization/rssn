@@ -50,7 +50,8 @@
 #![allow(
     clippy::single_call_fn,
     clippy::too_many_lines,
-    clippy::missing_const_for_fn
+    clippy::missing_const_for_fn,
+    reason = "cohesive algorithm kept together for clarity"
 )]
 
 use super::Conditions;
@@ -150,7 +151,7 @@ struct Sl {
 }
 
 /// The problem from `a, b, α₀, β₀, α₁, β₁, N, p…, q…, w…`.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn parse(args: &[f64]) -> Option<Sl> {
     let (&a, &b) = (args.first()?, args.get(1)?);
     let ends = [*args.get(2)?, *args.get(3)?, *args.get(4)?, *args.get(5)?];
@@ -473,7 +474,8 @@ fn solved(
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "precision/range checked by caller invariants"
 )]
 fn index(m: f64) -> Option<u32> {
     if (1.0..=1e6).contains(&m) && m.fract() == 0.0 {
@@ -625,7 +627,10 @@ impl Sl {
     /// outwards from `b` to `a` with classical Runge–Kutta.
     ///
     /// `None` when the boundary condition at `b` is empty (`α₁ = β₁ = 0`).
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     fn m_function(
         &self,
         lambda: Complex,
@@ -800,7 +805,10 @@ struct AxisData {
 /// with general smooth coefficients on boxes (one to three space variables,
 /// `c` a sum of functions of single variables plus a constant), by the
 /// numeric Sturm–Liouville operators of each axis.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn solve(
     cx: &mut Cx<'_>,
     p: &Problem,

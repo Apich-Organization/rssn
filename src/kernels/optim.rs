@@ -512,7 +512,10 @@ pub fn nonlinear_cg<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
 /// steps and active-bound clamping.
 // The established slice API keeps objective, gradient, bounds and work controls
 // independent; bundling them would break callers without changing the method.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn lbfgs_b<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
     f: F,
     grad: Option<&G>,
@@ -1931,7 +1934,10 @@ fn tableau_pivot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn simplex_core(
     c: &[f64],
     a: &[Vec<f64>],

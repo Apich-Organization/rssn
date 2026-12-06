@@ -124,7 +124,10 @@ impl Default for HomotopyOptions {
 
 /// A classified path endpoint.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // independent public status flags (at_infinity, singular, converged, suspect)
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)] // independent public status flags (at_infinity, singular, converged, suspect)
 pub struct PathEnd {
     /// Affine coordinates `(re, im)` (NaN for points at infinity).
     pub x: Vec<(f64, f64)>,

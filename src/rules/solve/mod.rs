@@ -266,11 +266,11 @@ mod normalize;
 mod numeric;
 pub(crate) mod qe;
 mod qe_alg;
-mod qe_cad;
+pub(crate) mod qe_cad;
 mod qe_field;
 mod qe_formula;
 mod qe_impl;
-mod qe_poly;
+pub(crate) mod qe_poly;
 mod quintic;
 mod symbolic;
 mod system;
@@ -834,7 +834,10 @@ pub(crate) fn principal_branch_condition() -> Condition {
 
 /// What a root as written requires of a parameter expression.
 #[derive(Copy, Clone, Debug, Default)]
-#[allow(clippy::struct_excessive_bools)] // four independent side conditions, not a state machine
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)] // four independent side conditions, not a state machine
 struct Need {
     /// `e != 0`: `e` is in a denominator.
     nonzero: bool,

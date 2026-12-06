@@ -17,6 +17,8 @@
     clippy::nursery
 )]
 
+use std::borrow::Cow;
+
 use num_bigint::BigInt;
 
 use super::Q;
@@ -106,12 +108,13 @@ impl Coeff for Q {
         &self,
         e: i64,
     ) -> Option<Self> {
-        if e >= 0 {
-            Some(num_traits::pow::pow(self.clone(), usize::try_from(e).ok()?))
+        let exponent = usize::try_from(e.unsigned_abs()).ok()?;
+        let base = if e < 0 {
+            self.inv()?
         } else {
-            self.inv()
-                .map(|v| num_traits::pow::pow(v, usize::try_from(-e).unwrap_or(0)))
-        }
+            self.clone()
+        };
+        Some(num_traits::pow::pow(base, exponent))
     }
 
     fn from_q(value: &Q) -> Self {
@@ -160,7 +163,7 @@ impl Elem {
             Self::Ext(Ext {
                 depth,
                 num: Vec::new(),
-                den: vec![Self::one_at(depth - 1)],
+                den: vec![Self::one()],
             })
         }
     }
@@ -169,11 +172,10 @@ impl Elem {
         if depth == 0 {
             Self::Const(Q::from_integer(BigInt::from(1)))
         } else {
-            let inner = Self::one_at(depth - 1);
             Self::Ext(Ext {
                 depth,
-                num: vec![inner.clone()],
-                den: vec![inner],
+                num: vec![Self::one()],
+                den: vec![Self::one()],
             })
         }
     }
@@ -183,12 +185,10 @@ impl Elem {
         if depth == 0 {
             return Self::zero_at(0);
         }
-        let zero = Self::zero_at(depth - 1);
-        let one = Self::one_at(depth - 1);
         Self::Ext(Ext {
             depth,
-            num: vec![zero, one.clone()],
-            den: vec![one],
+            num: vec![Self::zero(), Self::one()],
+            den: vec![Self::one()],
         })
     }
 
@@ -203,16 +203,15 @@ impl Elem {
         if self.is_zero() {
             return Self::zero_at(depth);
         }
-        let mut out = self.clone();
-        for level in out.depth() + 1..=depth {
-            let one = Self::one_at(level - 1);
-            out = Self::Ext(Ext {
-                depth: level,
-                num: vec![out],
-                den: vec![one],
-            });
-        }
-        out
+        // A coefficient can belong to any earlier field. Inserting a
+        // constant fraction at every intermediate level used to duplicate
+        // two representations of 1 per level and made deep towers expensive
+        // before any polynomial work started.
+        Self::Ext(Ext {
+            depth,
+            num: vec![self.clone()],
+            den: vec![Self::one()],
+        })
     }
 
     /// Numerator and denominator as polynomials in the top generator.
@@ -292,19 +291,25 @@ impl Elem {
         if den.is_empty() {
             return None;
         }
+        if num.is_empty() {
+            return Some(Self::zero_at(depth));
+        }
+        if num == den {
+            return Some(Self::one_at(depth));
+        }
         if den.len() == 1 {
             if den[0].is_one() {
                 return Some(Self::Ext(Ext {
                     depth,
                     num,
-                    den: vec![Self::one_at(depth - 1)],
+                    den: vec![Self::one()],
                 }));
             }
             let inv = den[0].inv()?;
             return Some(Self::Ext(Ext {
                 depth,
                 num: poly::scale(&num, &inv),
-                den: vec![Self::one_at(depth - 1)],
+                den: vec![Self::one()],
             }));
         }
         let g = poly::gcd(&num, &den);
@@ -321,7 +326,7 @@ impl Elem {
             return Some(Self::Ext(Ext {
                 depth,
                 num: poly::scale(&num, &inv),
-                den: vec![Self::one_at(depth - 1)],
+                den: vec![Self::one()],
             }));
         }
         match den.last().and_then(Coeff::inv) {
@@ -334,6 +339,51 @@ impl Elem {
             },
             | None => None,
         }
+    }
+
+    fn quotient<'a>(
+        polynomial: &'a [Self],
+        divisor: &[Self],
+    ) -> Option<Cow<'a, [Self]>> {
+        if matches!(divisor, [unit] if unit.is_one()) {
+            Some(Cow::Borrowed(polynomial))
+        } else {
+            poly::exact_div(polynomial, divisor).map(Cow::Owned)
+        }
+    }
+
+    fn reduced_sum(
+        depth: usize,
+        an: &[Self],
+        ad: &[Self],
+        bn: &[Self],
+        bd: &[Self],
+    ) -> Option<Self> {
+        let common = poly::checked_gcd(ad, bd)?;
+        let a_coprime = Self::quotient(ad, &common)?;
+        let b_coprime = Self::quotient(bd, &common)?;
+        let numerator = poly::add(&poly::mul(an, &b_coprime), &poly::mul(bn, &a_coprime));
+        if numerator.is_empty() {
+            return Some(Self::zero_at(depth));
+        }
+        // Reduced input fractions imply that the new numerator is coprime
+        // to both ad/common and bd/common. Only common can still cancel.
+        // The fraction retains a monic denominator.
+        let removable = poly::checked_gcd(&numerator, &common)?;
+        let den = poly::mul(&Self::quotient(ad, &removable)?, &b_coprime);
+        let num = Self::quotient(&numerator, &removable)?.into_owned();
+        Some(Self::Ext(Ext { depth, num, den }))
+    }
+
+    fn cancel_pair<'a>(
+        num: &'a [Self],
+        den: &'a [Self],
+    ) -> Option<(Cow<'a, [Self]>, Cow<'a, [Self]>)> {
+        if num.len() <= 1 || den.len() <= 1 {
+            return Some((Cow::Borrowed(num), Cow::Borrowed(den)));
+        }
+        let common = poly::checked_gcd(num, den)?;
+        Some((Self::quotient(num, &common)?, Self::quotient(den, &common)?))
     }
 }
 
@@ -384,6 +434,15 @@ impl Coeff for Elem {
         if bn.is_empty() {
             return a;
         }
+        if ad == bd {
+            return Self::ratio(depth, poly::add(an, bn), ad.to_vec()).unwrap_or(a);
+        }
+        if ad.len() > 1
+            && bd.len() > 1
+            && let Some(sum) = Self::reduced_sum(depth, an, ad, bn, bd)
+        {
+            return sum;
+        }
         let num = poly::add(&poly::mul(an, bd), &poly::mul(bn, ad));
         let den = poly::mul(ad, bd);
         Self::ratio(depth, num, den).unwrap_or_else(|| a.clone())
@@ -429,6 +488,20 @@ impl Coeff for Elem {
         if an.is_empty() || bn.is_empty() {
             return Self::zero_at(depth);
         }
+        // The input fractions are reduced and their denominators are
+        // monic. Cross cancellation suffices to keep the product reduced.
+        // If neither pair has a nonconstant numerator and denominator,
+        // retain the polynomial and scalar path below.
+        if ((an.len() > 1 && bd.len() > 1) || (bn.len() > 1 && ad.len() > 1))
+            && let (Some((an, bd)), Some((bn, ad))) =
+                (Self::cancel_pair(an, bd), Self::cancel_pair(bn, ad))
+        {
+            return Self::Ext(Ext {
+                depth,
+                num: poly::mul(&an, &bn),
+                den: poly::mul(&ad, &bd),
+            });
+        }
         let num = poly::mul(an, bn);
         let den = poly::mul(ad, bd);
         Self::ratio(depth, num, den).unwrap_or_else(|| Self::zero_at(depth))
@@ -456,14 +529,21 @@ impl Coeff for Elem {
         &self,
         e: i64,
     ) -> Option<Self> {
-        let base = if e < 0 {
+        let mut base = if e < 0 {
             self.inv()?
         } else {
             self.clone()
         };
+        let mut exponent = e.unsigned_abs();
         let mut acc = Self::one_at(base.depth());
-        for _ in 0..e.unsigned_abs() {
-            acc = acc.mul(&base);
+        while exponent > 0 {
+            if exponent & 1 == 1 {
+                acc = acc.mul(&base);
+            }
+            exponent >>= 1;
+            if exponent > 0 {
+                base = base.mul(&base);
+            }
         }
         Some(acc)
     }
@@ -504,36 +584,15 @@ impl Coeff for Elem {
             | Self::Const(_) => Self::zero(),
             | Self::Ext(e) => {
                 let d = e.depth;
-                let (a, b) = tower.monomial(d);
-                let num_d = poly_derivative(&e.num, &a, &b, tower);
-                let den_d = poly_derivative(&e.den, &a, &b, tower);
+                let num_d = poly::derivative_x(&e.num, d, tower);
+                if e.den.len() == 1 && e.den[0].is_one() {
+                    return Self::ratio(d, num_d, vec![Self::one()]).unwrap_or_else(Self::zero);
+                }
+                let den_d = poly::derivative_x(&e.den, d, tower);
                 let num = poly::sub(&poly::mul(&num_d, &e.den), &poly::mul(&e.num, &den_d));
                 let den = poly::mul(&e.den, &e.den);
                 Self::ratio(d, num, den).unwrap_or_else(Self::zero)
             },
         }
     }
-}
-
-/// `d/dx` of a polynomial in `theta` with `theta' = a*theta + b`.
-fn poly_derivative(
-    p: &[Elem],
-    a: &Elem,
-    b: &Elem,
-    tower: &super::tower::Tower,
-) -> Vec<Elem> {
-    let mut out = Vec::with_capacity(p.len());
-    for (i, c) in p.iter().enumerate() {
-        let mut term = c.deriv(tower);
-        if i > 0 {
-            let k = Elem::Const(Q::from_integer(BigInt::from(i)));
-            term = term.add(&k.mul(&a.mul(c)));
-        }
-        if let Some(next) = p.get(i + 1) {
-            let k = Elem::Const(Q::from_integer(BigInt::from(i + 1)));
-            term = term.add(&k.mul(&b.mul(next)));
-        }
-        out.push(term);
-    }
-    poly::trim(out)
 }

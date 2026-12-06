@@ -404,12 +404,17 @@ fn local_guard(guard: &super::rule::Guard) -> bool {
         | Guard::Negative(_)
         | Guard::NonNegative(_)
         | Guard::Real(_)
+        | Guard::Holds(_)
+        | Guard::Prop(_)
         | Guard::Custom(_) => false,
     }
 }
 
 /// Applies what a kernel found out about `node`; whether the graph changed.
-#[allow(clippy::needless_pass_by_value)] // `Outcome` is a small value type
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "small Copy/value type passed by value"
+)] // `Outcome` is a small value type
 fn apply_outcome(
     graph: &mut Graph,
     node: NodeId,
@@ -417,9 +422,9 @@ fn apply_outcome(
 ) -> bool {
     match outcome {
         | Outcome::Pass => false,
-        | Outcome::Equal(other) => graph.union(node, other),
+        | Outcome::Equal(other) => graph.commit_proposed_equality(node, other),
         | Outcome::Pinned(other) => {
-            let merged = graph.union(node, other);
+            let merged = graph.commit_proposed_equality(node, other);
             graph.pin(other);
             merged
         },
@@ -655,10 +660,17 @@ impl RunReachability {
         &mut self,
         graph: &Graph,
         roots: &[NodeId],
+        env: &Env,
     ) -> &[ClassId] {
         let revision = graph.revision();
         if self.revision != Some(revision) {
-            reachable_into(graph, roots, &mut self.scratch, &mut self.classes);
+            reachable_into(
+                graph,
+                roots,
+                &mut self.scratch,
+                &mut self.classes,
+                Some(env),
+            );
             self.revision = Some(revision);
         }
         &self.classes
@@ -981,6 +993,9 @@ impl Engine {
                 solved: false,
             };
         }
+        if graph.certified_search && !env.numeric && !graph.traces_proofs() {
+            graph.begin_proof_trace();
+        }
         let start = Instant::now();
         let unions_at_start = graph.union_count();
         let mut states = RuleStates::new(self.program.rules.len());
@@ -1013,6 +1028,7 @@ impl Engine {
         let mut iterations = 0;
         let mut best_cost = u64::MAX;
         let mut stalled = 0_usize;
+        let mut last_prop_nodes = usize::MAX;
         'run: for iteration in 0..budget.max_iterations {
             if crate::cancellation::is_cancelled() {
                 stop = Stop::Cancelled;
@@ -1056,6 +1072,7 @@ impl Engine {
                 progress |= Self::windows(
                     graph,
                     roots,
+                    env,
                     budget,
                     &normalizing,
                     normalizing_index,
@@ -1079,13 +1096,21 @@ impl Engine {
                 &mut tier_ws,
             );
             graph.rebuild();
+            if iteration == 0 || progress || graph.len() != last_prop_nodes {
+                let classes = reachability.classes(graph, roots, env).to_vec();
+                if propagate_props(graph, &classes) {
+                    progress = true;
+                    graph.rebuild();
+                }
+                last_prop_nodes = graph.len();
+            }
 
             if crate::cancellation::is_cancelled() {
                 stop = Stop::Cancelled;
                 break;
             }
             if env.numeric {
-                let classes = reachability.classes(graph, roots);
+                let classes = reachability.classes(graph, roots, env);
                 progress |= propagate_witnesses(graph, classes);
             }
             if goal.reached(graph, roots, env) {
@@ -1138,7 +1163,7 @@ impl Engine {
                         extractor.cost(graph, r).map(|c| acc.saturating_add(c))
                     })
                 };
-                let classes = reachability.classes(graph, roots);
+                let classes = reachability.classes(graph, roots, env);
                 let cost = total(&Extractor::for_classes(graph, classes, &ClosedForm), graph)
                     .or_else(|| {
                         total(&Extractor::for_classes(graph, classes, &SizeCost), graph)
@@ -1169,7 +1194,7 @@ impl Engine {
         let solved = if stop == Stop::Cancelled {
             false
         } else {
-            let classes = reachability.classes(graph, roots);
+            let classes = reachability.classes(graph, roots, env);
             let closed = Extractor::for_classes(graph, classes, &ClosedForm);
             roots.iter().all(|&r| closed.cost(graph, r).is_some())
         };
@@ -1215,7 +1240,10 @@ impl Engine {
 
     /// Applies every unbanned rule of `tier` once. Returns whether anything
     /// changed.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn apply_tier(
         &self,
         graph: &mut Graph,
@@ -1244,7 +1272,7 @@ impl Engine {
         }
         ws.present_ops.clear();
         ws.present.clear();
-        for &class in reachability.classes(graph, roots) {
+        for &class in reachability.classes(graph, roots, env) {
             if crate::cancellation::is_cancelled() {
                 return false;
             }
@@ -1424,9 +1452,7 @@ impl Engine {
                                 if crate::cancellation::is_cancelled() {
                                     return changed;
                                 }
-                                if let Some(new) = rewrite.build(graph, m)
-                                    && graph.union(m.root, new)
-                                {
+                                if rewrite.apply(graph, m) {
                                     state.applied = state.applied.saturating_add(1);
                                     changed = true;
                                 }
@@ -1603,10 +1629,14 @@ impl Engine {
     }
 
     /// Optimises one window per root and per shared class, children first.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn windows(
         graph: &mut Graph,
         roots: &[NodeId],
+        env: &Env,
         budget: &Budget,
         normalizing: &[&Rewrite],
         normalizing_index: &RewriteIndex<'_>,
@@ -1618,7 +1648,7 @@ impl Engine {
         if normalizing.is_empty() && passes.is_empty() {
             return false;
         }
-        let classes = reachability.classes(graph, roots);
+        let classes = reachability.classes(graph, roots, env);
         let extractor = Extractor::for_classes(graph, classes, &SizeCost);
         let mut root_stack = [ClassId::NONE; 8];
         let mut root_set = super::id::FastSet::default();
@@ -1702,6 +1732,7 @@ impl Engine {
             }
             if steps > 0 {
                 let out = window.commit(graph);
+                window.record_committed_proof(graph);
                 done.insert(out, epoch);
                 changed |= graph.union(term, out);
             }
@@ -1718,7 +1749,7 @@ struct TermTouchedScratch {
 }
 
 /// The latest epoch at which a class of the concrete term `term` changed.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn term_touched_into(
     graph: &Graph,
     term: NodeId,
@@ -1736,6 +1767,81 @@ fn term_touched_into(
         scratch.stack.extend_from_slice(graph.children(node));
     }
     latest
+}
+
+/// Propagates proposition truth values (`True`/`False` co-graph) across
+/// reachable classes so conditional rewrites guarded by them unlock.
+fn propagate_props(
+    graph: &mut Graph,
+    classes: &[ClassId],
+) -> bool {
+    let mut changed = false;
+    let eq_op = core::EQ;
+    let gt_op = graph.ops().lookup("gt");
+    let lt_op = graph.ops().lookup("lt");
+    let ge_op = graph.ops().lookup("ge");
+    let ne_op = graph.ops().lookup("ne");
+    let and_op = graph.ops().lookup("and");
+    let not_op = graph.ops().lookup("not");
+
+    let mut to_true = Vec::new();
+    let mut to_false = Vec::new();
+    let mut to_union = Vec::new();
+
+    for &class in classes {
+        let Some(rep) = graph.enodes(class).next() else {
+            continue;
+        };
+        let is_true_class = graph.is_true(rep);
+        let is_false_class = graph.is_false(rep);
+
+        for enode in graph.enodes(class) {
+            let op = graph.op(enode);
+            let kids = graph.children(enode);
+            if op == eq_op && kids.len() == 2 {
+                if is_true_class && !graph.same(kids[0], kids[1]) {
+                    to_union.push((kids[0], kids[1]));
+                } else if !is_true_class && graph.same(kids[0], kids[1]) {
+                    to_true.push(enode);
+                }
+            } else if Some(op) == and_op && is_true_class {
+                for &k in kids {
+                    if !graph.is_true(k) {
+                        to_true.push(k);
+                    }
+                }
+            } else if Some(op) == not_op && kids.len() == 1 {
+                if is_true_class && !graph.is_false(kids[0]) {
+                    to_false.push(kids[0]);
+                } else if is_false_class && !graph.is_true(kids[0]) {
+                    to_true.push(kids[0]);
+                }
+            } else if !is_true_class && kids.len() == 2 {
+                let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
+                if rhs_zero {
+                    let f = graph.facts(kids[0]);
+                    let holds = (Some(op) == gt_op && f.has(super::facts::Facts::POSITIVE))
+                        || (Some(op) == lt_op && f.has(super::facts::Facts::NEGATIVE))
+                        || (Some(op) == ge_op && f.has(super::facts::Facts::NONNEGATIVE))
+                        || (Some(op) == ne_op && f.has(super::facts::Facts::NONZERO));
+                    if holds {
+                        to_true.push(enode);
+                    }
+                }
+            }
+        }
+    }
+
+    for (a, b) in to_union {
+        changed |= graph.union(a, b);
+    }
+    for n in to_true {
+        changed |= graph.assert_prop_true(n);
+    }
+    for n in to_false {
+        changed |= graph.assert_prop_false(n);
+    }
+    changed
 }
 
 /// Computes numeric witnesses bottom-up for every reachable class whose
@@ -1842,13 +1948,16 @@ mod tests {
         let root = graph.parse("(a + b) * c").unwrap_or(NodeId::NONE);
         let roots = [root];
         let mut reachability = RunReachability::default();
-        let before = reachability.classes(&graph, &roots);
+        let before = reachability.classes(&graph, &roots, &Env::symbolic());
         assert_eq!(before, reachable(&graph, &roots));
         assert_eq!(before.len(), 5);
         let literal = graph.num(Number::from(2));
         assert!(graph.union(root, literal));
         graph.rebuild();
-        assert_eq!(reachability.classes(&graph, &roots), [graph.find(root)]);
+        assert_eq!(
+            reachability.classes(&graph, &roots, &Env::symbolic()),
+            [graph.find(root)]
+        );
     }
 
     /// Folds sums, products and powers of literal numbers.

@@ -122,6 +122,7 @@ pub struct StoredAnswer {
     pub reduced: bool,
     pub dimension: Option<Dimension>,
     pub diagnostics: Vec<DimError>,
+    pub scope_support: Option<crate::graph::EqualitySupport>,
     pub report: Report,
 }
 
@@ -200,7 +201,7 @@ impl std::fmt::Write for Blake3Fmt<'_> {
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn compute_fingerprint(
     config: &Config,
     with_budget: bool,
@@ -210,6 +211,8 @@ fn compute_fingerprint(
         target,
         bindings,
         assumptions,
+        deduction,
+        capture_support,
         budget,
         dimension_mode,
         dimension_assumptions,
@@ -227,7 +230,7 @@ fn compute_fingerprint(
             hasher.update(&tolerance.to_le_bytes());
         },
     }
-    hasher.update(&[u8::from(*bypass_dimensions)]);
+    hasher.update(&[u8::from(*bypass_dimensions), u8::from(*capture_support)]);
     {
         let mut sink = Blake3Fmt(&mut hasher);
         let _ = write!(sink, "m={dimension_mode:?};");
@@ -246,6 +249,12 @@ fn compute_fingerprint(
         hasher.update(name.as_bytes());
         let mut sink = Blake3Fmt(&mut hasher);
         let _ = write!(sink, "{facts:?}");
+    }
+    if let Some(context) = deduction {
+        let encoded = format!("{context:?}");
+        hasher.update(b"r");
+        hasher.update(&(encoded.len() as u64).to_le_bytes());
+        hasher.update(encoded.as_bytes());
     }
     for (name, dim) in dimension_assumptions {
         hasher.update(b"d");
@@ -285,6 +294,8 @@ pub(super) fn fingerprint(
     let is_default_no_budget = !with_budget
         && config.bindings.is_empty()
         && config.assumptions.is_empty()
+        && config.deduction.is_none()
+        && !config.capture_support
         && config.dimension_assumptions.is_empty()
         && config.dimension_terms.is_empty()
         && config.base_dimensions.is_empty()
@@ -479,7 +490,10 @@ impl ComputeCache {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod tests {
     use crate::api::CachePolicy;
     use crate::api::ComputeError;

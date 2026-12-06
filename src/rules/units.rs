@@ -309,7 +309,10 @@ impl Units<'_, '_> {
         Some(result)
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn eval_operator(
         &mut self,
         term: NodeId,

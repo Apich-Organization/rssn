@@ -84,12 +84,20 @@
 // The sieve hot loops index fixed-size arrays in step with their formulas
 // and do index arithmetic that is bounded by the array lengths; the code
 // reads closest to the mathematical description this way.
-#![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 // The helpers below are small, named pieces of the algorithm and are used
 // from exactly one place; splitting them further would obscure the flow.
-#![allow(clippy::single_call_fn)]
+#![allow(clippy::single_call_fn, reason = "factored helper for readability")]
 // Prime and exponent counts become float limits for the logarithmic sieve.
-#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "precision/range checked by caller invariants"
+)]
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -700,7 +708,10 @@ fn sieve_polynomial(
     output
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn sieve_range(
     n: &BigInt,
     polynomial: &Polynomial,

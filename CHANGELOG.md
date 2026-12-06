@@ -6,6 +6,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+### Added
+
+- The symbolic Session analyzes supported mixed differential towers with checked primitives, exact residuals, and replayable obstructions. Trager reductions cover supported absolute and relative algebraic curves, and registered identities extend selected residuals to special functions. [Integration and proof guide](docs/SYMBOLIC_REASONING.md)
+- Scoped exact-real and analytic premises feed an independent checker and the e-graph's conditional rewrite path. Typed higher-order search has explicit limits, checked binders and quantifiers, and reports the provenance of accepted equalities. [Architecture](ARCHITECTURE.md#scoped-deduction-and-integration-decisions)
+- Fubini, Tonelli and convergence decisions share a checkable measure model with dependent bounds, weighted and restricted products, some joint singularities, and finite conditional measures. [Finite joint measures](docs/FINITE_JOINT_MEASURES.md)
+- Operator contracts apply to pinned and dynamic calls, and an independent executable LIR check verifies binary64 requirements and return facts before specialization.
+
+### Fixed
+
+- The optimizer uses the Basin 4.0 state and projected-tolerance APIs. It reports the selected evaluated record when available and preserves the final iterate when the solver has no evaluated selection. [Optimizer tests](tests/kernels/optimize.rs)
+
 ## [0.3.0]
 
 ### Added

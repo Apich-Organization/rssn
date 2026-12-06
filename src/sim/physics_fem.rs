@@ -47,7 +47,7 @@ mod cartesian;
 pub use cartesian::PreparedCartesianPoisson;
 
 /// A struct for Gaussian quadrature.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GaussQuadrature {
     points: Vec<f64>,
@@ -194,7 +194,7 @@ where
 ///
 /// This function will return an error if the underlying `solve_poisson_2d` function
 /// encounters an error.
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "intentional lint suppression")]
 pub fn simulate_2d_poisson_scenario() -> Result<Vec<f64>, String> {
     const N_ELEMENTS: usize = 20;
 
@@ -232,7 +232,7 @@ where
 ///
 /// This function will return an error if the underlying `solve_poisson_3d` function
 /// encounters an error.
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, reason = "intentional lint suppression")]
 pub fn simulate_3d_poisson_scenario() -> Result<Vec<f64>, String> {
     const N_ELEMENTS: usize = 10;
 

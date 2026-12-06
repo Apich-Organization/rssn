@@ -2700,7 +2700,7 @@ fn small(n: &BigInt) -> Option<u64> {
     n.to_u64().filter(|&v| v >= 1)
 }
 
-#[allow(clippy::unnecessary_wraps)] // used as a `fn(T) -> Option<Value>` in `and_then`
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // used as a `fn(T) -> Option<Value>` in `and_then`
 fn int(v: impl Into<BigInt>) -> Option<Value> {
     Some(Value::Int(v.into()))
 }
@@ -2968,7 +2968,10 @@ fn farey(order: u64) -> Vec<Vec<BigInt>> {
     out
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let unary = |name: &str| OpDescriptor::new(name, Arity::Fixed(1));
     let binary = |name: &str| OpDescriptor::new(name, Arity::Fixed(2));

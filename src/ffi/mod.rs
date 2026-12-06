@@ -145,7 +145,7 @@
 //! [`rssn_callback_new_for`]: crate::ffi::rssn_callback_new_for
 
 // The C ABI necessarily dereferences raw pointers handed in by the caller.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 
 mod callback;
 mod compute;

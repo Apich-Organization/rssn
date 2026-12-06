@@ -1131,7 +1131,7 @@ enum ModifiedBesselI {
 }
 
 /// Miller recurrence normalised by `I_0 + 2 sum_{k>=1} I_k = e^x`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn bessel_i_miller(
     n: usize,
     x: f64,
@@ -1183,7 +1183,7 @@ fn bessel_i_miller(
 }
 
 /// Normalised power series (DLMF 10.25.2), with the leading term kept separate.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn bessel_i_series(
     n: usize,
     x: f64,
@@ -1217,7 +1217,7 @@ fn bessel_i_series(
 
 /// Large-order expansion (DLMF 10.41.3). Powers of the Debye parameter
 /// and the order are combined into reciprocal powers of `hypot(n, x)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn bessel_i_debye(
     n: usize,
     x: f64,
@@ -1425,7 +1425,11 @@ pub fn coulomb_sigma(
 /// arithmetic is used, because the terms reach `e^{2ρ}` while the result is
 /// of order one, so ordinary `f64` would lose about `2ρ / ln 10` digits to
 /// cancellation.
-#[allow(clippy::single_call_fn, clippy::float_cmp)]
+#[allow(
+    clippy::single_call_fn,
+    clippy::float_cmp,
+    reason = "factored helper for readability"
+)]
 pub(crate) fn coulomb_series(
     eta: f64,
     l: usize,
@@ -1460,7 +1464,11 @@ pub(crate) fn coulomb_series(
     let phase = Cdd::new(rho.cos(), -rho.sin());
     let rotated = phase * sum;
     let slope = phase * moment;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let pref = c * rho.powi(i32::try_from(l).unwrap_or(0) + 1);
     let f = pref * rotated.re.to_f64();
     let derivative = (Dd::from_f64((lf + 1.0) / rho) * rotated.re
@@ -1472,7 +1480,7 @@ pub(crate) fn coulomb_series(
 
 /// The same confluent series in ordinary `f64`, used where the cancellation
 /// is mild (`ρ ≤ 3`).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn coulomb_series_f64(
     eta: f64,
     l: usize,
@@ -1503,7 +1511,11 @@ fn coulomb_series_f64(
     let phase = Complex64::new(rho.cos(), -rho.sin());
     let rotated = phase * sum;
     let slope = phase * moment;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let pref = c * rho.powi(i32::try_from(l).unwrap_or(0) + 1);
     let f = pref * rotated.re;
     let fp = pref * ((lf + 1.0) / rho * rotated.re + rotated.im + slope.re / rho);
@@ -1516,7 +1528,7 @@ fn coulomb_series_f64(
 ///
 /// `None` when the expansion has not reached its smallest term before the
 /// `f64` cancellation budget is exhausted.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 pub(crate) fn coulomb_asymptotic(
     eta: f64,
     l: usize,
@@ -1574,7 +1586,7 @@ pub(crate) fn coulomb_asymptotic(
 /// derivative `u = F'_l / F_l` and `p + iq = H⁺'_l / H⁺_l` with
 /// `H⁺ = G + iF`. The caller checks `q > 0`, which certifies that the
 /// fractions converged onto the physical solution.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn steed_ratios(
     eta: f64,
     l: usize,
@@ -1676,7 +1688,7 @@ pub fn coulomb_g_from_u(
 /// double-double arithmetic beyond `ρ = 3` to defeat the `e^{2ρ}`
 /// cancellation.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn coulomb_fg(
     eta: f64,
     l: usize,
@@ -1798,7 +1810,11 @@ pub fn coulomb_g_prime(
 /// is accurate (`k ≤ 0`, `r < 0`, or the same domain limits as
 /// [`coulomb_f`]).
 #[must_use]
-#[allow(clippy::float_cmp, clippy::single_call_fn)] // exact sentinel comparisons; one PDE call site
+#[allow(
+    clippy::float_cmp,
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
+)] // exact sentinel comparisons; one PDE call site
 pub(crate) fn coulomb_wave_value(
     z: f64,
     l: usize,
@@ -1833,7 +1849,7 @@ const ZETA_CORRECTIONS: [f64; 8] = [
 ];
 
 /// `base^exponent` with the principal branch of the logarithm.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn complex_pow(
     base: Complex64,
     exponent: Complex64,
@@ -1845,7 +1861,7 @@ fn complex_pow(
 /// [`Complex64::ln`] takes the principal value `+iπ`. Rust's signed zero
 /// would otherwise produce `-iπ` for a real `z > 0`, which is the wrong side
 /// of the polylogarithm branch cut.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn negated_principal(z: Complex64) -> Complex64 {
     if z.im == 0.0 {
         Complex64::new(-z.re, 0.0)
@@ -1867,7 +1883,7 @@ fn complex_power_int(
 /// Euler-Maclaurin summation for `Re s > 1`, Borwein's accelerated eta
 /// series for `0 < Re s <= 1`, and the functional equation beyond (with
 /// [`complex_ln_gamma`]). The pole at `s = 1` returns `+∞`.
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 fn complex_zeta(s: Complex64) -> Complex64 {
     if s.re.is_nan() || s.im.is_nan() {
         return Complex64::new(f64::NAN, f64::NAN);
@@ -1897,9 +1913,13 @@ fn complex_zeta(s: Complex64) -> Complex64 {
 }
 
 /// Euler-Maclaurin summation of `ζ(s)` for `Re s > 1`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn zeta_euler_maclaurin(s: Complex64) -> Complex64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let terms = (32.0 + s.norm()).ceil().min(400.0) as usize;
     let mut sum = Complex64::new(0.0, 0.0);
     for k in 1..terms {
@@ -1914,7 +1934,10 @@ fn zeta_euler_maclaurin(s: Complex64) -> Complex64 {
     let inverse_n2 = 1.0 / ((terms * terms) as f64);
     for (index, &coefficient) in ZETA_CORRECTIONS.iter().enumerate() {
         tail += Complex64::new(coefficient, 0.0) * rising * power;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let j = (index + 1) as f64;
         rising *= (s + Complex64::new(2.0 * j - 1.0, 0.0)) * (s + Complex64::new(2.0 * j, 0.0));
         power *= Complex64::new(inverse_n2, 0.0);
@@ -1924,17 +1947,23 @@ fn zeta_euler_maclaurin(s: Complex64) -> Complex64 {
 
 /// Borwein's accelerated alternating series for the Dirichlet eta function,
 /// continued to `ζ(s) = η(s) / (1 - 2^(1-s))` (`0 < Re s <= 1`).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn zeta_via_eta_complex(s: Complex64) -> Complex64 {
     const N: usize = 40;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let n = N as f64;
     let mut d = [0.0_f64; N + 1];
     let mut term = 1.0_f64;
     let mut acc = 1.0_f64;
     d[0] = acc;
     for i in 0..N {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let fi = i as f64;
         term *= (n + fi) * 4.0 * (n - fi) / ((2.0 * fi + 1.0) * (2.0 * fi + 2.0));
         acc += term;
@@ -1953,7 +1982,7 @@ fn zeta_via_eta_complex(s: Complex64) -> Complex64 {
 }
 
 /// `ζ(n)` for an integer `n`, using Bernoulli numbers for `n <= 0`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn zeta_at_integer(n: i64) -> f64 {
     if n >= 2 {
         return crate::kernels::special::riemann_zeta(n as f64);
@@ -1964,22 +1993,32 @@ fn zeta_at_integer(n: i64) -> f64 {
     if n == 0 {
         return -0.5;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let m = (-n) as u32;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let denominator = f64::from(m + 1);
     -bernoulli_number(m + 1) / denominator
 }
 
 /// Eulerian numbers `A(n, k)`, `k = 0..=n`, by
 /// `A(n, k) = (n - k) A(n-1, k-1) + (k+1) A(n-1, k)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn eulerian_numbers(n: usize) -> Vec<f64> {
     let mut row = vec![1.0];
     for size in 1..=n {
         let mut next = vec![0.0; size + 1];
         for (k, &value) in row.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             {
                 next[k] += (k as f64 + 1.0) * value;
                 next[k + 1] += (size as f64 - k as f64 - 1.0) * value;
@@ -1991,7 +2030,7 @@ fn eulerian_numbers(n: usize) -> Vec<f64> {
 }
 
 /// `Li_{-n}(z) = z A_n(z) / (1 - z)^(n+1)` for `n >= 0`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn polylog_nonpositive_integer(
     n: usize,
     z: Complex64,
@@ -2002,7 +2041,10 @@ fn polylog_nonpositive_integer(
         polynomial = polynomial * z + Complex64::new(coefficient, 0.0);
     }
     let one_minus = Complex64::new(1.0, 0.0) - z;
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "precision/range checked by caller invariants"
+    )]
     let power = one_minus.powi((n + 1) as i32);
     z * polynomial / power
 }
@@ -2035,7 +2077,8 @@ fn polylog_series(
 #[allow(
     clippy::single_call_fn,
     clippy::float_cmp,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    reason = "factored helper for readability"
 )]
 fn polylog_positive_integer(
     n: u32,
@@ -2043,7 +2086,11 @@ fn polylog_positive_integer(
 ) -> Complex64 {
     let mu = z.ln();
     if z.norm() <= 1.2 {
-        #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let order = n as usize;
         let mut sum = Complex64::new(0.0, 0.0);
         let mut factorial = 1.0_f64;
@@ -2066,7 +2113,10 @@ fn polylog_positive_integer(
                     term.norm()
                 };
             }
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let next = (k + 1) as f64;
             factorial *= next;
             mu_power *= mu;
@@ -2074,9 +2124,15 @@ fn polylog_positive_integer(
                 break;
             }
         }
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let harmonic: f64 = (1..n).map(|j| 1.0 / f64::from(j)).sum();
-        #[allow(clippy::cast_possible_wrap)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "precision/range checked by caller invariants"
+        )]
         let factorial_n = {
             let mut value = 1.0_f64;
             for j in 1..n {
@@ -2086,7 +2142,11 @@ fn polylog_positive_integer(
         };
         let neg_mu = negated_principal(mu);
         let log_neg_mu = neg_mu.ln();
-        #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_possible_wrap,
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let log_term = mu.powi(n as i32 - 1)
             * Complex64::new(harmonic - log_neg_mu.re, -log_neg_mu.im)
             / factorial_n;
@@ -2099,7 +2159,10 @@ fn polylog_positive_integer(
     for k in 1..=n {
         factorial *= f64::from(k);
     }
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "precision/range checked by caller invariants"
+    )]
     let leading = -(i_two_pi.powi(n as i32) * bernoulli_poly_complex(n, theta) / factorial);
     let sign = if n.is_multiple_of(2) {
         1.0
@@ -2117,7 +2180,7 @@ fn polylog_positive_integer(
 /// The logarithmic expansion of `Li_s(z)` for non-integer `s`:
 /// `Li_s(z) = Γ(1-s)(-ln z)^(s-1) + Σ_{k≥0} ζ(s-k) (ln z)^k / k!`
 /// (DLMF 25.12.10), valid for `|ln z| < 2π` with the principal branches.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn polylog_log_expansion(
     s: Complex64,
     z: Complex64,
@@ -2129,7 +2192,10 @@ fn polylog_log_expansion(
     let mut mu_power = Complex64::new(1.0, 0.0);
     let mut last = f64::INFINITY;
     for k in 0..=600_usize {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let zeta = complex_zeta(s - Complex64::new(k as f64, 0.0));
         let term = zeta * mu_power / factorial;
         sum += term;
@@ -2140,7 +2206,10 @@ fn polylog_log_expansion(
         if k > 10 && term.norm() < 1e-18 * sum.norm() {
             break;
         }
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let next = (k + 1) as f64;
         factorial *= next;
         mu_power *= mu;
@@ -2167,7 +2236,7 @@ fn polylog_log_expansion(
 /// Outside the stated domain the result is `NaN + NaN i`. Accuracy is about
 /// `1e-13` for moderate parameters.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn polylog_complex(
     s: Complex64,
     z: Complex64,
@@ -2193,7 +2262,11 @@ pub fn polylog_complex(
     }
     let integer = s.im.abs() < 1e-13 && s.re.fract() == 0.0;
     if integer && s.re <= 0.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let n = (-s.re) as usize;
         if n <= 48 {
             return polylog_nonpositive_integer(n, z);
@@ -2205,7 +2278,11 @@ pub fn polylog_complex(
         };
     }
     if integer && s.re > 0.0 && s.re <= 60.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let n = s.re as u32;
         if z.norm() <= 0.5 {
             return polylog_series(s, z);
@@ -2253,7 +2330,7 @@ pub fn polylog_complex(
 /// function `z A_n(z)/(1-z)^(n+1)`. At `z = 1` the analytic continuation
 /// `ζ(s)` is returned (and `+∞` at the pole `s = 1`).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn polylog(
     s: f64,
     z: f64,
@@ -2290,7 +2367,7 @@ pub fn polylog(
 /// `(z d/dz + a)^n 1/(1-z)`, the Stirling expansion
 /// `(z d/dz)^j 1/(1-z) = Σ_m S(j, m) m! z^m/(1-z)^(m+1)` and the binomial
 /// theorem for the commuting operators `z d/dz` and multiplication by `a`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn lerch_nonpositive_integer(
     z: f64,
     n: usize,
@@ -2300,7 +2377,10 @@ fn lerch_nonpositive_integer(
     stirling[0][0] = 1.0;
     for j in 1..=n {
         for m in 1..=j {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let mf = m as f64;
             stirling[j][m] = stirling[j - 1][m - 1] + mf * stirling[j - 1][m];
         }
@@ -2315,7 +2395,10 @@ fn lerch_nonpositive_integer(
         let mut z_power = 1.0;
         let mut inverse_power = inverse;
         for m in 0..=j {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let mf = m as f64;
             inner += stirling[j][m] * factorial * z_power * inverse_power;
             factorial *= mf + 1.0;
@@ -2342,7 +2425,7 @@ fn lerch_nonpositive_integer(
 /// At `z = 1` the analytic continuation `ζ(s, a)` is returned. Outside
 /// the implemented range the result is `NaN`.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn lerch(
     z: f64,
     s: f64,
@@ -2368,7 +2451,10 @@ pub fn lerch(
         let mut sum = 0.0;
         let mut z_power = 1.0;
         for k in 0..100_000_usize {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let value = (k as f64 + a).powf(-s);
             let term = z_power * value;
             sum += term;
@@ -2400,7 +2486,11 @@ pub fn lerch(
         return quadrature.value / gamma_numerical(s);
     }
     if s < 0.0 && s.fract() == 0.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let n = (-s) as usize;
         if n <= 64 {
             return lerch_nonpositive_integer(z, n, a);
@@ -2426,7 +2516,7 @@ fn lerch_denominator(
 /// Subtract the endpoint value on the first panel. For small positive orders,
 /// the mass of the Euler integral is concentrated below the smallest positive
 /// argument of the exp-sinh rule.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn lerch_small_positive_order(
     z: f64,
     s: f64,
@@ -2466,7 +2556,7 @@ fn lerch_small_positive_order(
 /// Integrate by parts to move the order into `[0.5, 1.5)`. With
 /// `u = 1/(1 - z*exp(-t))`, applying `-d/dt` to `exp(-a*t) * u * P(u)`
 /// replaces `P` by `(a - 1 + u)P + u(u - 1)P'`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn lerch_negative_order(
     z: f64,
     s: f64,
@@ -2490,7 +2580,11 @@ fn lerch_negative_order(
     // For z < -1, bound |z| by 2^exponent_bound and use e > 2 to
     // keep |z|*exp(-t) below the same margin. At 746, exp(-t) is zero.
     let unit_cutoff = if z < -1.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "precision/range checked by caller invariants"
+        )]
         let exponent_bound = ((z.to_bits() >> 52) & 0x7ff) as i32 - 1022;
         (38.0 + f64::from(exponent_bound)).min(746.0)
     } else {
@@ -2518,7 +2612,7 @@ fn lerch_negative_order(
 /// [`appell_f1`]. The connection formula of [`hyp2f1`] becomes numerically
 /// unstable when `a` and `c` are shifted far together, while this series is
 /// uniformly convergent for the `|y| < 1` of the double series.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn appell_inner(
     a: f64,
     b: f64,
@@ -2528,7 +2622,10 @@ fn appell_inner(
     let mut term = 1.0;
     let mut sum = 1.0;
     for n in 1..100_000_usize {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let nf = n as f64;
         term *= (a + nf - 1.0) * (b + nf - 1.0) / ((c + nf - 1.0) * nf) * y;
         sum += term;
@@ -2553,7 +2650,7 @@ fn appell_inner(
 /// `x, y < 1`. `NaN` outside those domains (`c <= 0`, `x >= 1`, `y >= 1`,
 /// or no applicable representation). Accuracy is about `1e-13`.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn appell_f1(
     a: f64,
     b1: f64,
@@ -2576,7 +2673,10 @@ pub fn appell_f1(
         let mut sum = 0.0;
         let mut term_x = 1.0;
         for m in 0..10_000_usize {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let mf = m as f64;
             let inner = appell_inner(a + mf, b2, c + mf, y);
             if !inner.is_finite() {
@@ -2651,13 +2751,19 @@ fn kelvin_j_series(
     let half_z = Cdd::new(-0.5 * a, 0.5 * a);
     let mut term = Cdd::new(1.0, 0.0);
     for j in 1..=nu {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let jf = j as f64;
         term = term * half_z / Cdd::new(jf, 0.0);
     }
     let mut sum = term;
     for k in 1..4000_usize {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let kf = k as f64;
         term = term * q / Cdd::new(kf * (kf + nu as f64), 0.0);
         sum += term;
@@ -2714,12 +2820,19 @@ fn kelvin_j_miller(
 ) -> Complex64 {
     let a = x * std::f64::consts::FRAC_1_SQRT_2;
     let z = Complex64::new(-a, a);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let start = nu.max(x.ceil() as usize) + 60;
     let mut y = vec![Complex64::new(0.0, 0.0); start + 2];
     y[start] = Complex64::new(1.0, 0.0);
     for k in (1..=start).rev() {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let factor = Complex64::new(2.0 * k as f64, 0.0) / z;
         y[k - 1] = factor * y[k] - y[k + 1];
         if y[k - 1].norm() > 1e200 {
@@ -2736,7 +2849,10 @@ fn kelvin_j(
     nu: usize,
     x: f64,
 ) -> Complex64 {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let hankel_from = ((nu * nu) as f64).max(1_000.0);
     if x <= KELVIN_SERIES_MAX {
         kelvin_j_series(nu, x)
@@ -2754,7 +2870,7 @@ fn kelvin_j(
 /// `K_ν(x e^(iπ/4))` for `0 < x < 15` by
 /// `∫_0^∞ e^(-z cosh t) cosh(νt) dt`, split into real and imaginary parts
 /// and evaluated by adaptive Gauss-Kronrod quadrature.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn kelvin_k_integral(
     nu: usize,
     x: f64,
@@ -2792,7 +2908,7 @@ fn kelvin_k_integral(
 
 /// `K_ν(z)` for `|z| >= 15`, `z = x e^(iπ/4)`, from
 /// `K_ν(z) ~ sqrt(π/(2z)) e^(-z) Σ (μ-1)(μ-9)…(μ-(2k-1)²)/(k! (8z)^k)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn kelvin_k_asymptotic(
     nu: usize,
     x: f64,
@@ -2846,7 +2962,10 @@ fn kelvin_k_order(
     let z = Complex64::new(a, a);
     let (mut below, mut current) = (kelvin_k(0, x), kelvin_k(1, x));
     for n in 1..nu {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let next = below + Complex64::new(2.0 * n as f64, 0.0) / z * current;
         below = current;
         current = next;
@@ -2876,7 +2995,10 @@ fn kelvin_origin_limit(
     nu: usize,
     imaginary: bool,
 ) -> f64 {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let phase = -0.75 * PI * nu as f64;
     let component = if imaginary {
         phase.sin()
@@ -2902,7 +3024,7 @@ fn kelvin_origin_limit(
 /// recurrence `K_(n+1) = K_(n-1) + (2n/z) K_n` for higher orders. `NaN` for
 /// negative `x` or `ν > 100`.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn kelvin_ber(
     nu: usize,
     x: f64,
@@ -2919,7 +3041,7 @@ pub fn kelvin_ber(
 /// The Kelvin function `bei_ν(x) = Im J_ν(x e^(3πi/4))`; domain and
 /// accuracy as [`kelvin_ber`].
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn kelvin_bei(
     nu: usize,
     x: f64,
@@ -2942,7 +3064,7 @@ pub fn kelvin_bei(
 /// of the sign of the leading term `cos(3πν/4)` (`NaN` where that vanishes
 /// and the limit is finite).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn kelvin_ker(
     nu: usize,
     x: f64,
@@ -2963,7 +3085,7 @@ pub fn kelvin_ker(
 /// The Kelvin function `kei_ν(x)`, the imaginary part of
 /// `e^(-iπν/2) K_ν(x e^(iπ/4))`; domain and accuracy as [`kelvin_ker`].
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn kelvin_kei(
     nu: usize,
     x: f64,

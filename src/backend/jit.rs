@@ -66,7 +66,7 @@ use crate::graph::Graph;
 use crate::graph::NodeId;
 use crate::graph::SymbolId;
 
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 pub(super) mod abi {
     //! The calling convention of generated code and the shims it calls.
 
@@ -724,7 +724,7 @@ impl JitFunction {
         let code = module.get_finalized_function(id);
         // SAFETY (in `abi`): `code` is the finalized `rssn_program` with the
         // entry signature, and the module is kept alive by `_owner`.
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
         let entry = unsafe { abi::entry(code) };
         Ok(Self {
             _owner: Arc::new(abi::Owner(Some(module))),
@@ -863,7 +863,7 @@ impl JitFunction {
         };
         // SAFETY (in `abi`): lengths were checked above and `_owner` keeps
         // the code alive for the duration of the call.
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
         unsafe {
             abi::call(self.entry, inputs, params, output_buffer);
         }

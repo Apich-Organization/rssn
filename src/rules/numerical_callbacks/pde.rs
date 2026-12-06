@@ -551,7 +551,10 @@ impl EvalDyn for Pde {
     }
 
     // Keep each reviewed dimensional preflight beside its selected solver dispatch.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn eval(
         &self,
         args: &[Value],
@@ -1023,7 +1026,10 @@ impl EvalDyn for Pde {
         )
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn encode(
     result: PdeAdaptiveSolution,
     n: usize,

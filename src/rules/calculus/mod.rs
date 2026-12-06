@@ -28,20 +28,31 @@ mod algebraic_logpart;
 mod algebraic_quadratic;
 mod algebraic_term;
 mod diff;
+mod evaluate_at;
+mod general_measure;
 mod gosper;
 pub mod indefinite;
 mod integrate;
+mod integration_result;
+mod interchange;
+mod joint_measure;
 mod limits;
+mod measure_interchange;
 mod multiseries;
+mod poly_eval;
 mod powerseries;
+mod rectangle_interchange;
 mod recurrence;
 mod risch;
 pub(crate) use powerseries::laurent_expansion;
 mod gruntz;
 mod series;
+mod series_interchange;
+mod special_registry;
 mod tensor;
 #[cfg(test)]
 mod tests;
+mod trager;
 mod zeilberger;
 
 use crate::graph::Arity;
@@ -58,6 +69,7 @@ use crate::graph::RuleError;
 use crate::graph::RuleSet;
 use crate::graph::Tier;
 use crate::graph::VarNames;
+use crate::graph::VaryingArguments;
 use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
 use crate::graph::dim::DimTerm;
@@ -67,8 +79,27 @@ use super::elementary::elementary;
 use super::poly::poly;
 
 pub use diff::Partials;
+pub(crate) use general_measure::check as check_measure_integral;
+pub(crate) use general_measure::explain as explain_measure_integral;
 pub use integrate::IntegralTable;
+pub use integrate::NormalizedSpecialTable;
 pub use integrate::TableFn;
+pub use integration_result::IntegrationCertificate;
+pub use integration_result::IntegrationDecision;
+pub use integration_result::IntegrationMethod;
+pub use integration_result::IntegrationObstructionScope;
+pub use integration_result::IntegrationUnknown;
+pub use integration_result::analyze_elementary_integral;
+pub use integration_result::analyze_integral;
+pub(crate) use interchange::explain_composed_interchange;
+pub(crate) use interchange::explain_integral_interchange;
+pub(crate) use joint_measure::check as check_disintegrated_integral;
+pub(crate) use joint_measure::explain as explain_disintegrated_integral;
+pub(crate) use measure_interchange::explain_convergence;
+pub(crate) use measure_interchange::explain_product_interchange;
+pub(crate) use rectangle_interchange::explain_rectangular_interchange;
+pub(crate) use series_interchange::explain_geometric_series_interchange;
+pub(crate) use series_interchange::explain_series_interchange;
 
 /// Operator attribute: the limits of a one-argument function as its
 /// argument tends to `+∞` and `-∞`, as nullary patterns. The limit kernel
@@ -205,7 +236,11 @@ pub(crate) fn partials(
 
 /// The recurrence produced by `zeilberger` has dimensionless coefficients and
 /// certificate; its arguments (the summand) are deliberately unconstrained.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -214,6 +249,8 @@ fn dimensionless_value(
 }
 
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    evaluate_at::install(i)?;
+    poly_eval::install(i)?;
     let diff_op = i.op(OpDescriptor::new("diff", Arity::Fixed(2))
         .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
         .cost(100)
@@ -283,12 +320,50 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .cost(100)
         .binder(1, 0b1)
         .doc("`defint(f, x, a, b)`: definite integral of `f` with respect to bound variable `x` from `a` to `b`."))?;
+    i.kernel(
+        "calculus/diff-under-fixed-integral",
+        Tier::Reduce,
+        interchange::DifferentiateIntegral {
+            derivative: diff_op,
+            integral: defint,
+        },
+    );
+    i.certified_kernel(
+        Tier::Reduce,
+        vec![diff_op],
+        interchange::SchwarzSymmetry { derivative: diff_op },
+    );
     let infinity = i.op(OpDescriptor::new("oo", Arity::Fixed(0))
         .eval(|_| f64::INFINITY)
         .doc("`oo`: positive real infinity (`+infinity`)."))?;
     i.graph()
         .ops_mut()
         .set_attr(infinity, OnReals(Facts::POSITIVE));
+    let lebesgue = i.op(OpDescriptor::new("lebesgue_integral", Arity::Fixed(4))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .binder(1, 0b1)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Extended-real Lebesgue integral over a possibly unbounded closed interval."))?;
+    let counting = i.op(OpDescriptor::new("counting_integral", Arity::Fixed(4))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .binder(1, 0b1)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Extended-real integral with counting measure on the integers in an interval."))?;
+    i.dim(counting, DimRule::SumOver { f: 0, index: 1 });
+    general_measure::install(i, infinity)?;
+    let measures = measure_interchange::MeasureIntegrals {
+        lebesgue,
+        counting,
+        infinity,
+    };
+    i.kernel("calculus/product-measure", Tier::Reduce, measures);
+    i.kernel(
+        "calculus/measure-constant",
+        Tier::Reduce,
+        measure_interchange::MeasureConstants(measures),
+    );
     let lookup = |i: &mut Installer<'_>, name: &'static str| {
         i.graph().ops().lookup(name).ok_or_else(|| {
             RuleError::Invalid {
@@ -324,6 +399,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         integrate::Definite { defint, functions },
     );
     i.kernel(
+        "calculus/integrate-rectangle",
+        Tier::Reduce,
+        rectangle_interchange::IntegrateRectangle { integral: defint },
+    );
+    i.kernel(
         "calculus/quadrature",
         Tier::Reduce,
         integrate::Quadrature { defint },
@@ -341,6 +421,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     };
     i.graph().ops_mut().set_attr(limit, symbolic_limit);
     i.kernel("calculus/limit", Tier::Reduce, symbolic_limit);
+    i.certified_kernel(
+        Tier::Reduce,
+        vec![limit],
+        interchange::LimitIntegralInterchange { limit, defint },
+    );
     i.kernel(
         "calculus/limit-numeric",
         Tier::Reduce,
@@ -362,6 +447,15 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .cost(100)
         .binder(1, 0b1)
         .doc("`sum(expr, k, lo, hi)` or `sum(tensor, [axis])`: symbolic/numeric summation over bound index `k` from `lo` to `hi`, or tensor reduction along `axis`."))?;
+    i.kernel(
+        "calculus/integrate-uniform-series",
+        Tier::Reduce,
+        series_interchange::IntegrateSeries {
+            integral: defint,
+            sum,
+            infinity,
+        },
+    );
     let ops = series::SeriesOps {
         functions,
         infinity,
@@ -440,6 +534,20 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         2,
         "`indefinite_product(f, k)`: symbolic indefinite product `P(k)` satisfying `P(k+1)/P(k) = f(k)`.",
     ))?;
+    for op in [
+        diff_op,
+        diffn,
+        integral,
+        real_integral,
+        ops.taylor,
+        ops.laurent,
+        ops.fourier,
+        antidifference,
+        indefinite_sum,
+        indefinite_product,
+    ] {
+        i.graph().ops_mut().set_attr(op, VaryingArguments(&[1]));
+    }
     // T(k+1) - T(k) = f(k) fixes dim(T) = dim(f). A product P(k+1)/P(k) = f(k)
     // only has a constant dimension when dim(f) = 1; the layer reports the
     // factor's dimension (`ProductOver` with an unbounded count), which is the
@@ -514,6 +622,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // and keeps its dimension.
     if let Some(op) = i.graph().ops().lookup("asymptotic") {
         i.dim(op, DimRule::Same(0));
+        i.graph().ops_mut().set_attr(op, VaryingArguments(&[1]));
     }
     Ok(())
 }
@@ -575,10 +684,14 @@ impl crate::graph::Kernel for RealIntegral {
         let Some(term) = crate::rules::poly::best(cx.graph, primitive) else {
             return crate::graph::Outcome::Pass;
         };
+        if !risch::has_continuous_real_arguments(cx.graph, term, x) {
+            return crate::graph::Outcome::Pass;
+        }
         let mut logs = Vec::new();
         let mut stack = vec![term];
         while let Some(n) = stack.pop() {
-            if cx.graph.op(n) == ln
+            let op = cx.graph.op(n);
+            if op == ln
                 && let Some(&u) = cx.graph.children(n).first()
                 && !cx.graph.facts(u).has(crate::graph::Facts::POSITIVE)
                 && cx.graph.op(u) != abs

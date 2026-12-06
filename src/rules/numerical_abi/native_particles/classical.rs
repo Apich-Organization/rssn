@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native classical entry points with coherent SI contracts and bounded typed callbacks.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native classical entry points with coherent SI contracts and bounded typed callbacks.
 use super::engine;
 use super::*;
 use crate::rules::numerical_abi::codecs::Arg;

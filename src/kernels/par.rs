@@ -221,7 +221,7 @@ const fn neumaier_step(
     (next, comp + delta)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn dot_block(
     a: &[f64],
     b: &[f64],
@@ -229,7 +229,7 @@ fn dot_block(
     crate::kernels::simd::dot_f64(a, b)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn norm2_scaled_fixed(
     a: &[f64],
     block: usize,

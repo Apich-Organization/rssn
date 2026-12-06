@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use crate::deduction::AnalyticOperator;
+use crate::graph::AnalyticPrimitive;
 use crate::graph::Arity;
 use crate::graph::Cx;
 use crate::graph::DimRule;
@@ -26,6 +28,7 @@ use crate::graph::RuleSet;
 use crate::graph::Tier;
 use crate::graph::TreeWindow;
 use crate::graph::WindowPass;
+use crate::graph::op::EvalFn;
 use crate::graph::op::core;
 use crate::graph::print::Infix;
 use crate::graph::rule::Installer;
@@ -86,15 +89,28 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
 /// would make `div(F, vars)` ambiguous.
 fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     let term = crate::kernel::infer::term;
+    let subtract: EvalFn = |a| {
+        match a {
+            | [x, y] => x - y,
+            | _ => f64::NAN,
+        }
+    };
+    let negate: EvalFn = |a| {
+        match a {
+            | [x] => -x,
+            | _ => f64::NAN,
+        }
+    };
+    let quotient: EvalFn = |a| {
+        match a {
+            | [x, y] => x / y,
+            | _ => f64::NAN,
+        }
+    };
     let sub = i.op(OpDescriptor::new("sub", Arity::Fixed(2))
         .flags(OpFlags::TRANSPARENT)
         .cost(1)
-        .eval(|a| {
-            match a {
-                | [x, y] => x - y,
-                | _ => f64::NAN,
-            }
-        })
+        .eval(subtract)
         .doc(
             "`sub(a, b)`: the difference `a - b`.\n\nThe engine's normal form has no \
                  subtraction node: this request is rewritten to `add(a, mul(-1, b))` and \
@@ -110,12 +126,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     let neg = i.op(OpDescriptor::new("neg", Arity::Fixed(1))
         .flags(OpFlags::TRANSPARENT)
         .cost(1)
-        .eval(|a| {
-            match a {
-                | [x] => -x,
-                | _ => f64::NAN,
-            }
-        })
+        .eval(negate)
         .doc("`neg(a)`: the negation `-a`.\n\nRewritten to `mul(-1, a)` and printed as `-a`.")
         .category("arith")
         .since("0.3.0")
@@ -127,12 +138,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     let divide = i.op(OpDescriptor::new("divide", Arity::Fixed(2))
         .flags(OpFlags::TRANSPARENT)
         .cost(1)
-        .eval(|a| {
-            match a {
-                | [x, y] => x / y,
-                | _ => f64::NAN,
-            }
-        })
+        .eval(quotient)
         .doc(
             "`divide(a, b)`: the quotient `a / b`.\n\nRewritten to `mul(a, pow(b, -1))` \
                  and printed as `a/b`. The name is `divide` because `div` is the divergence \
@@ -144,6 +150,20 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
         .signature(Signature::new(vec![term(); 2], term())))?;
     i.dim(divide, DimRule::Quotient);
     i.graph().ops_mut().set_attr(divide, Infix::Div);
+    for (op, eval, law) in [
+        (sub, subtract, AnalyticOperator::Subtract),
+        (neg, negate, AnalyticOperator::Negate),
+        (divide, quotient, AnalyticOperator::Divide),
+    ] {
+        if i.graph()
+            .ops()
+            .get(op)
+            .eval
+            .is_some_and(|installed| std::ptr::fn_addr_eq(installed, eval))
+        {
+            i.graph().ops_mut().set_attr(op, AnalyticPrimitive(law));
+        }
+    }
 
     Ok(Sugar { sub, neg, divide })
 }
@@ -328,11 +348,50 @@ impl WindowPass for Collect {
             if window.fingerprint(graph, new) == window.fingerprint(graph, cell) {
                 window.discard(new);
             } else {
-                window.replace(cell, new);
+                if Self::is_concrete_power_identity(graph, window, cell, new) {
+                    window.replace_proven(graph, cell, new);
+                } else {
+                    window.replace(cell, new);
+                }
                 changed = true;
             }
         }
         changed
+    }
+}
+
+impl Collect {
+    /// Record power identities that can be replayed using concrete operands,
+    /// independently of any e-class fact the collection pass could read.
+    fn is_concrete_power_identity(
+        graph: &mut Graph,
+        window: &TreeWindow,
+        cell: CellId,
+        new: CellId,
+    ) -> bool {
+        if !graph.traces_proofs() || window.op(cell) != core::POW {
+            return false;
+        }
+        let before = window.node_of(graph, cell);
+        let after = window.node_of(graph, new);
+        let &[base, exponent] = graph.children(before) else {
+            return false;
+        };
+        let Some(exponent) = graph
+            .as_number(exponent)
+            .filter(|exponent| exponent.is_exact())
+        else {
+            return false;
+        };
+        if exponent.is_one() && base == after {
+            return true;
+        }
+        graph
+            .as_number(base)
+            .filter(|base| base.is_exact())
+            .and_then(|base| base.pow(exponent))
+            .as_ref()
+            .is_some_and(|answer| Some(answer) == graph.as_number(after))
     }
 }
 

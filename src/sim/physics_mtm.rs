@@ -325,7 +325,7 @@ fn restrict_2d(
 }
 
 // Preserve the interpolation grouping and rounding of the fixed V-cycle.
-#[allow(clippy::manual_midpoint)]
+#[allow(clippy::manual_midpoint, reason = "intentional lint suppression")]
 fn correct_2d(
     fine: &mut Grid2D,
     coarse: &Grid2D,

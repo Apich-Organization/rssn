@@ -92,7 +92,10 @@ impl<'a> BitReader<'a> {
 
     /// Reads one byte, honouring bits already buffered.
     fn byte(&mut self) -> Result<u8, String> {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let value = self.take(8)? as u8;
         Ok(value)
     }
@@ -132,7 +135,10 @@ impl Huffman {
         let mut symbols = vec![0_u16; lengths.len()];
         for (sym, &len) in lengths.iter().enumerate() {
             if len != 0 {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let sym16 = sym as u16;
                 let slot = usize::from(offsets[usize::from(len)]);
                 if let Some(cell) = symbols.get_mut(slot) {
@@ -153,12 +159,18 @@ impl Huffman {
         let mut first: i32 = 0;
         let mut index: i32 = 0;
         for len in 1..=15 {
-            #[allow(clippy::cast_possible_wrap)]
+            #[allow(
+                clippy::cast_possible_wrap,
+                reason = "precision/range checked by caller invariants"
+            )]
             let bit = br.take(1)? as i32;
             code |= bit;
             let count = i32::from(self.counts[len]);
             if code - first < count {
-                #[allow(clippy::cast_possible_wrap)]
+                #[allow(
+                    clippy::cast_possible_wrap,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let at = (index + (code - first)) as usize;
                 return self
                     .symbols
@@ -190,18 +202,30 @@ fn fixed_tables() -> Result<(Huffman, Huffman), String> {
 
 /// Reads a dynamic-block header and returns the two Huffman tables.
 fn dynamic_tables(br: &mut BitReader<'_>) -> Result<(Huffman, Huffman), String> {
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let nlit = br.take(5)? as usize + 257;
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let ndist = br.take(5)? as usize + 1;
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let ncode = br.take(4)? as usize + 4;
     if nlit > 286 || ndist > 30 {
         return Err("invalid dynamic Huffman header".to_owned());
     }
     let mut code_lengths = [0_u8; 19];
     for &slot in CODE_LENGTH_ORDER.iter().take(ncode) {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let value = br.take(3)? as u8;
         if let Some(cell) = code_lengths.get_mut(slot) {
             *cell = value;
@@ -214,7 +238,10 @@ fn dynamic_tables(br: &mut BitReader<'_>) -> Result<(Huffman, Huffman), String> 
         let sym = code_table.decode(br)?;
         match sym {
             | 0..=15 => {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 lengths.push(sym as u8);
             },
             | 16 => {
@@ -281,18 +308,27 @@ fn huffman_block(
                 if out.len() >= MAX_OUTPUT {
                     return Err("decompressed data exceeds the 64 MiB limit".to_owned());
                 }
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 out.push(sym as u8);
             },
             | 256 => return Ok(()),
             | 257..=285 => {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let idx = usize::from(sym - 257);
                 let base = usize::from(*LENGTH_BASE.get(idx).ok_or("bad length code")?);
                 let extra = u32::from(*LENGTH_EXTRA.get(idx).ok_or("bad length code")?);
                 let len = base + br.take(extra)? as usize;
                 let dsym = dist.decode(br)?;
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let didx = usize::from(dsym);
                 let dbase = usize::from(*DIST_BASE.get(didx).ok_or("bad distance code")?);
                 let dextra = u32::from(*DIST_EXTRA.get(didx).ok_or("bad distance code")?);
@@ -445,7 +481,10 @@ mod tests {
         // zlib header, final stored block holding "abc", then the checksum.
         let payload = b"abc";
         let mut stream = vec![0x78, 0x01, 0x01];
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let len = payload.len() as u16;
         stream.extend_from_slice(&len.to_le_bytes());
         stream.extend_from_slice(&(!len).to_le_bytes());

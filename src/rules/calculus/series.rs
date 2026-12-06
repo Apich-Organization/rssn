@@ -651,7 +651,10 @@ fn power_geometric_sum(
 ///   eta function: `ln 2` for `s = 1`, `(1 - 2^(1-s)) zeta(s)` otherwise;
 /// * geometric factors times inverse powers of affine functions of `k`,
 ///   through polylogarithms and the Lerch transcendent.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn infinite_series_sum(
     cx: &mut Cx<'_>,
     term: NodeId,
@@ -1627,7 +1630,10 @@ impl Kernel for NumericSum {
         if a.fract() != 0.0 || !a.is_finite() {
             return Outcome::Pass;
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let from = a as i64;
         let tolerance = cx.env.tolerance.max(1e-14);
         if b == f64::INFINITY && is_sum {
@@ -1644,12 +1650,18 @@ impl Kernel for NumericSum {
         if !b.is_finite() || b.fract() != 0.0 || b - a > 5e7 {
             return Outcome::Pass;
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let to = b as i64;
         let value = if is_sum {
             sum_range(at, from, to)
         } else {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             (from..=to).fold(1.0, |acc, index| acc * at(index as f64))
         };
         if value.is_finite() {

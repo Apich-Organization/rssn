@@ -962,7 +962,11 @@ pub fn trilinear_interpolation(
 
 #[cfg(test)]
 mod multilinear_grid_tests {
-    #![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+    #![allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
 
     use super::MultilinearGrid;
     use super::OwnedMultilinearGrid;
@@ -1183,7 +1187,8 @@ mod tests {
         clippy::expect_used,
         clippy::indexing_slicing,
         clippy::arithmetic_side_effects,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "indices and arithmetic are bounded by validated dimensions"
     )]
 
     use super::*;

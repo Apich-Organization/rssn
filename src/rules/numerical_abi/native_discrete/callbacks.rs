@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Typed host callbacks are invoked serially with preserved dimensions and first failure.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Typed host callbacks are invoked serially with preserved dimensions and first failure.
 use super::*;
 use crate::kernel::value::CallbackRef;
 use crate::kernels::differential_geometry as dg;

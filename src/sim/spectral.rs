@@ -942,7 +942,10 @@ impl ChebGrid {
     ///
     /// # Errors
     /// For unsupported boundary types or a singular system.
-    #[allow(clippy::too_many_arguments)] // public solver signature (bcs, alpha, init, source, t_end, steps, theta) kept for API compatibility
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // public solver signature (bcs, alpha, init, source, t_end, steps, theta) kept for API compatibility
     pub fn heat(
         &self,
         bcs: &FaceBcs,

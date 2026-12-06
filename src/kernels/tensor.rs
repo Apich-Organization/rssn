@@ -402,7 +402,10 @@ impl CpOptions {
 }
 
 /// Outcome of [`cp_als`].
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)]
 #[derive(Debug, Clone)]
 pub struct CpDecomposition {
     /// Factor matrices `A^(k)`, one per mode, each `n_k x rank` with
@@ -971,7 +974,7 @@ fn mode_product(
 }
 
 /// Appends a column to `u`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn push_column(
     u: &mut Mat,
     column: &[f64],
@@ -1083,7 +1086,7 @@ pub fn hosvd(
 
 /// Mode-`k` unfoldings, `n_k x prod(rest)`, with the mode first and the
 /// remaining modes in their original order.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn mode_unfoldings(tensor: &ArrayD<f64>) -> Result<Vec<Mat>, String> {
     let ndim = tensor.ndim();
     let total = tensor.len();
@@ -1110,7 +1113,7 @@ fn mode_unfoldings(tensor: &ArrayD<f64>) -> Result<Vec<Mat>, String> {
 }
 
 /// Uniform `[-1, 1)` initial factors, one `n_k x rank` matrix per mode.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn init_factors(
     shape: &[usize],
     rank: usize,
@@ -1136,7 +1139,7 @@ fn init_factors(
 
 /// Khatri-Rao product of every factor except `skip`, with the rows ordered
 /// like the corresponding mode unfolding.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn khatri_rao(
     factors: &[Mat],
     skip: usize,
@@ -1179,7 +1182,7 @@ fn khatri_rao(
 }
 
 /// Euclidean norm of column `col`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn column_norm(
     a: &Mat,
     col: usize,
@@ -1188,7 +1191,7 @@ fn column_norm(
 }
 
 /// Reconstruction in logical (row-major) order.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn reconstruct(
     factors: &[Mat],
     weights: &[f64],

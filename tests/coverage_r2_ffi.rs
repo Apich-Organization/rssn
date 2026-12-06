@@ -4,7 +4,7 @@
 //! wire buffers) and must answer with a status code, never a panic or a
 //! crash; successful paths are round-tripped and everything the API says must
 //! be freed is freed.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 
 use std::ffi::CStr;
 use std::ffi::CString;

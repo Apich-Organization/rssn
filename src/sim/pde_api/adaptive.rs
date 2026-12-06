@@ -59,7 +59,10 @@ pub fn fem_heat_adaptive(
 ///
 /// # Errors
 /// Invalid domain/state, non-finite flux/speed, CFL underflow or error-budget exhaustion.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn fvm_adaptive<F, G>(
     domain_size: f64,
     initial: &[f64],
@@ -133,7 +136,10 @@ pub fn dg_advection_adaptive(
 ///
 /// # Errors
 /// Invalid periodic grid, shape, coefficients, callback shape/domain or temporal controls.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn spectral_etdrk4_adaptive<N>(
     extents: &[usize],
     lengths: &[f64],
@@ -241,7 +247,10 @@ pub fn dg_advection_nd_adaptive(
 ///
 /// # Errors
 /// Invalid source/state, theta/controls, callback errors or failed linear solve.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn fem_heat_source_adaptive<S>(
     space: &FemSpace,
     problem: &FemProblem<'_>,

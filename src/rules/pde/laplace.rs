@@ -82,7 +82,10 @@ pub(super) fn signalling(
 /// `Ŵ = -Ĝ √D e^{-x√s/√D}/(√s + β)`, `β = -h√D`, and the inversion
 /// `L⁻¹[e^{-a√s}/(√s+β)] = e^{-a²/4t}/√(πt) - β e^{aβ+β²t} erfc(β√t + a/(2√t))`.
 /// The substitution `τ = t - σ²` removes the endpoint singularity.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn parabolic_signal(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -208,7 +211,10 @@ fn parabolic_signal(
 }
 
 /// The retarded solution of the half-line signalling problem with a quiet start.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn quiet_signal(
     cx: &mut Cx<'_>,
     p: &Problem,

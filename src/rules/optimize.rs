@@ -73,7 +73,7 @@ fn attach_dim_rules(
 
 /// `p * x - f`: the Legendre transform scales like `p * x` (which equals
 /// `f` along the transform).
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_legendre_transform(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -1915,7 +1915,7 @@ impl Kernel for Minimize {
 }
 
 /// Bounds of a box `list(list(lo, hi), ...)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn bounds(
     cx: &mut Cx<'_>,
     node: NodeId,
@@ -2016,8 +2016,8 @@ impl Minimize {
         }
         let params: Vec<SymbolId> = bindings.iter().map(|(s, _)| *s).collect();
         let values: Vec<f64> = bindings.iter().map(|(_, v)| *v).collect();
-        let Ok(compiled) = crate::backend::current()
-            .compile_multi(cx.graph, &roots, &symbols, &params)
+        let Ok(compiled) =
+            crate::backend::current().compile_multi(cx.graph, &roots, &symbols, &params)
         else {
             return Ok(None);
         };
@@ -2182,7 +2182,9 @@ mod numeric_tests {
             "nminimize(abs(x - 1) + (x - 2)^2, list(x), list(1))",
             "nminimize(ln(x), list(x), list(ln(-1)))",
         ] {
-            let term = s.parse(bad).unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
+            let term = s
+                .parse(bad)
+                .unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
             let err = match s.compute(term, &cfg) {
                 | Err(err) => err,
                 | Ok(ans) => panic!("expected domain error for `{bad}`, got {}", ans.term),
@@ -2192,7 +2194,8 @@ mod numeric_tests {
                 "expected Domain error for `{bad}`, got {err:?}"
             );
             assert!(
-                err.to_string().contains("outside the domain of the operator"),
+                err.to_string()
+                    .contains("outside the domain of the operator"),
                 "unexpected message for `{bad}`: {err}"
             );
         }
@@ -2227,7 +2230,9 @@ mod numeric_tests {
             "nmaximize_global(ln(x), list(x), list(list(-5, -1)))",
             "nminimize_global(x^2, list(x), list(list(5, 1)))",
         ] {
-            let term = s.parse(bad).unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
+            let term = s
+                .parse(bad)
+                .unwrap_or_else(|e| panic!("parse `{bad}`: {e}"));
             let err = match s.compute(term, &cfg) {
                 | Err(err) => err,
                 | Ok(ans) => panic!("expected domain error for `{bad}`, got {}", ans.term),

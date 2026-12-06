@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Shared checked object method declarations.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared checked object method declarations.
 use super::*;
 use crate::kernels::stats::BinomialDist;
 use crate::kernels::stats::ExponentialDist;

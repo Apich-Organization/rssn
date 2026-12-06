@@ -2184,7 +2184,7 @@ where
     solve_dde_internal(&mut wrapped_rhs, history, y0, span, &[], options)
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")]
 fn solve_dde_internal<R, H>(
     rhs: &mut R,
     history: &mut H,
@@ -2239,7 +2239,7 @@ where
     })
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")]
 fn solve_dde_core<R, H>(
     rhs: &mut R,
     history: &mut H,
@@ -2588,7 +2588,10 @@ pub struct FixedGeomSolution {
 ///
 /// # Errors
 /// Invalid state, time interval, callback dimensions, or failed implicit iteration.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_fixed_geometric(
     rhs: &mut Rate<'_>,
     y0: &[f64],

@@ -261,7 +261,7 @@ pub fn lerch_phi_complex(
 // weight bounded for complex shifts with positive real part. On the positive
 // real cut the upper contour selects the limit from below.
 // Euler representation: NIST DLMF 25.14.5.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn lerch_euler_complex(
     z: Complex64,
     s: Complex64,

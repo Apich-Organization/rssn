@@ -69,7 +69,7 @@ pub fn solve(
 ///
 /// # Errors
 /// Invalid shapes or non-finite entries.
-#[allow(clippy::type_complexity)] // Public P, L, U factor layout.
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")] // Public P, L, U factor layout.
 pub fn lu(
     rows: usize,
     cols: usize,

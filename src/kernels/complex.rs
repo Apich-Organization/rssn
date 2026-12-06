@@ -30,7 +30,10 @@ fn on_circle(
     k: usize,
     n: usize,
 ) -> (Complex64, Complex64) {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let theta = 2.0 * PI * k as f64 / n as f64;
     let direction = Complex64::from_polar(1.0, theta);
     (center + radius * direction, I * radius * direction)
@@ -53,7 +56,10 @@ where
         let (z, dz_dtheta) = on_circle(center, radius, k, n);
         sum += f(z) * dz_dtheta;
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let step = 2.0 * PI / n as f64;
     sum * step
 }
@@ -72,10 +78,16 @@ where
     let mut total = Complex64::new(0.0, 0.0);
     for pair in path.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let h = (b - a) / m as f64;
         for j in 0..m {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let z0 = a + h * j as f64;
             let z1 = z0 + h;
             total += (f(z0) + 4.0 * f((z0 + z1) / 2.0) + f(z1)) / 6.0 * h;
@@ -377,7 +389,10 @@ impl Mobius {
 
     /// `self ∘ other`.
     #[must_use]
-    #[allow(clippy::suspicious_operation_groupings)] // 2x2 matrix product, indices are intentional
+    #[allow(
+        clippy::suspicious_operation_groupings,
+        reason = "intentional lint suppression"
+    )] // 2x2 matrix product, indices are intentional
     pub fn compose(
         &self,
         other: &Self,

@@ -124,7 +124,10 @@ impl EvalDyn for Method {
     }
 
     // Keep each native method's validation, callback conversion and result units together.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn eval(
         &self,
         args: &[Value],

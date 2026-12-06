@@ -143,7 +143,7 @@ pub trait DgLaw: Send + Sync {
         out[..v.len()].copy_from_slice(v);
     }
     /// Inverse of [`DgLaw::to_characteristic`]: `R(q_ref) w`.
-    #[allow(clippy::wrong_self_convention)] // mirrors `to_characteristic`: applies the eigenvector matrix of the Jacobian
+    #[allow(clippy::wrong_self_convention, reason = "intentional lint suppression")] // mirrors `to_characteristic`: applies the eigenvector matrix of the Jacobian
     fn from_characteristic(
         &self,
         _q_ref: &[f64],
@@ -1284,7 +1284,10 @@ pub fn solve_dg(
 ///
 /// # Errors
 /// See [`solve_dg`].
-#[allow(clippy::too_many_arguments)] // full solver entry point; `solve_dg` is the shorter wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // full solver entry point; `solve_dg` is the shorter wrapper
 pub fn solve_dg_limited(
     mesh: &DgMesh,
     law: &dyn DgLaw,
@@ -1511,7 +1514,7 @@ impl Ctx<'_> {
         out
     }
 
-    #[allow(clippy::wrong_self_convention)] // inverse of `to_modal`
+    #[allow(clippy::wrong_self_convention, reason = "intentional lint suppression")] // inverse of `to_modal`
     fn from_modal(
         &self,
         c: &[f64],
@@ -1548,7 +1551,10 @@ impl Ctx<'_> {
     ///   the virtual element behind the face (custom ones see the mirrored
     ///   interior node);
     /// * outflow: the even mirror image (the flux's exterior state is the interior trace).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )]
     fn ghost_modal(
         &self,
         e: usize,
@@ -1765,7 +1771,10 @@ impl Ctx<'_> {
     /// nonlinear weighting, so the result has that mean exactly. `out` receives
     /// the reconstructed values; `shifts`, `d1`, `d2` and `omegas` are
     /// caller-provided scratch buffers.
-    #[allow(clippy::too_many_arguments)] // small numerical kernel kept allocation-free
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // small numerical kernel kept allocation-free
     fn weno_combine(
         &self,
         cands: &[f64],

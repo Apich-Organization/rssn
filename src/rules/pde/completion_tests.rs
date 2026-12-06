@@ -3060,7 +3060,7 @@ fn richardson_laplacian(
 /// for a source on the last axis at distance `rho`: Simpson in source-centred
 /// polar/spherical coordinates with the radial substitution `r' = u² r'(θ)`
 /// (which removes the endpoint singularity of the fundamental solution).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn ball_mean(
     d: usize,
     radius: f64,
@@ -4111,7 +4111,11 @@ fn shallow_water_riemann_matches_finite_volumes() {
     // in the middle of the plateau.
     let tail = 0.5 + (solution.u_star - (gravity * solution.h_star).sqrt()) * time;
     let shock = 0.5 + solution.right.head * time;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let sample = (f64::midpoint(tail, shock) * 400.0) as usize;
     let state = numeric.primitive(sample);
     close(
@@ -4137,7 +4141,10 @@ fn shallow_water_riemann_matches_finite_volumes() {
         .rev()
         .find(|&c| numeric.primitive(c)[0] > middle)
         .expect("the shock is inside the domain");
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let located = (cell as f64 + 0.5) / 400.0;
     assert!(
         (located - shock).abs() < 3.0 / 400.0,
@@ -4150,7 +4157,10 @@ fn shallow_water_riemann_matches_finite_volumes() {
     let first = (0..400)
         .find(|&c| numeric.primitive(c)[0] < 0.99 * h_l)
         .expect("the rarefaction is inside the domain");
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let located_head = (first as f64 + 0.5) / 400.0;
     assert!(
         (located_head - head).abs() < 4.0 / 400.0,

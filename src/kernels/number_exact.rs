@@ -2,7 +2,8 @@
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
 )]
 
 use num_bigint::BigInt;
@@ -698,7 +699,11 @@ pub fn bigint_crt_garner(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod tests {
     use super::*;
 

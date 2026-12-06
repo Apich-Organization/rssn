@@ -515,13 +515,13 @@ fn graph_laplacian(
     let zero = cx.graph.int(0);
     let cells = cells(&gr);
     let mut rows = Vec::with_capacity(gr.n);
-    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
     // index is used for more than one array / arithmetic; iterator form would not be clearer
     for u in 0..gr.n {
         let degree: Vec<NodeId> = gr.adj[u].iter().map(|e| e.w).collect();
         let degree = sum(cx.graph, &degree);
         let mut row = Vec::with_capacity(gr.n);
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for v in 0..gr.n {
             let cell = if cells[u][v].is_empty() {
@@ -1456,7 +1456,7 @@ fn graph_hopcroft_karp(
         dist: vec![0; gr.n],
     };
     while hk.bfs() {
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for u in 0..gr.n {
             if part[u] == 0 && hk.mate[u].is_none() {
@@ -1730,7 +1730,7 @@ fn symmetric_eigenvalues(mut m: Vec<Vec<f64>>) -> Vec<f64> {
                     row[p] = c * kp - s * kq;
                     row[q] = s * kp + c * kq;
                 }
-                #[allow(clippy::needless_range_loop)]
+                #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
                 // index is used for more than one array / arithmetic; iterator form would not be clearer
                 for k in 0..n {
                     let (pk, qk) = (m[p][k], m[q][k]);

@@ -125,7 +125,10 @@ fn trig_values(
 
 /// The numeric expansion, if the problem is a homogeneous heat or undamped
 /// wave problem on a disk or ball with a homogeneous boundary condition.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn solve(
     cx: &mut Cx<'_>,
     p: &Problem,

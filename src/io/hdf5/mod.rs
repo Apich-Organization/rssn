@@ -3459,7 +3459,10 @@ fn encode_data(
         },
         | H5Type::F32 => {
             for &value in data {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 out.extend_from_slice(&(value as f32).to_le_bytes());
             }
         },
@@ -3523,7 +3526,11 @@ fn encode_data(
                         if !(0.0..=18_446_744_073_709_551_615.0).contains(&truncated) {
                             return Err(format!("value {value} does not fit in a u64"));
                         }
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         out.extend_from_slice(&(truncated as u64).to_le_bytes());
                     },
                 }

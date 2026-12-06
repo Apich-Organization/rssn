@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Checked exact/discrete adapters.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Checked exact/discrete adapters.
 use super::*;
 use crate::kernels::number_exact;
 use crate::kernels::ordering;

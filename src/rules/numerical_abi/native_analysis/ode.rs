@@ -229,7 +229,7 @@ fn fixed_method(tag: usize) -> Result<ode::OdeSolverMethod, OpError> {
     }
 }
 
-#[allow(deprecated)] // The legacy native entry remains intentionally callable.
+#[allow(deprecated, reason = "intentional lint suppression")] // The legacy native entry remains intentionally callable.
 #[allow(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,

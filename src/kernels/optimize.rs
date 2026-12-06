@@ -55,7 +55,6 @@ use basin::GoldenSection;
 use basin::Gradient;
 use basin::GradientDescent;
 use basin::HalleyRoot;
-use basin::IncumbentState;
 use basin::Lbfgs;
 use basin::Lbfgsb;
 use basin::Lincoa;
@@ -73,6 +72,7 @@ use basin::SecantRoot;
 use basin::Slsqp;
 use basin::SolisWets;
 use basin::Ssga;
+use basin::State;
 use basin::Tnc;
 use basin::Toms748Root;
 use basin::line_search::MoreThuente;
@@ -473,7 +473,7 @@ impl From<&OptimizationConfig> for MinimizeOptions {
 pub struct MinimizeResult {
     /// Best parameter vector found.
     pub x: Vec<f64>,
-    /// Cost at `x`.
+    /// Cost at `x`, or positive infinity if the solver published no objective.
     pub cost: f64,
     /// Iterations performed.
     pub iterations: u64,
@@ -486,19 +486,21 @@ pub struct MinimizeResult {
     pub termination: String,
 }
 
-/// The best iterate a run observed, with its cost.
-///
-/// A run whose costs are all infinite never establishes an incumbent, so the
-/// best-record accessors would panic; the final iterate is the honest answer
-/// there.
-fn best_point<S>(result: &OptimizationResult<S>) -> (S::Param, S::Float)
+/// The solver's selected iterate with its evaluated cost, falling back to the
+/// final iterate when no selection with an evaluated cost is available.
+fn best_point<S>(result: &OptimizationResult<S>) -> (S::Param, f64)
 where
-    S: IncumbentState,
+    S: State<Float = f64>,
     S::Param: Clone,
 {
-    match result.state.incumbent_record() {
-        | Some(best) => (best.param.clone(), best.cost),
-        | None => (result.param().clone(), result.cost()),
+    if let Some(selected) = result.selected_record()
+        && let Some(cost) = selected.cost
+    {
+        return (selected.param.clone(), cost);
+    }
+    match result.current_record() {
+        | Some(current) => (current.param.clone(), current.cost.unwrap_or(f64::INFINITY)),
+        | None => (result.param().clone(), f64::INFINITY),
     }
 }
 
@@ -690,7 +692,7 @@ macro_rules! solve_population {
 /// collapse — which is the test their algorithm actually defines.
 macro_rules! stationary {
     ($solver:expr, $options:expr) => {
-        $solver.with_absolute_gradient_tolerance($options.gradient_tolerance)
+        $solver.with_absolute_gradient_l2_tolerance($options.gradient_tolerance)
     };
 }
 
@@ -764,16 +766,18 @@ pub fn minimize(
             )
         },
         | SolverKind::Lbfgs => {
+            solve_with!(problem, stationary!(Lbfgs::new(), options), x0, options)
+        },
+        // Keep the previous native projected-gradient thresholds for these
+        // solvers. MinimizeOptions configures the shared stationarity tests.
+        | SolverKind::Lbfgsb => {
             solve_with!(
                 problem,
-                stationary!(Lbfgs::new().unbounded(), options),
+                Lbfgsb::new().with_absolute_projected_gradient_tolerance(1e-9),
                 x0,
                 options
             )
         },
-        // The bounded variant exposes no gradient test: its iterate is
-        // projected onto the box, so a plain gradient norm says nothing.
-        | SolverKind::Lbfgsb => solve_with!(problem, Lbfgsb::new(), x0, options),
         | SolverKind::NonlinearCg => {
             solve_with!(
                 problem,
@@ -807,7 +811,14 @@ pub fn minimize(
                 options
             )
         },
-        | SolverKind::Tnc => solve_without_target!(problem, Tnc::new(), x0, options),
+        | SolverKind::Tnc => {
+            solve_without_target!(
+                problem,
+                Tnc::new().with_absolute_projected_gradient_tolerance(1e-6),
+                x0,
+                options
+            )
+        },
         | SolverKind::CmaEs { sigma } => {
             solve_with!(
                 problem,

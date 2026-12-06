@@ -605,7 +605,7 @@ pub(crate) fn err_norm(
 /// # Errors
 /// [`OdeError::StepLimit`] or [`OdeError::NonFinite`].
 // Equality detects an unrepresentable step/interval endpoint, not approximate convergence.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn dopri5<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -618,7 +618,7 @@ pub fn dopri5<F: Fn(f64, &[f64], &mut [f64])>(
 }
 
 // Exact comparisons detect unrepresentable steps and zero local error.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub(crate) fn dopri5_controlled<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -787,7 +787,7 @@ pub fn rosenbrock23<F: Fn(f64, &[f64], &mut [f64])>(
 /// # Errors
 /// As [`rosenbrock23`].
 // Equality detects an unrepresentable step/interval endpoint, not approximate convergence.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn rosenbrock23_events<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -800,7 +800,7 @@ pub fn rosenbrock23_events<F: Fn(f64, &[f64], &mut [f64])>(
 }
 
 // Exact comparisons detect unrepresentable steps and zero local error.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub(crate) fn rosenbrock23_events_controlled<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -1287,7 +1287,7 @@ where
 /// [`OdeError::Invalid`] if `steps == 0` or inputs are invalid,
 /// [`OdeError::NonFinite`] on non-finite values, or [`OdeError::StepLimit`] on
 /// underflow.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn dopri5_fixed<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -1387,7 +1387,7 @@ pub fn rosenbrock23_fixed<F: Fn(f64, &[f64], &mut [f64])>(
 ///
 /// # Errors
 /// As [`rosenbrock23_fixed`].
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn rosenbrock23_fixed_events<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     t0: f64,
@@ -1799,7 +1799,7 @@ where
 /// # Errors
 /// [`OdeError::Invalid`], [`OdeError::SolveFailed`], [`OdeError::NonFinite`],
 /// or [`OdeError::StepLimit`].
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn dae_index1_adaptive<F, G>(
     f: F,
     g: G,
@@ -1962,7 +1962,7 @@ where
 ///
 /// # Errors
 /// [`OdeError::Invalid`], [`OdeError::NonFinite`], or [`OdeError::StepLimit`].
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn dde_rk4_adaptive<F, H>(
     f: F,
     hist: H,

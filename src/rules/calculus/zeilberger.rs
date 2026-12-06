@@ -107,7 +107,8 @@
 #![allow(
     clippy::single_call_fn,
     clippy::too_many_arguments,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 
 use std::collections::BTreeMap;
@@ -2542,7 +2543,10 @@ fn sum_recurrence_holds(
             return false;
         };
         let mut env = base.clone();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         env.bind(symbols.ns, n_value as f64);
         let mut lhs = 0.0_f64;
         for (j, &coefficient) in found.coefficients.iter().enumerate() {
@@ -2565,7 +2569,10 @@ fn sum_recurrence_holds(
             return false;
         };
         let mut boundary = env;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         boundary.bind(symbols.ks, low as f64);
         let (Some(certificate), Some(term)) = (
             cx.graph.eval(found.certificate, &boundary),
@@ -2808,7 +2815,10 @@ fn rationalize_wide(value: f64) -> Option<BigRational> {
         if !whole.is_finite() || whole.abs() > 1e15 {
             break;
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let whole = whole as i64;
         let (Some(next_p), Some(next_q)) = (
             p0.checked_add(whole.checked_mul(p1)?),
@@ -2830,7 +2840,10 @@ fn rationalize_wide(value: f64) -> Option<BigRational> {
     if q1 == 0 || p1 == 0 {
         return None;
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let exact = p1 as f64 / q1 as f64;
     if (exact - value.abs()).abs() > 1e-9 * value.abs().max(1.0) {
         return None;
@@ -2925,9 +2938,15 @@ fn support_bounds(
         if !offset.is_finite() {
             return None;
         }
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let line = factor.n as f64 * n_value as f64 + offset;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let b = factor.k as f64;
         let root = -line / b;
         if !root.is_finite() || root.abs() > 1e12 {
@@ -2935,7 +2954,10 @@ fn support_bounds(
         }
         if factor.k > 0 {
             let bound = root.floor();
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             let bound = bound as i64;
             low = Some(low.map_or_else(
                 || bound.saturating_add(1),
@@ -2943,7 +2965,10 @@ fn support_bounds(
             ));
         } else {
             let bound = root.ceil();
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             let bound = bound as i64;
             high = Some(high.map_or_else(
                 || bound.saturating_sub(1),
@@ -2988,14 +3013,23 @@ fn rationalize(value: f64) -> Option<BigRational> {
         return None;
     }
     for denominator in 1..=1000_i64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let numerator = (value * denominator as f64).round();
         if !numerator.is_finite() || numerator.abs() > 1e12 {
             continue;
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let numerator = numerator as i64;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let exact = numerator as f64 / denominator as f64;
         if (exact - value).abs() <= 1e-9 * value.abs().max(1.0) {
             return Some(BigRational::new(
@@ -3276,7 +3310,10 @@ mod tests {
         let mut checked = 0;
         for n_value in 0..=6_i64 {
             let mut bindings = summation_env.clone();
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             bindings.bind(ns, n_value as f64);
             let mut total = 0.0_f64;
             let mut scale = 0.0_f64;

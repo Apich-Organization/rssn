@@ -616,7 +616,11 @@ fn modulus_bound(
 }
 
 /// Recognize an exact Pythagorean norm when all its residuals fit in f64.
-#[allow(clippy::float_cmp, clippy::single_call_fn)]
+#[allow(
+    clippy::float_cmp,
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
+)]
 fn exact_modulus(
     far: f64,
     near: f64,

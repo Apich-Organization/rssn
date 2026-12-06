@@ -840,7 +840,10 @@ fn run_rows_chunk(
 
 /// Runs rows `0..len` of a structured kernel through the reference evaluator;
 /// `cols[k]` is output column `k`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn run_rows(
     ir: &KernelIr,
     analysis: &Analysis,

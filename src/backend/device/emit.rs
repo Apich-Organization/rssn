@@ -236,7 +236,10 @@ impl Lang {
         self,
         c: f64,
     ) -> String {
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let rounded = match self.precision {
             | Precision::F32 | Precision::DoubleSingle => f64::from(c as f32),
             | Precision::F64 => c,
@@ -247,7 +250,10 @@ impl Lang {
         if rounded.is_infinite() {
             return self.inf(rounded < 0.0);
         }
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let text = match self.precision {
             | Precision::F32 | Precision::DoubleSingle => format!("{:?}", c as f32),
             | Precision::F64 => format!("{c:?}"),
@@ -396,7 +402,10 @@ const fn cmp_symbol(c: Cmp) -> &'static str {
 
 /// What a program uses, which decides the helpers that are emitted.
 #[derive(Default)]
-#[allow(clippy::struct_excessive_bools)] // one independent flag per helper
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)] // one independent flag per helper
 struct Uses {
     powi: bool,
     powf: bool,
@@ -551,7 +560,10 @@ fn prelude(
 }
 
 /// Helper functions and macros, each emitted only when the program uses it.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn helpers(
     s: &mut String,
     lang: Lang,
@@ -848,7 +860,10 @@ fn body(
 }
 
 /// The right-hand side of one instruction.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn expression(
     lang: Lang,
     ir: &KernelIr,

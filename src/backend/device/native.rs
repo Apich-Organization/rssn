@@ -44,7 +44,10 @@ use crate::backend::tape::Cmp;
 /// Lowers `ir` (with its analysis) to the LIR kernel described in the module
 /// documentation; `None` for kernels LIR cannot express.
 #[must_use]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub fn lower(
     ir: &KernelIr,
     analysis: &Analysis,

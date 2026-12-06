@@ -64,7 +64,7 @@
 //! [`Features::plugin_kinds`]: crate::kernel::manifest::Features::plugin_kinds
 
 // The ABI is a C boundary: it dereferences pointers the plugin hands over.
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 
 use std::ffi::c_void;
 

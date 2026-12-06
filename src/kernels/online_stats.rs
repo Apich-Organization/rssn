@@ -10,7 +10,11 @@
 
 // Matrix storage is checked at construction. Row and packed offsets are
 // derived from that checked dimension and the corresponding slice lengths.
-#![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 
 /// Failure while constructing or updating an accumulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

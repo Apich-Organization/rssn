@@ -40,7 +40,7 @@ const fn is_inf(z: Complex64) -> bool {
     z.re.is_infinite() || z.im.is_infinite()
 }
 
-#[allow(clippy::float_cmp)] // exact integer test: poles sit exactly on the non-positive integers
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact integer test: poles sit exactly on the non-positive integers
 fn is_pole(z: Complex64) -> bool {
     z.im == 0.0 && z.re <= 0.0 && z.re == z.re.floor()
 }

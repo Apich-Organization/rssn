@@ -15,7 +15,8 @@
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
 )]
 
 /// Division-free Montgomery arithmetic for an odd modulus.
@@ -1566,7 +1567,11 @@ fn discrete_log_coprime(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod tests {
     use super::*;
 

@@ -534,7 +534,10 @@ impl Gen<'_, '_> {
             .ok_or_else(|| error(name))
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn function(&mut self) -> Result<(), BackendError> {
         // Variables for every register.
         for &t in &self.f.regs {
@@ -700,7 +703,10 @@ impl Gen<'_, '_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn inst(
         &mut self,
         dst: Reg,

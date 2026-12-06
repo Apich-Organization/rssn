@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native graphics with physical coordinates, direction contracts and explicitly normalized frames.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native graphics with physical coordinates, direction contracts and explicitly normalized frames.
 use super::*;
 use crate::kernels::computer_graphics::Color;
 use crate::kernels::computer_graphics::InnerProduct;

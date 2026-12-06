@@ -76,7 +76,10 @@ fn optional_float() -> TypeExpr {
 }
 impl EvalDyn for Method {
     // One match is the auditable ABI schema for this small native method family.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn signature(&self) -> Signature {
         let d = var("D");
         let e = var("E");
@@ -198,7 +201,10 @@ impl EvalDyn for Method {
     }
 
     // Keep each native method's validation, callback conversion and result units together.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn eval(
         &self,
         args: &[Value],

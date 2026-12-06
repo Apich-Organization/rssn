@@ -210,7 +210,7 @@ fn check_range(
 }
 
 /// Min and max of the finite values, widened when they coincide.
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 fn extent(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
     let (lo, hi) = values
         .filter(|v| v.is_finite())
@@ -232,7 +232,10 @@ fn padded(range: (f64, f64)) -> (f64, f64) {
 }
 
 /// A viridis-like colour map as RGB; `t` is clamped to `[0, 1]`.
-#[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
+#[allow(
+    clippy::cast_sign_loss,
+    reason = "precision/range checked by caller invariants"
+)] // operand is non-negative by construction (index/count)
 fn colormap_rgb(t: f64) -> (u8, u8, u8) {
     const STOPS: [(f64, f64, f64); 5] = [
         (68.0, 1.0, 84.0),
@@ -653,7 +656,7 @@ pub fn plot_vector_field_2d(
 /// # Errors
 /// Fails for an invalid range, `grid < 2`, or a non-finite or non-positive
 /// `scale`.
-#[allow(clippy::float_cmp)] // exact zero is the "field vanishes" sentinel
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact zero is the "field vanishes" sentinel
 pub fn render_quiver_2d_svg(
     f: impl Fn(f64, f64) -> (f64, f64),
     x_range: (f64, f64),
@@ -1136,7 +1139,7 @@ fn check_levels(levels: &[f64]) -> Result<(), String> {
 /// # Errors
 /// Fails for an invalid range, `grid < 2`, an empty `levels` slice, or levels
 /// that are not finite and strictly increasing.
-#[allow(clippy::float_cmp)] // exact zero area identifies a degenerate clipped polygon
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact zero area identifies a degenerate clipped polygon
 pub fn contour_bands_2d(
     f: impl Fn(f64, f64) -> f64,
     x_range: (f64, f64),
@@ -1280,7 +1283,7 @@ fn rk4_step(
 /// Fails for an invalid range, a non-positive or non-finite `step`,
 /// `max_steps == 0`, an empty seed list, or a non-finite seed outside the
 /// rectangle.
-#[allow(clippy::float_cmp)] // exact zero is the "field vanishes" sentinel
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact zero is the "field vanishes" sentinel
 pub fn streamline_paths_2d(
     field: impl Fn(f64, f64) -> (f64, f64),
     x_range: (f64, f64),
@@ -1679,7 +1682,10 @@ fn bounds_3d(points: &[[f64; 3]]) -> Result<[(f64, f64); 3], String> {
 ///
 /// # Errors
 /// Fails for an invalid range, fewer than two samples, or no finite point.
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 pub fn render_parametric_curve_3d_svg(
     f: impl Fn(f64) -> (f64, f64, f64),
     range: (f64, f64),
@@ -2268,7 +2274,7 @@ fn rk4_step_3d(
 /// # Errors
 /// Fails for an invalid range, a non-positive or non-finite `step`,
 /// `max_steps == 0`, an empty seed list, or a seed outside the box.
-#[allow(clippy::float_cmp)] // exact zero is the "field vanishes" sentinel
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact zero is the "field vanishes" sentinel
 pub fn streamline_paths_3d(
     field: impl Fn(f64, f64, f64) -> (f64, f64, f64),
     ranges: [(f64, f64); 3],

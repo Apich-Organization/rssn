@@ -62,17 +62,23 @@
 //!   derivatives remain NaN; `abs`/`floor`/`ceil` use zero second derivative at
 //!   their kinks.
 
+mod alpha;
+mod deduction;
+mod definition;
 pub mod dim;
 pub mod dim_signature;
 // `pub(crate)` is the intended visibility: these are internal modules, so
 // `pub` items inside them are exactly as crate-private. Keep the explicit
 // `pub(crate)`: no extra visibility attribute is needed on the modules.
 
+#[cfg(test)]
+mod cerg_tpk_tests;
 pub(crate) mod dim_expr;
 pub(crate) mod dim_infer;
 pub mod eval;
 pub mod extract;
 pub mod facts;
+pub(crate) mod higher_order;
 pub mod id;
 pub mod number;
 pub mod op;
@@ -80,15 +86,26 @@ pub mod pattern;
 pub mod payload;
 pub mod print;
 pub mod profile;
+mod proof_trace;
 #[cfg(test)]
 mod proptests;
 pub mod rule;
 pub mod schedule;
+mod scoped_pattern;
 pub mod soundness;
 pub mod store;
 pub mod subst;
+mod theorem;
+mod typed_bridge;
 pub mod window;
 
+pub(crate) use alpha::BinderRenames;
+pub(crate) use deduction::AnalyticPrimitive;
+pub use deduction::CertifiedDelta;
+pub use deduction::CertifiedKernel;
+pub(crate) use deduction::LogicalForm;
+pub use deduction::ResidualObligation;
+pub(crate) use deduction::VaryingArguments;
 pub use dim::BaseId;
 pub use dim::DimError;
 pub use dim::DimOutcome;
@@ -128,6 +145,7 @@ pub use pattern::Pat;
 pub use pattern::VarNames;
 pub use payload::Blob;
 pub use payload::Payload;
+pub use proof_trace::EqualitySupport;
 pub use rule::Action;
 pub use rule::Cx;
 pub use rule::Env;
@@ -150,8 +168,18 @@ pub use schedule::Goal;
 pub use schedule::Report;
 pub use schedule::Saturate;
 pub use schedule::Stop;
+pub use scoped_pattern::ScopedCapture;
+pub use scoped_pattern::ScopedMatch;
+pub use scoped_pattern::ScopedPattern;
 pub use store::Ball;
 pub use store::Graph;
+pub use theorem::ScopedTemplate;
+pub use theorem::ScopedTheorem;
+pub use typed_bridge::TypedGraphPremise;
+pub use typed_bridge::TypedGraphProof;
+pub use typed_bridge::TypedGraphQuery;
+pub use typed_bridge::TypedGraphResult;
+pub use typed_bridge::prove_typed_graph_candidate;
 pub use window::CellId;
 pub use window::RewriteIndex;
 pub use window::TreeWindow;

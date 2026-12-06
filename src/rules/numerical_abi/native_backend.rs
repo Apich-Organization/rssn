@@ -415,7 +415,10 @@ impl EvalDyn for Adapter {
         signature
     }
 
-    #[allow(clippy::too_many_lines)] // Each native family keeps its preflight checks beside dispatch.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Each native family keeps its preflight checks beside dispatch.
     fn eval(
         &self,
         args: &[Value],

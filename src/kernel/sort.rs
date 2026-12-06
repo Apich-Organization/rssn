@@ -1398,7 +1398,10 @@ fn shift(
                 );
                 graph.num(Number::rat(q + delta))
             },
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             | Number::Float(x) => graph.float(x + 0.37 * step as f64),
         };
     }

@@ -49,7 +49,7 @@ pub(super) fn time_order(
 }
 
 /// Finds the exclusive end of the time group beginning at `start`.
-#[allow(clippy::float_cmp)] // exact comparison groups tied observation times
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison groups tied observation times
 pub(super) fn group_end(
     time: &[f64],
     order: &[usize],

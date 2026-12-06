@@ -122,6 +122,10 @@ bazel test //:witness_test      # replay the checked-in witnesses
 
 宿主以 `(manifest_hash, OpKey, target)` 作为缓存键。
 
+### 语义契约
+
+用 `Session::operator_contracts` 查询语义契约目录。插件通过 `register_operator_contract` 为已注册的重载附加 `OperatorContract`。谓词使用实际参数、结果和支持的函数性质。保证可以附带生效条件。固定重载与动态调用检查同一份契约，后续变换只能采用经过验证的事实。该目录与普通重载签名一同描述算子的数学前提。[作用域推理指南](SYMBOLIC_REASONING.zh.md)
+
 ## 调用算子
 
 ```rust

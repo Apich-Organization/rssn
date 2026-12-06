@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Shared checked exact homology map adapters.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared checked exact homology map adapters.
 use super::qmatrix::QMatrix;
 use super::*;
 use crate::kernels::homology;
