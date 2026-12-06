@@ -28,17 +28,24 @@ mod algebraic_logpart;
 mod algebraic_quadratic;
 mod algebraic_term;
 mod diff;
+mod evaluate_at;
 mod gosper;
 pub mod indefinite;
 mod integrate;
+mod interchange;
 mod limits;
+mod general_measure;
+mod joint_measure;
+mod measure_interchange;
 mod multiseries;
 mod powerseries;
+mod rectangle_interchange;
 mod recurrence;
 mod risch;
 pub(crate) use powerseries::laurent_expansion;
 mod gruntz;
 mod series;
+mod series_interchange;
 mod tensor;
 #[cfg(test)]
 mod tests;
@@ -58,6 +65,7 @@ use crate::graph::RuleError;
 use crate::graph::RuleSet;
 use crate::graph::Tier;
 use crate::graph::VarNames;
+use crate::graph::VaryingArguments;
 use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
 use crate::graph::dim::DimTerm;
@@ -69,6 +77,15 @@ use super::poly::poly;
 pub use diff::Partials;
 pub use integrate::IntegralTable;
 pub use integrate::TableFn;
+pub(crate) use interchange::explain_composed_interchange;
+pub(crate) use interchange::explain_integral_interchange;
+pub(crate) use general_measure::{check as check_measure_integral, explain as explain_measure_integral};
+pub(crate) use joint_measure::{check as check_disintegrated_integral, explain as explain_disintegrated_integral};
+pub(crate) use measure_interchange::explain_convergence;
+pub(crate) use measure_interchange::explain_product_interchange;
+pub(crate) use rectangle_interchange::explain_rectangular_interchange;
+pub(crate) use series_interchange::explain_geometric_series_interchange;
+pub(crate) use series_interchange::explain_series_interchange;
 
 /// Operator attribute: the limits of a one-argument function as its
 /// argument tends to `+∞` and `-∞`, as nullary patterns. The limit kernel
@@ -214,6 +231,7 @@ fn dimensionless_value(
 }
 
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    evaluate_at::install(i)?;
     let diff_op = i.op(OpDescriptor::new("diff", Arity::Fixed(2))
         .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
         .cost(100)
@@ -283,12 +301,45 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .cost(100)
         .binder(1, 0b1)
         .doc("`defint(f, x, a, b)`: definite integral of `f` with respect to bound variable `x` from `a` to `b`."))?;
+    i.kernel(
+        "calculus/diff-under-fixed-integral",
+        Tier::Reduce,
+        interchange::DifferentiateIntegral {
+            derivative: diff_op,
+            integral: defint,
+        },
+    );
     let infinity = i.op(OpDescriptor::new("oo", Arity::Fixed(0))
         .eval(|_| f64::INFINITY)
         .doc("`oo`: positive real infinity (`+infinity`)."))?;
     i.graph()
         .ops_mut()
         .set_attr(infinity, OnReals(Facts::POSITIVE));
+    let lebesgue = i.op(OpDescriptor::new("lebesgue_integral", Arity::Fixed(4))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .binder(1, 0b1)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Extended-real Lebesgue integral over a possibly unbounded closed interval."))?;
+    let counting = i.op(OpDescriptor::new("counting_integral", Arity::Fixed(4))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .binder(1, 0b1)
+        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .doc("Extended-real integral with counting measure on the integers in an interval."))?;
+    i.dim(counting, DimRule::SumOver { f: 0, index: 1 });
+    general_measure::install(i, infinity)?;
+    let measures = measure_interchange::MeasureIntegrals {
+        lebesgue,
+        counting,
+        infinity,
+    };
+    i.kernel("calculus/product-measure", Tier::Reduce, measures);
+    i.kernel(
+        "calculus/measure-constant",
+        Tier::Reduce,
+        measure_interchange::MeasureConstants(measures),
+    );
     let lookup = |i: &mut Installer<'_>, name: &'static str| {
         i.graph().ops().lookup(name).ok_or_else(|| {
             RuleError::Invalid {
@@ -322,6 +373,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "calculus/defint",
         Tier::Reduce,
         integrate::Definite { defint, functions },
+    );
+    i.kernel(
+        "calculus/integrate-rectangle",
+        Tier::Reduce,
+        rectangle_interchange::IntegrateRectangle { integral: defint },
     );
     i.kernel(
         "calculus/quadrature",
@@ -362,6 +418,15 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .cost(100)
         .binder(1, 0b1)
         .doc("`sum(expr, k, lo, hi)` or `sum(tensor, [axis])`: symbolic/numeric summation over bound index `k` from `lo` to `hi`, or tensor reduction along `axis`."))?;
+    i.kernel(
+        "calculus/integrate-uniform-series",
+        Tier::Reduce,
+        series_interchange::IntegrateSeries {
+            integral: defint,
+            sum,
+            infinity,
+        },
+    );
     let ops = series::SeriesOps {
         functions,
         infinity,
@@ -440,6 +505,20 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         2,
         "`indefinite_product(f, k)`: symbolic indefinite product `P(k)` satisfying `P(k+1)/P(k) = f(k)`.",
     ))?;
+    for op in [
+        diff_op,
+        diffn,
+        integral,
+        real_integral,
+        ops.taylor,
+        ops.laurent,
+        ops.fourier,
+        antidifference,
+        indefinite_sum,
+        indefinite_product,
+    ] {
+        i.graph().ops_mut().set_attr(op, VaryingArguments(&[1]));
+    }
     // T(k+1) - T(k) = f(k) fixes dim(T) = dim(f). A product P(k+1)/P(k) = f(k)
     // only has a constant dimension when dim(f) = 1; the layer reports the
     // factor's dimension (`ProductOver` with an unbounded count), which is the
@@ -514,6 +593,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // and keeps its dimension.
     if let Some(op) = i.graph().ops().lookup("asymptotic") {
         i.dim(op, DimRule::Same(0));
+        i.graph().ops_mut().set_attr(op, VaryingArguments(&[1]));
     }
     Ok(())
 }

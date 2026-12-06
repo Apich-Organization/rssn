@@ -847,6 +847,18 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         };
         let op = i.op(descriptor)?;
         i.dim(op, special_rule(name));
+        if name == "heaviside"
+            && i.graph()
+                .ops()
+                .get(op)
+                .eval
+                .is_some_and(|installed| std::ptr::fn_addr_eq(installed, eval))
+        {
+            i.graph().ops_mut().set_attr(
+                op,
+                crate::graph::AnalyticPrimitive(crate::deduction::AnalyticOperator::Heaviside),
+            );
+        }
         if on_reals != Facts::NONE {
             i.graph().ops_mut().set_attr(op, OnReals(on_reals));
         }

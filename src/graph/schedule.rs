@@ -417,9 +417,9 @@ fn apply_outcome(
 ) -> bool {
     match outcome {
         | Outcome::Pass => false,
-        | Outcome::Equal(other) => graph.union(node, other),
+        | Outcome::Equal(other) => graph.commit_proposed_equality(node, other),
         | Outcome::Pinned(other) => {
-            let merged = graph.union(node, other);
+            let merged = graph.commit_proposed_equality(node, other);
             graph.pin(other);
             merged
         },
@@ -655,10 +655,17 @@ impl RunReachability {
         &mut self,
         graph: &Graph,
         roots: &[NodeId],
+        env: &Env,
     ) -> &[ClassId] {
         let revision = graph.revision();
         if self.revision != Some(revision) {
-            reachable_into(graph, roots, &mut self.scratch, &mut self.classes);
+            reachable_into(
+                graph,
+                roots,
+                &mut self.scratch,
+                &mut self.classes,
+                Some(env),
+            );
             self.revision = Some(revision);
         }
         &self.classes
@@ -981,6 +988,9 @@ impl Engine {
                 solved: false,
             };
         }
+        if graph.certified_search && !env.numeric && !graph.traces_proofs() {
+            graph.begin_proof_trace();
+        }
         let start = Instant::now();
         let unions_at_start = graph.union_count();
         let mut states = RuleStates::new(self.program.rules.len());
@@ -1056,6 +1066,7 @@ impl Engine {
                 progress |= Self::windows(
                     graph,
                     roots,
+                    env,
                     budget,
                     &normalizing,
                     normalizing_index,
@@ -1085,7 +1096,7 @@ impl Engine {
                 break;
             }
             if env.numeric {
-                let classes = reachability.classes(graph, roots);
+                let classes = reachability.classes(graph, roots, env);
                 progress |= propagate_witnesses(graph, classes);
             }
             if goal.reached(graph, roots, env) {
@@ -1138,7 +1149,7 @@ impl Engine {
                         extractor.cost(graph, r).map(|c| acc.saturating_add(c))
                     })
                 };
-                let classes = reachability.classes(graph, roots);
+                let classes = reachability.classes(graph, roots, env);
                 let cost = total(&Extractor::for_classes(graph, classes, &ClosedForm), graph)
                     .or_else(|| {
                         total(&Extractor::for_classes(graph, classes, &SizeCost), graph)
@@ -1169,7 +1180,7 @@ impl Engine {
         let solved = if stop == Stop::Cancelled {
             false
         } else {
-            let classes = reachability.classes(graph, roots);
+            let classes = reachability.classes(graph, roots, env);
             let closed = Extractor::for_classes(graph, classes, &ClosedForm);
             roots.iter().all(|&r| closed.cost(graph, r).is_some())
         };
@@ -1244,7 +1255,7 @@ impl Engine {
         }
         ws.present_ops.clear();
         ws.present.clear();
-        for &class in reachability.classes(graph, roots) {
+        for &class in reachability.classes(graph, roots, env) {
             if crate::cancellation::is_cancelled() {
                 return false;
             }
@@ -1424,9 +1435,7 @@ impl Engine {
                                 if crate::cancellation::is_cancelled() {
                                     return changed;
                                 }
-                                if let Some(new) = rewrite.build(graph, m)
-                                    && graph.union(m.root, new)
-                                {
+                                if rewrite.apply(graph, m) {
                                     state.applied = state.applied.saturating_add(1);
                                     changed = true;
                                 }
@@ -1607,6 +1616,7 @@ impl Engine {
     fn windows(
         graph: &mut Graph,
         roots: &[NodeId],
+        env: &Env,
         budget: &Budget,
         normalizing: &[&Rewrite],
         normalizing_index: &RewriteIndex<'_>,
@@ -1618,7 +1628,7 @@ impl Engine {
         if normalizing.is_empty() && passes.is_empty() {
             return false;
         }
-        let classes = reachability.classes(graph, roots);
+        let classes = reachability.classes(graph, roots, env);
         let extractor = Extractor::for_classes(graph, classes, &SizeCost);
         let mut root_stack = [ClassId::NONE; 8];
         let mut root_set = super::id::FastSet::default();
@@ -1702,6 +1712,7 @@ impl Engine {
             }
             if steps > 0 {
                 let out = window.commit(graph);
+                window.record_committed_proof(graph);
                 done.insert(out, epoch);
                 changed |= graph.union(term, out);
             }
@@ -1842,13 +1853,16 @@ mod tests {
         let root = graph.parse("(a + b) * c").unwrap_or(NodeId::NONE);
         let roots = [root];
         let mut reachability = RunReachability::default();
-        let before = reachability.classes(&graph, &roots);
+        let before = reachability.classes(&graph, &roots, &Env::symbolic());
         assert_eq!(before, reachable(&graph, &roots));
         assert_eq!(before.len(), 5);
         let literal = graph.num(Number::from(2));
         assert!(graph.union(root, literal));
         graph.rebuild();
-        assert_eq!(reachability.classes(&graph, &roots), [graph.find(root)]);
+        assert_eq!(
+            reachability.classes(&graph, &roots, &Env::symbolic()),
+            [graph.find(root)]
+        );
     }
 
     /// Folds sums, products and powers of literal numbers.

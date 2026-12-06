@@ -130,7 +130,7 @@ impl Graph {
         symbol: SymbolId,
         facts: Facts,
     ) {
-        let old = self.assumption(symbol);
+        let old = self.local_assumption(symbol);
         self.set_assumption(symbol, old | facts);
     }
 
@@ -256,6 +256,7 @@ impl Graph {
         if let Some(symbol) = self.as_symbol(node) {
             return self.assumption(symbol);
         }
+        let contextual = self.contextual_facts(node);
         let children = self.children(node);
         let mut all_facts = Facts(u8::MAX);
         let mut any_facts = Facts::NONE;
@@ -357,7 +358,7 @@ impl Graph {
                 }
             },
         }
-        facts
+        facts | contextual
     }
 }
 

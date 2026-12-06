@@ -527,6 +527,24 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             .flags(OpFlags::HEAVY)
             .cost(100)
             .doc(doc))?;
+        let varying: &'static [usize] = match request {
+            | Request::Grad
+            | Request::Div
+            | Request::Curl
+            | Request::Laplacian
+            | Request::Jacobian
+            | Request::Hessian
+            | Request::Directional
+            | Request::VolumeIntegral => &[1],
+            | Request::LineIntegral | Request::LineIntegralVec => &[2],
+            | Request::SurfaceIntegral => &[2, 3],
+            | _ => &[],
+        };
+        if !varying.is_empty() {
+            i.graph()
+                .ops_mut()
+                .set_attr(op, crate::graph::VaryingArguments(varying));
+        }
         i.dim(op, request_rule(request));
         i.kernel(
             &format!("linalg/{name}"),

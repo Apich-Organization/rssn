@@ -101,6 +101,9 @@ impl OpFlags {
     pub const ASSOCIATIVE: Self = Self(1 << 1);
     /// Children may be reordered freely.
     pub const COMMUTATIVE: Self = Self(1);
+    /// Scheduling visits only the selector (child zero) until the operator
+    /// resolves to one branch. Extraction still carries the original syntax.
+    pub(crate) const DEFER_BRANCHES: Self = Self(1 << 7);
     /// A *heavy* operator: an unevaluated identity-transformation request
     /// (derivative, integral, solve, ...) that the scheduler tries to reduce
     /// before anything else and that closed-form extraction refuses.

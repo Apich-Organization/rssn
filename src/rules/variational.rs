@@ -210,6 +210,14 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         ),
     ] {
         let op = i.op(heavy(name, arity, doc))?;
+        let varying: &'static [usize] = if matches!(request, Request::Action) {
+            &[1, 3]
+        } else {
+            &[1, 2]
+        };
+        i.graph()
+            .ops_mut()
+            .set_attr(op, crate::graph::VaryingArguments(varying));
         i.kernel(
             &format!("variational/{name}"),
             Tier::Reduce,
@@ -227,29 +235,36 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "isoperimetric(L, G, y, x, lam) := euler_lagrange(L + lam * G, y, x)",
         "natural_boundary(L, y, x) := canonical_momentum(L, y, x)",
     ])?;
-    for (name, arity, doc) in [
+    for (name, arity, varying, doc) in [
         (
             "solve_euler_lagrange",
             3,
+            &[1, 2][..],
             "`solve_euler_lagrange(L, y, x)`: solves the Euler-Lagrange differential equation `euler_lagrange(L, y, x) = 0` for `y`.",
         ),
         (
             "hamiltons_principle",
             3,
+            &[1, 2],
             "`hamiltons_principle(L, q, t)`: applies Hamilton's principle to Lagrangian `L`, returning `euler_lagrange(L, q, t)`.",
         ),
         (
             "isoperimetric",
             5,
+            &[2, 3],
             "`isoperimetric(L, G, y, x, lam)`: computes the constrained Euler-Lagrange expression `euler_lagrange(L + lam * G, y, x)` with Lagrange multiplier `lam`.",
         ),
         (
             "natural_boundary",
             3,
+            &[1, 2],
             "`natural_boundary(L, y, x)`: returns the natural boundary expression `canonical_momentum(L, y, x)`.",
         ),
     ] {
-        i.op(heavy(name, arity, doc))?;
+        let op = i.op(heavy(name, arity, doc))?;
+        i.graph()
+            .ops_mut()
+            .set_attr(op, crate::graph::VaryingArguments(varying));
     }
     attach_dim_rules(
         i,

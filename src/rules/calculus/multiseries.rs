@@ -1704,6 +1704,11 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // keep the dimension of their first argument.
     i.dim(mseries, DimRule::Same(0));
     i.dim(mtaylor, DimRule::Same(0));
+    for op in [mseries, mtaylor] {
+        i.graph()
+            .ops_mut()
+            .set_attr(op, crate::graph::VaryingArguments(&[1]));
+    }
     let infinity = i.graph().ops().lookup("oo");
     i.kernel(
         "calculus/multiseries",

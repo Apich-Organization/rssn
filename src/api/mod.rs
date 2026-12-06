@@ -148,6 +148,7 @@ use crate::dim::Scale;
 use crate::dim::UnitDef;
 use crate::dim::UnitRegistry;
 use crate::dim::UnitRegistrySnapshot;
+use crate::graph::BinderRenames;
 use crate::graph::Budget;
 use crate::graph::ClosedForm;
 use crate::graph::Engine;
@@ -191,6 +192,8 @@ pub struct Config {
     target: Target,
     bindings: Vec<(String, f64)>,
     assumptions: Vec<(String, Facts)>,
+    deduction: Option<Arc<crate::deduction::Context>>,
+    capture_support: bool,
     budget: Budget,
     dimension_mode: crate::graph::DimensionMode,
     dimension_assumptions: Vec<(String, String)>,
@@ -230,6 +233,8 @@ impl Config {
             target: Target::Symbolic,
             bindings: Vec::new(),
             assumptions: Vec::new(),
+            deduction: None,
+            capture_support: false,
             budget: Budget::default(),
             dimension_mode: crate::graph::DimensionMode::Advisory,
             dimension_assumptions: Vec::new(),
@@ -288,6 +293,212 @@ impl Config {
     ) -> Self {
         self.assumptions.push((symbol.to_owned(), facts));
         self
+    }
+
+    /// Run under typed, scoped exact-real premises. The resulting answer is
+    /// valid in this context, which also participates in the cache key.
+    #[must_use]
+    pub fn with_deduction(
+        mut self,
+        context: crate::deduction::Context,
+    ) -> Self {
+        self.deduction = (!context.is_empty()).then(|| Arc::new(context));
+        self
+    }
+
+    fn deduction_context(&self) -> Option<Arc<crate::deduction::Context>> {
+        use crate::deduction::Comparison;
+        use crate::deduction::PremiseOrigin;
+        use crate::deduction::RealForm;
+        use crate::deduction::Relation;
+
+        if self.assumptions.is_empty() {
+            return self.deduction.clone();
+        }
+        let origin = |index: usize| PremiseOrigin::Legacy(index as u64);
+        let mut context = self.deduction.as_deref().cloned().unwrap_or_default();
+        for (index, (symbol, facts)) in self.assumptions.iter().enumerate() {
+            if facts.has(Facts::INTEGER) {
+                context = context.with_integer_from(symbol.as_str(), origin(index));
+            } else if facts.has(Facts::REAL) {
+                context = context.with_real_from(symbol.as_str(), origin(index));
+            }
+        }
+        let zero = RealForm::default();
+        for (index, (symbol, facts)) in self.assumptions.iter().enumerate() {
+            if !context.declares_real(symbol) {
+                if facts.has(Facts::NONZERO) {
+                    context = context.with_scalar_nonzero(symbol, origin(index));
+                }
+                continue;
+            }
+            for (known, relation) in [
+                (Facts::NONZERO, Relation::Ne),
+                (Facts::NONNEGATIVE, Relation::Ge),
+                (Facts::NONPOSITIVE, Relation::Le),
+            ] {
+                if facts.has(known) {
+                    let premise =
+                        Comparison::new(RealForm::symbol(symbol.as_str()), relation, &zero);
+                    context = context.assuming_from(premise, origin(index));
+                }
+            }
+        }
+        (!context.is_empty()).then(|| Arc::new(context))
+    }
+
+    fn check_deduction(&self) -> Result<(), ComputeError> {
+        let Some(context) = self.deduction_context() else {
+            return Ok(());
+        };
+        Self::check_context_consistency(&context)?;
+        self.check_numeric_deduction(&context, None)
+    }
+
+    fn check_symbolic_scope(&self) -> Result<(), ComputeError> {
+        if matches!(self.target, Target::Symbolic) {
+            self.deduction_context()
+                .as_deref()
+                .map_or(Ok(()), Self::check_context_consistency)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_context_consistency(context: &crate::deduction::Context) -> Result<(), ComputeError> {
+        if context.contradiction().is_some() {
+            return Err(ComputeError::Domain(
+                "contradictory scoped assumptions".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_numeric_deduction(
+        &self,
+        context: &crate::deduction::Context,
+        free: Option<&std::collections::BTreeSet<Arc<str>>>,
+    ) -> Result<(), ComputeError> {
+        if matches!(self.target, Target::Numeric { .. }) {
+            use crate::deduction::Comparison;
+            use crate::deduction::Predicate;
+            use crate::deduction::Rational;
+            use crate::deduction::RealForm;
+            use crate::deduction::Relation;
+            use crate::deduction::ScalarDomain;
+
+            let mut bindings = context.clone();
+            // Analytic contracts are scoped hypotheses, independently of
+            // the numeric bindings. A mixed condition must still follow
+            // from those contracts together with the actual bindings.
+            bindings.remove_point_facts(None);
+            let mut seen = std::collections::BTreeSet::new();
+            for (symbol, value) in self.bindings.iter().rev() {
+                if free.is_none_or(|free| free.contains(symbol.as_str()))
+                    && (context.mentions_real_form(symbol) || context.mentions_domain(symbol))
+                    && seen.insert(symbol.as_str())
+                {
+                    if context.mentions_domain(symbol) {
+                        for domain in [
+                            ScalarDomain::Real,
+                            ScalarDomain::Integer,
+                            ScalarDomain::NonZero,
+                        ] {
+                            let premise = Predicate::Domain(domain.claim(symbol.as_str()));
+                            bindings =
+                                bindings.assuming_predicate(if domain.contains_binary64(*value) {
+                                    premise
+                                } else {
+                                    premise.negate()
+                                });
+                        }
+                    }
+                    let Some(value) = Rational::from_float(*value) else {
+                        if context.declares_real(symbol) {
+                            return Err(ComputeError::Domain(format!(
+                                "the binding of `{symbol}` must be a finite real number"
+                            )));
+                        }
+                        continue;
+                    };
+                    if context.declares_domain(&crate::deduction::DomainClaim::Integer(Arc::from(
+                        symbol.as_str(),
+                    ))) && !value.is_integer()
+                    {
+                        return Err(ComputeError::Domain(format!(
+                            "the binding of `{symbol}` must be an integer"
+                        )));
+                    }
+                    bindings = bindings.assuming(Comparison::new(
+                        RealForm::symbol(symbol.as_str()),
+                        Relation::Eq,
+                        &RealForm::constant(value),
+                    ));
+                }
+            }
+            if context.integer_symbols().any(|name| !seen.contains(name))
+                || context
+                    .assumptions()
+                    .iter()
+                    .any(|premise| bindings.prove(premise).is_none())
+                || context
+                    .predicates()
+                    .iter()
+                    .any(|premise| bindings.prove_predicate(premise).is_none())
+            {
+                return Err(ComputeError::Domain(
+                    "the numeric bindings must establish the scoped assumptions".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(
+        clippy::single_call_fn,
+        reason = "keeps per-request premise validation separate from graph setup"
+    )]
+    fn prepare_numeric_scope(
+        &self,
+        graph: &mut Graph,
+        root: NodeId,
+        env: &Env,
+    ) -> Result<bool, ComputeError> {
+        if !matches!(self.target, Target::Numeric { .. }) {
+            return Ok(false);
+        }
+        let Some(context) = graph.point_context(root) else {
+            return Ok(false);
+        };
+        let mut free = graph.numeric_scope_symbols(root, env);
+        context.extend_point_dependencies(&mut free);
+        let restricted = graph.restrict_numeric_premises(&free);
+        if let Some(context) = graph.deduction_context() {
+            Self::check_context_consistency(context)?;
+        }
+        // Explicit typed premises are obligations on a numeric caller.
+        // Legacy facts may establish a closed answer without a binding.
+        if let Some(typed) = &self.deduction {
+            let mut typed = typed.as_ref().clone();
+            typed.restrict_point_facts_to(&free);
+            self.check_numeric_deduction(&typed, Some(&free))?;
+        }
+        if !self.assumptions.is_empty()
+            && let Some(context) = graph.point_context(root)
+        {
+            let mut seen = std::collections::BTreeSet::new();
+            for (name, value) in self.bindings.iter().rev() {
+                if free.contains(name.as_str())
+                    && seen.insert(name)
+                    && !context.accepts_legacy_binding(name, *value)
+                {
+                    return Err(ComputeError::Domain(format!(
+                        "the binding of `{name}` contradicts its declared facts"
+                    )));
+                }
+            }
+        }
+        Ok(restricted)
     }
 
     /// The search budget in effect.
@@ -732,6 +943,16 @@ pub struct Answer<'s> {
     pub report: Report,
 }
 
+/// A symbolic result with a sufficient checked set of premise dependencies.
+#[derive(Clone, Debug)]
+pub struct ScopedAnswer<'s> {
+    /// The ordinary symbolic result from the same search.
+    pub answer: Answer<'s>,
+    /// A replayed dependency slice. An absent slice requires keeping the
+    /// complete request scope with the result.
+    pub support: Option<crate::graph::EqualitySupport>,
+}
+
 fn standard_template() -> Result<Arc<Template>, RuleError> {
     static STANDARD: crate::kernels::reuse::PlanCache<u64, Template> =
         crate::kernels::reuse::PlanCache::new(1);
@@ -913,6 +1134,224 @@ impl Session {
             .ok_or_else(unknown)
     }
 
+    /// Interpret a concrete term in the exact-real theory. A typed caller
+    /// supplies the symbols known to range over real values. The supported
+    /// syntax contains exact literals and total arithmetic only.
+    #[must_use]
+    pub fn exact_real_form(
+        &self,
+        term: Term<'_>,
+        declares_real: impl Fn(&str) -> bool,
+    ) -> Option<crate::deduction::RealForm> {
+        term.check_owner(self).ok()?;
+        self.inner
+            .borrow()
+            .graph
+            .exact_real_form(term.node, declares_real)
+    }
+
+    /// Read a concrete proposition in the total exact-real sublanguage.
+    #[must_use]
+    pub fn exact_predicate(
+        &self,
+        term: Term<'_>,
+        declares_real: impl Fn(&str) -> bool,
+    ) -> Option<crate::deduction::Predicate> {
+        term.check_owner(self).ok()?;
+        self.inner
+            .borrow()
+            .graph
+            .lower_real_predicate(term.node, &declares_real)
+    }
+
+    /// Explain whether a derivative of a definite integral can move under the
+    /// integral. The query checks the same binder pattern and premises as the
+    /// symbolic rewrite and leaves the term unchanged.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_integral_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::IntegralInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(
+            request,
+            config,
+            rules::calculus::explain_integral_interchange,
+        )
+    }
+
+    /// Explain whether a fixed-interval derivative of a composed integrand
+    /// has sufficient regularity over a full neighborhood.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_composed_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::ComposedInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(request, config, |graph, root, context| {
+            rules::calculus::explain_composed_interchange(
+                graph,
+                root,
+                graph.point_context(root).unwrap_or(context),
+            )
+        })
+    }
+
+    /// Explain whether a uniformly convergent series may move outside a
+    /// definite integral. The query leaves the term unchanged.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_series_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::SeriesInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(request, config, rules::calculus::explain_series_interchange)
+    }
+
+    /// Explain termwise integration when a geometric factor controls a
+    /// compositional amplitude on the whole interval.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_geometric_series_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::GeometricSeriesInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(
+            request,
+            config,
+            rules::calculus::explain_geometric_series_interchange,
+        )
+    }
+
+    /// Explain whether repeated integration over a finite rectangle can
+    /// change order using the original integrand's continuity evidence.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_rectangular_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::RectangularInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(
+            request,
+            config,
+            rules::calculus::explain_rectangular_interchange,
+        )
+    }
+
+    /// Explain Tonelli or Fubini on independent extended-real measure
+    /// integrals, including mixtures of Lebesgue and counting measure.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_product_interchange(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::ProductInterchangeDecision, ComputeError> {
+        self.inspect_scoped_request(
+            request,
+            config,
+            rules::calculus::explain_product_interchange,
+        )
+    }
+
+    /// Explain Tonelli or Fubini for the concrete generalized measure
+    /// request, including lexical dependent bounds and restricted products.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_measure_integral(
+        &self, request: Term<'_>, config: &Config,
+    ) -> Result<crate::deduction::MeasureIntegralDecision, ComputeError> {
+        self.inspect_scoped_request(request, config, rules::calculus::explain_measure_integral)
+    }
+
+    /// Replay a generalized measure certificate on the original symbolic
+    /// request and current lexical premises.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn check_measure_integral(
+        &self, request: Term<'_>, config: &Config,
+        proof: &crate::deduction::MeasureIntegralCertificate,
+    ) -> Result<bool, ComputeError> {
+        self.inspect_scoped_request(request, config, |graph, root, context| {
+            rules::calculus::check_measure_integral(graph, root, context, proof)
+        })
+    }
+
+    /// Explain an integral under either disintegration of a finite joint measure.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_disintegrated_integral(
+        &self, request: Term<'_>, config: &Config,
+    ) -> Result<crate::deduction::DisintegratedIntegralDecision, ComputeError> {
+        self.inspect_scoped_request(request, config, rules::calculus::explain_disintegrated_integral)
+    }
+
+    /// Replay the exact joint law, both conditional kernels and integrability.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn check_disintegrated_integral(
+        &self, request: Term<'_>, config: &Config,
+        proof: &crate::deduction::DisintegratedIntegralCertificate,
+    ) -> Result<bool, ComputeError> {
+        self.inspect_scoped_request(request, config, |graph, root, context| {
+            rules::calculus::check_disintegrated_integral(graph, root, context, proof)
+        })
+    }
+
+    /// Check ordinary or absolute convergence of the supported integral,
+    /// series, or product of measures on the original symbolic term.
+    ///
+    /// # Errors
+    /// Reports a foreign term, inconsistent premises, or cancellation.
+    pub fn explain_convergence(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+    ) -> Result<crate::deduction::ConvergenceDecision, ComputeError> {
+        self.inspect_scoped_request(request, config, rules::calculus::explain_convergence)
+    }
+
+    fn inspect_scoped_request<T>(
+        &self,
+        request: Term<'_>,
+        config: &Config,
+        inspect: impl FnOnce(&Graph, NodeId, &crate::deduction::Context) -> T,
+    ) -> Result<T, ComputeError> {
+        crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
+        request.check_owner(self)?;
+        let config = config.clone().symbolic();
+        config.check_symbolic_scope()?;
+        let mut inner = self.inner.borrow_mut();
+        let index = template_index(&mut inner, &config)?;
+        let template = inner
+            .templates
+            .get(index)
+            .ok_or_else(|| ComputeError::UnknownOperator("engine".to_owned()))?;
+        let (job, _) = prepare(template, &inner.graph, request.node, &config, false, &[])?;
+        Ok(inspect(
+            &job.graph,
+            job.root,
+            job.graph
+                .deduction_context()
+                .unwrap_or(&crate::deduction::Context::default()),
+        ))
+    }
+
     /// Reduces `term` to the target phase of `config`.
     ///
     /// # Errors
@@ -927,8 +1366,38 @@ impl Session {
         term: Term<'s>,
         config: &Config,
     ) -> Result<Answer<'s>, ComputeError> {
+        self.compute_stored(term, config)
+            .map(|stored| self.answer(stored))
+    }
+
+    /// Compute once and trace which proved premises justify the chosen form.
+    /// Kernel results without a trace retain the complete scope.
+    ///
+    /// # Errors
+    /// Reports the same failures as [`Self::compute`].
+    pub fn compute_with_support<'s>(
+        &'s self,
+        term: Term<'s>,
+        config: &Config,
+    ) -> Result<ScopedAnswer<'s>, ComputeError> {
+        let mut config = config.clone().symbolic();
+        config.capture_support = true;
+        let mut stored = self.compute_stored(term, &config)?;
+        let support = stored.scope_support.take();
+        Ok(ScopedAnswer {
+            answer: self.answer(stored),
+            support,
+        })
+    }
+
+    fn compute_stored(
+        &self,
+        term: Term<'_>,
+        config: &Config,
+    ) -> Result<cache::StoredAnswer, ComputeError> {
         crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
         term.check_owner(self)?;
+        config.check_symbolic_scope()?;
         let mut guard = self.inner.borrow_mut();
         let inner = &mut *guard;
         let index = template_index(inner, config)?;
@@ -941,12 +1410,12 @@ impl Session {
             .as_ref()
             .and_then(|key| inner.cache.answer(index, term.node, key))
         {
-            return hit.map(|stored| self.answer(stored));
+            return hit;
         }
         let Some(template) = inner.templates.get(index) else {
             return Err(ComputeError::UnknownOperator("engine".to_owned()));
         };
-        let capture_lemmas = inner.cache.policy.lemmas;
+        let capture_lemmas = inner.cache.policy.lemmas && !config.capture_support;
         let context = capture_lemmas.then(|| cache::fingerprint(config, false));
         let seeds = context.as_ref().map_or_else(Vec::new, |context| {
             lemma_seeds(inner, index, term.node, context)
@@ -958,7 +1427,7 @@ impl Session {
             config,
             capture_lemmas,
             &seeds,
-        );
+        )?;
         inner.cache.note_lemma_hits(seeded);
         let done = run_job(&template.engine, job, config);
         let stored = finish(inner, index, config, context.as_ref(), done);
@@ -967,7 +1436,7 @@ impl Session {
                 .cache
                 .store_answer(index, term.node, key, stored.clone());
         }
-        stored.map(|stored| self.answer(stored))
+        stored
     }
 
     /// Reduces every term of `terms` under the same `config`, running the
@@ -995,6 +1464,12 @@ impl Session {
         }
         if terms.is_empty() {
             return Vec::new();
+        }
+        if let Err(error) = config.check_symbolic_scope() {
+            return terms
+                .iter()
+                .map(|term| term.check_owner(self).and_then(|()| Err(error.clone())))
+                .collect();
         }
         let mut guard = self.inner.borrow_mut();
         let inner = &mut *guard;
@@ -1068,7 +1543,7 @@ impl Session {
                     config,
                     capture_lemmas,
                     &request.seeds,
-                );
+                )?;
                 Ok((run_job(&template.engine, job, config), seeded))
             };
             let done: Vec<_> = if batch.len() >= 2 {
@@ -1173,6 +1648,7 @@ struct BatchRequest {
 struct Job {
     graph: Graph,
     root: NodeId,
+    binder_renames: BinderRenames,
     env: Env,
     dim_errors: Vec<crate::graph::DimError>,
     /// Record closed forms of heavy sub-requests after the run.
@@ -1190,6 +1666,7 @@ struct Done {
     numeric: Option<crate::graph::Ball>,
     dimension: Option<crate::graph::Dimension>,
     diagnostics: Vec<crate::graph::DimError>,
+    scope_support: Option<crate::graph::EqualitySupport>,
     /// `(heavy, closed)` pairs of the private graph, for the lemma cache.
     lemmas: Vec<(NodeId, NodeId)>,
 }
@@ -1203,6 +1680,7 @@ const LEMMA_WALK: usize = 4096;
 fn heavy_subterms(
     graph: &Graph,
     root: NodeId,
+    select_under: Option<&Env>,
 ) -> Vec<NodeId> {
     let mut seen = std::collections::HashSet::new();
     let mut stack = vec![root];
@@ -1211,15 +1689,23 @@ fn heavy_subterms(
         if seen.len() >= LEMMA_WALK || !seen.insert(node) {
             continue;
         }
-        if graph
-            .ops()
-            .get(graph.op(node))
-            .flags
-            .has(crate::graph::op::OpFlags::HEAVY)
-        {
+        let flags = graph.ops().get(graph.op(node)).flags;
+        if flags.has(crate::graph::op::OpFlags::HEAVY) {
             heavy.push(node);
         }
-        stack.extend(graph.children(node).iter().rev().copied());
+        let children = graph.children(node);
+        if let Some(env) = select_under
+            && flags.has(crate::graph::op::OpFlags::DEFER_BRANCHES)
+        {
+            if env.numeric
+                && let Some(arm) = graph.numeric_branch(node, env)
+            {
+                stack.push(arm);
+            }
+            stack.extend(children.first().copied());
+        } else {
+            stack.extend(children.iter().rev().copied());
+        }
     }
     heavy
 }
@@ -1275,7 +1761,7 @@ fn lemma_seeds(
     node: NodeId,
     context: &cache::Fingerprint,
 ) -> Vec<(NodeId, NodeId)> {
-    heavy_subterms(&inner.graph, node)
+    heavy_subterms(&inner.graph, node, None)
         .into_iter()
         .filter_map(|heavy| {
             inner
@@ -1294,22 +1780,22 @@ fn prepare(
     config: &Config,
     capture_lemmas: bool,
     seeds: &[(NodeId, NodeId)],
-) -> (Job, usize) {
+) -> Result<(Job, usize), ComputeError> {
     let mut graph = template.graph.clone();
+    let deduction = config.deduction_context();
+    if let Some(context) = &deduction {
+        graph.set_deduction_context(Arc::clone(context));
+    }
     for name in &config.base_dimensions {
         graph.define_base_dimension(name);
     }
-    let root = graph.import(source, node);
+    let imported = graph.import(source, node);
     let mut env = match config.target {
         | Target::Symbolic => Env::symbolic(),
         | Target::Numeric { tolerance } => Env::numeric(tolerance),
     };
     for (name, value) in &config.bindings {
         env.bind(graph.interner_mut().symbol(name), *value);
-    }
-    for (name, facts) in &config.assumptions {
-        let symbol = graph.interner_mut().symbol(name);
-        graph.assume(symbol, *facts);
     }
     let mut dim_errors = Vec::new();
     for (name, text) in &config.dimension_assumptions {
@@ -1327,6 +1813,23 @@ fn prepare(
             | Err(error) => dim_errors.push(error),
         }
     }
+    let (root, binder_renames) = graph.isolate_scoped_binders(imported);
+    graph.retain_proof_source(root);
+    let restricted = graph.restrict_point_facts(root);
+    let restricted_numeric = config.prepare_numeric_scope(&mut graph, root, &env)?;
+    if config.capture_support {
+        graph.begin_proof_trace();
+    }
+    // Lemma keys refer to terms and premises in the source graph. A request
+    // whose local names or available premises differ needs its own search.
+    let reuse_lemmas = root == imported
+        && binder_renames.is_empty()
+        && !restricted
+        && !restricted_numeric
+        && !graph.searches_certified_equalities()
+        && (deduction.is_none() || graph.deduction_context().is_some());
+    let seeds = if reuse_lemmas { seeds } else { &[] };
+    let capture_lemmas = capture_lemmas && reuse_lemmas;
     // Lemmas: identities proven by earlier runs in the same context.
     let mut seeded = 0_usize;
     for &(heavy, closed) in seeds {
@@ -1339,16 +1842,17 @@ fn prepare(
     if seeded > 0 {
         graph.rebuild();
     }
-    (
+    Ok((
         Job {
             graph,
             root,
+            binder_renames,
             env,
             dim_errors,
             capture_lemmas,
         },
         seeded,
-    )
+    ))
 }
 
 /// Runs the engine on the private graph and chooses the answer in it.
@@ -1360,6 +1864,7 @@ fn run_job(
     let Job {
         mut graph,
         root,
+        binder_renames,
         env,
         dim_errors,
         capture_lemmas,
@@ -1382,6 +1887,7 @@ fn run_job(
             numeric: None,
             dimension: None,
             diagnostics: dim_errors,
+            scope_support: None,
             lemmas: Vec::new(),
         };
     }
@@ -1397,7 +1903,7 @@ fn run_job(
     } else {
         let extractor = Extractor::new(&graph, &roots, &ClosedForm);
         if capture_lemmas {
-            for heavy in heavy_subterms(&graph, root) {
+            for heavy in heavy_subterms(&graph, root, None) {
                 if lemmas.len() >= LEMMAS_PER_RUN {
                     break;
                 }
@@ -1476,7 +1982,7 @@ fn run_job(
     if failure.is_none()
         && !reduced
         && graph.has_domain_errors()
-        && let Some(message) = heavy_subterms(&graph, best)
+        && let Some(message) = heavy_subterms(&graph, best, Some(&env))
             .into_iter()
             .find_map(|node| graph.class_domain_error(node).map(str::to_owned))
     {
@@ -1491,6 +1997,8 @@ fn run_job(
     } else {
         None
     };
+    let scope_support = graph.proof_support(root, best);
+    let best = graph.restore_scoped_binders(best, &binder_renames);
     Done {
         graph,
         report,
@@ -1500,6 +2008,7 @@ fn run_job(
         numeric,
         dimension,
         diagnostics,
+        scope_support,
         lemmas,
     }
 }
@@ -1530,6 +2039,7 @@ fn finish(
         numeric,
         dimension,
         diagnostics,
+        scope_support,
         lemmas: _,
     } = done;
     if let Some(error) = failure {
@@ -1546,6 +2056,7 @@ fn finish(
                 reduced,
                 dimension,
                 diagnostics,
+                scope_support,
                 report,
             })
         },
@@ -1561,6 +2072,7 @@ fn finish(
                 reduced,
                 dimension,
                 diagnostics,
+                scope_support,
                 report,
             })
         },
@@ -1768,6 +2280,22 @@ impl<'s> Term<'s> {
             env.bind(inner.graph.interner_mut().symbol(name), *value);
         }
         inner.graph.eval(self.node, &env)
+    }
+
+    /// Interprets an exact predicate at finite binary64 bindings without
+    /// rounding intermediate expressions. An undecided condition is `None`.
+    #[must_use]
+    pub fn eval_exact_predicate(
+        self,
+        bindings: &[(&str, f64)],
+    ) -> Option<bool> {
+        let inner = self.session.inner.borrow();
+        inner.graph.exact_condition(self.node, &|name| {
+            bindings
+                .iter()
+                .rev()
+                .find_map(|&(symbol, value)| (symbol == name).then_some(value))
+        })
     }
 
     /// Compiles the term to a function of the named symbols, in order,

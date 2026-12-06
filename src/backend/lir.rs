@@ -68,16 +68,22 @@ use crate::graph::id::FastMap;
 use crate::graph::op::EvalFn;
 use crate::kernels::reuse::ScratchPool;
 
+#[path = "lir_domains.rs"]
+mod domains;
+
+pub use domains::FloatRequirement;
+pub use domains::FloatReturn;
+
 /// A register of a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Reg(pub u32);
 
 /// A basic block of a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u32);
 
 /// A function of a module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncId(pub u32);
 
 /// The type of a register.

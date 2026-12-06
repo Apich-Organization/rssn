@@ -479,6 +479,7 @@ pub(super) fn reachable_into(
     roots: &[NodeId],
     scratch: &mut ReachableScratch,
     order: &mut Vec<ClassId>,
+    environment: Option<&super::rule::Env>,
 ) {
     // One bit per node: this runs on every scheduler pass, and inside nested
     // runs on a graph that already holds a whole template, so the table is
@@ -519,7 +520,24 @@ pub(super) fn reachable_into(
             continue;
         }
         for enode in graph.enodes(class) {
-            for &child in graph.children(enode) {
+            let children = graph.children(enode);
+            let children = if let Some(env) = environment
+                && graph
+                    .ops()
+                    .get(graph.op(enode))
+                    .flags
+                    .has(super::op::OpFlags::DEFER_BRANCHES)
+            {
+                if env.numeric
+                    && let Some(arm) = graph.numeric_branch(enode, env)
+                {
+                    stack.push(graph.find(arm));
+                }
+                children.get(..1).unwrap_or_default()
+            } else {
+                children
+            };
+            for &child in children {
                 let child_class = graph.find(child);
                 if !is_seen(seen, child_class.index()) {
                     stack.push(child_class);
@@ -542,7 +560,7 @@ pub fn reachable(
 ) -> Vec<ClassId> {
     let mut scratch = ReachableScratch::default();
     let mut order = Vec::new();
-    reachable_into(graph, roots, &mut scratch, &mut order);
+    reachable_into(graph, roots, &mut scratch, &mut order, None);
     order
 }
 
@@ -832,18 +850,28 @@ impl Extractor {
                 built.insert(class, enode);
                 continue;
             }
+            // A selector must be re-evaluated in the conditional's own
+            // theory. Equivalences found while reducing surrounding
+            // mathematical expressions do not preserve that evaluation.
+            let selector = usize::from(
+                graph.ops().get(graph.op(enode)).flags.has(OpFlags::DEFER_BRANCHES)
+            );
             if graph.children(enode).is_empty() {
                 built.insert(class, enode);
             } else if expanded {
                 children.clear();
-                for &child in graph.children(enode) {
-                    children.push(*built.get(&graph.find(child))?);
+                for (index, &child) in graph.children(enode).iter().enumerate() {
+                    if index < selector {
+                        children.push(child);
+                    } else {
+                        children.push(*built.get(&graph.find(child))?);
+                    }
                 }
                 let term = graph.try_node(graph.op(enode), children)?;
                 built.insert(class, term);
             } else {
                 stack.push((class, true));
-                for &child in graph.children(enode) {
+                for &child in graph.children(enode).iter().skip(selector) {
                     let child_class = graph.find(child);
                     if !built.contains_key(&child_class) {
                         stack.push((child_class, false));

@@ -349,6 +349,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.dim(hyper1f1, DimRule::Dimensionless);
     i.dim(hyper2f1, DimRule::Dimensionless);
     i.dim(hyperpfq, DimRule::Dimensionless);
+    super::calculus::partials(i, "hyper1f1", &["", "", "?a/?b * hyper1f1(?a+1, ?b+1, ?c)"])?;
     // Darboux polynomials and the Jacobi last multiplier of a planar
     // autonomous polynomial system (additive API: two report operators).
     let darboux = i.op(OpDescriptor::new("ode_darboux", Arity::Variadic)

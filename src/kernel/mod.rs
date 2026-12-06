@@ -74,6 +74,7 @@ mod callback;
 pub use callback::CallbackBank;
 pub mod cdylib;
 pub mod codec;
+pub mod contract;
 pub mod diag;
 pub mod infer;
 pub mod manifest;

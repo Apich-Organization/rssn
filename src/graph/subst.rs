@@ -1,16 +1,87 @@
 //! Substitution on concrete terms.
 
+use super::id::FastMap;
+use super::id::FastSet;
 use super::id::NodeId;
+use super::id::SymbolId;
 use super::store::Graph;
 
+enum Visit {
+    Descend(NodeId),
+    Build {
+        node: NodeId,
+        children: Vec<NodeId>,
+        protected: Vec<bool>,
+    },
+}
+
+pub(super) fn in_scope(
+    index: usize,
+    mask: u32,
+) -> bool {
+    index < u32::BITS as usize && mask & (1 << index) != 0
+}
+
 impl Graph {
-    /// Replaces every free occurrence of the symbol `from` in the concrete
-    /// term `term` by `to`.
-    ///
-    /// Occurrences bound by a binding operator (the integration variable
-    /// inside an integral's body, say) are left alone. Shared subterms are
-    /// rewritten once. `from` must be a symbol leaf; anything else returns
-    /// `term` unchanged.
+    /// Substitute a point only when every unresolved operator can keep its
+    /// original varied coordinate, or when the substitution is a fresh rename.
+    pub(crate) fn substitute_at(
+        &mut self,
+        body: NodeId,
+        parameter: NodeId,
+        point: NodeId,
+    ) -> Option<NodeId> {
+        use super::deduction::VaryingArguments;
+
+        let variable = self.as_symbol(parameter)?;
+        if self
+            .as_symbol(point)
+            .is_some_and(|target| target == variable || !self.contains_free(body, target))
+        {
+            return Some(self.substitute(body, parameter, point));
+        }
+        let mut pending = vec![body];
+        let mut seen = FastSet::default();
+        while let Some(node) = pending.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            let children = self.children(node);
+            let op = self.op(node);
+            if let Some(VaryingArguments(slots)) = self.ops().attr(op)
+                && slots
+                    .iter()
+                    .filter_map(|&slot| children.get(slot).copied())
+                    .any(|coordinate| {
+                        self.as_symbol(coordinate) == Some(variable)
+                            || self.op(coordinate) == super::op::core::LIST
+                                && self
+                                    .children(coordinate)
+                                    .iter()
+                                    .any(|&axis| self.as_symbol(axis) == Some(variable))
+                    })
+            {
+                return None;
+            }
+            let binder = self.ops().get(op).binder.filter(|binder| {
+                children
+                    .get(usize::from(binder.var))
+                    .and_then(|&declaration| self.as_symbol(declaration))
+                    == Some(variable)
+            });
+            pending.extend(children.iter().enumerate().filter_map(|(slot, &child)| {
+                binder
+                    .is_none_or(|binder| {
+                        slot != usize::from(binder.var) && !in_scope(slot, binder.scope)
+                    })
+                    .then_some(child)
+            }));
+        }
+        Some(self.substitute(body, parameter, point))
+    }
+
+    /// Replace free occurrences of a symbol, renaming binders that would
+    /// capture a free variable of the replacement.
     pub fn substitute(
         &mut self,
         term: NodeId,
@@ -20,62 +91,135 @@ impl Graph {
         let Some(symbol) = self.as_symbol(from) else {
             return term;
         };
-        let mut done: crate::graph::id::FastMap<NodeId, NodeId> =
-            crate::graph::id::FastMap::default();
-        let mut stack = vec![(term, false)];
-        while let Some((node, expanded)) = stack.pop() {
-            if done.contains_key(&node) {
+        if from == to || to.is_none() {
+            return term;
+        }
+        let mut done = FastMap::default();
+        let mut capture = FastMap::default();
+        let mut stack = vec![Visit::Descend(term)];
+        while let Some(visit) = stack.pop() {
+            match visit {
+                | Visit::Build {
+                    node,
+                    children,
+                    protected,
+                } => {
+                    let rewritten = children
+                        .iter()
+                        .zip(protected)
+                        .map(|(&child, protected)| {
+                            if protected {
+                                child
+                            } else {
+                                done.get(&child).copied().unwrap_or(child)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let next = if rewritten == self.children(node) {
+                        node
+                    } else {
+                        self.try_node(self.op(node), &rewritten).unwrap_or(node)
+                    };
+                    done.insert(node, next);
+                },
+                | Visit::Descend(node) => {
+                    if done.contains_key(&node) {
+                        continue;
+                    }
+                    if self.as_symbol(node) == Some(symbol) {
+                        done.insert(node, to);
+                        continue;
+                    }
+                    let mut children = self.children(node).to_vec();
+                    if children.is_empty() {
+                        done.insert(node, node);
+                        continue;
+                    }
+                    let mut protected = vec![false; children.len()];
+                    if let Some(binder) = self.ops().get(self.op(node)).binder
+                        && let Some(&declaration) = children.get(usize::from(binder.var))
+                        && let Some(bound) = self.as_symbol(declaration)
+                    {
+                        let slot = usize::from(binder.var);
+                        if bound == symbol {
+                            for (index, protect) in protected.iter_mut().enumerate() {
+                                *protect = index == slot || in_scope(index, binder.scope);
+                            }
+                        } else {
+                            let replacement_mentions_bound = *capture
+                                .entry(bound)
+                                .or_insert_with(|| self.contains_free(to, bound));
+                            if replacement_mentions_bound
+                                && children.iter().enumerate().any(|(index, &child)| {
+                                    index != slot
+                                        && in_scope(index, binder.scope)
+                                        && self.contains_free(child, symbol)
+                                })
+                            {
+                                let stem = self.interner().symbol_name(bound).to_owned();
+                                let fresh = self.interner_mut().fresh_symbol(&stem);
+                                let name = self.interner().symbol_name(fresh).to_owned();
+                                let fresh = self.sym(&name);
+                                for (index, child) in children.iter_mut().enumerate() {
+                                    if index == slot {
+                                        *child = fresh;
+                                    } else if in_scope(index, binder.scope) {
+                                        *child = self.substitute(*child, declaration, fresh);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let pending = children
+                        .iter()
+                        .zip(&protected)
+                        .filter(|&(&child, &protected)| !protected && !done.contains_key(&child))
+                        .map(|(&child, _)| Visit::Descend(child))
+                        .collect::<Vec<_>>();
+                    stack.push(Visit::Build {
+                        node,
+                        children,
+                        protected,
+                    });
+                    stack.extend(pending);
+                },
+            }
+        }
+        done.get(&term).copied().unwrap_or(term)
+    }
+
+    /// Check free occurrence in concrete syntax. E-class analyses can leave
+    /// out a symbol that is absent from an equivalent representative.
+    pub(crate) fn contains_free(
+        &self,
+        term: NodeId,
+        symbol: SymbolId,
+    ) -> bool {
+        let mut seen = FastSet::default();
+        let mut stack = vec![term];
+        while let Some(node) = stack.pop() {
+            if !seen.insert(node) {
                 continue;
             }
             if self.as_symbol(node) == Some(symbol) {
-                done.insert(node, to);
-                continue;
+                return true;
             }
-            let children = self.children(node).to_vec();
-            if children.is_empty() {
-                done.insert(node, node);
-                continue;
-            }
-            // Children in which `from` is bound by this node are kept.
-            let shielded = |graph: &Self, index: usize| {
-                graph.ops().get(graph.op(node)).binder.is_some_and(|b| {
-                    let binds = children
-                        .get(usize::from(b.var))
-                        .and_then(|&v| graph.as_symbol(v))
-                        == Some(symbol);
-                    binds
-                        && (index == usize::from(b.var)
-                            || (index < 32 && b.scope & (1 << index) != 0))
-                })
-            };
-            if !expanded {
-                stack.push((node, true));
-                for (index, &child) in children.iter().enumerate() {
-                    if !shielded(self, index) && !done.contains_key(&child) {
-                        stack.push((child, false));
-                    }
+            let children = self.children(node);
+            let stop = self.ops().get(self.op(node)).binder.filter(|binder| {
+                children
+                    .get(usize::from(binder.var))
+                    .and_then(|&node| self.as_symbol(node))
+                    == Some(symbol)
+            });
+            for (index, &child) in children.iter().enumerate() {
+                if stop.is_none_or(|binder| {
+                    index != usize::from(binder.var) && !in_scope(index, binder.scope)
+                }) {
+                    stack.push(child);
                 }
-                continue;
             }
-            let rebuilt: Vec<NodeId> = children
-                .iter()
-                .enumerate()
-                .map(|(index, &child)| {
-                    if shielded(self, index) {
-                        child
-                    } else {
-                        done.get(&child).copied().unwrap_or(child)
-                    }
-                })
-                .collect();
-            let new = if rebuilt == children {
-                node
-            } else {
-                self.try_node(self.op(node), &rebuilt).unwrap_or(node)
-            };
-            done.insert(node, new);
         }
-        done.get(&term).copied().unwrap_or(term)
+        false
     }
 }
 
@@ -179,9 +323,20 @@ mod tests {
             "integral(t*x, x, 0, 5) + 5",
             "the bound x and the binder stay; the upper limit and the outer x change"
         );
-        assert_eq!(
-            subst(&mut g, "integral(x*t, x, 0, 1)", "t", "x"),
-            "integral(x*x, x, 0, 1)"
+        let integral = g.parse("integral(x*t, x, 0, 1)").expect("valid binder");
+        let (t, x) = (g.sym("t"), g.sym("x"));
+        let substituted = g.substitute(integral, t, x);
+        let &[body, declaration, _, _] = g.children(substituted) else {
+            panic!("expected an integral");
+        };
+        assert_ne!(declaration, x);
+        assert!(
+            g.children(body).contains(&x),
+            "replacement x must stay free"
+        );
+        assert!(
+            g.children(body).contains(&declaration),
+            "old bound x follows its binder"
         );
     }
 

@@ -119,6 +119,7 @@ pub mod backend;
 pub mod cancellation;
 /// Build metadata and mathematical constants.
 pub mod constant;
+pub mod deduction;
 pub mod dim;
 pub mod execution;
 pub mod ffi;

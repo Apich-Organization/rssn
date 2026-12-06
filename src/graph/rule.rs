@@ -17,6 +17,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use super::EqualitySupport;
+use super::definition::DefinitionBody;
 use super::extract::Extractor;
 use super::extract::SizeCost;
 use super::facts::Facts;
@@ -37,6 +39,9 @@ use super::schedule::Saturate;
 use super::store::Ball;
 use super::store::Graph;
 use super::window::WindowPass;
+use crate::deduction::DomainClaim;
+use crate::deduction::PremiseOrigin;
+use crate::deduction::Relation;
 
 /// Scheduling tier of a rule.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -122,6 +127,68 @@ impl Graph {
 }
 
 impl Guard {
+    fn checked_support(
+        &self,
+        graph: &Graph,
+        subst: &[NodeId],
+        positive: bool,
+    ) -> Option<EqualitySupport> {
+        let get = |v: u32| subst.get(v as usize).copied().filter(|n| !n.is_none());
+        let exact = |slot, relation| {
+            let relation = if positive {
+                relation
+            } else {
+                match relation {
+                    | Relation::Eq => Relation::Ne,
+                    | Relation::Ne => Relation::Eq,
+                    | Relation::Le => Relation::Gt,
+                    | Relation::Lt => Relation::Ge,
+                    | Relation::Ge => Relation::Lt,
+                    | Relation::Gt => Relation::Le,
+                }
+            };
+            graph.guard_support(get(slot)?, Some(relation))
+        };
+        let structural = |test| (test == positive).then(EqualitySupport::default);
+        match self {
+            | Self::NonZero(slot) => {
+                exact(*slot, Relation::Ne).or_else(|| {
+                    if positive {
+                        graph.domain_guard_support(get(*slot)?, DomainClaim::NonZero)
+                    } else {
+                        None
+                    }
+                })
+            },
+            | Self::Positive(slot) => exact(*slot, Relation::Gt),
+            | Self::Negative(slot) => exact(*slot, Relation::Lt),
+            | Self::NonNegative(slot) => exact(*slot, Relation::Ge),
+            | Self::Real(slot) if positive => graph.guard_support(get(*slot)?, None),
+            | Self::FreeOf(a, x) => {
+                structural(!graph.contains_free(get(*a)?, graph.as_symbol(get(*x)?)?))
+            },
+            | Self::IsNumber(slot) if positive => {
+                structural(graph.as_number(get(*slot)?).is_some())
+            },
+            | Self::IsInteger(slot) => {
+                let value = get(*slot)?;
+                if let Some(number) = graph.as_number(value) {
+                    structural(number.to_rational()?.is_integer())
+                } else if positive {
+                    graph.domain_guard_support(value, DomainClaim::Integer)
+                } else {
+                    None
+                }
+            },
+            | Self::IsSymbol(slot) if positive => {
+                structural(graph.as_symbol(get(*slot)?).is_some())
+            },
+            | Self::Same(a, b) if positive => graph.proof_support(get(*a)?, get(*b)?),
+            | Self::Not(inner) => inner.checked_support(graph, subst, !positive),
+            | _ => None,
+        }
+    }
+
     /// Evaluates the guard under a substitution.
     #[must_use]
     pub fn holds(
@@ -149,12 +216,43 @@ impl Guard {
             | Self::Real(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::REAL)),
             | Self::Same(a, b) => {
                 match (get(*a), get(*b)) {
-                    | (Some(a), Some(b)) => graph.same(a, b),
+                    | (Some(a), Some(b)) => {
+                        graph.same(a, b)
+                            || graph.alpha_equivalent(a, b)
+                            || graph.prove_real_equality(a, b).is_some()
+                    },
                     | _ => false,
                 }
             },
-            | Self::Not(inner) => !inner.holds(graph, subst),
+            | Self::Not(inner) => inner.refuted(graph, subst),
             | Self::Custom(f) => f(graph, subst),
+        }
+    }
+
+    fn refuted(
+        &self,
+        graph: &Graph,
+        subst: &[NodeId],
+    ) -> bool {
+        let get = |v: u32| subst.get(v as usize).copied().filter(|n| !n.is_none());
+        let fact = |v, facts| get(v).is_some_and(|node| graph.facts(node).has(facts));
+        match self {
+            // These are structural tests on an existing substitution.
+            | Self::IsNumber(a) | Self::IsSymbol(a) => {
+                get(*a).is_some() && !self.holds(graph, subst)
+            },
+            | Self::IsInteger(a) => {
+                get(*a)
+                    .and_then(|n| graph.as_number(n))
+                    .and_then(|number| number.to_rational())
+                    .is_some_and(|number| !number.is_integer())
+            },
+            | Self::NonZero(a) => fact(*a, Facts::NONNEGATIVE | Facts::NONPOSITIVE),
+            | Self::Positive(a) => fact(*a, Facts::NONPOSITIVE),
+            | Self::Negative(a) => fact(*a, Facts::NONNEGATIVE),
+            | Self::NonNegative(a) => fact(*a, Facts::NEGATIVE),
+            | Self::Not(inner) => inner.holds(graph, subst),
+            | Self::FreeOf(..) | Self::Real(_) | Self::Same(..) | Self::Custom(_) => false,
         }
     }
 }
@@ -173,6 +271,38 @@ pub struct Rewrite {
 }
 
 impl Rewrite {
+    pub(super) fn apply(
+        &self,
+        graph: &mut Graph,
+        matched: &Match,
+    ) -> bool {
+        let Some(result) = self.build(graph, matched) else {
+            return false;
+        };
+        if matched.rest.is_empty()
+            && matched.multi.is_empty()
+            && let Some(support) = self.instantiation_support(graph, matched.root, &matched.subst)
+        {
+            return graph.union_proven(matched.root, result, support);
+        }
+        graph.union(matched.root, result)
+    }
+
+    pub(super) fn instantiation_support(
+        &self,
+        graph: &mut Graph,
+        root: NodeId,
+        subst: &[NodeId],
+    ) -> Option<EqualitySupport> {
+        graph.proof_trace.as_ref()?;
+        let left = self.lhs.instantiate(graph, subst)?;
+        let mut support = graph.proof_support(root, left)?;
+        for guard in &self.guards {
+            support.extend(guard.checked_support(graph, subst, true)?);
+        }
+        Some(support)
+    }
+
     /// Operator at the root of the left-hand side.
     #[must_use]
     pub fn trigger(&self) -> OpId {
@@ -324,6 +454,87 @@ pub struct Cx<'a> {
 const MAX_NESTING: u8 = 3;
 
 impl Cx<'_> {
+    /// Specialize both arms of a symbolic conditional under the appropriate
+    /// signed premise. Only the resulting syntax is imported, where it
+    /// remains under its original guard.
+    pub(crate) fn specialize_cases(
+        &mut self,
+        conditional: NodeId,
+        selector: NodeId,
+        arms: [NodeId; 2],
+    ) -> Option<NodeId> {
+        if self.env.numeric
+            || self.env.depth >= MAX_NESTING
+            || !self.graph.is_proof_source(conditional)
+        {
+            return None;
+        }
+        let context = self.graph.deduction_context()?.clone();
+        let condition = self.graph.exact_predicate(selector, &context)?;
+        if !self.graph.begin_scoped_search(conditional) {
+            return None;
+        }
+        let [yes, no] = arms;
+        let case_id = (u64::from(self.env.depth) << 32) | u64::from(conditional.raw());
+        let origin = PremiseOrigin::Local(case_id);
+        let (yes, yes_support) = self.simplify_case(yes, &context, condition.clone(), origin);
+        let (no, no_support) = self.simplify_case(no, &context, condition.negate(), origin);
+        if [yes, no] == arms {
+            return None;
+        }
+        let result = self
+            .graph
+            .try_node(self.graph.op(conditional), &[selector, yes, no])?;
+        if let (Some(mut yes), Some(no)) = (yes_support, no_support) {
+            yes.extend(no);
+            self.graph.propose_proof(conditional, result, yes);
+        }
+        Some(result)
+    }
+
+    fn simplify_case(
+        &mut self,
+        term: NodeId,
+        context: &crate::deduction::Context,
+        assumption: crate::deduction::Predicate,
+        origin: PremiseOrigin,
+    ) -> (NodeId, Option<EqualitySupport>) {
+        if self.graph.children(term).is_empty() {
+            return (term, Some(EqualitySupport::default()));
+        }
+        let context = context
+            .clone()
+            .assuming_predicate_from(assumption.clone(), origin);
+        let Some(mut branch) = self.graph.fork_scope(context) else {
+            return (term, Some(EqualitySupport::default()));
+        };
+        let root = branch.import(self.graph, term);
+        let (root, names) = branch.isolate_scoped_binders(root);
+        branch.retain_proof_source(root);
+        branch.restrict_point_facts(root);
+        if self.graph.proof_trace.is_some() {
+            branch.begin_proof_trace();
+        }
+        let candidate = Cx {
+            graph: &mut branch,
+            env: self.env,
+            engine: self.engine,
+        }
+        .simplify(root);
+        if candidate == root
+            || !branch.conflicts().is_empty()
+            || crate::cancellation::is_cancelled()
+        {
+            return (term, Some(EqualitySupport::default()));
+        }
+        let support = branch.proof_support(root, candidate).map(|mut support| {
+            support.premises.discharge(origin, &assumption);
+            support
+        });
+        let candidate = branch.restore_scoped_binders(candidate, &names);
+        (self.graph.import(&branch, candidate), support)
+    }
+
     /// Simplifies `term` with the running program and returns the best
     /// form found.
     ///
@@ -673,6 +884,28 @@ impl<'g> Installer<'g> {
         Ok(())
     }
 
+    /// Legacy declarative plugin rules remain available to saturation.
+    /// Their applications have no proof of the asserted equality.
+    #[allow(
+        clippy::single_call_fn,
+        reason = "expose distinct provenance for the plugin registration boundary"
+    )]
+    pub(crate) fn plugin_rewrites(
+        &mut self,
+        tier: Tier,
+        texts: &[&str],
+    ) -> Result<(), RuleError> {
+        let start = self.program.rules.len();
+        self.rewrites(tier, texts)?;
+        let unchecked: Arc<Predicate> = Arc::new(|_, _| true);
+        for rule in self.program.rules.iter_mut().skip(start) {
+            if let Action::Rewrite(rewrite) = &mut rule.action {
+                rewrite.guards.push(Guard::Custom(Arc::clone(&unchecked)));
+            }
+        }
+        Ok(())
+    }
+
     fn rewrite(
         &mut self,
         tier: Tier,
@@ -855,10 +1088,22 @@ impl<'g> Installer<'g> {
                 "the body uses a pattern variable that is not a parameter",
             ));
         }
+        let body = Arc::new(
+            DefinitionBody::from_pattern(self.graph, op, pat)
+                .ok_or_else(|| invalid("the body contains an unsupported literal"))?,
+        );
+        if let Some(previous) = self.graph.ops().attr::<Arc<DefinitionBody>>(op) {
+            return if *previous == body {
+                Ok(())
+            } else {
+                Err(invalid("the operator already has a different definition"))
+            };
+        }
+        self.graph.ops_mut().set_attr(op, Arc::clone(&body));
         self.kernel(
             &format!("define/{name}"),
             Tier::Reduce,
-            Definition { op, body: pat },
+            Definition { op, body },
         );
         Ok(())
     }
@@ -924,7 +1169,7 @@ fn mark_parameters(
 /// The kernel behind [`Installer::define`].
 struct Definition {
     op: OpId,
-    body: Pat,
+    body: Arc<DefinitionBody>,
 }
 
 impl Kernel for Definition {
@@ -937,6 +1182,12 @@ impl Kernel for Definition {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Outcome {
+        // Concrete input definitions have already expanded before search.
+        // A scope-sensitive call generated by a rewrite cannot safely vary an
+        // argument once its e-class may contain point-specialized forms.
+        if self.body.scope_sensitive && cx.graph.deduction_context().is_some() {
+            return Outcome::Pass;
+        }
         let args = cx.graph.children(node).to_vec();
         self.body
             .instantiate(cx.graph, &args)

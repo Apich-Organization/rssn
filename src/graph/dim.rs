@@ -1699,7 +1699,9 @@ pub fn default_rule(name: &str) -> Option<DimRule> {
         | "apply" => DimRule::UnknownFunction,
         | "diff" => DimRule::Diff { f: 0, x: 1 },
         | "diffn" => DimRule::DiffN { f: 0, x: 1, n: 2 },
-        | "integral" | "real_integral" | "defint" => DimRule::Integral { f: 0, x: 1 },
+        | "integral" | "real_integral" | "defint" | "lebesgue_integral" => {
+            DimRule::Integral { f: 0, x: 1 }
+        },
         | "sum" => DimRule::SumOver { f: 0, index: 1 },
         | "product" => DimRule::ProductOver { f: 0, index: 1 },
         | "quantity" => DimRule::Quantity,
