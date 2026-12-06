@@ -411,7 +411,10 @@ fn local_guard(guard: &super::rule::Guard) -> bool {
 }
 
 /// Applies what a kernel found out about `node`; whether the graph changed.
-#[allow(clippy::needless_pass_by_value)] // `Outcome` is a small value type
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "small Copy/value type passed by value"
+)] // `Outcome` is a small value type
 fn apply_outcome(
     graph: &mut Graph,
     node: NodeId,
@@ -1025,6 +1028,7 @@ impl Engine {
         let mut iterations = 0;
         let mut best_cost = u64::MAX;
         let mut stalled = 0_usize;
+        let mut last_prop_nodes = usize::MAX;
         'run: for iteration in 0..budget.max_iterations {
             if crate::cancellation::is_cancelled() {
                 stop = Stop::Cancelled;
@@ -1092,12 +1096,13 @@ impl Engine {
                 &mut tier_ws,
             );
             graph.rebuild();
-            {
+            if iteration == 0 || progress || graph.len() != last_prop_nodes {
                 let classes = reachability.classes(graph, roots, env).to_vec();
                 if propagate_props(graph, &classes) {
                     progress = true;
                     graph.rebuild();
                 }
+                last_prop_nodes = graph.len();
             }
 
             if crate::cancellation::is_cancelled() {
@@ -1235,7 +1240,10 @@ impl Engine {
 
     /// Applies every unbanned rule of `tier` once. Returns whether anything
     /// changed.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn apply_tier(
         &self,
         graph: &mut Graph,
@@ -1621,7 +1629,10 @@ impl Engine {
     }
 
     /// Optimises one window per root and per shared class, children first.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn windows(
         graph: &mut Graph,
         roots: &[NodeId],
@@ -1738,7 +1749,7 @@ struct TermTouchedScratch {
 }
 
 /// The latest epoch at which a class of the concrete term `term` changed.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn term_touched_into(
     graph: &Graph,
     term: NodeId,

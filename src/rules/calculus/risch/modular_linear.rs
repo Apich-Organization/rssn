@@ -101,6 +101,60 @@ fn extract_pivot_submatrix(
     }
 }
 
+/// Exact Gauss-Jordan RREF over `Q` for tiny systems (`rows <= 4 && cols <= 4`).
+/// Returns `(pivot_cols, rref_a, rref_b)`.
+fn rref_small(
+    mut a: Vec<Vec<Q>>,
+    mut b: Vec<Q>,
+    cols: usize,
+) -> (Vec<(usize, usize)>, Vec<Vec<Q>>, Vec<Q>) {
+    let rows = a.len();
+    let mut pivot_cols = Vec::with_capacity(rows.min(cols));
+    let mut pivot_row = 0usize;
+    for col in 0..cols {
+        if pivot_row >= rows {
+            break;
+        }
+        let Some(found) = (pivot_row..rows).find(|&r| !a[r][col].is_zero()) else {
+            continue;
+        };
+        if found != pivot_row {
+            a.swap(found, pivot_row);
+            b.swap(found, pivot_row);
+        }
+        let inv = a[pivot_row][col].recip();
+        for c in col..cols {
+            a[pivot_row][c] = &a[pivot_row][c] * &inv;
+        }
+        b[pivot_row] = &b[pivot_row] * &inv;
+        for r in 0..rows {
+            if r == pivot_row || a[r][col].is_zero() {
+                continue;
+            }
+            let factor = a[r][col].clone();
+            for c in col..cols {
+                let sub = &factor * &a[pivot_row][c];
+                a[r][c] = &a[r][c] - &sub;
+            }
+            let sub_b = &factor * &b[pivot_row];
+            b[r] = &b[r] - &sub_b;
+        }
+        pivot_cols.push((pivot_row, col));
+        pivot_row += 1;
+    }
+    (pivot_cols, a, b)
+}
+
+fn sparse_to_dense(matrix: &SparseMat<Q>) -> Vec<Vec<Q>> {
+    let mut dense = vec![vec![Q::zero(); matrix.cols]; matrix.rows];
+    for (r, entries) in matrix.data.iter().enumerate() {
+        for (c, val) in entries {
+            dense[r][*c] = val.clone();
+        }
+    }
+    dense
+}
+
 /// Solves a rectangular rational system `A x = b` using modular rank + Dixon
 /// `p`-adic lifting on a pivot submatrix, verified exactly over `Q`.
 /// Returns `None` if the system is inconsistent.
@@ -116,6 +170,18 @@ pub(in crate::rules::calculus) fn solve_sparse_system(
     }
     if rhs.iter().all(Q::is_zero) {
         return Some(vec![Q::zero(); matrix.cols]);
+    }
+    if matrix.rows <= 4 && matrix.cols <= 4 {
+        let dense = sparse_to_dense(matrix);
+        let (pivots, _, rref_b) = rref_small(dense, rhs.to_vec(), matrix.cols);
+        if rref_b.iter().skip(pivots.len()).any(|v| !v.is_zero()) {
+            return None;
+        }
+        let mut sol = vec![Q::zero(); matrix.cols];
+        for (row, col) in pivots {
+            sol[col] = rref_b[row].clone();
+        }
+        return Some(sol);
     }
     // Try modular pivot selection + Dixon lifting over word-sized primes.
     for prime in sparse_exact::word_primes().take(2) {
@@ -174,6 +240,25 @@ pub(in crate::rules::calculus) fn solve_sparse_nullspace(
     let cols = matrix.cols;
     if cols == 0 {
         return Some((None, None));
+    }
+    if matrix.rows <= 4 && cols <= 4 {
+        let dense = sparse_to_dense(matrix);
+        let zeros = vec![Q::zero(); matrix.rows];
+        let (pivots, rref_a, _) = rref_small(dense, zeros, cols);
+        if pivots.len() == cols {
+            return Some((None, None));
+        }
+        let mut is_pivot_col = vec![false; cols];
+        for &(_, c) in &pivots {
+            is_pivot_col[c] = true;
+        }
+        let free_col = is_pivot_col.iter().position(|&p| !p)?;
+        let mut vec = vec![Q::zero(); cols];
+        vec[free_col] = Q::one();
+        for (row, col) in pivots {
+            vec[col] = -rref_a[row][free_col].clone();
+        }
+        return Some((Some(vec), None));
     }
     for prime in sparse_exact::word_primes().take(2) {
         if crate::cancellation::checkpoint().is_err() {

@@ -455,10 +455,14 @@ fn analyze(
         return unknown(IntegrationUnknown::Cancelled);
     }
     // CERG tower-depth pre-conditioning: select the lowest-cost equivalent
-    // representative in the current e-class (respecting active deduction facts).
-    let input = crate::graph::Extractor::new_dag(cx.graph, &[input], &crate::graph::SizeCost)
-        .build(cx.graph, input)
-        .unwrap_or(input);
+    // representative in the current e-class when multiple e-nodes exist.
+    let input = if cx.graph.enodes(cx.graph.find(input)).nth(1).is_some() {
+        crate::graph::Extractor::new_dag(cx.graph, &[input], &crate::graph::SizeCost)
+            .build(cx.graph, input)
+            .unwrap_or(input)
+    } else {
+        input
+    };
     if let Some(primitive) = risch::integrate_hyperexponential_elementary(cx, functions, input, x) {
         return IntegrationDecision::Solved {
             primitive,

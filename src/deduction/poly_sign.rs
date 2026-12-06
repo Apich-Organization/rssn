@@ -265,11 +265,40 @@ pub fn prove_poly_sign(
 ) -> Result<PolySignWitness, ProofDiagnostic> {
     let goal = format!("{poly:?} {target:?} 0");
     if assumptions.is_empty()
-        && matches!(target, Relation::Ge | Relation::Gt | Relation::Ne)
+        && matches!(
+            target,
+            Relation::Ge | Relation::Gt | Relation::Ne | Relation::Eq
+        )
         && let Some(sos) = try_diagonal_sos(poly)
         && PolySignChecker::verify(&sos, poly, assumptions, target).is_ok()
     {
         return Ok(sos);
+    }
+    // O(1) fast path for constant polynomials (no variables in any monomial).
+    if assumptions.is_empty() && poly.terms().all(|(m, _)| m.is_empty()) {
+        let c = poly
+            .terms()
+            .next()
+            .map_or_else(Rational::zero, |(_, coeff)| coeff.clone());
+        let sign = if c.is_positive() {
+            1
+        } else if c.is_negative() {
+            -1
+        } else {
+            0
+        };
+        let witness = PolySignWitness::CadCells {
+            vars,
+            polys: vec![poly.clone()],
+            assumptions: Vec::new(),
+            cells: vec![CadCellWitness {
+                signs: vec![sign],
+                rational_sample: Some(vec![Rational::zero(); vars]),
+                open: vec![true; vars],
+            }],
+        };
+        PolySignChecker::verify(&witness, poly, assumptions, target)?;
+        return Ok(witness);
     }
 
     let mut polys = Vec::with_capacity(1 + assumptions.len());
@@ -314,4 +343,35 @@ pub fn prove_poly_sign(
     };
     PolySignChecker::verify(&witness, poly, assumptions, target)?;
     Ok(witness)
+}
+
+/// Public sparse-term entry point for proving multivariate polynomial sign
+/// judgments without exposing internal `MPoly` representation.
+///
+/// Each term is `(monomial_powers, coefficient)` where `monomial_powers` is a
+/// sorted list of `(var_index, exponent)` pairs with `exponent > 0`.
+///
+/// # Errors
+/// Returns a structured [`ProofDiagnostic`] if the sign claim cannot be
+/// verified or a counterexample is found.
+pub fn prove_sparse_poly_sign(
+    terms: &[(Vec<(u32, u32)>, Rational)],
+    vars: usize,
+    assumptions: &[(Vec<(Vec<(u32, u32)>, Rational)>, Relation)],
+    target: Relation,
+) -> Result<PolySignWitness, ProofDiagnostic> {
+    let build_poly = |raw: &[(Vec<(u32, u32)>, Rational)]| -> MPoly {
+        let mut acc = MPoly::zero();
+        for (mono, coeff) in raw {
+            let term = MPoly::monomial(mono.clone(), coeff.clone());
+            acc = acc.add(&term);
+        }
+        acc
+    };
+    let poly = build_poly(terms);
+    let built_assumptions: Vec<(MPoly, Relation)> = assumptions
+        .iter()
+        .map(|(raw, rel)| (build_poly(raw), *rel))
+        .collect();
+    prove_poly_sign(&poly, vars, &built_assumptions, target)
 }
