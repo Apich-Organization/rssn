@@ -2528,26 +2528,42 @@ impl Scalar for Interval {
                 Self::outward(lo, a.max(b))
             },
             | Intrinsic::Sin | Intrinsic::Cos => {
-                if !(self.hi - self.lo).is_finite() || self.hi - self.lo >= 2.0 * PI {
+                let width = self.hi - self.lo;
+                if !width.is_finite() || width >= 2.0 * PI {
                     return Self { lo: -1.0, hi: 1.0 };
                 }
+                // Periodic range reduction beyond 2*pi with outward error margin.
+                let reduced = if self.lo.abs() > 2.0 * PI || self.hi.abs() > 2.0 * PI {
+                    let tau = std::f64::consts::TAU;
+                    let k = (self.lo / tau).floor();
+                    let shift = k * tau;
+                    let err = self.lo.abs().max(self.hi.abs()) * f64::EPSILON * 4.0;
+                    let rlo = self.lo - shift - err;
+                    let rhi = self.hi - shift + err;
+                    if rhi - rlo >= tau {
+                        return Self { lo: -1.0, hi: 1.0 };
+                    }
+                    Self { lo: rlo, hi: rhi }
+                } else {
+                    self
+                };
                 let g = if f == Intrinsic::Sin {
                     f64::sin
                 } else {
                     f64::cos
                 };
-                let (a, b) = (g(self.lo), g(self.hi));
+                let (a, b) = (g(reduced.lo), g(reduced.hi));
                 let (max_at, min_at) = if f == Intrinsic::Sin {
                     (FRAC_PI_2, -FRAC_PI_2)
                 } else {
                     (0.0, PI)
                 };
-                let hi = if self.contains_point_of(max_at, 2.0 * PI) {
+                let hi = if reduced.contains_point_of(max_at, 2.0 * PI) {
                     1.0
                 } else {
                     a.max(b)
                 };
-                let lo = if self.contains_point_of(min_at, 2.0 * PI) {
+                let lo = if reduced.contains_point_of(min_at, 2.0 * PI) {
                     -1.0
                 } else {
                     a.min(b)
@@ -2555,18 +2571,28 @@ impl Scalar for Interval {
                 Self::outward(lo, hi).clamp(-1.0, 1.0)
             },
             | Intrinsic::Tan => {
-                // tan is strictly increasing between consecutive poles and
-                // unbounded on any box that contains one. A width of one
-                // period always covers a pole, and a pole is detected inside
-                // the box exactly; in both cases the whole line is the sound
-                // (if loose) enclosure.
-                if !(self.hi - self.lo).is_finite() || self.hi - self.lo >= PI {
+                let width = self.hi - self.lo;
+                if !width.is_finite() || width >= PI {
                     return Self::ENTIRE;
                 }
-                if self.contains_point_of(FRAC_PI_2, PI) {
+                // Periodic range reduction modulo pi with outward error margin.
+                let reduced = if self.lo.abs() > PI || self.hi.abs() > PI {
+                    let k = (self.lo / PI).floor();
+                    let shift = k * PI;
+                    let err = self.lo.abs().max(self.hi.abs()) * f64::EPSILON * 4.0;
+                    let rlo = self.lo - shift - err;
+                    let rhi = self.hi - shift + err;
+                    if rhi - rlo >= PI {
+                        return Self::ENTIRE;
+                    }
+                    Self { lo: rlo, hi: rhi }
+                } else {
+                    self
+                };
+                if reduced.contains_point_of(FRAC_PI_2, PI) {
                     return Self::ENTIRE;
                 }
-                self.monotone(f64::tan, true)
+                reduced.monotone(f64::tan, true)
             },
             | _ => Self::ENTIRE,
         }
@@ -2597,10 +2623,10 @@ impl Scalar for Interval {
         ];
         let lo = corners.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = corners.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if x.lo > 0.0 {
-            return Self::outward(lo, hi).clamp(-PI, PI);
-        }
-        if x.hi < 0.0 && (self.lo > 0.0 || self.hi < 0.0) {
+        // Right half-plane (x > 0), strictly upper half-plane (y > 0), or
+        // strictly lower half-plane (y < 0): atan2 is continuous and monotone
+        // in each coordinate, so corners bound the range.
+        if x.lo > 0.0 || self.lo > 0.0 || self.hi < 0.0 {
             return Self::outward(lo, hi).clamp(-PI, PI);
         }
         Self { lo: -PI, hi: PI }

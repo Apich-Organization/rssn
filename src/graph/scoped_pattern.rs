@@ -172,12 +172,33 @@ fn match_node(
         | ScopedPattern::Bound(depth) => {
             let (symbol, _) = at_depth(ambient, *depth)?;
             let depth_of_name = ambient.iter().rev().position(|&(id, _)| id == symbol)?;
-            (depth_of_name == *depth && graph.as_symbol(node) == Some(symbol)).then_some(())
+            if depth_of_name != *depth {
+                return None;
+            }
+            if graph.as_symbol(node) == Some(symbol) {
+                return Some(());
+            }
+            let class = graph.find(node);
+            graph
+                .enodes(class)
+                .any(|member| graph.as_symbol(member) == Some(symbol))
+                .then_some(())
         },
         | ScopedPattern::Exact(expected) => {
-            let actual = quote(state, node, ambient, &[], &mut Vec::new(), 128)?;
-            let expected = quote(state, *expected, &[], &[], &mut Vec::new(), 128)?;
-            (actual == expected).then_some(())
+            if ambient.is_empty() && graph.same(node, *expected) {
+                return Some(());
+            }
+            let expected_key = quote(state, *expected, &[], &[], &mut Vec::new(), 128)?;
+            let class = graph.find(node);
+            for member in graph.enodes(class) {
+                if !graph.is_redundant(member)
+                    && quote(state, member, ambient, &[], &mut Vec::new(), 128)
+                        == Some(expected_key)
+                {
+                    return Some(());
+                }
+            }
+            None
         },
         | ScopedPattern::Capture { id, arguments } => {
             let mut symbols = Vec::with_capacity(arguments.len());
@@ -194,8 +215,10 @@ fn match_node(
             }
             let abstracted = quote(state, node, ambient, &symbols, &mut Vec::new(), 128)?;
             if let Some(previous) = captures.get(id) {
-                (previous.parameters.len() == parameters.len() && previous.abstracted == abstracted)
-                    .then_some(())
+                (previous.parameters.len() == parameters.len()
+                    && (previous.abstracted == abstracted
+                        || (arguments.is_empty() && graph.same(previous.body, node))))
+                .then_some(())
             } else {
                 captures.insert(
                     *id,
@@ -209,33 +232,70 @@ fn match_node(
             }
         },
         | ScopedPattern::Node(op, patterns) => {
-            let children = graph.children(node);
-            if graph.op(node) != *op || children.len() != patterns.len() {
-                return None;
-            }
             let binder = graph.ops().get(*op).binder;
-            for (index, (&child, pattern)) in children.iter().zip(patterns).enumerate() {
-                if let Some(binder) = binder {
-                    let slot = usize::from(binder.var);
-                    if index == slot {
-                        if !matches!(pattern, ScopedPattern::Declaration) {
-                            return None;
+            let class = graph.find(node);
+            let saved_captures = captures.clone();
+            for member in graph.enodes(class) {
+                if graph.is_redundant(member) {
+                    continue;
+                }
+                let children = graph.children(member);
+                if graph.op(member) != *op || children.len() != patterns.len() {
+                    continue;
+                }
+                let mut ok = true;
+                for (index, (&child, pattern)) in children.iter().zip(patterns).enumerate() {
+                    if let Some(binder) = binder {
+                        let slot = usize::from(binder.var);
+                        if index == slot {
+                            if !matches!(pattern, ScopedPattern::Declaration) {
+                                ok = false;
+                                break;
+                            }
+                            continue;
                         }
-                        continue;
+                        if covers(binder.scope, index) {
+                            let Some(declaration) = children.get(slot).copied() else {
+                                ok = false;
+                                break;
+                            };
+                            let Some(sym) = graph.as_symbol(declaration) else {
+                                ok = false;
+                                break;
+                            };
+                            ambient.push((sym, declaration));
+                            let matched = match_node(
+                                pattern,
+                                child,
+                                ambient,
+                                captures,
+                                state,
+                                remaining_depth,
+                            );
+                            ambient.pop();
+                            if matched.is_none() {
+                                ok = false;
+                                break;
+                            }
+                            continue;
+                        }
                     }
-                    if covers(binder.scope, index) {
-                        let declaration = *children.get(slot)?;
-                        ambient.push((graph.as_symbol(declaration)?, declaration));
-                        let matched =
-                            match_node(pattern, child, ambient, captures, state, remaining_depth);
-                        ambient.pop();
-                        matched?;
-                        continue;
+                    if match_node(pattern, child, ambient, captures, state, remaining_depth)
+                        .is_none()
+                    {
+                        ok = false;
+                        break;
                     }
                 }
-                match_node(pattern, child, ambient, captures, state, remaining_depth)?;
+                if ok {
+                    return Some(());
+                }
+                *captures = saved_captures.clone();
+                if *state.fuel == 0 {
+                    break;
+                }
             }
-            Some(())
+            None
         },
         | ScopedPattern::Declaration => None,
     }

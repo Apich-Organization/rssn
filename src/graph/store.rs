@@ -412,6 +412,19 @@ pub struct Graph {
     revision: u64,
     /// Answers of [`Graph::facts`] at `revision`, by root class.
     pub(super) facts_cache: FactsCache,
+    /// Alpha-equivalence buckets for binder-headed e-nodes.
+    alpha_binders: FastMap<u64, Vec<NodeId>>,
+    /// Canonical `true` literal node, lazily initialized.
+    true_node: NodeId,
+    /// Canonical `false` literal node, lazily initialized.
+    false_node: NodeId,
+}
+
+/// Free-slot signature carried by an e-class.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SlotSignature {
+    /// Sorted free symbol slots that the e-class may depend on.
+    pub free: Vec<SymbolId>,
 }
 
 /// Memoised [`Graph::facts`] answers; valid while the revision is unchanged.
@@ -483,6 +496,9 @@ impl Clone for Graph {
             epoch: self.epoch,
             revision: self.revision,
             facts_cache: FactsCache::default(),
+            alpha_binders: self.alpha_binders.clone(),
+            true_node: self.true_node,
+            false_node: self.false_node,
         }
     }
 }
@@ -541,6 +557,9 @@ impl Graph {
             epoch: 1,
             revision: 0,
             facts_cache: FactsCache::default(),
+            alpha_binders: FastMap::default(),
+            true_node: NodeId::NONE,
+            false_node: NodeId::NONE,
         }
     }
 
@@ -764,6 +783,108 @@ impl Graph {
     #[must_use]
     pub const fn class_count(&self) -> usize {
         self.class_count
+    }
+
+    /// Free-slot symbols that `class` may depend on.
+    #[must_use]
+    pub fn free_slots(
+        &self,
+        class: ClassId,
+    ) -> &[SymbolId] {
+        self.free_symbols(class)
+    }
+
+    /// The full free-slot signature of `class`.
+    #[must_use]
+    pub fn slot_signature(
+        &self,
+        class: ClassId,
+    ) -> SlotSignature {
+        SlotSignature {
+            free: self.free_symbols(class).to_vec(),
+        }
+    }
+
+    /// Interns a boolean literal (`true` or `false`) in the co-graph.
+    pub fn bool(
+        &mut self,
+        value: bool,
+    ) -> NodeId {
+        let payload = self.interner.payload(Payload::Bool(value));
+        let id = self.intern(core::LIT, payload, &[]);
+        if value {
+            self.true_node = id;
+        } else {
+            self.false_node = id;
+        }
+        id
+    }
+
+    /// Returns the canonical `true` literal node, creating it if needed.
+    pub fn true_node(&mut self) -> NodeId {
+        if self.true_node.is_none() {
+            self.bool(true)
+        } else {
+            self.true_node
+        }
+    }
+
+    /// Returns the canonical `false` literal node, creating it if needed.
+    pub fn false_node(&mut self) -> NodeId {
+        if self.false_node.is_none() {
+            self.bool(false)
+        } else {
+            self.false_node
+        }
+    }
+
+    /// Returns the canonical `true` literal node if already interned.
+    #[must_use]
+    pub(crate) const fn find_true_node(&self) -> NodeId {
+        self.true_node
+    }
+
+    /// Returns the canonical `false` literal node if already interned.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) const fn find_false_node(&self) -> NodeId {
+        self.false_node
+    }
+
+    /// Whether `node` has been merged into the canonical `True` e-class.
+    #[must_use]
+    pub fn is_true(
+        &self,
+        node: NodeId,
+    ) -> bool {
+        !node.is_none() && !self.true_node.is_none() && self.same(node, self.true_node)
+    }
+
+    /// Whether `node` has been merged into the canonical `False` e-class.
+    #[must_use]
+    pub fn is_false(
+        &self,
+        node: NodeId,
+    ) -> bool {
+        !node.is_none() && !self.false_node.is_none() && self.same(node, self.false_node)
+    }
+
+    /// Merges a proposition node into the canonical `True` e-class.
+    pub fn assert_prop_true(
+        &mut self,
+        prop: NodeId,
+    ) -> bool {
+        let t = self.true_node();
+        self.union(prop, t)
+    }
+
+    /// Merges a proposition node into the canonical `False` e-class.
+    pub fn assert_prop_false(
+        &mut self,
+        prop: NodeId,
+    ) -> bool {
+        let f = self.false_node();
+        self.union(prop, f)
     }
 
     /// Number of successful unions performed so far. Schedulers use the
@@ -1534,6 +1655,31 @@ impl Graph {
             }
         }
         self.scratch = key;
+        if op == core::LIT {
+            match self.interner.get(payload) {
+                | Some(Payload::Bool(true)) => self.true_node = id,
+                | Some(Payload::Bool(false)) => self.false_node = id,
+                | _ => {},
+            }
+        }
+        if self.ops.get(op).binder.is_some()
+            && let Some(fp) = self.alpha_fingerprint(id)
+        {
+            let existing = self.alpha_binders.get(&fp).and_then(|bucket| {
+                bucket
+                    .iter()
+                    .copied()
+                    .find(|&other| other != id && self.alpha_equivalent(id, other))
+            });
+            if let Some(other) = existing {
+                if !self.same(id, other) {
+                    self.record_checked_step(id, other, super::EqualitySupport::default());
+                    self.union(id, other);
+                }
+            } else {
+                self.alpha_binders.entry(fp).or_default().push(id);
+            }
+        }
         id
     }
 

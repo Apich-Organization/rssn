@@ -356,9 +356,59 @@ impl Graph {
                 if let Some(always) = self.ops().attr::<Always>(op) {
                     facts = facts | always.0;
                 }
+                if self.ops().get(op).name.as_ref() == "atan2" && children.len() == 2 {
+                    let (y, x) = (first, second);
+                    if y.has(Facts::REAL)
+                        && x.has(Facts::REAL)
+                        && (y.has(Facts::NONZERO) || x.has(Facts::POSITIVE))
+                    {
+                        facts = facts | Facts::REAL;
+                        if y.has(Facts::POSITIVE) {
+                            facts = facts | Facts::POSITIVE;
+                        } else if y.has(Facts::NEGATIVE) {
+                            facts = facts | Facts::NEGATIVE;
+                        }
+                    }
+                }
             },
         }
         facts | contextual
+    }
+}
+
+/// Rigorous interval-enclosure sign checker for graph expressions over input
+/// boxes, supporting `tan`, `atan2`, periodic trig range reduction, and
+/// singularity splitting.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct IntervalEncloseChecker;
+
+impl IntervalEncloseChecker {
+    /// Computes an outward-rounded interval enclosure of `node` over `boxes`.
+    #[must_use]
+    pub fn enclose(
+        graph: &Graph,
+        node: NodeId,
+        boxes: &[(SymbolId, crate::backend::tape::Interval)],
+    ) -> Option<Ball> {
+        graph.approx_interval(node, boxes)
+    }
+
+    /// Derives [`Facts`] for `node` over `boxes` from its rigorous enclosure.
+    #[must_use]
+    pub fn sign(
+        graph: &Graph,
+        node: NodeId,
+        boxes: &[(SymbolId, crate::backend::tape::Interval)],
+    ) -> Facts {
+        let Some(ball) = Self::enclose(graph, node, boxes) else {
+            return Facts::NONE;
+        };
+        match ball.sign() {
+            | Some(Ordering::Greater) => Facts::POSITIVE,
+            | Some(Ordering::Less) => Facts::NEGATIVE,
+            | _ if ball.bounds().0.is_finite() && ball.bounds().1.is_finite() => Facts::REAL,
+            | _ => Facts::NONE,
+        }
     }
 }
 

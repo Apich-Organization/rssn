@@ -1,5 +1,8 @@
 //! Concrete alpha equivalence for operators with declared scopes.
 
+use std::hash::Hash;
+use std::hash::Hasher;
+
 use super::Facts;
 use super::Graph;
 use super::NodeId;
@@ -23,15 +26,55 @@ pub(super) enum AlphaShape<'g> {
 }
 
 #[derive(Default)]
-pub(super) struct AlphaTerms<'g>(FastMap<AlphaShape<'g>, usize>);
+pub(super) struct AlphaTerms<'g> {
+    table: FastMap<AlphaShape<'g>, usize>,
+    hashes: Vec<u64>,
+}
+
+fn mix_u64(
+    h: u64,
+    x: u64,
+) -> u64 {
+    (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
 
 impl<'g> AlphaTerms<'g> {
     pub(super) fn intern(
         &mut self,
         shape: AlphaShape<'g>,
     ) -> usize {
-        let next = self.0.len();
-        *self.0.entry(shape).or_insert(next)
+        if let Some(&id) = self.table.get(&shape) {
+            return id;
+        }
+        let h = match &shape {
+            | AlphaShape::Leaf(n) => mix_u64(0x1111_2222_3333_4444, u64::from(n.0)),
+            | AlphaShape::Local(d) => mix_u64(0x5555_6666_7777_8888, *d as u64),
+            | AlphaShape::Parameter(p) => mix_u64(0x9999_aaaa_bbbb_cccc, *p as u64),
+            | AlphaShape::Declaration => 0xdddd_eeee_ffff_0000,
+            | AlphaShape::Node(op, payload, children) => {
+                let mut acc = mix_u64(0x9e37_79b9_7f4a_7c15, u64::from(op.0));
+                if let Some(p) = payload {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    p.hash(&mut hasher);
+                    acc = mix_u64(acc, hasher.finish());
+                }
+                for &c in children {
+                    acc = mix_u64(acc, self.hashes.get(c).copied().unwrap_or(0));
+                }
+                acc ^ (acc >> 32)
+            },
+        };
+        let next = self.hashes.len();
+        self.hashes.push(h);
+        self.table.insert(shape, next);
+        next
+    }
+
+    pub(super) fn hash_of(
+        &self,
+        id: usize,
+    ) -> u64 {
+        self.hashes.get(id).copied().unwrap_or(0)
     }
 
     pub(super) fn node(
@@ -45,7 +88,7 @@ impl<'g> AlphaTerms<'g> {
         if desc.binder.is_none() && desc.flags.has(OpFlags::COMMUTATIVE) {
             // Concrete children were sorted by NodeId, which can change its
             // ordering relative to a free symbol when a binder is renamed.
-            children.sort_unstable();
+            children.sort_unstable_by_key(|&c| self.hash_of(c));
         }
         self.intern(AlphaShape::Node(op, graph.payload(node), children))
     }
@@ -210,6 +253,22 @@ impl Graph {
             return false;
         };
         alpha_key(self, right, &mut terms, &mut fuel) == Some(left)
+    }
+
+    /// Structural 64-bit alpha-equivalence fingerprint of `root`.
+    /// Alpha-equivalent terms share the exact same fingerprint.
+    #[must_use]
+    pub(super) fn alpha_fingerprint(
+        &self,
+        root: NodeId,
+    ) -> Option<u64> {
+        if root.is_none() {
+            return None;
+        }
+        let mut terms = AlphaTerms::default();
+        let mut fuel = 8192;
+        let id = alpha_key(self, root, &mut terms, &mut fuel)?;
+        Some(terms.hash_of(id))
     }
 }
 

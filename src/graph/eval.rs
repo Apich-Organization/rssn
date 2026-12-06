@@ -300,9 +300,61 @@ impl Graph {
         let inputs: Vec<SymbolId> = boxes.iter().map(|&(symbol, _)| symbol).collect();
         let values: Vec<Interval> = boxes.iter().map(|&(_, interval)| interval).collect();
         let tape = crate::backend::tape::lower(self, &[node], &inputs, &[]).ok()?;
-        let first = tape.enclose(&values, &[]).first().copied()?;
+        let first = enclose_with_splitting(&tape, &values, 3)?;
         Ball::from_interval(first.lo, first.hi)
     }
+}
+
+fn enclose_with_splitting(
+    tape: &crate::backend::tape::Tape,
+    values: &[Interval],
+    depth: usize,
+) -> Option<Interval> {
+    let direct = tape.enclose(values, &[]).first().copied()?;
+    if depth == 0 || values.is_empty() {
+        return Some(direct);
+    }
+    // Split on wide boxes when enclosure crosses zero or hits [-inf, inf]
+    // (e.g. near poles/branch cuts or cancellation).
+    let needs_split = !direct.lo.is_finite()
+        || !direct.hi.is_finite()
+        || (direct.lo <= 0.0 && direct.hi >= 0.0 && direct.lo < direct.hi);
+    if !needs_split {
+        return Some(direct);
+    }
+    let (split_idx, split_box) = values
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.lo.is_finite() && b.hi.is_finite() && b.hi > b.lo)
+        .max_by(|(_, a), (_, b)| (a.hi - a.lo).total_cmp(&(b.hi - b.lo)))?;
+    let mid = if split_box.lo < 0.0 && split_box.hi > 0.0 {
+        0.0
+    } else {
+        f64::midpoint(split_box.lo, split_box.hi)
+    };
+    if mid <= split_box.lo || mid >= split_box.hi {
+        return Some(direct);
+    }
+    let mut left = values.to_vec();
+    left[split_idx] = Interval {
+        lo: split_box.lo,
+        hi: mid,
+    };
+    let mut right = values.to_vec();
+    right[split_idx] = Interval {
+        lo: mid,
+        hi: split_box.hi,
+    };
+    let l = enclose_with_splitting(tape, &left, depth - 1)?;
+    let r = enclose_with_splitting(tape, &right, depth - 1)?;
+    let hull = Interval {
+        lo: l.lo.min(r.lo),
+        hi: l.hi.max(r.hi),
+    };
+    Some(Interval {
+        lo: direct.lo.max(hull.lo),
+        hi: direct.hi.min(hull.hi),
+    })
 }
 
 impl Graph {

@@ -404,6 +404,8 @@ fn local_guard(guard: &super::rule::Guard) -> bool {
         | Guard::Negative(_)
         | Guard::NonNegative(_)
         | Guard::Real(_)
+        | Guard::Holds(_)
+        | Guard::Prop(_)
         | Guard::Custom(_) => false,
     }
 }
@@ -1090,6 +1092,13 @@ impl Engine {
                 &mut tier_ws,
             );
             graph.rebuild();
+            {
+                let classes = reachability.classes(graph, roots, env).to_vec();
+                if propagate_props(graph, &classes) {
+                    progress = true;
+                    graph.rebuild();
+                }
+            }
 
             if crate::cancellation::is_cancelled() {
                 stop = Stop::Cancelled;
@@ -1747,6 +1756,81 @@ fn term_touched_into(
         scratch.stack.extend_from_slice(graph.children(node));
     }
     latest
+}
+
+/// Propagates proposition truth values (`True`/`False` co-graph) across
+/// reachable classes so conditional rewrites guarded by them unlock.
+fn propagate_props(
+    graph: &mut Graph,
+    classes: &[ClassId],
+) -> bool {
+    let mut changed = false;
+    let eq_op = core::EQ;
+    let gt_op = graph.ops().lookup("gt");
+    let lt_op = graph.ops().lookup("lt");
+    let ge_op = graph.ops().lookup("ge");
+    let ne_op = graph.ops().lookup("ne");
+    let and_op = graph.ops().lookup("and");
+    let not_op = graph.ops().lookup("not");
+
+    let mut to_true = Vec::new();
+    let mut to_false = Vec::new();
+    let mut to_union = Vec::new();
+
+    for &class in classes {
+        let Some(rep) = graph.enodes(class).next() else {
+            continue;
+        };
+        let is_true_class = graph.is_true(rep);
+        let is_false_class = graph.is_false(rep);
+
+        for enode in graph.enodes(class) {
+            let op = graph.op(enode);
+            let kids = graph.children(enode);
+            if op == eq_op && kids.len() == 2 {
+                if is_true_class && !graph.same(kids[0], kids[1]) {
+                    to_union.push((kids[0], kids[1]));
+                } else if !is_true_class && graph.same(kids[0], kids[1]) {
+                    to_true.push(enode);
+                }
+            } else if Some(op) == and_op && is_true_class {
+                for &k in kids {
+                    if !graph.is_true(k) {
+                        to_true.push(k);
+                    }
+                }
+            } else if Some(op) == not_op && kids.len() == 1 {
+                if is_true_class && !graph.is_false(kids[0]) {
+                    to_false.push(kids[0]);
+                } else if is_false_class && !graph.is_true(kids[0]) {
+                    to_true.push(kids[0]);
+                }
+            } else if !is_true_class && kids.len() == 2 {
+                let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
+                if rhs_zero {
+                    let f = graph.facts(kids[0]);
+                    let holds = (Some(op) == gt_op && f.has(super::facts::Facts::POSITIVE))
+                        || (Some(op) == lt_op && f.has(super::facts::Facts::NEGATIVE))
+                        || (Some(op) == ge_op && f.has(super::facts::Facts::NONNEGATIVE))
+                        || (Some(op) == ne_op && f.has(super::facts::Facts::NONZERO));
+                    if holds {
+                        to_true.push(enode);
+                    }
+                }
+            }
+        }
+    }
+
+    for (a, b) in to_union {
+        changed |= graph.union(a, b);
+    }
+    for n in to_true {
+        changed |= graph.assert_prop_true(n);
+    }
+    for n in to_false {
+        changed |= graph.assert_prop_false(n);
+    }
+    changed
 }
 
 /// Computes numeric witnesses bottom-up for every reachable class whose

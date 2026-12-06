@@ -71,6 +71,8 @@ pub mod dim_signature;
 // `pub` items inside them are exactly as crate-private. Keep the explicit
 // `pub(crate)`: no extra visibility attribute is needed on the modules.
 
+#[cfg(test)]
+mod cerg_tpk_tests;
 pub(crate) mod dim_expr;
 pub(crate) mod dim_infer;
 pub mod eval;
@@ -99,7 +101,10 @@ pub mod window;
 
 pub(crate) use alpha::BinderRenames;
 pub(crate) use deduction::AnalyticPrimitive;
+pub use deduction::CertifiedDelta;
+pub use deduction::CertifiedKernel;
 pub(crate) use deduction::LogicalForm;
+pub use deduction::ResidualObligation;
 pub(crate) use deduction::VaryingArguments;
 pub use dim::BaseId;
 pub use dim::DimError;

@@ -14,8 +14,10 @@ use crate::deduction::Context;
 use crate::deduction::Decision;
 use crate::deduction::DomainClaim;
 use crate::deduction::GeometricMajorant;
+use crate::deduction::Judgment;
 use crate::deduction::MeasureContract;
 use crate::deduction::Predicate;
+use crate::deduction::ProofDiagnostic;
 use crate::deduction::Rational;
 use crate::deduction::RealForm;
 use crate::deduction::Relation;
@@ -784,6 +786,73 @@ fn entail_facts(
         }
     }
     facts
+}
+
+/// Structured missing atomic premises or resource exhaustion returned by a
+/// [`CertifiedKernel`] when a transformation cannot yet be certified.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResidualObligation {
+    /// Missing atomic premises needed to unlock the transformation.
+    MissingPremises {
+        /// Minimal atomic premises required.
+        premises: Vec<Predicate>,
+        /// Full diagnostic trace.
+        diagnostic: ProofDiagnostic,
+    },
+    /// Missing domain/sign facts on a specific graph node.
+    MissingFacts {
+        /// Target node lacking facts.
+        node: NodeId,
+        /// Required fact lattice bits.
+        required: Facts,
+        /// Full diagnostic trace.
+        diagnostic: ProofDiagnostic,
+    },
+    /// Search or checker budget was exhausted.
+    BudgetExhausted(ProofDiagnostic),
+}
+
+impl ResidualObligation {
+    /// Returns the structured [`ProofDiagnostic`] for this obligation.
+    #[must_use]
+    pub const fn diagnostic(&self) -> &ProofDiagnostic {
+        match self {
+            | Self::MissingPremises { diagnostic, .. }
+            | Self::MissingFacts { diagnostic, .. }
+            | Self::BudgetExhausted(diagnostic) => diagnostic,
+        }
+    }
+}
+
+/// Result of a [`CertifiedKernel`] invocation: either a checked [`Judgment`]
+/// (optionally paired with a rewritten target [`NodeId`]) or a structured
+/// [`ResidualObligation`].
+#[derive(Clone, Debug)]
+pub enum CertifiedDelta {
+    /// Transformation was independently certified by the proof kernel.
+    Proven {
+        /// The certified judgment.
+        judgment: Judgment,
+        /// Optional target node proven equal to the input node.
+        target: Option<NodeId>,
+    },
+    /// Transformation is blocked on missing premises, facts, or budget.
+    Obligation(ResidualObligation),
+}
+
+/// Operator ≡ Tactic isomorphism: a procedural kernel that returns either a
+/// [`Judgment`] or a structured [`ResidualObligation`].
+pub trait CertifiedKernel: Send + Sync {
+    /// Human-readable kernel name.
+    fn name(&self) -> &'static str;
+
+    /// Attempts to certify a transformation on `node` within `env`.
+    fn certify(
+        &self,
+        graph: &mut Graph,
+        node: NodeId,
+        env: &Env,
+    ) -> Option<CertifiedDelta>;
 }
 
 #[cfg(test)]

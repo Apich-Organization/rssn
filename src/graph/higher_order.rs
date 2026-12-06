@@ -1,4 +1,7 @@
-//! E-class hints for the independently replayed typed proof search.
+//! Slotted e-class hints for the independently replayed typed proof search.
+//!
+//! Uses a lightweight slotted congruence closure directly over typed binder
+//! frames without allocating a full throwaway [`super::Graph`].
 
 use std::collections::HashMap;
 
@@ -9,27 +12,123 @@ use crate::deduction::higher_order::Sort;
 use crate::deduction::higher_order::Structure;
 use crate::deduction::higher_order::Term;
 
-use super::Arity;
-use super::Graph;
-use super::NodeId;
-use super::OpDescriptor;
-use super::OpId;
-
 type Scope = usize;
 type Check<T> = Result<T, CheckError>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Constructor {
+    Atom(u32),
     Binary(Binary),
     Binder(Binder, Scope),
 }
 
+#[derive(Default)]
+struct SlottedEGraph {
+    parents: Vec<u32>,
+    nodes: Vec<(Constructor, Vec<u32>)>,
+    memo: HashMap<(Constructor, Vec<u32>), u32>,
+    uses: Vec<Vec<u32>>,
+    pending: Vec<u32>,
+}
+
+impl SlottedEGraph {
+    fn find(
+        &self,
+        mut id: u32,
+    ) -> u32 {
+        while self.parents[id as usize] != id {
+            id = self.parents[id as usize];
+        }
+        id
+    }
+
+    fn find_compress(
+        &mut self,
+        id: u32,
+    ) -> u32 {
+        let root = self.find(id);
+        let mut cur = id;
+        while cur != root {
+            let next = self.parents[cur as usize];
+            self.parents[cur as usize] = root;
+            cur = next;
+        }
+        root
+    }
+
+    fn intern(
+        &mut self,
+        head: Constructor,
+        children: &[u32],
+    ) -> Check<u32> {
+        let canon: Vec<u32> = children.iter().map(|&c| self.find(c)).collect();
+        let key = (head, canon);
+        if let Some(&existing) = self.memo.get(&key) {
+            return Ok(self.find(existing));
+        }
+        let id = u32::try_from(self.parents.len()).map_err(|_| CheckError::Budget)?;
+        self.parents.push(id);
+        self.uses.push(Vec::new());
+        for &c in &key.1 {
+            self.uses[c as usize].push(id);
+        }
+        self.nodes.push((head, key.1.clone()));
+        self.memo.insert(key, id);
+        Ok(id)
+    }
+
+    fn union(
+        &mut self,
+        a: u32,
+        b: u32,
+    ) {
+        let ra = self.find_compress(a);
+        let rb = self.find_compress(b);
+        if ra == rb {
+            return;
+        }
+        let (keep, drop) = if ra < rb {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
+        self.parents[drop as usize] = keep;
+        let dropped_uses = std::mem::take(&mut self.uses[drop as usize]);
+        self.uses[keep as usize].extend(dropped_uses);
+        self.pending.push(keep);
+    }
+
+    fn rebuild(&mut self) {
+        while let Some(class) = self.pending.pop() {
+            let root = self.find_compress(class);
+            let parents = std::mem::take(&mut self.uses[root as usize]);
+            let mut merged_uses = Vec::new();
+            for p in parents {
+                let head = self.nodes[p as usize].0;
+                let raw_children = self.nodes[p as usize].1.clone();
+                let canon: Vec<u32> = raw_children
+                    .iter()
+                    .map(|&c| self.find_compress(c))
+                    .collect();
+                let key = (head, canon);
+                if let Some(&existing) = self.memo.get(&key) {
+                    self.union(p, existing);
+                } else {
+                    self.memo.insert(key, p);
+                }
+                merged_uses.push(p);
+            }
+            self.uses[root as usize].extend(merged_uses);
+        }
+    }
+}
+
 struct Encoding<'a> {
-    graph: Graph,
-    operators: HashMap<Constructor, OpId>,
-    atoms: HashMap<&'a Term, NodeId>,
-    variables: HashMap<Scope, NodeId>,
-    scoped_nodes: HashMap<(*const Term, Scope), NodeId>,
+    egraph: SlottedEGraph,
+    next_atom: u32,
+    atoms: HashMap<&'a Term, u32>,
+    variables: HashMap<Scope, u32>,
+    scoped_nodes: HashMap<(*const Term, Scope), u32>,
     free_bounds: HashMap<*const Term, usize>,
     scopes: HashMap<(Scope, Sort), Scope>,
     parents: Vec<Scope>,
@@ -45,29 +144,6 @@ impl<'a> Encoding<'a> {
         depth.checked_sub(1).ok_or(CheckError::Budget)
     }
 
-    fn intern_node(
-        &mut self,
-        head: Constructor,
-        children: &[NodeId],
-    ) -> Check<NodeId> {
-        let operator = if let Some(&known) = self.operators.get(&head) {
-            known
-        } else {
-            let arity = u8::try_from(children.len()).map_err(|_| CheckError::Rule)?;
-            let name = format!("typed_proof_{}", self.operators.len());
-            let id = self
-                .graph
-                .ops_mut()
-                .register(OpDescriptor::new(&name, Arity::Fixed(arity)))
-                .map_err(|_| CheckError::Rule)?;
-            self.operators.insert(head, id);
-            id
-        };
-        self.graph
-            .try_node(operator, children)
-            .ok_or(CheckError::Rule)
-    }
-
     fn enter(
         &mut self,
         scope: Scope,
@@ -81,9 +157,10 @@ impl<'a> Encoding<'a> {
         })
     }
 
-    fn fresh_atom(&mut self) -> NodeId {
-        let symbol = self.graph.interner_mut().fresh_symbol("proof");
-        self.graph.symbol_node(symbol)
+    fn fresh_atom(&mut self) -> Check<u32> {
+        let atom_id = self.next_atom;
+        self.next_atom = self.next_atom.checked_add(1).ok_or(CheckError::Budget)?;
+        self.egraph.intern(Constructor::Atom(atom_id), &[])
     }
 
     fn variable(
@@ -91,7 +168,7 @@ impl<'a> Encoding<'a> {
         mut scope: Scope,
         index: u32,
         depth: usize,
-    ) -> Check<NodeId> {
+    ) -> Check<u32> {
         for _ in 0..index {
             if scope == 0 {
                 return Err(CheckError::Unbound);
@@ -102,12 +179,10 @@ impl<'a> Encoding<'a> {
         if scope == 0 {
             return Err(CheckError::Unbound);
         }
-        // De Bruijn references to the same typed binder frame share a leaf
-        // across alpha-equivalent terms. Eigenvariables are ordinary atoms.
         if let Some(&known) = self.variables.get(&scope) {
             return Ok(known);
         }
-        let node = self.fresh_atom();
+        let node = self.fresh_atom()?;
         self.variables.insert(scope, node);
         Ok(node)
     }
@@ -146,10 +221,8 @@ impl<'a> Encoding<'a> {
         term: &'a Term,
         scope: Scope,
         depth: usize,
-    ) -> Check<NodeId> {
+    ) -> Check<u32> {
         let depth = self.spend(depth)?;
-        // Closed subterms are shared across scopes. Open ones keep their
-        // typed binder path, including the frame introduced by a binder.
         let scope = if self.required_scope(term, depth)? == 0 {
             0
         } else {
@@ -163,12 +236,13 @@ impl<'a> Encoding<'a> {
             | Structure::Binary(head, a, b) => {
                 let a = self.encode(a, scope, depth)?;
                 let b = self.encode(b, scope, depth)?;
-                self.intern_node(Constructor::Binary(head), &[a, b])?
+                self.egraph.intern(Constructor::Binary(head), &[a, b])?
             },
             | Structure::Binder(head, sort, body) => {
                 let inside = self.enter(scope, sort);
                 let body = self.encode(body, inside, depth)?;
-                self.intern_node(Constructor::Binder(head, inside), &[body])?
+                self.egraph
+                    .intern(Constructor::Binder(head, inside), &[body])?
             },
             | Structure::Atom => {
                 if let Term::Bound(index) = term {
@@ -176,7 +250,7 @@ impl<'a> Encoding<'a> {
                 } else if let Some(&known) = self.atoms.get(term) {
                     known
                 } else {
-                    let node = self.fresh_atom();
+                    let node = self.fresh_atom()?;
                     self.atoms.insert(term, node);
                     node
                 }
@@ -200,8 +274,8 @@ pub(crate) fn equivalence_classes(
         return Err(CheckError::Rule);
     }
     let mut encoding = Encoding {
-        graph: Graph::new(),
-        operators: HashMap::new(),
+        egraph: SlottedEGraph::default(),
+        next_atom: 0,
         atoms: HashMap::new(),
         variables: HashMap::new(),
         scoped_nodes: HashMap::new(),
@@ -222,15 +296,15 @@ pub(crate) fn equivalence_classes(
         if left != right {
             return Err(CheckError::Type);
         }
-        encoding.graph.union(nodes[a], nodes[b]);
+        encoding.egraph.union(nodes[a], nodes[b]);
     }
-    encoding.graph.rebuild();
+    encoding.egraph.rebuild();
     let mut classes = HashMap::new();
     nodes
         .iter()
         .map(|&node| {
             let next = u32::try_from(classes.len()).map_err(|_| CheckError::Budget)?;
-            Ok(*classes.entry(encoding.graph.find(node)).or_insert(next))
+            Ok(*classes.entry(encoding.egraph.find(node)).or_insert(next))
         })
         .collect()
 }

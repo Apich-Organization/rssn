@@ -86,6 +86,10 @@ pub enum Guard {
     Real(u32),
     /// `same(?a, ?b)`: both are known equal.
     Same(u32, u32),
+    /// `holds(?a)`: `?a` is a proposition merged into the canonical `True` e-class.
+    Holds(u32),
+    /// A proposition pattern whose instantiated term is merged into `True`.
+    Prop(Pat),
     /// Negation of another guard, written `!guard(...)`.
     Not(Box<Self>),
     /// An arbitrary predicate over the substitution.
@@ -108,6 +112,8 @@ impl fmt::Debug for Guard {
             | Self::NonNegative(a) => write!(f, "nonnegative(?{a})"),
             | Self::Real(a) => write!(f, "real(?{a})"),
             | Self::Same(a, b) => write!(f, "same(?{a}, ?{b})"),
+            | Self::Holds(a) => write!(f, "holds(?{a})"),
+            | Self::Prop(p) => write!(f, "prop({p:?})"),
             | Self::Not(g) => write!(f, "!{g:?}"),
             | Self::Custom(_) => write!(f, "custom(..)"),
         }
@@ -207,11 +213,25 @@ impl Guard {
             | Self::IsNumber(a) => get(*a).is_some_and(|a| graph.number_of(a).is_some()),
             | Self::IsInteger(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::INTEGER)),
             | Self::IsSymbol(a) => get(*a).is_some_and(|a| graph.symbol_of(a).is_some()),
-            | Self::NonZero(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::NONZERO)),
-            | Self::Positive(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::POSITIVE)),
-            | Self::Negative(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::NEGATIVE)),
+            | Self::NonZero(a) => {
+                get(*a).is_some_and(|a| {
+                    graph.facts(a).has(Facts::NONZERO) || cograph_cmp_true(graph, "ne", a)
+                })
+            },
+            | Self::Positive(a) => {
+                get(*a).is_some_and(|a| {
+                    graph.facts(a).has(Facts::POSITIVE) || cograph_cmp_true(graph, "gt", a)
+                })
+            },
+            | Self::Negative(a) => {
+                get(*a).is_some_and(|a| {
+                    graph.facts(a).has(Facts::NEGATIVE) || cograph_cmp_true(graph, "lt", a)
+                })
+            },
             | Self::NonNegative(a) => {
-                get(*a).is_some_and(|a| graph.facts(a).has(Facts::NONNEGATIVE))
+                get(*a).is_some_and(|a| {
+                    graph.facts(a).has(Facts::NONNEGATIVE) || cograph_cmp_true(graph, "ge", a)
+                })
             },
             | Self::Real(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::REAL)),
             | Self::Same(a, b) => {
@@ -220,10 +240,13 @@ impl Guard {
                         graph.same(a, b)
                             || graph.alpha_equivalent(a, b)
                             || graph.prove_real_equality(a, b).is_some()
+                            || cograph_eq_true(graph, a, b)
                     },
                     | _ => false,
                 }
             },
+            | Self::Holds(a) => get(*a).is_some_and(|a| graph.is_true(a)),
+            | Self::Prop(pat) => cograph_pat_true(graph, pat, subst),
             | Self::Not(inner) => inner.refuted(graph, subst),
             | Self::Custom(f) => f(graph, subst),
         }
@@ -251,9 +274,102 @@ impl Guard {
             | Self::Positive(a) => fact(*a, Facts::NONPOSITIVE),
             | Self::Negative(a) => fact(*a, Facts::NONNEGATIVE),
             | Self::NonNegative(a) => fact(*a, Facts::NEGATIVE),
+            | Self::Holds(a) => get(*a).is_some_and(|a| graph.is_false(a)),
             | Self::Not(inner) => inner.holds(graph, subst),
-            | Self::FreeOf(..) | Self::Real(_) | Self::Same(..) | Self::Custom(_) => false,
+            | Self::FreeOf(..)
+            | Self::Real(_)
+            | Self::Same(..)
+            | Self::Prop(_)
+            | Self::Custom(_) => false,
         }
+    }
+}
+
+fn cograph_cmp_true(
+    graph: &Graph,
+    op_name: &str,
+    lhs: NodeId,
+) -> bool {
+    let Some(t) = graph.ops().lookup(op_name) else {
+        return false;
+    };
+    let true_node = graph.find_true_node();
+    if true_node.is_none() {
+        return false;
+    }
+    graph.enodes(graph.find(true_node)).any(|member| {
+        if graph.op(member) != t {
+            return false;
+        }
+        let kids = graph.children(member);
+        kids.len() == 2
+            && graph.same(kids[0], lhs)
+            && graph.number_of(kids[1]).is_some_and(|n| n.is_zero())
+    })
+}
+
+fn cograph_eq_true(
+    graph: &Graph,
+    a: NodeId,
+    b: NodeId,
+) -> bool {
+    let true_node = graph.find_true_node();
+    if true_node.is_none() {
+        return false;
+    }
+    graph.enodes(graph.find(true_node)).any(|member| {
+        if graph.op(member) != super::op::core::EQ {
+            return false;
+        }
+        let kids = graph.children(member);
+        kids.len() == 2
+            && ((graph.same(kids[0], a) && graph.same(kids[1], b))
+                || (graph.same(kids[0], b) && graph.same(kids[1], a)))
+    })
+}
+
+fn cograph_pat_true(
+    graph: &Graph,
+    pat: &Pat,
+    subst: &[NodeId],
+) -> bool {
+    let true_node = graph.find_true_node();
+    if true_node.is_none() {
+        return false;
+    }
+    pat_matches_class(graph, pat, graph.find(true_node), subst)
+}
+
+fn pat_matches_class(
+    graph: &Graph,
+    pat: &Pat,
+    class: super::id::ClassId,
+    subst: &[NodeId],
+) -> bool {
+    match pat {
+        | Pat::Var(v) => {
+            subst
+                .get(*v as usize)
+                .copied()
+                .is_some_and(|n| !n.is_none() && graph.find(n) == class)
+        },
+        | Pat::Exact(n) => graph.find(*n) == class,
+        | Pat::Num(num) => {
+            graph
+                .enodes(class)
+                .any(|m| graph.as_number(m).is_some_and(|n| n == num))
+        },
+        | Pat::Node(op, sub_pats) => {
+            graph.enodes(class).any(|m| {
+                graph.op(m) == *op
+                    && graph.children(m).len() == sub_pats.len()
+                    && graph
+                        .children(m)
+                        .iter()
+                        .zip(sub_pats)
+                        .all(|(&c, p)| pat_matches_class(graph, p, graph.find(c), subst))
+            })
+        },
     }
 }
 
@@ -1235,6 +1351,7 @@ fn parse_guard(parser: &mut Parser<'_>) -> Result<Guard, ParseError> {
         | ("negative", [a]) => Ok(Guard::Negative(*a)),
         | ("nonnegative", [a]) => Ok(Guard::NonNegative(*a)),
         | ("real", [a]) => Ok(Guard::Real(*a)),
+        | ("holds", [a]) => Ok(Guard::Holds(*a)),
         | _ => Err(fail(parser, "unknown guard or wrong number of arguments")),
     }
 }

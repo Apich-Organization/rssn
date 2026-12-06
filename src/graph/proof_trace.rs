@@ -12,16 +12,20 @@ use std::collections::BTreeSet;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
+use crate::deduction::JudgmentId;
 use crate::deduction::ProofSupport;
 
 use super::Graph;
 use super::NodeId;
 use super::deduction::VaryingArguments;
 use super::id::FastMap;
+use super::id::FastSet;
 use super::op::OpFlags;
 
-const MAX_TRACE_EDGES: usize = 65_536;
-const MAX_REPLAY_STEPS: usize = 8_192;
+const MAX_REPLAY_STEPS: usize = 65_536;
+
+/// Handle to a deduplicated justification node in [`ProofTrace`].
+pub(crate) type JustificationId = u32;
 
 /// Requirements carried by a checked equality in a scoped exact-real model.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,6 +76,7 @@ enum Level {
 struct Proposed {
     support: EqualitySupport,
     level: Level,
+    judgment: Option<JudgmentId>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,31 +92,83 @@ enum Justification {
 struct Edge {
     left: NodeId,
     right: NodeId,
-    reason: Justification,
+    reason: JustificationId,
 }
 
-/// A bounded explanation graph, owned by a single request's premise scope.
+/// A persistent, deduplicated justification DAG on e-graph merges, owned by a
+/// single request's premise scope.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProofTrace {
+    justifications: Vec<Justification>,
+    congruence_dedup: FastMap<(u8, Vec<(NodeId, NodeId)>), JustificationId>,
+    judgment_dedup: FastMap<JudgmentId, JustificationId>,
+    edge_dedup: FastSet<(NodeId, NodeId, JustificationId)>,
     edges: Vec<Edge>,
     adjacent: FastMap<NodeId, Vec<usize>>,
     proposed: FastMap<(NodeId, NodeId), Proposed>,
 }
 
 impl ProofTrace {
+    fn intern_justification(
+        &mut self,
+        reason: Justification,
+    ) -> JustificationId {
+        match &reason {
+            | Justification::Checked(Proposed {
+                judgment: Some(jid), ..
+            }) => {
+                if let Some(&existing) = self.judgment_dedup.get(jid) {
+                    return existing;
+                }
+                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                self.judgment_dedup.insert(*jid, id);
+                self.justifications.push(reason);
+                id
+            },
+            | Justification::Congruence { operands, level } => {
+                let lvl = match level {
+                    | Level::RuleApplication => 0,
+                    | Level::Certified => 1,
+                };
+                let key = (lvl, operands.clone());
+                if let Some(&existing) = self.congruence_dedup.get(&key) {
+                    return existing;
+                }
+                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                self.congruence_dedup.insert(key, id);
+                self.justifications.push(reason);
+                id
+            },
+            | Justification::Checked(_) => {
+                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                self.justifications.push(reason);
+                id
+            },
+        }
+    }
+
     fn add(
         &mut self,
         left: NodeId,
         right: NodeId,
         reason: Justification,
     ) {
-        if left == right || self.edges.len() >= MAX_TRACE_EDGES {
+        if left == right {
+            return;
+        }
+        let reason_id = self.intern_justification(reason);
+        let dedup_key = (left.min(right), left.max(right), reason_id);
+        if !self.edge_dedup.insert(dedup_key) {
             return;
         }
         let edge = self.edges.len();
         self.adjacent.entry(left).or_default().push(edge);
         self.adjacent.entry(right).or_default().push(edge);
-        self.edges.push(Edge { left, right, reason });
+        self.edges.push(Edge {
+            left,
+            right,
+            reason: reason_id,
+        });
     }
 
     fn explain(
@@ -223,7 +280,8 @@ impl Replay<'_> {
         depth: usize,
     ) -> Option<EqualitySupport> {
         let trace = self.trace;
-        match &trace.edges.get(edge)?.reason {
+        let reason_id = trace.edges.get(edge)?.reason;
+        match trace.justifications.get(reason_id as usize)? {
             | Justification::Checked(step) if step.level >= self.minimum => {
                 Some(step.support.clone())
             },
@@ -299,9 +357,38 @@ impl Graph {
             Proposed {
                 support,
                 level: Level::Certified,
+                judgment: None,
             },
         );
         self.union(left, right)
+    }
+
+    /// Unions `left` and `right` justified by a unified [`JudgmentId`].
+    pub(crate) fn union_certified_judgment(
+        &mut self,
+        left: NodeId,
+        right: NodeId,
+        judgment: JudgmentId,
+        support: EqualitySupport,
+    ) -> bool {
+        self.record_step(
+            left,
+            right,
+            Proposed {
+                support,
+                level: Level::Certified,
+                judgment: Some(judgment),
+            },
+        );
+        self.union(left, right)
+    }
+
+    /// Number of deduplicated justification nodes in the active proof trace.
+    #[must_use]
+    pub(crate) fn justification_count(&self) -> usize {
+        self.proof_trace
+            .as_ref()
+            .map_or(0, |trace| trace.justifications.len())
     }
 
     pub(super) fn record_checked_step(
@@ -316,6 +403,7 @@ impl Graph {
             Proposed {
                 support,
                 level: Level::RuleApplication,
+                judgment: None,
             },
         );
     }
@@ -392,6 +480,7 @@ impl Graph {
             Proposed {
                 support,
                 level: Level::RuleApplication,
+                judgment: None,
             },
         );
     }
@@ -410,6 +499,7 @@ impl Graph {
             Proposed {
                 support,
                 level: Level::Certified,
+                judgment: None,
             },
         );
     }
@@ -420,9 +510,7 @@ impl Graph {
         right: NodeId,
         step: Proposed,
     ) {
-        if let Some(trace) = &mut self.proof_trace
-            && trace.proposed.len() < MAX_TRACE_EDGES
-        {
+        if let Some(trace) = &mut self.proof_trace {
             let entry = trace
                 .proposed
                 .entry((left, right))
