@@ -12,6 +12,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17314/badge)](https://www.bestpractices.dev/projects/17314)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Apich-Organization/rssn/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Apich-Organization/rssn)
 [![CodeScene Average Code Health](https://codescene.io/projects/88793/status-badges/average-code-health)](https://codescene.io/projects/88793)
+[![CodeFactor](https://www.codefactor.io/repository/github/apich-organization/rssn/badge)](https://www.codefactor.io/repository/github/apich-organization/rssn)
 
 RSSN combines a symbolic expression engine, numerical kernels and physics simulations. A Rust session can differentiate a formula, evaluate it at a point and compile it for repeated use. Python, Julia, C++ and R clients call the same native library. [Binding guides](bindings/README.md)
 
