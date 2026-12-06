@@ -2,7 +2,7 @@
 //! parallel helpers, low-rank kernels and the structure-preserving /
 //! stiff integrators. Public API only.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 use num_complex::Complex64;
 use rssn::kernels::dense::Mat;

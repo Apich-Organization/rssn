@@ -127,7 +127,10 @@ impl Neg for Multivector3D {
 /// based on `e_i*e_j = -e_j*e_i` for `i != j` and `e_i*e_i = 1`.
 impl Multivector3D {
     /// Creates a new `Multivector3D` with all components.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )]
     #[must_use]
     pub const fn new(
         s: f64,

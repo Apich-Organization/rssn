@@ -1,6 +1,9 @@
 //! Regression coverage for exact sparse row updates and augmented solves.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 
 use num_bigint::BigInt;
 use num_rational::BigRational;

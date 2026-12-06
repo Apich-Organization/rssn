@@ -78,7 +78,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
 }
 
 /// `cse_cost` reports operation counts; its argument is not constrained.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],

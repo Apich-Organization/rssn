@@ -46,7 +46,10 @@ use crate::backend::tape::Reg;
 /// The pair `(hi, lo)` of an `f64`: `hi` is the nearest `f32`, `lo` the
 /// nearest `f32` to the remainder.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn split(x: f64) -> [f32; 2] {
     let hi = x as f32;
     if !hi.is_finite() {
@@ -95,7 +98,10 @@ fn factorial(n: usize) -> f64 {
 /// The double-single library: arithmetic, then the elementary functions.
 /// Constants are filled in from `f64` values so the table is exact to the
 /// pair.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn library() -> String {
     let mut s = String::new();
     s.push_str(
@@ -450,7 +456,10 @@ const fn cmp_symbol(c: Cmp) -> &'static str {
 }
 
 /// The right-hand side of one instruction.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn expression(op: &KernelOp) -> String {
     let one = lit(1.0);
     let zero = lit(0.0);

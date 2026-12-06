@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Enclosures retain physical dimensions; polynomial data has explicit normalized-coordinate references.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Enclosures retain physical dimensions; polynomial data has explicit normalized-coordinate references.
 use super::*;
 use crate::backend::tape::Interval;
 use crate::backend::tape::Scalar;

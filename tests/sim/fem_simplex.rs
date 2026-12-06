@@ -522,7 +522,7 @@ fn grad_edge(x: [f64; 3]) -> [f64; 3] {
     [c * (s * ct - co * st), c * (s * st + co * ct), 0.0]
 }
 
-#[allow(clippy::type_complexity)] // a tuple of closures is the natural return value here
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")] // a tuple of closures is the natural return value here
 fn sine_problem() -> (
     impl Fn([f64; 3]) -> f64,
     impl Fn(f64, [f64; 3]) -> f64,

@@ -2245,7 +2245,11 @@ impl PetrovData {
 /// # Errors
 /// [`EigsError::Invalid`] for `k == 0` or `k > n`; [`EigsError::Dense`] if a
 /// projected problem fails.
-#[allow(clippy::too_many_lines, clippy::similar_names)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub fn eigs_jd_two_sided<A, AT>(
     apply: A,
     apply_t: AT,

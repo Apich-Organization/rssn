@@ -28,7 +28,7 @@ fn divide(
 }
 
 // Reduce the basis by integral operations until |q| <= exp(-pi sqrt(3)/2).
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn reduce_periods(
     mut first: Complex64,
     mut second: Complex64,

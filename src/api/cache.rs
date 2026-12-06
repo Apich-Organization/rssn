@@ -201,7 +201,7 @@ impl std::fmt::Write for Blake3Fmt<'_> {
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn compute_fingerprint(
     config: &Config,
     with_budget: bool,
@@ -490,7 +490,10 @@ impl ComputeCache {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod tests {
     use crate::api::CachePolicy;
     use crate::api::ComputeError;

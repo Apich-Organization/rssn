@@ -429,7 +429,10 @@ impl Printer<'_> {
         Block::hcat(&[Block::atom(head), Block::paren(&self.args(nodes))])
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn bare(
         &self,
         node: NodeId,

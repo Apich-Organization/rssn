@@ -43,7 +43,7 @@ pub(super) fn complex_value(
 }
 
 /// `J_ν` with the elementary half-integer orders.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn bessel_j(
     nu: f64,
     x: f64,
@@ -59,7 +59,7 @@ fn bessel_j(
 }
 
 /// `Y_ν` with the fast special cases.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn bessel_y(
     nu: f64,
     x: f64,
@@ -144,7 +144,10 @@ fn cylinder(
 /// The heat equation `u_t = Δu` on the annulus `a < r < b` (a disk annulus, or
 /// a shell with `sphere`, radial order `ν`), by the eigenfunction expansion
 /// computed from scratch: roots by scanning, coefficients by quadrature.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn annulus_heat_reference(
     nu: f64,
     sphere: bool,

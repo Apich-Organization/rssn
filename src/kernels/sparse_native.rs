@@ -279,7 +279,10 @@ fn validate_iterative_rhs(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 mod cg_contract_tests {
     use super::Csr;
     use super::NumericError;
@@ -686,7 +689,10 @@ pub enum Krylov {
 /// # Errors
 /// [`NumericError::NotSquare`], [`NumericError::ShapeMismatch`], or
 /// [`NumericError::Domain`] for non-finite inputs or invalid tolerance.
-#[allow(clippy::too_many_arguments)] // Explicit solver, preconditioner and block contracts.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // Explicit solver, preconditioner and block contracts.
 pub fn krylov_precond(
     a: &Csr<'_>,
     b: &[f64],

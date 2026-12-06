@@ -160,7 +160,11 @@ fn request_rule(request: Request) -> DimRule {
 }
 
 /// `tensor_rank` is a count, whatever the entries are.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)]
 fn count_dimension(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -170,7 +174,7 @@ fn count_dimension(
 
 /// Curvature is a second derivative of a dimensionless metric, so it is
 /// `1 / length^2` for coordinates of dimension length.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn curvature_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -183,7 +187,7 @@ fn curvature_dimension(
 }
 
 /// `laplacian(f)` is `f / coordinate^2`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn laplacian_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -194,7 +198,7 @@ fn laplacian_dimension(
 }
 
 /// A flux `∫ F · dA` is `field * coordinate^2`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn flux_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -206,7 +210,7 @@ fn flux_dimension(
 
 /// The flux of a curl through a parametrised surface:
 /// `field * dim(u) * dim(v)`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn surface_flux_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -219,7 +223,7 @@ fn surface_flux_dimension(
 
 /// A volume element `sqrt(det g) du dv dw` is `coordinate^3` when the
 /// metric is dimensionless and the coordinates share a dimension.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn volume_element_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -688,13 +692,13 @@ fn christoffel_first(
     }
     let mut out = Tensor::zeros(cx.graph, vec![n, n, n]);
     let h = half(cx.graph);
-    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
     // index is used for more than one array / arithmetic; iterator form would not be clearer
     for k in 0..n {
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for i in 0..n {
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for j in 0..n {
                 let first = add(cx.graph, &[dg[j][k][i], dg[i][k][j]]);
@@ -717,7 +721,7 @@ fn christoffel_second(
     let first = christoffel_first(cx, g, vars)?;
     let inverse = invert(cx, g)?;
     let mut out = Tensor::zeros(cx.graph, vec![n, n, n]);
-    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
     // index is used for more than one array / arithmetic; iterator form would not be clearer
     for k in 0..n {
         for i in 0..n {
@@ -811,10 +815,10 @@ fn ricci(
         }
     }
     let mut out = vec![vec![NodeId::NONE; n]; n];
-    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
     // index is used for more than one array / arithmetic; iterator form would not be clearer
     for s in 0..n {
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for v in 0..n {
             let terms: Vec<NodeId> = (0..n).map(|k| contracted.get(&[s, v, k])).collect();
@@ -1108,7 +1112,7 @@ fn product(
     let mut out = Vec::with_capacity(a.len());
     for row in a {
         let mut line = Vec::with_capacity(cols);
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for c in 0..cols {
             let terms: Vec<NodeId> = (0..inner)
@@ -1297,7 +1301,10 @@ impl Kernel for Geometry {
 }
 
 impl Geometry {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,
@@ -1453,7 +1460,10 @@ impl Geometry {
                 for i in 0..n {
                     for k in 0..n {
                         let mut terms = vec![d(cx, v[i], vars[k])?];
-                        #[allow(clippy::needless_range_loop)]
+                        #[allow(
+                            clippy::needless_range_loop,
+                            reason = "intentional lint suppression"
+                        )]
                         // index is used for more than one array / arithmetic; iterator form would not be clearer
                         for j in 0..n {
                             terms.push(mul(cx.graph, &[gamma.get(&[i, k, j]), v[j]]));
@@ -2496,7 +2506,10 @@ fn derivative_of(
 }
 
 impl Extension {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

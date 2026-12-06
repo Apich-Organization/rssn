@@ -214,7 +214,7 @@ fn transform_rule(request: Request) -> DimRule {
 
 /// A continuous convolution integrates one function against the other over
 /// the shared variable: `dim(f) * dim(g) * dim(t)`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn convolution_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -829,7 +829,10 @@ impl Tx<'_, '_> {
     }
 
     /// Splits a product into the factors free of the variable and the rest.
-    #[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+    #[allow(
+        clippy::needless_pass_by_ref_mut,
+        reason = "intentional lint suppression"
+    )] // signature is shared with the other rule-table entries / call sites
     fn factors(
         &mut self,
         f: NodeId,
@@ -1286,8 +1289,11 @@ impl Tx<'_, '_> {
     }
 
     /// `L[prod factors](y)`.
-    #[allow(clippy::too_many_lines)]
-    #[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
+    #[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
     fn laplace_product(
         &mut self,
         factors: &[NodeId],
@@ -1931,7 +1937,10 @@ impl Tx<'_, '_> {
     // Fourier
     // ------------------------------------------------------------------
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn fourier(
         &mut self,
         f: NodeId,
@@ -1970,7 +1979,7 @@ impl Tx<'_, '_> {
         Some(mul(self.cx.graph, &all))
     }
 
-    #[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+    #[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
     fn fourier_single(
         &mut self,
         g: NodeId,
@@ -2122,7 +2131,7 @@ impl Tx<'_, '_> {
 
     /// Products: modulation by `exp(I a t)`, `cos(a t)`, `sin(a t)`,
     /// multiplication by `t`, and `heaviside(t) exp(-a t)`.
-    #[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+    #[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
     fn fourier_product(
         &mut self,
         factors: &[NodeId],
@@ -2454,7 +2463,7 @@ impl Tx<'_, '_> {
         Some(mul(self.cx.graph, &all))
     }
 
-    #[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+    #[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
     fn z_product(
         &mut self,
         factors: &[NodeId],
@@ -2734,7 +2743,10 @@ impl Tx<'_, '_> {
 
     /// Bindings for the free symbols of `nodes` other than `skip`: fixed
     /// moderate values, positive so that assumptions hold.
-    #[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+    #[allow(
+        clippy::needless_pass_by_ref_mut,
+        reason = "intentional lint suppression"
+    )] // signature is shared with the other rule-table entries / call sites
     fn sample_bindings(
         &mut self,
         nodes: &[NodeId],
@@ -2752,7 +2764,10 @@ impl Tx<'_, '_> {
             .filter(|s| !skip.contains(s))
             .enumerate()
         {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             env.bind(symbol, 0.45 + 0.17 * k as f64);
         }
         env
@@ -2937,7 +2952,10 @@ impl Tx<'_, '_> {
     }
 
     /// Partial sums of `f(n) z0^-n` against `F(z0)`.
-    #[allow(clippy::needless_pass_by_ref_mut)] // signature is shared with the other rule-table entries / call sites
+    #[allow(
+        clippy::needless_pass_by_ref_mut,
+        reason = "intentional lint suppression"
+    )] // signature is shared with the other rule-table entries / call sites
     fn z_series_agrees(
         &mut self,
         sequence: NodeId,

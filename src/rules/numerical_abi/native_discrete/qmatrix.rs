@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Shared exact coefficient methods.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared exact coefficient methods.
 use super::*;
 use crate::kernels::qlinalg::Q;
 use crate::kernels::qlinalg::QMat;

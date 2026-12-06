@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Physical D=1/2/3 native engine specializations share the parent reference frame.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Physical D=1/2/3 native engine specializations share the parent reference frame.
 use super::*;
 use crate::kernels::random::Rng;
 use crate::rules::numerical_abi::codecs::Arg;

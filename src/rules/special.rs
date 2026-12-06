@@ -121,7 +121,8 @@ fn order_and_point(
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "precision/range checked by caller invariants"
 )]
 fn whole_index(v: f64) -> Option<usize> {
     ((0.0..=64.0).contains(&v) && v.fract() == 0.0).then_some(v as usize)
@@ -175,7 +176,7 @@ fn kelvin_eval(
 /// The extended functions are weighted above the elementary expressions the
 /// exact rewrites produce, so that the closed-form extractor keeps (for
 /// example) `-ln(1-z)` rather than folding it back into `polylog(1, z)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn extended_cost(name: &str) -> Option<u32> {
     match name {
         | "lerch" => Some(30),
@@ -302,7 +303,11 @@ extern "C" fn c_besselj(
 }
 
 /// A step or sign is a pure number whatever the dimension of its argument.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)]
 fn dimensionless_result(
     _ctx: &crate::graph::dim::DimCtx<'_>,
     _args: &[crate::graph::dim::DimTerm],
@@ -318,7 +323,7 @@ fn dimensionless_result(
 /// `round` preserve the dimension instead, because they round in the units
 /// of their argument; `sign` and `heaviside` reduce any argument to a pure
 /// number.
-#[allow(clippy::missing_const_for_fn)]
+#[allow(clippy::missing_const_for_fn, reason = "intentional lint suppression")]
 fn special_rule(name: &str) -> DimRule {
     match name {
         | "floor" | "ceil" | "round" => DimRule::Same(0),
@@ -327,7 +332,10 @@ fn special_rule(name: &str) -> DimRule {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // Complex-argument evaluation across the special function matrix.
     use crate::kernels::special_complex;
@@ -1646,7 +1654,7 @@ impl Kernel for GeneralizedLaguerre {
 }
 
 /// Eulerian numbers `A(n, k)` as exact integers.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn eulerian_row(n: usize) -> Vec<BigInt> {
     let mut row = vec![BigInt::one()];
     for size in 1..=n {

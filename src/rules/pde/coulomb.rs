@@ -66,7 +66,8 @@ fn factorial(n: usize) -> f64 {
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "precision/range checked by caller invariants"
 )]
 fn whole(v: f64) -> Option<usize> {
     ((0.0..=1e4).contains(&v) && v.fract() == 0.0).then_some(v as usize)
@@ -387,7 +388,7 @@ fn integrate_range(
 
 /// The largest Wronskian residual `|F' G - F G' - 1|` over a few points;
 /// this is the analytic energy-normalisation identity of the pair.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn wronskian_residual(
     z: f64,
     l: usize,
@@ -522,11 +523,20 @@ fn snap(
     v: f64,
 ) -> Option<NodeId> {
     for q in 1..=64_i64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let scaled = (v * q as f64).round();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         if (v * q as f64 - scaled).abs() < 1e-9 {
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             return Some(cx.graph.num(Number::fraction(scaled as i64, q)?));
         }
     }
@@ -558,7 +568,10 @@ fn integrate(
 }
 
 /// The Coulomb bound-state expansion of a half-line evolution problem.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn solve(
     cx: &mut Cx<'_>,
     p: &Problem,

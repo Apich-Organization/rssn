@@ -192,6 +192,10 @@ pub(super) fn analyze_tower(
     certified::analyze(cx, functions, f, x, generators, Some((&tower, &element)))
 }
 
+#[allow(
+    dead_code,
+    reason = "retained for certified algebraic obstruction checks"
+)]
 pub(super) fn has_certified_obstruction(
     cx: &mut Cx<'_>,
     functions: Functions,

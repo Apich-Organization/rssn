@@ -296,7 +296,11 @@ const SUPPORT_LOW8: u64 = 0b000001_000001_000001_000001_000001_000001_000001_000
 ///
 /// Whenever monomial `a` divides `b`, `(mono_div_mask(a) & !mono_div_mask(b)) == 0`.
 #[inline]
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 fn mono_div_mask(m: &[u32]) -> u64 {
     let mut mask = 0_u64;
     for (i, &e) in m.iter().enumerate() {
@@ -504,7 +508,7 @@ pub fn reduce_batch_in(
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn gpoly_to_u64(
     p: &GPoly,
     p_u64: u64,
@@ -526,7 +530,10 @@ fn u64_terms_to_gpoly(terms: Vec<(Vec<u32>, u64)>) -> GPoly {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn sub_scaled_u64_tail(
     barrett: BarrettMod,
     work_tail: &[(Vec<u32>, u64)],
@@ -612,7 +619,10 @@ fn sub_scaled_u64_tail(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn reduce_u64_terms(
     barrett: BarrettMod,
     work: &mut Vec<(Vec<u32>, u64)>,
@@ -669,7 +679,7 @@ fn reduce_u64_terms(
     Some(())
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn reduce_mod_u64(
     barrett: BarrettMod,
     p: &GPoly,
@@ -1105,7 +1115,7 @@ pub fn groebner_in(
 
 type ModTerms = Vec<(Vec<u32>, u64)>;
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 #[expect(
     clippy::option_option,
     reason = "An unsupported modular case retries the general solver, while exhausted limits halt immediately"
@@ -1389,7 +1399,7 @@ fn groebner_mod_u64(
     Some(Some(reduced))
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn groebner_general(
     domain: &Domain,
     generators: &[GPoly],
@@ -1839,7 +1849,8 @@ pub fn fglm_in(
 #[allow(
     clippy::single_call_fn,
     clippy::too_many_arguments,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 fn fglm_mod_u64(
     domain: &Domain,
@@ -2036,7 +2047,11 @@ fn fglm_mod_u64(
     Some(result)
 }
 
-#[allow(clippy::single_call_fn, clippy::too_many_arguments)]
+#[allow(
+    clippy::single_call_fn,
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn fglm_general(
     domain: &Domain,
     basis: &[GPoly],

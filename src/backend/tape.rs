@@ -1386,7 +1386,7 @@ fn eval_binary_slice(
 }
 
 #[inline]
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn eval_select_slice(
     dst: &mut [f64],
     cond: &[f64],
@@ -1440,7 +1440,11 @@ fn gather_slot(
     if offset < 0.0 || offset > 1.0e18 {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let offset = offset as usize;
     usize::try_from(base)
         .ok()

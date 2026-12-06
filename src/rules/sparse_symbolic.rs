@@ -387,7 +387,10 @@ impl Sparse {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Checked native permutation-group methods.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Checked native permutation-group methods.
 use super::*;
 use crate::kernel::value::CallbackRef;
 use crate::kernels::permgroup::Group;

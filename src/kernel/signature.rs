@@ -1139,7 +1139,10 @@ pub enum EvalKind {
 ///
 /// One flag per backend, deliberately: a host asks "can the JIT run this",
 /// not "what is the backend mask".
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)]
 #[derive(
     Copy,
     Clone,
@@ -1219,7 +1222,10 @@ pub struct Example {
 ///
 /// Independent properties, so independent fields: a host reads
 /// `flags.commutative`, it does not mask bits.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)]
 #[derive(
     Copy,
     Clone,

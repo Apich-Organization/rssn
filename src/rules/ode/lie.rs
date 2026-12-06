@@ -532,7 +532,10 @@ pub(super) fn second_order(
     None
 }
 
-#[allow(clippy::too_many_arguments)] // the coordinates and stand-ins of one problem
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the coordinates and stand-ins of one problem
 fn reduce_by_symmetry(
     cx: &mut Cx<'_>,
     problem: &mut Problem,

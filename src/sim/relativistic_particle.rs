@@ -14,7 +14,11 @@
 //! [open comparison suite](https://github.com/holgerschmitz/particle-integrators).
 
 // The arrays have fixed sizes, and indices and series powers have small, local bounds.
-#![allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 
 use std::cell::OnceCell;
 use std::fmt;

@@ -69,7 +69,8 @@ pub mod ewald;
     clippy::many_single_char_names,
     clippy::manual_clamp,
     clippy::needless_range_loop,
-    clippy::trivially_copy_pass_by_ref
+    clippy::trivially_copy_pass_by_ref,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod fdm_nd;
 pub mod fem_simplex;

@@ -261,7 +261,7 @@ fn trapezoid_weight_roots(
 }
 
 #[cold]
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn checked_scaled_measure(
     samples: impl Iterator<Item = (f64, f64)> + Clone
 ) -> Result<L2Measure, String> {

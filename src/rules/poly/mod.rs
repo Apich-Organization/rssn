@@ -87,7 +87,11 @@ enum Request {
 /// A count-like request (`degree`, `count_real_roots`) returns a pure number.
 /// Unlike [`DimRule::Dimensionless`], the arguments stay unconstrained: they
 /// are free to have any dimension.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)] // `DimRule::Custom` signature
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)] // `DimRule::Custom` signature
 fn dimensionless_value(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],

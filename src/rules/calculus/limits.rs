@@ -1206,9 +1206,16 @@ impl Limiter<'_, '_> {
             return None;
         };
         (1..=12_i64).find_map(|denominator| {
-            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             let numerator = (value * denominator as f64).round() as i64;
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let exact = numerator as f64 / denominator as f64;
             ((exact - value).abs() <= 1e-9 * (1.0 + value.abs()))
                 .then(|| Number::fraction(numerator, denominator))

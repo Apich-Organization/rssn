@@ -16,7 +16,7 @@
 // while `rules::ode::dim` is only reachable inside the crate; `pub(crate)` is
 // already the widest visibility, so the lint's `pub(super)` suggestion would
 // hide the function from `pde`.
-#![allow(clippy::redundant_pub_crate)]
+#![allow(clippy::redundant_pub_crate, reason = "intentional lint suppression")]
 
 use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
@@ -29,7 +29,7 @@ use crate::graph::dim::DimTerm;
 /// to describe how the value is built from them.
 // The `Result` is part of the `DimRule::Custom` signature; no arm of the
 // dispatch can fail, so every rule returns `Ok`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 pub(crate) fn rule(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],

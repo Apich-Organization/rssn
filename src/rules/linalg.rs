@@ -172,7 +172,11 @@ fn request_rule(request: Request) -> DimRule {
 
 /// `dims`, `rank` and `normalize` are pure numbers or directions: the
 /// result is dimensionless whatever the entries are.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)]
 fn dimensionless_result(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -182,7 +186,7 @@ fn dimensionless_result(
 
 /// `det(A)` for an `n x n` matrix is `entry^n`; an unknown shape (a symbolic
 /// matrix argument) falls back to `entry`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn det_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -195,7 +199,7 @@ fn det_dimension(
 }
 
 /// `linsolve(A, b)` is `b / A`, not `A / b`: `Quotient` would be backwards.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn quotient_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -206,7 +210,7 @@ fn quotient_dimension(
     })
 }
 
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn surface_integral_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -217,7 +221,7 @@ fn surface_integral_dimension(
     Ok(field.mul(&first).mul(&second))
 }
 
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn volume_integral_dimension(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -253,7 +257,7 @@ fn matrix_order_at(
 /// `adj(A)` and `cof(A)` have entries `entry^(n - 1)` for an `n x n` matrix:
 /// every cofactor is the determinant of an `(n - 1) x (n - 1)` minor. An
 /// unknown shape falls back to `entry`, as [`det_dimension`] does.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn adjugate_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -267,7 +271,7 @@ fn adjugate_dimension(
 
 /// `mpow(A, n)` has entries `entry^n`; a symbolic exponent becomes an atom of
 /// the exponent field, and an unknown exponent keeps the entry dimension.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn matrix_power_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -939,7 +943,7 @@ fn rref<F: Field>(
         }
         let pivot = m[row][col].clone();
         factor = field.mul(&factor, &pivot);
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for c in 0..cols {
             m[row][c] = field.div(&m[row][c], &pivot)?;
@@ -949,7 +953,7 @@ fn rref<F: Field>(
                 continue;
             }
             let scale = m[r][col].clone();
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for c in 0..cols {
                 let delta = field.mul(&scale, &m[row][c]);
@@ -1181,7 +1185,7 @@ fn inverse(
         let inverse_det = reciprocal(cx.graph, det);
         let mut out = vec![vec![cx.graph.int(0); n]; n];
         for (i, row) in m.iter().enumerate() {
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for j in 0..row.len() {
                 let minor: Vec<Vec<NodeId>> = m
@@ -1271,7 +1275,7 @@ fn matmul(
     let mut out = Vec::with_capacity(a.len());
     for row in a {
         let mut new_row = Vec::with_capacity(cols);
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for c in 0..cols {
             let terms: Vec<NodeId> = (0..inner).map(|k| mul(graph, &[row[k], b[k][c]])).collect();
@@ -1456,7 +1460,10 @@ fn eigenvectors(
 }
 
 /// `P A = L U` with partial pivoting (pivot on the first non-zero entry).
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 fn lu(
     cx: &mut Cx<'_>,
     m: &[Vec<NodeId>],
@@ -1537,7 +1544,7 @@ fn lu(
         if pivot_row != col {
             u.swap(pivot_row, col);
             perm.swap(pivot_row, col);
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for c in 0..col {
                 let (a, b) = (l[pivot_row][c], l[col][c]);
@@ -1548,7 +1555,7 @@ fn lu(
         for r in col + 1..n {
             let factor = field.div(&u[r][col], &u[col][col])?;
             l[r][col] = factor;
-            #[allow(clippy::needless_range_loop)]
+            #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
             // index is used for more than one array / arithmetic; iterator form would not be clearer
             for c in col..n {
                 let delta = field.mul(&factor, &u[col][c]);
@@ -1571,7 +1578,10 @@ fn lu(
 }
 
 /// `A = Q R` by Gram–Schmidt on the columns (full column rank).
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 fn qr(
     cx: &mut Cx<'_>,
     m: &[Vec<NodeId>],
@@ -1820,7 +1830,10 @@ impl Kernel for LinalgKernel {
 }
 
 impl LinalgKernel {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,
@@ -3323,7 +3336,7 @@ fn flatten(m: &[Vec<NodeId>]) -> Vec<NodeId> {
     m.iter().flatten().copied().collect()
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn minpoly_q(m: &[Vec<qlinalg::Q>]) -> Option<Vec<qlinalg::Q>> {
     let n = m.len();
     let mut basis: Vec<(Vec<qlinalg::Q>, usize, Vec<qlinalg::Q>)> = Vec::with_capacity(n);
@@ -3761,7 +3774,7 @@ fn cholesky(
     Some(l)
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn gram_schmidt_q(vectors: &[Vec<qlinalg::Q>]) -> Vec<Vec<qlinalg::Q>> {
     let mut basis: Vec<Vec<qlinalg::Q>> = Vec::new();
     let mut squares: Vec<qlinalg::Q> = Vec::new();
@@ -4314,7 +4327,10 @@ fn vectors_of(
 }
 
 impl Extension {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

@@ -739,11 +739,11 @@ pub(in crate::rules) fn install_with_dimension(
 macro_rules! object_binding {
  ($module:ident,$name:literal,$source:literal,$doc:literal,$normalized:expr,($($arg:ident:$ty:ty),*$(,)?) -> $ret:ty,$body:expr)=>{
  pub(super) mod $module {
- #[allow(unused_imports)]
+ #[allow(unused_imports, reason = "intentional lint suppression")]
  use super::*;
  const ARITY:u8={let arguments:&[&str]=&[$(stringify!($arg)),*];assert!(arguments.len() <= u8::MAX as usize);arguments.len()as u8};
  fn signature()->crate::kernel::signature::Signature {crate::kernel::signature::Signature::new(vec![$(<$ty as crate::rules::numerical_abi::native_object_api::NativeArg>::ty()),*],<$ret as crate::rules::numerical_abi::native_object_api::NativeOutput>::ty())}
- fn call(args:&[crate::kernel::Value],ctx:&crate::kernel::CallCtx<'_>)->Result<crate::kernel::Value,crate::kernel::OpError>{#[allow(unused_mut)]let mut index=0usize;let _=args;$(let $arg=<$ty as crate::rules::numerical_abi::native_object_api::NativeArg>::decode(&args[index],index,ctx)?;index+=1;)*let _=index;let body:fn(&crate::kernel::CallCtx<'_>,$($ty),*)->Result<$ret,crate::kernel::OpError>=$body;let result:$ret=body(ctx,$($arg),*)?;<$ret as crate::rules::numerical_abi::native_object_api::NativeOutput>::encode(result,ctx)}
+ fn call(args:&[crate::kernel::Value],ctx:&crate::kernel::CallCtx<'_>)->Result<crate::kernel::Value,crate::kernel::OpError>{#[allow(unused_mut, reason = "intentional lint suppression")]let mut index=0usize;let _=args;$(let $arg=<$ty as crate::rules::numerical_abi::native_object_api::NativeArg>::decode(&args[index],index,ctx)?;index+=1;)*let _=index;let body:fn(&crate::kernel::CallCtx<'_>,$($ty),*)->Result<$ret,crate::kernel::OpError>=$body;let result:$ret=body(ctx,$($arg),*)?;<$ret as crate::rules::numerical_abi::native_object_api::NativeOutput>::encode(result,ctx)}
  pub(super) static BINDING:crate::rules::numerical_abi::native_object_api::Binding=crate::rules::numerical_abi::native_object_api::Binding{name:$name,source:$source,doc:$doc,signature,arity:ARITY,call,normalized:$normalized};
  }
  };

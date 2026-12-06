@@ -1178,7 +1178,10 @@ where
 ///
 /// # Errors
 /// Propagates errors of the force calculation.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn integrate_nose_hoover<F>(
     particles: &mut [Particle],
     dt: f64,
@@ -1243,7 +1246,8 @@ where
     clippy::cast_sign_loss,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
 )]
 pub fn neighbour_pairs(
     particles: &[Particle],
@@ -1475,7 +1479,7 @@ pub fn run_engine_md(
 mod thermostat_tests {
     use super::*;
 
-    #[allow(clippy::unnecessary_wraps)] // the force-callback signature
+    #[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // the force-callback signature
     fn harmonic(ps: &mut [Particle]) -> Result<(), String> {
         for p in ps.iter_mut() {
             p.force = p.position.iter().map(|x| -x).collect();

@@ -166,7 +166,7 @@ impl Drop for Running {
 /// The result may still contain an `integral` when Hermite reduction
 /// succeeded but the remaining integral is not elementary (see the module
 /// documentation); it is always an identity, verified by differentiation.
-#[allow(clippy::redundant_pub_crate)] // the entry point is crate-visible by design
+#[allow(clippy::redundant_pub_crate, reason = "intentional lint suppression")] // the entry point is crate-visible by design
 pub(crate) fn integrate_algebraic(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -243,7 +243,10 @@ fn rational_part_term(
 /// denominator that are co-prime to `D`, which keeps the rational function
 /// handed to the conic parametrisation as small as possible), then the
 /// conic parametrisation itself.
-#[allow(clippy::too_many_arguments)] // the integrand, the radicand and its quotient form
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the integrand, the radicand and its quotient form
 fn low_degree(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -281,7 +284,10 @@ fn low_degree(
 
 /// The second half of a radicand of degree three or more: Hermite
 /// reduction, then the logarithmic part when it closes.
-#[allow(clippy::too_many_arguments)] // the integrand, the radicand and its quotient form
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the integrand, the radicand and its quotient form
 fn higher_degree(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -699,7 +705,10 @@ fn verifies(
             let value = if symbol == target {
                 point
             } else {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 {
                     0.6 + 0.17 * k as f64
                 }

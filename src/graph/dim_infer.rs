@@ -407,7 +407,10 @@ impl<'a> DimInfer<'a> {
         DimTerm::var(id)
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive pass logic kept together for clarity"
+    )]
     fn apply_rule(
         &mut self,
         rule: DimRule,
@@ -652,7 +655,10 @@ impl<'a> DimInfer<'a> {
     /// A parameterised family: the value's dimension comes from a location
     /// or scale (or is the inverse of a rate); shape parameters are pure
     /// numbers and tied parameters share the value's dimension.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn family(
         &mut self,
         name: &str,
@@ -700,7 +706,10 @@ impl<'a> DimInfer<'a> {
     /// `matfun(f, x, A)`: homogeneous polynomial `f` acts on the entries of
     /// `A` with its degree; a non-homogeneous `f` needs a dimensionless
     /// matrix.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn matrix_function(
         &mut self,
         name: &str,

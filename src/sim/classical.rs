@@ -249,7 +249,7 @@ pub fn simulate_particle_motion(
 ///
 /// # Returns
 /// A `Vec<Vec<i8>>` representing the final spin configuration of the lattice.
-#[allow(clippy::needless_range_loop)]
+#[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 #[must_use]
 pub fn simulate_ising_model(
     size: usize,
@@ -605,7 +605,10 @@ pub fn solve_3d_schrodinger(
 ///
 /// # Errors
 /// Returns an error if `nx` < 3 or `nt` < 1.
-#[allow(clippy::suspicious_operation_groupings)]
+#[allow(
+    clippy::suspicious_operation_groupings,
+    reason = "intentional lint suppression"
+)]
 pub fn solve_heat_equation_1d_crank_nicolson(
     init_func: &dyn Fn(f64) -> f64,
     alpha: f64,
@@ -1439,7 +1442,10 @@ pub fn mass_energy(mass: f64) -> f64 {
 
 /// Relativistic velocity addition: u = (v + w) / (1 + vw/c²)
 #[must_use]
-#[allow(clippy::suspicious_operation_groupings)]
+#[allow(
+    clippy::suspicious_operation_groupings,
+    reason = "intentional lint suppression"
+)]
 pub fn relativistic_velocity_addition(
     v: f64,
     w: f64,

@@ -84,7 +84,8 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::empty_line_after_doc_comments
+    clippy::empty_line_after_doc_comments,
+    reason = "precision/range checked by caller invariants"
 )]
 // -------------------------------------------------------------------------
 // Scientific-computing compromises (documented downgrades)

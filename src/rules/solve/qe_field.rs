@@ -37,7 +37,8 @@
     clippy::must_use_candidate,
     clippy::option_if_let_else,
     clippy::redundant_pub_crate,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "retained for diagnostics, verification, or tests"
 )]
 
 use num_bigint::BigInt;
@@ -1271,7 +1272,7 @@ fn factor_over_field(
 }
 
 /// One primitive-element attempt with `theta' = theta + s c`.
-#[allow(clippy::single_call_fn)] // one call site, kept separate for clarity
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // one call site, kept separate for clarity
 fn try_shift(
     field: &mut Field,
     f: &[Elem],
@@ -1518,7 +1519,7 @@ fn interpolation_point(index: usize) -> BigRational {
 /// Newton interpolation through `(xs, values)`, returned in ascending power
 /// basis. Divided differences and nested linear evaluation take quadratic
 /// work in the number of sample points.
-#[allow(clippy::single_call_fn)] // one call site
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // one call site
 fn interpolate(
     xs: &[BigRational],
     values: &[BigRational],
@@ -1556,7 +1557,7 @@ fn interpolate(
 
 /// Gauss-Jordan solution over `Q`. The last column is the right-hand side.
 /// Free variables are set to zero.
-#[allow(clippy::single_call_fn)] // one call site
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // one call site
 fn solve(
     mut augmented: Vec<Vec<BigRational>>,
     columns: usize,

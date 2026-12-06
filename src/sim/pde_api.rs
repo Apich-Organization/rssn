@@ -146,7 +146,10 @@ where
 ///
 /// Returns [`FdmError::Domain`] if the mesh, coefficients, or BCs are invalid.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_fem_2d<F>(
     bounds: (f64, f64, f64, f64),
     nx: usize,
@@ -205,7 +208,10 @@ where
 ///
 /// Returns [`FdmError::Domain`] if the mesh, coefficients, or BCs are invalid.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_fem_3d<F>(
     lo: [f64; 3],
     hi: [f64; 3],
@@ -268,7 +274,10 @@ where
 ///
 /// Returns [`FdmError::Domain`] if the mesh or parameters are invalid.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_fem_adaptive_2d<F, G>(
     bounds: (f64, f64, f64, f64),
     nx: usize,
@@ -348,7 +357,10 @@ pub enum FvmScheme {
 /// that rounds to zero), invalid time step or non-finite initial state.
 /// Returns [`FdmError::NotConverged`] if flux evaluation produces a non-finite state.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_fvm_conservation_1d<IC, FL, DFL>(
     num_cells: usize,
     domain_size: f64,
@@ -686,7 +698,10 @@ pub fn solve_spectral_helmholtz(
 /// [`FdmError::Domain`] for invalid grid extents or time span,
 /// [`FdmError::ShapeMismatch`] if `initial.len()` does not match the grid size.
 // Preserve the established solver API with explicit grid, rates, and callbacks.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_spectral_etdrk4<NL>(
     extents: &[usize],
     lengths: &[f64],

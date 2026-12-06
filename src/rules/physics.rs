@@ -253,7 +253,7 @@ fn constant_dimension(
     dim_bases(ctx, factors)
 }
 
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn constant_dimension_rule(
     ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -304,8 +304,8 @@ fn attach_dim_rules(
 }
 
 /// A dimensionless result (probabilities, efficiencies, partition sums).
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
-#[allow(clippy::missing_const_for_fn)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
+#[allow(clippy::missing_const_for_fn, reason = "intentional lint suppression")]
 fn dim_dimensionless(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -360,7 +360,7 @@ dim_powers_rule!(dim_work_line_integral, 0: 1, 1: 1);
 /// `v²/r`.
 dim_powers_rule!(dim_centripetal_acceleration, 0: 2, 1: -1);
 /// `G_N m1 m2 / r²`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_gravitational_force(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -368,7 +368,7 @@ fn dim_gravitational_force(
     Ok(constant_dimension(ctx, "G_N").mul(&dim_powers(args, &[(0, 1), (1, 1), (2, -2)])))
 }
 /// `(k/m)^(1/2)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_harmonic_frequency(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -385,7 +385,7 @@ dim_powers_rule!(dim_lorentz_force, 0: 1, 1: 1);
 /// `∇V` or `∂A/∂t`: potential over length.
 dim_powers_rule!(dim_gradient_of_potential, 0: 1, 1: -1);
 /// `E × B / mu_0`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_poynting_vector(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -395,7 +395,7 @@ fn dim_poynting_vector(
         .mul(&constant_dimension(ctx, "mu_0").inverse()))
 }
 /// `½ (epsilon_0 E² + B²/mu_0)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_em_energy_density(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -403,7 +403,7 @@ fn dim_em_energy_density(
     Ok(constant_dimension(ctx, "epsilon_0").mul(&dim_arg(args, 0).pow(&rational(2, 1))))
 }
 /// `q r / (4 pi epsilon_0 |r|³)`: `q/(epsilon_0 r²)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_coulombs_law(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -413,7 +413,7 @@ fn dim_coulombs_law(
         .mul(&dim_arg(args, 1).pow(&rational(-2, 1))))
 }
 /// `q1 q2 / (4 pi epsilon_0 r²)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_coulomb_force(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -424,7 +424,7 @@ fn dim_coulomb_force(
         .mul(&dim_arg(args, 2).pow(&rational(-2, 1))))
 }
 /// `q / (4 pi epsilon_0 r)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_point_charge_potential(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -437,7 +437,7 @@ fn dim_point_charge_potential(
 // Relativity.
 
 /// `m c_0²`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_mass_energy(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -446,7 +446,7 @@ fn dim_mass_energy(
     Ok(dim_arg(args, 0).mul(&c).mul(&c))
 }
 /// `2 G_N M / c_0²`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_schwarzschild_radius(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -461,7 +461,7 @@ fn dim_schwarzschild_radius(
 // Quantum mechanics.
 
 /// `-i hbar d/dx`: an operator has the dimension of `hbar/x`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_momentum_operator(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -469,7 +469,7 @@ fn dim_momentum_operator(
     Ok(constant_dimension(ctx, "hbar").mul(&dim_arg(args, 0).inverse()))
 }
 /// `-hbar²/(2m) d²/dx²`: `hbar²/(m x²)`; arguments `(m, x)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_kinetic_operator(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -481,7 +481,7 @@ fn dim_kinetic_operator(
         .mul(&dim_arg(args, 1).pow(&rational(-2, 1))))
 }
 /// `-hbar²/(2m) ∇² + V`: the kinetic dimension; `(m, V, x)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_hamiltonian_operator(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -496,7 +496,7 @@ fn dim_hamiltonian_operator(
 dim_powers_rule!(dim_oscillator_energy, 0: 1, 1: 2, 2: 2);
 /// `m c psi`: the dimension of the Dirac residual (the `i hbar ∂` and mass
 /// terms agree for a consistent spinor).
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_dirac_residual(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -507,7 +507,7 @@ fn dim_dirac_residual(
 }
 
 /// `hbar sigma / 2`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_spin_operator(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -525,7 +525,7 @@ dim_powers_rule!(dim_cross_section, 0: 2, 1: -1, 2: 1);
 // Solid state.
 
 /// `(2m/hbar²)^(3/2) E^(1/2) V`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_density_of_states(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -536,7 +536,7 @@ fn dim_density_of_states(
         .mul(&dim_arg(args, 0).pow(&rational(1, 2))))
 }
 /// `hbar² n^(2/3) / (2m)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_fermi_energy(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -548,7 +548,7 @@ fn dim_fermi_energy(
         .mul(&dim_arg(args, 1).inverse()))
 }
 /// `v (6 pi² n)^(1/3)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_debye_frequency(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -556,7 +556,7 @@ fn dim_debye_frequency(
     Ok(dim_arg(args, 0).mul(&dim_arg(args, 1).pow(&rational(1, 3))))
 }
 /// `N k_B` (the heat-capacity factors are dimensionless ratios).
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_lattice_heat_capacity(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -564,7 +564,7 @@ fn dim_lattice_heat_capacity(
     Ok(constant_dimension(ctx, "k_B").mul(&dim_arg(args, 0)))
 }
 /// `(n e²/(epsilon m))^(1/2)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_plasma_frequency(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -576,7 +576,7 @@ fn dim_plasma_frequency(
         .mul(&dim_arg(args, 3).pow(&rational(-1, 2))))
 }
 /// `(m/(mu n_s q²))^(1/2)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_london_depth(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -588,7 +588,7 @@ fn dim_london_depth(
         .mul(&dim_arg(args, 3).inverse()))
 }
 /// `(3 pi² n)^(1/3)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_fermi_wavevector(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -599,7 +599,7 @@ fn dim_fermi_wavevector(
 // Thermodynamics.
 
 /// `k_B ln(Omega)` — an entropy.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_boltzmann_entropy(
     ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -611,7 +611,7 @@ dim_powers_rule!(dim_isothermal_work, 0: 1, 1: 1, 2: 1);
 /// `∂²A/(∂T ∂V)`.
 dim_powers_rule!(dim_maxwell_relation, 0: 1, 1: -1, 2: -1);
 /// `-k_B T ln(Z)` and `k_B T² ∂ ln(Z)/∂T`: a free energy of `k_B T`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_kbt(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -621,7 +621,7 @@ fn dim_kbt(
 /// A derivative `∂A/∂T` or `∂A/∂V`.
 dim_powers_rule!(dim_derivative_quotient, 0: 1, 1: -1);
 /// `2 h nu³/c_0²`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_planck_law(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -633,7 +633,7 @@ fn dim_planck_law(
         .mul(&c.inverse()))
 }
 /// `sigma_SB T⁴`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_stefan_boltzmann(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -642,7 +642,7 @@ fn dim_stefan_boltzmann(
 }
 /// Wien's displacement law: `b/T` with `b = 2.897771955e-3 m K`, so the
 /// result is `Length*Temperature / Temperature = Length`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_wien_wavelength(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -650,7 +650,7 @@ fn dim_wien_wavelength(
     Ok(dim_bases(ctx, &[("Length", 1), ("Temperature", 1)]).mul(&dim_arg(args, 0).inverse()))
 }
 /// `n R_gas T / V`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_ideal_gas_pressure(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -1780,7 +1780,10 @@ fn eigenvalue(
 // ----------------------------------------------------------------------
 
 /// `{f, g} = Σ ∂f/∂q ∂g/∂p - ∂f/∂p ∂g/∂q`.
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 fn poisson_bracket(
     cx: &mut Cx<'_>,
     args: &[NodeId],
@@ -1952,7 +1955,10 @@ fn gamma_matrix(
     Some(rows)
 }
 
-#[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+#[allow(
+    clippy::tuple_array_conversions,
+    reason = "intentional lint suppression"
+)] // false positive: the tuple is a destructuring of separate values, not a conversion
 fn mat_vec(
     graph: &mut Graph,
     m: &[Vec<NodeId>],
@@ -1960,7 +1966,7 @@ fn mat_vec(
 ) -> Vec<NodeId> {
     m.iter()
         .map(|row| {
-            #[allow(clippy::needless_collect)]
+            #[allow(clippy::needless_collect, reason = "intentional lint suppression")]
             // collect ends the shared borrow of `graph` before `mul` needs it mutably
             let nonzero: Vec<(NodeId, NodeId)> = row
                 .iter()

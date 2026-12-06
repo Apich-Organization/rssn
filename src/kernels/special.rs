@@ -37,7 +37,7 @@ use statrs::function::gamma::ln_gamma;
 /// Computes the gamma function, Γ(x).
 /// Γ(n) = (n-1)! for positive integers.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact integer test: poles and exact factorials
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact integer test: poles and exact factorials
 pub fn gamma_numerical(x: f64) -> f64 {
     if x.is_nan() || x == f64::NEG_INFINITY {
         return f64::NAN;
@@ -77,7 +77,7 @@ pub fn gamma_numerical(x: f64) -> f64 {
 
 /// Computes the natural logarithm of the gamma function, ln(Γ(x)).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact integer test selects the factorial product
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact integer test selects the factorial product
 pub fn ln_gamma_numerical(x: f64) -> f64 {
     if x > 0.0 && x == x.floor() && x <= 171.0 {
         // ln((x - 1)!) from the exact product: lgamma(1) = lgamma(2) = 0.
@@ -96,7 +96,7 @@ pub fn ln_gamma_numerical(x: f64) -> f64 {
 
 /// Computes the digamma function, ψ(x) = d/dx ln(Γ(x)) = Γ'(x)/Γ(x).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact integer test: digamma poles at the negative integers
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact integer test: digamma poles at the negative integers
 pub fn digamma_numerical(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -249,7 +249,7 @@ pub fn lower_incomplete_gamma(
 /// complementary tail (no cancellation against `Gamma(s)`); defined for every
 /// real `s` when `x > 0` (`s <= 0` through the recurrence and `E1`).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact integer test selects the integer-order recurrence
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact integer test selects the integer-order recurrence
 pub fn upper_incomplete_gamma(
     s: f64,
     x: f64,
@@ -551,7 +551,7 @@ pub fn erfc_numerical(x: f64) -> f64 {
 /// iterations on `erfc(y) = 1 - x` (for x ≥ 0.5, where `1 - x` is exact and
 /// the tail keeps full relative precision) or on `erf(y) = x` otherwise.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn inverse_erf_numerical(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -589,7 +589,10 @@ pub fn inverse_erf_numerical(x: f64) -> f64 {
 
     let t = 2.0 / (std::f64::consts::PI * a) + ln1 / 2.0;
 
-    #[allow(clippy::suspicious_operation_groupings)] // t^2 - ln1/a is the intended discriminant
+    #[allow(
+        clippy::suspicious_operation_groupings,
+        reason = "intentional lint suppression"
+    )] // t^2 - ln1/a is the intended discriminant
     let mut y = ((t * t - ln1 / a).sqrt() - t).sqrt();
 
     let two_over_sqrt_pi = 2.0 / std::f64::consts::PI.sqrt();
@@ -735,7 +738,10 @@ fn bessel_y_asymptotic(
 /// `J_{n-1} = (2n/x) J_n - J_{n+1}`, normalised with `J₀ + 2 Σ J_{2k} = 1`
 /// (A&S 9.1.46). Backward recurrence is stable for n > x, and the start index
 /// is far beyond x so the (arbitrary) starting values are damped out.
-#[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
+#[allow(
+    clippy::cast_sign_loss,
+    reason = "precision/range checked by caller invariants"
+)] // operand is non-negative by construction (index/count)
 fn bessel_j_miller(
     x: f64,
     m: usize,
@@ -773,7 +779,10 @@ fn bessel_j_miller(
 }
 
 /// Number of Bessel orders needed for the Neumann series for `Y` at `x`.
-#[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
+#[allow(
+    clippy::cast_sign_loss,
+    reason = "precision/range checked by caller invariants"
+)] // operand is non-negative by construction (index/count)
 const fn neumann_order(x: f64) -> usize {
     let m = x as usize + 40;
 
@@ -1389,7 +1398,7 @@ pub fn binomial(
 /// Returns `NaN` for `NaN` or `-∞`, and `±∞` where the value overflows
 /// (roughly `s < -170`).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against sentinel / integer-valued input is intended
 pub fn riemann_zeta(s: f64) -> f64 {
     if s.is_nan() || s == f64::NEG_INFINITY {
         return f64::NAN;
@@ -1462,7 +1471,7 @@ pub fn riemann_zeta(s: f64) -> f64 {
 /// independent of `s`, built once on first use.
 static ETA_WEIGHTS: once_cell::sync::OnceCell<[f64; 33]> = once_cell::sync::OnceCell::new();
 
-#[allow(clippy::single_call_fn)] // only the eta series consumes the weights
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")] // only the eta series consumes the weights
 fn eta_weights() -> &'static [f64; 33] {
     ETA_WEIGHTS.get_or_init(|| {
         const N: usize = 32;
@@ -1520,7 +1529,7 @@ pub fn sinc(x: f64) -> f64 {
 
 /// Computes the logit function logit(p) = ln(p / (1-p)); `-inf` at 0, `+inf` at 1, NaN outside `[0, 1]`.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact `p == 1.0` is the boundary where logit diverges
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact `p == 1.0` is the boundary where logit diverges
 pub fn logit(p: f64) -> f64 {
     if p.is_nan() || !(0.0..=1.0).contains(&p) {
         return f64::NAN;
@@ -1676,8 +1685,11 @@ pub fn bernoulli_poly(
 /// Computes the Hurwitz zeta function ζ(s, q) for real s and q.
 /// Defined as Σ_{n=0}^∞ 1/(n+q)^s.
 #[must_use]
-#[allow(clippy::cast_sign_loss)] // operand is non-negative by construction (index/count)
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(
+    clippy::cast_sign_loss,
+    reason = "precision/range checked by caller invariants"
+)] // operand is non-negative by construction (index/count)
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn hurwitz_zeta(
     s: f64,
     q: f64,
@@ -1874,7 +1886,11 @@ const MAX_RECURRENCE_ORDER: f64 = 1000.0;
 
 /// `C_n(x)` for a cylinder function `C` from `C_0` and `C_1` by
 /// `C_{k+1} = (2k/x) C_k - C_{k-1}`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 fn bessel_jy_upward(
     nu: f64,
     x: f64,
@@ -1900,7 +1916,7 @@ fn bessel_jy_upward(
 /// ∫_0^∞ e^{-x sinh t - νt} dt`, evaluated by adaptive quadrature —
 /// accurate to about 1e-13 absolute for moderate arguments.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn bessel_j(
     nu: f64,
     x: f64,
@@ -2284,7 +2300,7 @@ fn debye_coefficients(
 /// the band the expansion is accurate to about `ν^{-6}` (worst case) and is
 /// the only branch that remains accurate as `ν` grows: the quadrature needs
 /// `O(ν)` oscillations and eventually loses all digits.
-#[allow(clippy::float_cmp)] // w == 0 is exactly the turning point x = nu
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // w == 0 is exactly the turning point x = nu
 fn uniform_bessel_jy(
     nu: f64,
     x: f64,
@@ -2340,7 +2356,7 @@ fn uniform_bessel_jy(
 /// `(1/π)∫_0^π e^{x cos θ} cos νθ dθ - (sin νπ/π)∫_0^∞ e^{-x cosh t - νt}
 /// dt` (`x < 0` for integer orders by parity).
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn bessel_i(
     nu: f64,
     x: f64,
@@ -2580,7 +2596,7 @@ pub fn erfi(x: f64) -> f64 {
 /// The support endpoints return signed infinities. Inputs outside `[0, 2]`
 /// return NaN. Refinement in the far tail uses a logarithmic residual.
 #[must_use]
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn inverse_erfc(p: f64) -> f64 {
     if !(0.0..=2.0).contains(&p) || p.is_nan() {
         return f64::NAN;
@@ -3151,7 +3167,11 @@ fn airy_taylor(
     let steps = (x.abs() / 0.5).ceil().max(1.0);
     let h = x / steps;
     let (mut y, mut dy, mut x0) = (y0, dy0, 0.0_f64);
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let steps_count = steps as usize;
     for _ in 0..steps_count {
         let mut a = [0.0_f64; 64];
@@ -3535,7 +3555,11 @@ mod debye_tests {
 mod cache_and_batch_tests {
     //! Table-cache reuse and batch/scalar equivalence of the special functions.
 
-    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    #![allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
 
     use super::*;
 

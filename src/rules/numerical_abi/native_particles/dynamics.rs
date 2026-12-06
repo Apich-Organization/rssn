@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Checked long-range and fluid native particle algorithms.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Checked long-range and fluid native particle algorithms.
 use super::engine::Field;
 use super::engine::System;
 use super::engine::{

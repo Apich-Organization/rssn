@@ -274,7 +274,7 @@ pub struct FixedEvent {
 /// # Errors
 /// As [`solve_fixed`].
 // Equality detects an unrepresentable step/interval endpoint, not approximate convergence.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub fn solve_fixed_events<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     y0: &[f64],
@@ -364,9 +364,12 @@ pub fn solve_fixed_events<F: Fn(f64, &[f64], &mut [f64])>(
 ///
 /// Returns the fraction of the step at which `g` changes sign, and the state
 /// there as `method` computes it.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 // Equality detects an unrepresentable step/interval endpoint, not approximate convergence.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn locate_in_step<F: Fn(f64, &[f64], &mut [f64])>(
     f: &F,
     method: OdeSolverMethod,
@@ -456,7 +459,7 @@ const E: [f64; 7] = [
 /// # Errors
 /// Returns an error when the step size underflows, `max_steps` accepted or
 /// rejected steps are exhausted, or the state stops being finite.
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn solve_adaptive(
     f: impl Fn(f64, &[f64], &mut [f64]),
     y0: &[f64],
@@ -807,7 +810,7 @@ fn explicit_fixed_with_events<F: Fn(f64, &[f64], &mut [f64])>(
     Ok(sol)
 }
 
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn explicit_doubling_adaptive<F: Fn(f64, &[f64], &mut [f64])>(
     method: OdeSolverMethod,
     f: F,

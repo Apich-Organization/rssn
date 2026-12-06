@@ -121,7 +121,10 @@ pub struct Ball {
 // method names carry the enclosure semantics (`add` is outward-rounded on the
 // closed interval, `div` returns `ENTIRE` on a zero-containing divisor), which
 // operator syntax would hide. Call sites read as interval operations.
-#[allow(clippy::should_implement_trait)]
+#[allow(
+    clippy::should_implement_trait,
+    reason = "helper signature differs from standard trait semantics"
+)]
 impl Ball {
     /// The whole line: no finite enclosure is available.
     pub const ENTIRE: Self = Self {
@@ -845,7 +848,7 @@ impl Graph {
     }
 
     /// Returns the canonical `false` literal node if already interned.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for graph inspection and tests")]
     #[must_use]
     pub(crate) const fn find_false_node(&self) -> NodeId {
         self.false_node
@@ -903,7 +906,7 @@ impl Graph {
 
     /// Records that reducing `node` failed because inputs fell outside the
     /// operator's domain. Cleared automatically if `node` later reduces.
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn record_domain_error(
         &mut self,
         node: NodeId,
@@ -913,7 +916,7 @@ impl Graph {
     }
 
     /// Clears any recorded domain error for `node`.
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn clear_domain_error(
         &mut self,
         node: NodeId,
@@ -923,14 +926,14 @@ impl Graph {
 
     /// Whether any node in the graph recorded a domain error.
     #[must_use]
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn has_domain_errors(&self) -> bool {
         !self.domain_errors.is_empty()
     }
 
     /// Recorded domain error for `node` or any member in its equivalence class.
     #[must_use]
-    #[allow(clippy::single_call_fn)]
+    #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn class_domain_error(
         &self,
         node: NodeId,

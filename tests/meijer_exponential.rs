@@ -1,6 +1,9 @@
 //! Range and branch regressions for the single-pole Meijer G exponential.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 
 use std::f64::consts::FRAC_PI_4;
 

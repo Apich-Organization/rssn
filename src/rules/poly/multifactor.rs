@@ -1323,7 +1323,10 @@ enum ModularGcdFp {
 /// `main_var` is the primary variable; `aux_vars` are the remaining variables
 /// interpolated sequentially via Newton interpolation, with immediate
 /// degree-zero short-circuiting.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn gcd_multivariate_fp(
     a: &Poly,
     b: &Poly,
@@ -1377,7 +1380,10 @@ fn gcd_multivariate_fp(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn gcd_interp_rec_fp(
     a: &Poly,
     b: &Poly,

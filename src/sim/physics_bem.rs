@@ -108,7 +108,7 @@ pub struct Vector3D {
 
 impl Vector3D {
     /// Creates a new 3D vector.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     #[must_use]
     pub const fn new(
         x: f64,
@@ -119,7 +119,7 @@ impl Vector3D {
     }
 
     /// Calculates the norm of the vector.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     #[must_use]
     pub fn norm(&self) -> f64 {
         self.z
@@ -153,7 +153,7 @@ pub enum BoundaryCondition<T> {
 }
 
 /// A 2D boundary element.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Element2D {
     /// The first point of the element.

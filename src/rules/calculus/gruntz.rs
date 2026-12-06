@@ -25,7 +25,8 @@
 #![allow(
     clippy::single_call_fn,
     clippy::too_many_arguments,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 
 use crate::graph::Cx;
@@ -384,11 +385,20 @@ fn small_rational(value: f64) -> Option<(i64, i64)> {
         return None;
     }
     for denominator in 1..=MAX_RATIO_DENOMINATOR {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let numerator = (value * denominator as f64).round();
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "precision/range checked by caller invariants"
+        )]
         let numerator = numerator as i64;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let exact = numerator as f64 / denominator as f64;
         if (exact - value).abs() <= 1e-6 * value.abs().max(1.0) {
             return Some((numerator, denominator));

@@ -3,7 +3,7 @@
 //! the analysis / synthesis filter accessors of the wavelet kernel.
 //! Public API only; deterministic inputs.
 // The deprecated `sde_adaptive` wrapper is tested on purpose (bit-identical to `sde_adaptive_with`).
-#![allow(deprecated)]
+#![allow(deprecated, reason = "intentional lint suppression")]
 
 use num_complex::Complex64 as Cx;
 use rssn::kernels::coordinates::CoordinateSystem as C;
@@ -218,7 +218,7 @@ fn levin_with_zero_frequency_is_the_plain_integral() {
 // -------------------------------------------------------------------- SDE
 
 #[test]
-#[allow(deprecated)]
+#[allow(deprecated, reason = "intentional lint suppression")]
 fn legacy_sde_adaptive_is_the_options_form() {
     // Geometric Brownian motion dy = mu y dt + sigma y dW (Ito).
     let (mu, sigma) = (0.4, 0.3);
@@ -266,7 +266,7 @@ fn legacy_sde_adaptive_is_the_options_form() {
 }
 
 #[test]
-#[allow(deprecated)]
+#[allow(deprecated, reason = "intentional lint suppression")]
 fn legacy_sde_adaptive_without_noise_follows_the_ode() {
     // sigma = 0: dy = -2 y dt is deterministic, y(1) = exp(-2).
     let drift = |_t: f64, y: &[f64], out: &mut [f64]| out[0] = -2.0 * y[0];
@@ -279,7 +279,7 @@ fn legacy_sde_adaptive_without_noise_follows_the_ode() {
 }
 
 #[test]
-#[allow(deprecated)]
+#[allow(deprecated, reason = "intentional lint suppression")]
 fn legacy_sde_adaptive_rejects_bad_arguments() {
     let drift = |_t: f64, y: &[f64], out: &mut [f64]| out[0] = -y[0];
     let diff = |_t: f64, _y: &[f64], out: &mut [f64]| out[0] = 0.1;

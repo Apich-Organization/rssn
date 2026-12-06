@@ -350,7 +350,7 @@ fn solve_qp_subproblem(
 
 /// Equality-constrained QP `min 0.5 p'Hp + g'p s.t. A_W p = -c_W` by
 /// projected preconditioned CG.
-#[allow(unused_assignments)]
+#[allow(unused_assignments, reason = "intentional lint suppression")]
 fn solve_eq_qp(
     h: &SparseSym,
     g: &[f64],

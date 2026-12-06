@@ -240,6 +240,10 @@ impl<'a> BranchJets<'a> {
         self.series.as_ref().ok_or(Stop::Arithmetic)
     }
 
+    #[allow(
+        dead_code,
+        reason = "Laurent jet expansion helper for normalized places"
+    )]
     pub(super) fn expand(
         &mut self,
         element: &Element,
@@ -339,6 +343,10 @@ impl<'a> BranchJets<'a> {
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "Laurent jet expansion helper for normalized places"
+)]
 pub(super) fn expand(
     curve: &Curve,
     base: &BasePlace,

@@ -1,6 +1,9 @@
 //! Physical, bounded prepared triangle operators through the native session ABI.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 
 use rssn::api::Session;
 use rssn::kernel::CallCtx;

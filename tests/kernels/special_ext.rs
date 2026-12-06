@@ -301,7 +301,7 @@ fn bessel_integer_order() {
 }
 
 #[test]
-#[allow(clippy::approx_constant)] // `f64::consts::EULER_GAMMA` is unstable
+#[allow(clippy::approx_constant, reason = "intentional lint suppression")] // `f64::consts::EULER_GAMMA` is unstable
 fn existing_gamma_erf_reference_values() {
     close(gamma_numerical(5.0), 24.0, 1e-13);
     close(gamma_numerical(0.5), std::f64::consts::PI.sqrt(), 1e-13);
@@ -1749,7 +1749,7 @@ fn anger_and_weber() {
 
 /// `(ν, x, ber_ν, bei_ν, ker_ν, kei_ν)` for orders above one, from mpmath
 /// (`J_ν(x e^{3πi/4})` and `e^{-iπν/2} K_ν(x e^{iπ/4})` at 40 digits).
-#[allow(clippy::excessive_precision)] // mpmath prints 17 digits
+#[allow(clippy::excessive_precision, reason = "intentional lint suppression")] // mpmath prints 17 digits
 const KELVIN_HIGHER_ORDERS: &[(usize, f64, f64, f64, f64, f64)] = &[
     (
         2,
@@ -2242,7 +2242,11 @@ fn kelvin_recurrences_and_the_origin_for_higher_orders() {
 }
 
 #[test]
-#[allow(clippy::excessive_precision, clippy::inconsistent_digit_grouping)]
+#[allow(
+    clippy::excessive_precision,
+    clippy::inconsistent_digit_grouping,
+    reason = "intentional lint suppression"
+)]
 fn coulomb_irregular_function_at_small_rho_matches_mpmath() {
     // G and G' used to come from Steed's continued fraction, which lost digits at
     // small rho (relative error 8e-7 at eta = 1.94, l = 4, rho = 0.555, and worse);

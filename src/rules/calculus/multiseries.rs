@@ -1059,7 +1059,10 @@ impl Expander<'_, '_> {
                 .skip(level.saturating_add(1))
                 .enumerate()
             {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let offset = index as f64 * 0.2;
                 env.bind(other, sample + offset);
             }

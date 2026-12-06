@@ -145,7 +145,10 @@ fn glm_fit(args: &[Data]) -> Option<Data> {
             | Ok(fit) => fit,
             | Err(message) => return bad(0, DiagKind::Domain, format_args!("{message}")),
         };
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let iterations = fit.iterations as f64;
     Some(Data::Tree(vec![
         Data::vector(fit.beta),

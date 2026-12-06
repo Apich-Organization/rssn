@@ -2,7 +2,7 @@
 
 // Numeric tests index several arrays in step; index loops read closest to
 // the formulas they check.
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 #[path = "kernels/amg_general.rs"]
 mod amg_general;

@@ -45,7 +45,7 @@ macro_rules! native_vector_codec {
     ($($element:ty),+) => {$(
         impl Arg for Vec<$element> {
             fn ty() -> TypeExpr {TypeExpr::Tensor{rank:NatExpr::Lit(1),shape:None,elem:Box::new(<$element as Arg>::ty())}}
-            #[allow(clippy::indexing_slicing,clippy::arithmetic_side_effects)] // Rank/storage checks precede every row/index operation.
+            #[allow(clippy::indexing_slicing,clippy::arithmetic_side_effects, reason = "indices and arithmetic are bounded by validated dimensions")] // Rank/storage checks precede every row/index operation.
             fn decode(value:&Value,index:usize)->Result<Self,OpError>{
                 let Value::Tensor(t)=value else{return Err(OpError::Domain("expected a native rank-one tensor".into()));};
                 if t.shape.len()!=1 || t.shape[0]!=t.data.len() || t.data.len()>NATIVE_VALUE_LIMIT {return Err(OpError::Domain("native vector shape or allocation budget is invalid".into()));}
@@ -66,7 +66,7 @@ macro_rules! native_integer_grid {
     ($($element:ty),+) => {$(
         impl Arg for Vec<Vec<$element>> {
             fn ty()->TypeExpr{TypeExpr::Tensor{rank:NatExpr::Lit(2),shape:None,elem:Box::new(TypeExpr::Int)}}
-            #[allow(clippy::indexing_slicing,clippy::arithmetic_side_effects)] // Rank/storage checks precede every row/index operation.
+            #[allow(clippy::indexing_slicing,clippy::arithmetic_side_effects, reason = "indices and arithmetic are bounded by validated dimensions")] // Rank/storage checks precede every row/index operation.
             fn decode(value:&Value,index:usize)->Result<Self,OpError>{
                 let Value::Tensor(t)=value else{return Err(OpError::Domain("expected a native integer matrix".into()));};
                 if t.shape.len()!=2 || t.shape.iter().any(|n|*n>NATIVE_VALUE_LIMIT) || t.shape[0].checked_mul(t.shape[1])!=Some(t.data.len()) || t.data.len()>NATIVE_VALUE_LIMIT{return Err(OpError::Domain("integer matrix shape or allocation budget is invalid".into()));}
@@ -141,7 +141,7 @@ impl Arg for Vec<Vec<usize>> {
         ])
     }
 
-    #[allow(clippy::indexing_slicing)] // Monotone offsets are validated against the full storage length below.
+    #[allow(clippy::indexing_slicing, reason = "indices and arithmetic are bounded by validated dimensions")] // Monotone offsets are validated against the full storage length below.
     fn decode(
         value: &Value,
         index: usize,
@@ -244,7 +244,7 @@ impl Arg for crate::kernels::stats::VarianceType {
     }
 }
 
-#[allow(clippy::arithmetic_side_effects)] // Checked unit scales are exact rationals and cannot overflow.
+#[allow(clippy::arithmetic_side_effects, reason = "indices and arithmetic are bounded by validated dimensions")] // Checked unit scales are exact rationals and cannot overflow.
 impl Arg for num_rational::BigRational {
     fn ty() -> TypeExpr {
         TypeExpr::Real
@@ -501,7 +501,7 @@ pub(super) fn ifs_work_budget(
     Ok(())
 }
 
-#[allow(clippy::indexing_slicing)] // The CodecExport arity check runs before family preflight.
+#[allow(clippy::indexing_slicing, reason = "indices and arithmetic are bounded by validated dimensions")] // The CodecExport arity check runs before family preflight.
 fn native_count(
     args: &[Value],
     index: usize,
@@ -522,7 +522,7 @@ fn native_tensor_shape(value: &Value) -> Result<&[usize], OpError> {
     }
     Ok(&t.shape)
 }
-#[allow(clippy::arithmetic_side_effects)] // Simplex length is bounded before shifts.
+#[allow(clippy::arithmetic_side_effects, reason = "indices and arithmetic are bounded by validated dimensions")] // Simplex length is bounded before shifts.
 fn native_complex_budget(complex: &[Vec<usize>]) -> Result<(), OpError> {
     let mut faces = 0usize;
     for simplex in complex {
@@ -540,7 +540,7 @@ fn native_complex_budget(complex: &[Vec<usize>]) -> Result<(), OpError> {
     }
     Ok(())
 }
-#[allow(clippy::arithmetic_side_effects)] // Extents/dimensions and every count product are bounded before incrementing.
+#[allow(clippy::arithmetic_side_effects, reason = "indices and arithmetic are bounded by validated dimensions")] // Extents/dimensions and every count product are bounded before incrementing.
 fn native_rips_budget(
     points: usize,
     dimension: usize,
@@ -599,8 +599,7 @@ fn native_bigint_budget<'a>(values: impl Iterator<Item = &'a Value>) -> Result<(
 #[allow(
     clippy::too_many_lines,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
-)] // One preflight dispatch audits family work/shape invariants after exact arity validation.
+    clippy::arithmetic_side_effects, reason = "cohesive algorithm kept together for clarity")] // One preflight dispatch audits family work/shape invariants after exact arity validation.
 fn native_scalar_preflight(
     name: &str,
     args: &[Value],
@@ -1060,7 +1059,7 @@ impl Arg for NativeSampleGroups {
         ])
     }
 
-    #[allow(clippy::indexing_slicing)] // Monotone offsets are validated against value storage.
+    #[allow(clippy::indexing_slicing, reason = "indices and arithmetic are bounded by validated dimensions")] // Monotone offsets are validated against value storage.
     fn decode(
         value: &Value,
         index: usize,

@@ -366,7 +366,10 @@ fn dg_euler_double_rarefaction_needs_and_gets_positivity() {
 
 // ------------------------------------------------------ oblique TF/SF
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn oblique_run(
     dim: usize,
     n: usize,

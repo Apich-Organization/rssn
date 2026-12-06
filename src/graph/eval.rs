@@ -398,7 +398,10 @@ impl Graph {
                             && exponent.re.fract() == 0.0
                             && exponent.re.abs() <= 1024.0
                         {
-                            #[allow(clippy::cast_possible_truncation)]
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "precision/range checked by caller invariants"
+                            )]
                             base.powi(exponent.re as i32)
                         } else if base.im == 0.0 && base.re > 0.0 && exponent.im == 0.0 {
                             Complex64::new(base.re.powf(exponent.re), 0.0)
@@ -478,7 +481,10 @@ mod tests {
         i: usize,
         n: usize,
     ) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let t = i as f64 / n.saturating_sub(1).max(1) as f64;
         lo + t * (hi - lo)
     }

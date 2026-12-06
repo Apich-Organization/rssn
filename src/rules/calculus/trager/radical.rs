@@ -285,7 +285,7 @@ fn integrate_polynomial_coordinate(
 
 /// Relative integral basis for `Y^n = H(t)` over an arbitrary coefficient
 /// field `K[t]` (generalizing `RadicalBasis` from `Q[x]` to `K[t]`).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 pub(super) struct RelativeRadicalBasis {
     pub radicand: Vec<crate::rules::calculus::risch::elem::Elem>,
     pub factors: Vec<(Vec<crate::rules::calculus::risch::elem::Elem>, u32)>,
@@ -294,7 +294,7 @@ pub(super) struct RelativeRadicalBasis {
     pub connection_den: Vec<Vec<crate::rules::calculus::risch::elem::Elem>>,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 impl RelativeRadicalBasis {
     /// Builds the integral basis `(1, Y/D_1, ..., Y^(n-1)/D_{n-1})` over `K[t]`
     /// where `D_j = prod p_i^{floor(j * m_i / n)}` from square-free factorization

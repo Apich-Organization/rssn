@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Actual model entry points preserve physical densities and native mutable wave output.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Actual model entry points preserve physical densities and native mutable wave output.
 use super::*;
 use crate::sim::models_gpe_superfluidity as gpe;
 mod schrodinger;

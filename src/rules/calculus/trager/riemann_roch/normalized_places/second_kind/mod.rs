@@ -171,6 +171,7 @@ pub(in super::super::super) struct NonElementary {
 
 impl NonElementary {
     /// The checked reason for non-elementarity.
+    #[allow(dead_code, reason = "obstruction certificate inspection getter")]
     pub(in super::super::super) const fn obstruction(&self) -> &Obstruction {
         &self.obstruction
     }

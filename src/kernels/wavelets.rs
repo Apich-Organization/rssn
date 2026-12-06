@@ -2199,7 +2199,10 @@ mod tests {
     //! the coefficient-count arithmetic, the self-duality of the orthogonal families and the
     //! higher-order Daubechies ladder.
 
-    #![allow(clippy::indexing_slicing)]
+    #![allow(
+        clippy::indexing_slicing,
+        reason = "indices and arithmetic are bounded by validated dimensions"
+    )]
 
     use super::Boundary;
     use super::Wavelet;

@@ -217,7 +217,10 @@ fn negative_discriminant(
 
 /// `∫ (a + b y)/c dx` for `D = a x^2 + b x + c` with `a < 0`: the
 /// trigonometric parametrisation `x = h + m sin(theta)`.
-#[allow(clippy::too_many_arguments)] // radicand, integrand and parametrisation constants
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // radicand, integrand and parametrisation constants
 fn circle(
     cx: &mut Cx<'_>,
     x: NodeId,

@@ -1115,7 +1115,10 @@ impl TreeWindow {
     /// `depth` rounds (or when no new state appears) the cheapest window
     /// ever seen is returned — possibly the start.
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     pub fn beam(
         &self,
         graph: &mut Graph,
@@ -1273,7 +1276,10 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn assign<'p>(
         &mut self,
         pats: &'p [Pat],
@@ -1749,7 +1755,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+    #[allow(
+        clippy::tuple_array_conversions,
+        reason = "destructuring separate values, not a conversion"
+    )] // false positive: the tuple is a destructuring of separate values, not a conversion
     fn fingerprint_ignores_commutative_order() {
         let mut g = graph();
         let (a, b) = (g.sym("a"), g.sym("b"));

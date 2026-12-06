@@ -239,7 +239,7 @@ impl TowerCache {
         Ok(())
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     pub(super) fn get_laurent_jet(
         &self,
         field: &Field,
@@ -257,7 +257,7 @@ impl TowerCache {
         }))
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     pub(super) fn insert_laurent_jet(
         &mut self,
         field: &Field,

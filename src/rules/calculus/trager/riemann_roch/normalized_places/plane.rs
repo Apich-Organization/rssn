@@ -393,7 +393,7 @@ pub(super) fn divide_series(
 /// function field `K[t]` (where `C: Coeff` represents elements of `K`).
 /// Supports local blowup coordinate charts `y = t * y_1` (or `y = p(t) * y_1`)
 /// and singular-locus detection via `gcd(P, dP/dy)`.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 #[derive(Clone, Debug)]
 pub(in super::super::super) struct RelativePlaneCurve<C: crate::rules::calculus::risch::elem::Coeff>
 {
@@ -401,7 +401,7 @@ pub(in super::super::super) struct RelativePlaneCurve<C: crate::rules::calculus:
     pub coeffs: Vec<Vec<C>>,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 impl<C: crate::rules::calculus::risch::elem::Coeff> RelativePlaneCurve<C> {
     pub(in super::super::super) fn new(coeffs: Vec<Vec<C>>) -> Option<Self> {
         use crate::rules::calculus::risch::poly as rpoly;

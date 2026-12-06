@@ -1071,7 +1071,7 @@ fn period(
 /// expansion has dimension `a^n`; for a symbolic `n` the expansion is only
 /// dimensionally coherent when `a` and `b` are dimensionless, but the
 /// identity itself has the dimension of `a`.
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn binomial_expansion_dimension(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -2465,7 +2465,10 @@ fn hooks(shape: &[usize]) -> Vec<Vec<u64>> {
         .collect()
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let unary = |name: &str| OpDescriptor::new(name, Arity::Fixed(1));
     let binary = |name: &str| OpDescriptor::new(name, Arity::Fixed(2));

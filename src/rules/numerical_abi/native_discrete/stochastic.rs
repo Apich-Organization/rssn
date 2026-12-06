@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Shared checked method declarations.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared checked method declarations.
 use super::*;
 use crate::kernels::dense::Mat;
 use crate::kernels::online_stats::OnlineCovariance;

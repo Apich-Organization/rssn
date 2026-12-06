@@ -181,7 +181,10 @@ fn guard(
     }
     Ok(value)
 }
-#[allow(clippy::too_many_arguments)] // One accepted interval and its callback contracts.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // One accepted interval and its callback contracts.
 fn append_segment(
     solution: &mut FixedGeomSolution,
     previous: &mut [f64],
@@ -283,7 +286,10 @@ fn append_segment(
 /// Invalid inputs or callback outputs, exhausted attempts/evaluations, a
 /// tolerance requiring a smaller step than `h_min`, an unsplittable time grid,
 /// or failed implicit stages.
-#[allow(clippy::too_many_arguments)] // Stable problem/options/events boundary.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // Stable problem/options/events boundary.
 pub fn solve_adaptive_geometric(
     rhs: &mut Rate<'_>,
     y0: &[f64],
@@ -485,7 +491,10 @@ pub fn solve_adaptive_geometric(
 /// # Errors
 /// As [`solve_fixed_geometric`](super::solve_fixed_geometric) and
 /// [`solve_adaptive_geometric`].
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_geometric(
     rhs: &mut Rate<'_>,
     y0: &[f64],

@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Shared checked graph method declarations.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared checked graph method declarations.
 use super::*;
 use crate::kernels::graph::CanonicalLabelling;
 use crate::kernels::graph::CellCertificate;

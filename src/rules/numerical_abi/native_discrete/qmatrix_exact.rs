@@ -1,5 +1,5 @@
 //! Additional bounded exact matrix methods using normalized `QMatrix` handles.
-#![allow(clippy::wildcard_imports)] // Shared exact matrix input and output contracts.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared exact matrix input and output contracts.
 use super::*;
 use num_bigint::BigInt;
 

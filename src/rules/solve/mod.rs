@@ -834,7 +834,10 @@ pub(crate) fn principal_branch_condition() -> Condition {
 
 /// What a root as written requires of a parameter expression.
 #[derive(Copy, Clone, Debug, Default)]
-#[allow(clippy::struct_excessive_bools)] // four independent side conditions, not a state machine
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)] // four independent side conditions, not a state machine
 struct Need {
     /// `e != 0`: `e` is in a denominator.
     nonzero: bool,

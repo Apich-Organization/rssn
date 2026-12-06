@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Native Rayon work with owner-thread checked host-callback dispatch.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Native Rayon work with owner-thread checked host-callback dispatch.
 use super::*;
 use crate::kernel::value::CallbackRef;
 use crate::kernels::par;

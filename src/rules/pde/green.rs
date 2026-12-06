@@ -351,7 +351,10 @@ fn heat_kernel(
 }
 
 /// The eigenfunction expansion on a box.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn box_expansion(
     cx: &mut Cx<'_>,
     p: &Problem,

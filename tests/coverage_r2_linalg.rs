@@ -3,8 +3,8 @@
 //! the legacy IDR(s) wrapper and the arc / cell accessors of the coloured
 //! graph kernel. Public API only; deterministic inputs.
 // The deprecated `idr_s` wrapper is tested on purpose (it must stay bit-identical to `idr_s_with`).
-#![allow(deprecated)]
-#![allow(clippy::needless_range_loop)]
+#![allow(deprecated, reason = "intentional lint suppression")]
+#![allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
 
 use rssn::kernels::amg_general::AmgGeneral;
 use rssn::kernels::amg_general::AmgGeneralOptions;
@@ -814,7 +814,7 @@ fn amg_build_rejects_unusable_matrices() {
 // ----------------------------------------------------- legacy IDR(s) wrapper
 
 #[test]
-#[allow(deprecated)]
+#[allow(deprecated, reason = "intentional lint suppression")]
 fn legacy_idr_s_is_identical_to_idr_s_with() {
     // non-symmetric tridiagonal convection-diffusion matrix
     let n = 60;
@@ -867,7 +867,7 @@ fn legacy_idr_s_is_identical_to_idr_s_with() {
 }
 
 #[test]
-#[allow(deprecated)]
+#[allow(deprecated, reason = "intentional lint suppression")]
 fn legacy_idr_s_edge_cases() {
     let id = |x: &[f64], y: &mut [f64]| y.copy_from_slice(x);
     // zero right-hand side: converged immediately

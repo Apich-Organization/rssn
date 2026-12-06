@@ -204,7 +204,7 @@ pub(super) fn reduce_tangent_special(
 /// Computes normal/special pole order and infinity degree bounds for
 /// `(D + a)y = f` (and coupled systems) over a rational-function layer,
 /// accounting for cancellation when `res_P(a)` is a positive integer.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
 pub(super) fn normal_and_special_bounds(
     field: &Field,
     multiplier: &Value,

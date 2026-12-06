@@ -37,7 +37,7 @@ fn sorted_pairs(
 /// Returns an error for empty or mismatched inputs, non-finite times, or when
 /// the pooled risk sets carry no variance (for example when a single subject
 /// is at risk at every event time).
-#[allow(clippy::float_cmp)] // exact comparison groups tied observation times
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison groups tied observation times
 pub fn log_rank(
     time_a: &[f64],
     event_a: &[bool],

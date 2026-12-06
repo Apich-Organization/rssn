@@ -243,7 +243,7 @@ where
 }
 
 // Keep the path retention choice inside the kernel interface.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 pub(crate) fn euler_maruyama_terminal<A, G>(
     drift: A,
     diff: G,
@@ -621,7 +621,7 @@ where
 }
 
 // Keep the path retention choice inside the kernel interface.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 pub(crate) fn milstein_terminal<A, G>(
     drift: A,
     diff: G,
@@ -1144,7 +1144,10 @@ where
 }
 
 /// Shared body of [`srk_noncommutative`] and [`srk_noncommutative_stratonovich`].
-#[allow(clippy::too_many_arguments)] // the kernel's common argument list plus the calculus flag
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // the kernel's common argument list plus the calculus flag
 fn srk_noncommutative_run<A, G>(
     drift: &A,
     diff: &G,
@@ -1793,7 +1796,7 @@ struct NoiseGrid {
 }
 
 impl NoiseGrid {
-    #[allow(clippy::missing_const_for_fn)] // `Rng::new` is not `const`
+    #[allow(clippy::missing_const_for_fn, reason = "intentional lint suppression")] // `Rng::new` is not `const`
     fn new(
         seed: u64,
         m: usize,
@@ -2105,7 +2108,10 @@ const SDE_ENSEMBLE_PAR_PATHS: usize = 4;
 ///
 /// # Errors
 /// [`SdeError::Invalid`] or [`SdeError::NonFinite`] from a member.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn sde_ensemble<A, G>(
     drift: A,
     diff: G,
@@ -2165,7 +2171,10 @@ where
 /// # Errors
 /// See [`sde_adaptive_with`].
 #[deprecated(note = "use `sde_adaptive_with` with `SdeAdaptiveOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn sde_adaptive<A, G>(
     drift: A,
     diff: G,

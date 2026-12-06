@@ -63,7 +63,10 @@ use crate::kernel::value::ValueKindInfo;
 /// silently wrong answer.
 // A capability set is a list of independent facts; a bitfield would make
 // the manifest JSON unreadable and the struct no smaller in practice.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "intentional lint suppression"
+)]
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, bincode_next::Encode, bincode_next::Decode,
 )]

@@ -20,6 +20,7 @@ authors = ["The rssn developers"]
 description = "rssn is an open-source scientific computing library for Rust: a computer algebra system, numerical kernels and physics simulations behind one small API."
 license = "Apache-2.0"
 repository = "https://github.com/Apich-Organization/rssn"
+homepage.workspace = true
 readme = "README.md"
 
 keywords = [

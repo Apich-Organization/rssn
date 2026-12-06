@@ -341,7 +341,10 @@ impl EvalDyn for Adapter {
         self.signature.clone()
     }
 
-    #[allow(clippy::too_many_lines)] // Native factor families share validation and dimensional preflight.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )] // Native factor families share validation and dimensional preflight.
     fn eval(
         &self,
         args: &[Value],

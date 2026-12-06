@@ -443,6 +443,10 @@ pub(in crate::rules::calculus) fn check_explicit_plane_obstruction(
         || Domain::from_compositum(graph, functions.sqrt, input, x).and_then(verify) == Some(true)
 }
 
+#[allow(
+    dead_code,
+    reason = "explicit holomorphic obstruction certificate helper"
+)]
 pub(in crate::rules::calculus) fn explicit_holomorphic_obstruction(
     graph: &Graph,
     functions: Functions,

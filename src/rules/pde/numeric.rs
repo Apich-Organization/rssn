@@ -253,7 +253,8 @@ fn bessel_rank(
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "precision/range checked by caller invariants"
 )]
 fn index(m: f64) -> Option<u32> {
     if (0.0..=1e6).contains(&m) && m.fract() == 0.0 {
@@ -570,7 +571,7 @@ fn cylinder_condition(
     second_kind: bool,
 ) -> f64 {
     let z = k * r;
-    #[allow(clippy::float_cmp)]
+    #[allow(clippy::float_cmp, reason = "intentional lint suppression")]
     let f = |order: f64| {
         if !second_kind {
             bessel_j(order, z)
@@ -586,7 +587,7 @@ fn cylinder_condition(
 }
 
 /// `I_ν(x)` with the fast integer cases.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn fast_i(
     nu: f64,
     x: f64,
@@ -601,7 +602,7 @@ fn fast_i(
 }
 
 /// `K_ν(x)` with the fast integer cases.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 fn fast_k(
     nu: f64,
     x: f64,
@@ -688,7 +689,7 @@ pub(super) fn annulus_neg_count(v: [f64; 7]) -> u32 {
 /// Whether the annulus problem has the eigenvalue zero (a mode
 /// `A r^ν + B r^{-ν}`, or `A + B ln r` for `ν = 0`), decided by the
 /// determinant of the two boundary conditions on that basis.
-#[allow(clippy::float_cmp)]
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")]
 pub(super) fn annulus_has_zero(v: [f64; 7]) -> bool {
     let [nu, pa, qa, a, pb, qb, b] = v;
     if a <= 0.0 || b <= a || nu < 0.0 {

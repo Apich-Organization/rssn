@@ -106,7 +106,11 @@ pub fn discrete() -> RuleSet {
 
 /// A count, a field element or a coordinate ratio: dimensionless whatever
 /// the dimensions of the objects it queries.
-#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
+#[allow(
+    clippy::missing_const_for_fn,
+    clippy::unnecessary_wraps,
+    reason = "intentional lint suppression"
+)]
 fn dimensionless_result(
     _ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -122,7 +126,10 @@ fn dimensionless_result(
 /// complexes, permutations and predicates are `NonMetric` containers. The
 /// graphics/fractal operators that act on geometric points keep the point
 /// dimension (`Same`) or multiply dimensions (`Product`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn dim_rule(name: &str) -> DimRule {
     use DimRule::Custom;
     use DimRule::Inverse;
@@ -890,7 +897,7 @@ pub(crate) fn matmul(
             return None;
         }
         let mut new_row = Vec::with_capacity(cols);
-        #[allow(clippy::needless_range_loop)]
+        #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
         // index is used for more than one array / arithmetic; iterator form would not be clearer
         for j in 0..cols {
             let terms: Vec<NodeId> = (0..inner)

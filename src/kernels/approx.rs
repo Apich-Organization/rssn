@@ -855,7 +855,7 @@ pub fn clenshaw(
 }
 
 #[cold]
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn clenshaw_rescaled(
     c: &[f64],
     t: f64,
@@ -898,7 +898,7 @@ fn chebyshev_scale(maximum: f64) -> f64 {
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn cheb_coefficients(values: &[f64]) -> Vec<f64> {
     let degree = values.len() - 1;
     let first = values[0];

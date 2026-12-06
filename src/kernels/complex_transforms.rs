@@ -406,7 +406,10 @@ impl MellinBarnes<'_> {
 }
 
 /// Estimates a truncated Mellin–Barnes integral on a pole-free vertical segment.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 #[must_use]
 pub fn mellin_barnes_integral(
     num_plus: &[C],
@@ -428,7 +431,10 @@ pub fn mellin_barnes_integral(
     .map_or(NAN, |estimate| estimate.value)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub(crate) fn meijer_checked(
     a: &[C],
     b: &[C],
@@ -464,7 +470,10 @@ pub(crate) fn meijer_checked(
 ///
 /// # Errors
 /// Rejects invalid indices or contours, failed quadrature and cancellation.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn meijer_g(
     a: &[C],
     b: &[C],

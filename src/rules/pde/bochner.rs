@@ -121,11 +121,20 @@ fn snapped(
     v: f64,
 ) -> NodeId {
     for q in 1..=24_i64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let scaled = (v * q as f64).round();
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         if (v * q as f64 - scaled).abs() < 1e-10 {
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "precision/range checked by caller invariants"
+            )]
             if let Some(n) = Number::fraction(scaled as i64, q) {
                 return cx.graph.num(n);
             }
@@ -136,7 +145,11 @@ fn snapped(
 
 /// The natural domain and weight (as nodes) of the normalised operator
 /// `â u'' + b̂ u'`, or `None` if it is not of a classical type.
-#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
+#[allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn classify(
     cx: &mut Cx<'_>,
     x: NodeId,
@@ -210,7 +223,10 @@ fn classify(
 }
 
 /// Separation of variables for the operators above.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub(super) fn solve(
     cx: &mut Cx<'_>,
     p: &Problem,

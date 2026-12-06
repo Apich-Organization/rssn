@@ -93,7 +93,7 @@ fn energy_dimension(ctx: &DimCtx<'_>) -> DimTerm {
 /// The radial factor of a normalised three-dimensional wave function,
 /// `R_nl(r)`, scales like `r^(-3/2)`; the angular factor `Y_l^m` is
 /// dimensionless.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_radial(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -103,7 +103,7 @@ fn dim_radial(
 
 /// `hydrogen_radial(n, l, r) * spherical_harmonic(l, m, theta, phi)`; `r`
 /// is argument 3 here.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_wavefunction(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -112,7 +112,7 @@ fn dim_wavefunction(
 }
 
 /// `-ħ²/(2 m_e a_0² n²)` is an energy.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_hydrogen_energy(
     ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -123,7 +123,7 @@ fn dim_hydrogen_energy(
 /// A Bohr–Sommerfeld level `E` of `V = c |x|^ν` is an energy; the closed
 /// form in `c`, `ν` and `m` is dimensionally consistent with that when `c`
 /// is a potential coefficient.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_wkb_energy(
     ctx: &DimCtx<'_>,
     _args: &[DimTerm],
@@ -134,7 +134,7 @@ fn dim_wkb_energy(
 /// `Σ_(m≠n) |⟨m|V|n⟩|² / (E_n - E_m)`: the matrix element of `V` has the
 /// dimension of `V` (normalised states), so the correction scales like
 /// `dim(V)^2 / dim(E)`.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_second_order(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],

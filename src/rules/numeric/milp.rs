@@ -95,7 +95,10 @@ fn milp_solve(args: &[Data]) -> Option<Data> {
     };
     match crate::kernels::milp::solve_milp(&problem, max_nodes.max(1)) {
         | Ok(solution) => {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let nodes = solution.nodes as f64;
             let optimal = if solution.optimal { 1.0 } else { 0.0 };
             Some(Data::Tree(vec![

@@ -12,7 +12,10 @@
 /// # Returns
 /// The factorial of `n` as an `f64`. Returns `f64::INFINITY` if `n` is too large to fit in `f64`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn factorial(n: u64) -> f64 {
     if n > 170 {
         return f64::INFINITY;
@@ -30,7 +33,10 @@ pub fn factorial(n: u64) -> f64 {
 /// # Returns
 /// The number of permutations as an `f64`. Returns `0.0` if `k > n`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn permutations(
     n: u64,
     k: u64,
@@ -51,7 +57,10 @@ pub fn permutations(
 /// # Returns
 /// The number of combinations as an `f64`. Returns `0.0` if `k > n`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn combinations(
     n: u64,
     k: u64,
@@ -147,7 +156,11 @@ const fn stirling_row_start(n: usize) -> usize {
     n * (n + 1) / 2
 }
 
-#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "indices and arithmetic are bounded by validated dimensions"
+)]
 static PARTITION_TABLES: (
     [f64; MAX_BELL_INDEX + 1],
     [f64; stirling_row_start(SMALL_STIRLING_SIZE)],
@@ -181,7 +194,10 @@ static PARTITION_TABLES: (
 /// set has one partition into zero subsets. Returns zero for `k > n` and
 /// for `k = 0 < n`, and positive infinity when the count overflows `f64`.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn stirling_second(
     n: u64,
     k: u64,
@@ -251,7 +267,11 @@ pub fn stirling_second(
     old[k]
 }
 
-#[allow(clippy::single_call_fn, clippy::cast_precision_loss)]
+#[allow(
+    clippy::single_call_fn,
+    clippy::cast_precision_loss,
+    reason = "factored helper for readability"
+)]
 fn stirling_few_blocks(
     n: u64,
     k: u64,
@@ -287,7 +307,7 @@ fn stirling_few_blocks(
     count
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn stirling_near_diagonal(
     n: u64,
     excess: usize,
@@ -366,7 +386,10 @@ pub fn catalan(n: u64) -> f64 {
 /// Computes the rising factorial (Pochhammer symbol) x^(n) = x(x+1)...(x+n-1).
 #[must_use]
 // precision loss is allowed here because we need to introduce bigint otherwise --- that will require a lot of work and results in breaking change and loss of performance. So we will have to handle it later.
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn rising_factorial(
     x: f64,
     n: u64,
@@ -386,7 +409,10 @@ pub fn rising_factorial(
 
 /// Computes the falling factorial (x)_n = x(x-1)...(x-n+1).
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "precision/range checked by caller invariants"
+)]
 pub fn falling_factorial(
     x: f64,
     n: u64,

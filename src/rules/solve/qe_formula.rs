@@ -15,7 +15,8 @@
     clippy::must_use_candidate,
     clippy::option_if_let_else,
     clippy::redundant_pub_crate,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
 )]
 
 use std::collections::BTreeSet;
@@ -114,7 +115,7 @@ pub(crate) enum Formula {
 impl Formula {
     /// Whether the formula has no quantifier.
     #[must_use]
-    #[allow(dead_code)] // used by the module's own tests
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")] // used by the module's own tests
     pub(crate) fn is_quantifier_free(&self) -> bool {
         match self {
             | Self::Truth(_) | Self::Atom(_) => true,

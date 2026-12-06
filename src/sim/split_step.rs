@@ -546,7 +546,10 @@ impl SplitStep {
         self.kinetic_energy(psi) + pot
     }
 
-    #[allow(clippy::too_many_arguments)] // state, potential, nonlinearity, step, mode, kinetic factors and the optional absorber
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // state, potential, nonlinearity, step, mode, kinetic factors and the optional absorber
     fn strang(
         &self,
         psi: &mut [Complex<f64>],
@@ -596,7 +599,10 @@ impl SplitStep {
     }
 
     /// Real-time evolution for `steps` steps of size `dt` from time `t0`.
-    #[allow(clippy::too_many_arguments)] // public evolution signature (psi0, v, g, t0, dt, steps, order) kept for API compatibility
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // public evolution signature (psi0, v, g, t0, dt, steps, order) kept for API compatibility
     pub fn evolve(
         &self,
         psi0: &[Complex<f64>],
@@ -701,7 +707,10 @@ impl SplitStep {
     ///
     /// # Panics
     /// For a one-dimensional grid, or when a sub-step would rotate by more than `π/2`.
-    #[allow(clippy::too_many_arguments)] // same controls as `evolve` plus the rotation rate
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // same controls as `evolve` plus the rotation rate
     pub fn evolve_rotating(
         &self,
         psi0: &[Complex<f64>],
@@ -755,7 +764,10 @@ impl SplitStep {
 
     /// Real-time evolution with a complex absorbing potential `-i W(x)` (`W >= 0`): after every
     /// potential half step the amplitude is multiplied by `exp(-W dt / 2)`.
-    #[allow(clippy::too_many_arguments)] // same controls as `evolve` plus the absorber
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // same controls as `evolve` plus the absorber
     pub fn evolve_absorbing(
         &self,
         psi0: &[Complex<f64>],

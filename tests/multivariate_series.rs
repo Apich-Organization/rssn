@@ -697,7 +697,10 @@ fn numeric_tolerance_profile() {
             &[("x", 0.035), ("y", 0.02)][..],
         ] {
             let radius: f64 = at.iter().map(|&(_, value)| f64::abs(value)).sum();
-            #[allow(clippy::cast_possible_wrap)]
+            #[allow(
+                clippy::cast_possible_wrap,
+                reason = "precision/range checked by caller invariants"
+            )]
             let tolerance = 20.0 * radius.powi(order + 1);
             check(request, function, at, tolerance);
         }

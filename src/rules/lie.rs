@@ -106,7 +106,7 @@ enum Request {
 /// A bracket is bilinear in its arguments, so it multiplies dimensions; the
 /// structural tables, bases and adjoint representations are lists of
 /// numbers; the group and algebra objects themselves are not scalars.
-#[allow(clippy::missing_const_for_fn)]
+#[allow(clippy::missing_const_for_fn, reason = "intentional lint suppression")]
 fn request_rule(request: Request) -> DimRule {
     match request {
         | Request::Bracket => DimRule::Product,
@@ -1166,7 +1166,10 @@ const SU2: &str = "list(list(list(0, -I/2), list(-I/2, 0)), list(list(0, -1/2), 
 const SL2: &str = "list(list(list(1, 0), list(0, -1)), list(list(0, 1), list(0, 0)), list(list(0, 0), list(1, 0)))";
 
 impl LieKernel {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

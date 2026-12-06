@@ -10,7 +10,8 @@
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     clippy::panic,
-    clippy::pedantic
+    clippy::pedantic,
+    reason = "indices and arithmetic are bounded by validated dimensions"
 )]
 
 use super::Differentiate;

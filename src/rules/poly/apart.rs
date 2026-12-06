@@ -856,7 +856,7 @@ fn product_tree_z(polys: &[ZPoly]) -> ZPoly {
     }
 }
 
-#[allow(dead_code)] // Used directly by unit tests for custom factor lists.
+#[allow(dead_code, reason = "retained for diagnostics, verification, or tests")] // Used directly by unit tests for custom factor lists.
 fn decompose_proper(
     remainder: &[BigRational],
     denominator: &[BigRational],

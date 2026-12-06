@@ -295,7 +295,8 @@ fn solved(args: &[f64]) -> Option<Arc<Solved>> {
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "precision/range checked by caller invariants"
 )]
 fn index(m: f64) -> Option<usize> {
     if (1.0..=1e4).contains(&m) && m.fract() == 0.0 {

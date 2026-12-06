@@ -920,7 +920,7 @@ impl Ctx<'_> {
     }
 
     /// Nodal values from Legendre coefficients (per-element layout `[node]`).
-    #[allow(clippy::wrong_self_convention)] // inverse of `to_modal`, follows the 1D/2D solver
+    #[allow(clippy::wrong_self_convention, reason = "intentional lint suppression")] // inverse of `to_modal`, follows the 1D/2D solver
     fn from_modal(
         &self,
         c: &[f64],
@@ -1343,7 +1343,10 @@ impl Ctx<'_> {
     /// stored at `cands[k * stride ..]`, using the 1D Zhong–Shu oscillation
     /// indicator. `out` receives the reconstructed values; `shifts`, `d1`,
     /// `d2` and `omegas` are caller-provided scratch buffers.
-    #[allow(clippy::too_many_arguments)] // small numerical kernel kept allocation-free
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )] // small numerical kernel kept allocation-free
     fn weno_combine(
         &self,
         cands: &[f64],

@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports)] // Checked family method declarations.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Checked family method declarations.
 use super::super::codecs::IfsPoints;
 use super::super::codecs::ifs_work_budget;
 use super::*;

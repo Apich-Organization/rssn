@@ -363,6 +363,10 @@ impl Fiber {
     }
 
     /// Exact interval of a Laurent expansion in the chosen uniformizer.
+    #[allow(
+        dead_code,
+        reason = "Laurent jet inspection helper for normalized places"
+    )]
     pub(in super::super) fn jet(
         &self,
         curve: &Curve,
@@ -413,6 +417,7 @@ impl Fiber {
 
     /// Replays fiber coverage and all requested Laurent coefficients of
     /// `f dx`. For a residue, request `[-1, 0)`.
+    #[allow(dead_code, reason = "differential jet replay helper")]
     pub(in super::super) fn check_differential_jet(
         &self,
         curve: &Curve,
@@ -430,6 +435,7 @@ impl Fiber {
 
     /// Checks the entire fiber, then checks the exact requested interval.
     /// A shorter vector or a shifted interval never proves missing zeros.
+    #[allow(dead_code, reason = "Laurent jet replay helper")]
     pub(in super::super) fn check_jet(
         &self,
         curve: &Curve,

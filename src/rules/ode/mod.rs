@@ -2452,7 +2452,10 @@ type Rhs<'a> = &'a dyn Fn(f64, &[f64], &mut [f64]);
 
 /// Integrates with Radau IIA(5) and the compiled symbolic Jacobian;
 /// returns the final state and the number of steps.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn stiff(
     graph: &mut Graph,
     terms: &[NodeId],

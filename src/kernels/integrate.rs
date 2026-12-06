@@ -212,7 +212,10 @@ fn scaled_simpson_estimate(
 
 // The individual f64 parameters let a recursive call pass the inherited
 // samples and panel data directly. Each split evaluates only its new nodes.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn refine_simpson(
     f: &impl Fn(f64) -> f64,
     a: f64,
@@ -647,7 +650,7 @@ fn gk15(
 /// caller can tell a converged result from an exhausted budget.
 /// Reversing the limits negates the integral. Non-finite integrand values
 /// are propagated to the result rather than treated as zero.
-#[allow(clippy::float_cmp)] // exact comparison against a sentinel / integer-valued input is intended
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn gauss_kronrod(
     f: impl Fn(f64) -> f64,
     a: f64,

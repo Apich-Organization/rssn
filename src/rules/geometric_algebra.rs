@@ -125,7 +125,7 @@ enum Product {
 /// them; grades, reverses and duals preserve the dimension of the
 /// multivector, while `ga_exp` is a power series and `ga_apply_versor`
 /// returns the dimension of the acted-on multivector.
-#[allow(clippy::missing_const_for_fn)]
+#[allow(clippy::missing_const_for_fn, reason = "intentional lint suppression")]
 fn request_rule(request: Request) -> DimRule {
     match request {
         | Request::Scalar
@@ -887,7 +887,10 @@ impl Ga {
         Some((x, y))
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn compute(
         &self,
         cx: &mut Cx<'_>,

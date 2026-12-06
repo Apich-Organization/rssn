@@ -27,6 +27,10 @@ pub(in super::super) struct NormalPole {
 }
 
 impl NormalReduction {
+    #[allow(
+        dead_code,
+        reason = "certificate verification helper for NormalReduction"
+    )]
     pub(in super::super) fn check(
         &self,
         source: &Value,

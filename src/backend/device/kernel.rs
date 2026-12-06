@@ -507,7 +507,10 @@ impl KernelIr {
     ///
     /// # Errors
     /// [`DeviceError::InvalidKernel`].
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     pub fn analyse(&self) -> Result<Analysis, DeviceError> {
         let bad = |why: String| Err(DeviceError::InvalidKernel(why));
         if self.outputs.is_empty() {
@@ -735,7 +738,10 @@ impl KernelIr {
     /// `cols`: the semantics of the whole IR, fold included. `analysis` must
     /// come from [`KernelIr::analyse`] of this program; `out` receives one
     /// value per output.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )]
     pub fn eval_at(
         &self,
         analysis: &Analysis,
@@ -847,7 +853,11 @@ impl KernelIr {
     }
 
     /// Computes register `d`.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "solver/kernel signature matches mathematical parameterization"
+    )]
     #[inline]
     fn step(
         &self,
@@ -924,7 +934,10 @@ impl KernelIr {
                 };
                 Val::Num(f64::from(u8::from(r)))
             },
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             | KernelOp::ToNum(a) => Val::Num(i(a) as f64),
             | KernelOp::ToIdx(a) => Val::Idx(num_to_idx(g(a))),
             | KernelOp::Load(col, at) => Val::Num(cols.get(col as usize, i(at))),
@@ -956,7 +969,10 @@ pub fn num_to_idx(x: f64) -> i64 {
         return 0;
     }
     let t = x.trunc().clamp(f64::from(i32::MIN), f64::from(i32::MAX));
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     {
         t as i64
     }
@@ -972,7 +988,7 @@ pub fn select_is_true(c: f64) -> bool {
 /// A comparison as `1.0` / `0.0` (`!=` is true for NaN operands).
 #[inline]
 #[must_use]
-#[allow(clippy::float_cmp)] // exact IEEE comparison is the semantics of the shader ops
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact IEEE comparison is the semantics of the shader ops
 pub fn cmp_value(
     c: Cmp,
     a: f64,
@@ -1005,7 +1021,11 @@ pub fn gather_slot(
     if !(0.0..=1.0e18).contains(&offset) {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let slot = (base as usize).checked_add(offset as usize)?;
     (slot < inputs).then_some(slot)
 }
@@ -1047,7 +1067,10 @@ impl KernelBuilder {
             | KernelOp::Rows => Some((4, 0)),
             | KernelOp::Len(i) => Some((5, u64::from(i))),
             | KernelOp::Inner => Some((6, 0)),
-            #[allow(clippy::cast_sign_loss)]
+            #[allow(
+                clippy::cast_sign_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             | KernelOp::IConst(c) => Some((7, c as u64)),
             | _ => None,
         };

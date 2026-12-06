@@ -39,7 +39,10 @@ impl Complex {
 
     /// `self * other`.
     #[must_use]
-    #[allow(clippy::should_implement_trait)] // Named scalar ABI operation rather than a trait implementation.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "intentional lint suppression"
+    )] // Named scalar ABI operation rather than a trait implementation.
     pub fn mul(
         self,
         other: Self,
@@ -58,7 +61,10 @@ impl Complex {
     /// componentwise formula.
     #[must_use]
     #[inline]
-    #[allow(clippy::should_implement_trait)] // Named scalar ABI operation rather than a trait implementation.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "intentional lint suppression"
+    )] // Named scalar ABI operation rather than a trait implementation.
     pub fn div(
         self,
         other: Self,
@@ -182,7 +188,7 @@ fn scaled_sqrt_component(
 }
 
 /// A nonzero result marks a component outside the direct-formula range.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn outside_product_range(value: f64) -> u64 {
     let magnitude = value.to_bits() & 0x7fff_ffff_ffff_ffff;
     // The leading biased exponent bits 011 and 100 cover exponents -255
@@ -308,7 +314,7 @@ fn quotient(
 }
 
 /// Computes the quotient without materializing the products at the input scale.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 #[cold]
 fn divide_outside_product_range(
     numerator: Complex,

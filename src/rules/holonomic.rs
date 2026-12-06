@@ -250,7 +250,7 @@ fn poly_term(
 
 /// A truth value as the kernel's boolean literal (what the dynamic ABI
 /// returns as `Value::Bool`).
-#[allow(clippy::unnecessary_wraps)]
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
 fn truth(
     graph: &mut Graph,
     value: bool,

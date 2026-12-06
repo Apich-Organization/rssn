@@ -207,11 +207,22 @@ pub(super) fn robin_families(
                 // is written exactly: its projection integrals then close.
                 let exact = exact_value(cx, placeholder).and_then(|v| {
                     (1..=12_i64).find_map(|q| {
-                        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_precision_loss,
+                            clippy::cast_possible_truncation,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         let scaled = (v * q as f64).round();
-                        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_precision_loss,
+                            clippy::cast_possible_truncation,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         let close = (v * q as f64 - scaled).abs() < 1e-9;
-                        #[allow(clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         close.then_some((scaled as i64, q))
                     })
                 });
@@ -669,7 +680,11 @@ fn annulus_negative_mode(
 
 /// The modes of an annulus `a < r < b` for the Bessel order `nu` (the
 /// disk: the angular index; the ball: `l + 1/2`), `sphere` for a shell.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub(super) fn annulus_families(
     cx: &mut Cx<'_>,
     r: NodeId,
@@ -1160,7 +1175,10 @@ pub(super) fn cylinder_integral(
     if (nu2_float - nu2_float.round()).abs() > 1e-9 || nu2_float.abs() > 1e6 {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let nu2 = nu2_float.round() as i64;
     let r_symbol = cx.graph.symbol_of(r)?;
     // h as a polynomial in r.
@@ -1233,7 +1251,11 @@ pub(super) fn cylinder_integral(
 /// evanescent (`k² < 0`: Macdonald functions) solution of `Δu + k² u = 0`
 /// outside a disk or ball for the angular index `index`, normalised so
 /// that `p ρ(R) + q ρ'(R) = 1`.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub(super) fn exterior_profile(
     cx: &mut Cx<'_>,
     r: NodeId,

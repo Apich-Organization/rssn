@@ -1,6 +1,9 @@
 //! Geometric and range regressions for prepared ray-triangle intersections.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "invariant guaranteed by preceding validation"
+)]
 
 use rssn::kernels::computer_graphics::Point3D;
 use rssn::kernels::computer_graphics::PreparedTriangle;

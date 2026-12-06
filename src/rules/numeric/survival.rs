@@ -95,7 +95,10 @@ fn counts(values: Vec<usize>) -> Data {
         values
             .into_iter()
             .map(|value| {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let scaled = value as f64;
                 scaled
             })

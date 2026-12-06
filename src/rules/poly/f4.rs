@@ -66,7 +66,8 @@
 #![allow(
     clippy::single_call_fn,
     clippy::too_many_lines,
-    clippy::too_many_arguments
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 
 use std::collections::BTreeMap;
@@ -1249,7 +1250,8 @@ pub(super) mod common {
         clippy::too_many_lines,
         clippy::too_many_arguments,
         clippy::indexing_slicing,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "solver/kernel signature matches mathematical parameterization"
     )]
 
     use std::cmp::Ordering;

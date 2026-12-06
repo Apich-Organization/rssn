@@ -73,7 +73,7 @@ fn attach_dim_rules(
 
 /// `p * x - f`: the Legendre transform scales like `p * x` (which equals
 /// `f` along the transform).
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_legendre_transform(
     _ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -1915,7 +1915,7 @@ impl Kernel for Minimize {
 }
 
 /// Bounds of a box `list(list(lo, hi), ...)`.
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn bounds(
     cx: &mut Cx<'_>,
     node: NodeId,

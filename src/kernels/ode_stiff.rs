@@ -556,7 +556,10 @@ const STIFF_PAR_MIN_N: usize = 64;
 /// # Errors
 /// As [`radau_with`].
 #[deprecated(note = "use `radau_with` with `RadauOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn radau<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     jac: Option<&JacobianFn<'_>>,
@@ -1540,7 +1543,10 @@ pub fn bdf_with_par<F: Fn(f64, &[f64], &mut [f64]) + Sync>(
 /// # Errors
 /// As [`bdf_with`].
 #[deprecated(note = "use `bdf_with` with `BdfOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn bdf_ex<F: Fn(f64, &[f64], &mut [f64])>(
     f: F,
     jac: Option<&JacobianFn<'_>>,

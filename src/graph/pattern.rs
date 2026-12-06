@@ -677,7 +677,10 @@ impl Pat {
     /// search runs on one goal stack and one assignment arena kept in
     /// `scratch`, which a caller matching one pattern against many nodes
     /// reuses. Only a completed match allocates (its substitution).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     pub fn matches_into<'p>(
         &'p self,
         graph: &Graph,
@@ -906,7 +909,10 @@ impl<'p> Matcher<'_, '_, '_> {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scheduler and matcher helpers thread explicit graph state"
+    )]
     fn place(
         &mut self,
         pats: &'p [Pat],

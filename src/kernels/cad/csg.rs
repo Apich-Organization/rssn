@@ -789,7 +789,10 @@ fn eliminate_t_junctions(
 
 /// Returns all vertex indices strictly in the interior of directed edge `u -> v`,
 /// ordered by increasing parameter `t` from `u` to `v`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn edge_interior_splits(
     u: usize,
     v: usize,

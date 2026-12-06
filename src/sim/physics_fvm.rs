@@ -1136,7 +1136,10 @@ pub struct SweState2D {
 ///
 /// # Errors
 /// For a length mismatch or non-positive step sizes.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_shallow_water_2d(
     initial_h: &[f64],
     initial_hu: &[f64],
@@ -1276,7 +1279,10 @@ pub struct SweState3D {
 ///
 /// # Errors
 /// For a length mismatch or non-positive step sizes.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn solve_shallow_water_3d(
     initial_h: &[f64],
     initial_hu: &[f64],

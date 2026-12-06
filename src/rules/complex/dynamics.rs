@@ -248,5 +248,5 @@ fn signed_neg_binom(
     num / den
 }
 
-#[allow(non_camel_case_types)]
+#[allow(non_camel_case_types, reason = "intentional lint suppression")]
 type usize_or_i64 = i64;

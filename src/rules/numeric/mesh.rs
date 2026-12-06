@@ -147,7 +147,10 @@ fn triangles_out(triangles: Vec<[usize; 3]>) -> Data {
                     corners
                         .into_iter()
                         .map(|index| {
-                            #[allow(clippy::cast_precision_loss)]
+                            #[allow(
+                                clippy::cast_precision_loss,
+                                reason = "precision/range checked by caller invariants"
+                            )]
                             let value = index as f64;
                             value
                         })
@@ -178,7 +181,10 @@ fn delaunay_3d(args: &[Data]) -> Option<Data> {
                             corners
                                 .into_iter()
                                 .map(|index| {
-                                    #[allow(clippy::cast_precision_loss)]
+                                    #[allow(
+                                        clippy::cast_precision_loss,
+                                        reason = "precision/range checked by caller invariants"
+                                    )]
                                     let value = index as f64;
                                     value
                                 })

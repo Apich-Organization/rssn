@@ -1362,7 +1362,7 @@ impl Lie {
     /// through the derived series of `r` (Whitehead's lemma makes each lift
     /// a linear problem).
     #[must_use]
-    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::needless_range_loop, reason = "intentional lint suppression")]
     pub fn levi(&self) -> Option<(QMat, QMat)> {
         let n = self.n;
         let radical = self.radical();

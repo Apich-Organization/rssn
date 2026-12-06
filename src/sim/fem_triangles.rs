@@ -202,7 +202,10 @@ impl TriMesh {
             }
         }
         // Bisect recursively along the longest marked edge.
-        #[allow(clippy::items_after_statements)] // a recursive helper local to refinement
+        #[allow(
+            clippy::items_after_statements,
+            reason = "intentional lint suppression"
+        )] // a recursive helper local to refinement
         fn bisect(
             t: [usize; 3],
             split: &HashMap<(usize, usize), usize>,

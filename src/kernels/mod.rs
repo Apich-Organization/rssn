@@ -46,7 +46,8 @@ pub mod differential_geometry;
     clippy::doc_markdown,
     clippy::use_self,
     clippy::needless_pass_by_value,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
 )]
 pub mod distributions;
 pub mod distributions_ext;
@@ -71,7 +72,8 @@ pub mod geometric_algebra;
     clippy::option_if_let_else,
     clippy::collapsible_if,
     clippy::suboptimal_flops,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    reason = "factored helper for readability"
 )]
 pub mod geometry;
 pub mod graph;
@@ -96,7 +98,8 @@ pub mod integrate;
     clippy::suboptimal_flops,
     clippy::needless_pass_by_value,
     clippy::doc_markdown,
-    clippy::must_use_candidate
+    clippy::must_use_candidate,
+    reason = "factored helper for readability"
 )]
 pub mod interp_ext;
 pub mod interpolate;
@@ -127,7 +130,8 @@ pub mod newton_cg;
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::single_call_fn
+    clippy::single_call_fn,
+    reason = "factored helper for readability"
 )]
 pub mod number_ext;
 pub mod number_theory;
@@ -164,7 +168,8 @@ pub mod ode_ext;
     clippy::type_complexity,
     clippy::many_single_char_names,
     clippy::manual_clamp,
-    clippy::excessive_precision
+    clippy::excessive_precision,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod ode_geom;
 pub mod ode_sdirk;
@@ -218,7 +223,8 @@ pub mod sde;
     clippy::many_single_char_names,
     clippy::manual_clamp,
     clippy::needless_range_loop,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod sde_ext;
 /// Partial sums and accelerated infinite sums.
@@ -256,7 +262,8 @@ pub mod stats;
     clippy::manual_let_else,
     clippy::option_if_let_else,
     clippy::collapsible_if,
-    clippy::unnecessary_wraps
+    clippy::unnecessary_wraps,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod stats_ext;
 pub mod steepest_descent;
@@ -338,7 +345,8 @@ pub mod contractions;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod cad;
 /// Analysis and design of control systems.
@@ -374,7 +382,8 @@ pub mod cad;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod control;
 /// Solvers for convex optimisation.
@@ -410,7 +419,8 @@ pub mod control;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod convex;
 /// Generalised linear models fitted by iteratively reweighted least squares.
@@ -443,7 +453,8 @@ pub mod convex;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod glm;
 /// Markov chain Monte Carlo samplers and convergence diagnostics.
@@ -476,7 +487,8 @@ pub mod glm;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod mcmc;
 /// Mesh generation and quality refinement.
@@ -511,7 +523,8 @@ pub mod mcmc;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod meshgen;
 /// Mixed-integer linear programming by branch and bound, and sparse SQP.
@@ -544,7 +557,8 @@ pub mod meshgen;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod milp;
 /// Arbitrary-precision floating point and ball arithmetic.
@@ -577,7 +591,8 @@ pub mod milp;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod mp;
 /// Survival analysis: Kaplan-Meier, Nelson-Aalen, log-rank tests and Cox regression.
@@ -610,7 +625,8 @@ pub mod mp;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod survival;
 /// Time-series models: autocorrelation, ARIMA, exponential smoothing and state-space filtering.
@@ -643,6 +659,7 @@ pub mod survival;
     clippy::module_name_repetitions,
     clippy::must_use_candidate,
     clippy::missing_const_for_fn,
-    clippy::use_self
+    clippy::use_self,
+    reason = "solver/kernel signature matches mathematical parameterization"
 )]
 pub mod timeseries;

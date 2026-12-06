@@ -421,7 +421,10 @@ fn replace_displacement_rows(
 /// Assembly and solve shared by [`solve`] and [`solve_heterogeneous`]:
 /// `mat_at` is sampled at every quadrature point; when `per_cell_c` is set the
 /// constitutive matrix at each cell centroid is stored for stress recovery.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn solve_with_material<'a>(
     space: &'a FemSpace,
     model: Model,

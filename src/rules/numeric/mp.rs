@@ -248,7 +248,10 @@ fn mp_complex_ball(args: &[Data]) -> Option<Data> {
 fn mp_digits(args: &[Data]) -> Option<Data> {
     let value = text(args, 0)?;
     let places = reason(0, mp::digits_of(value))?;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let scalar = places as f64;
     num(scalar)
 }

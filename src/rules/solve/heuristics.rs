@@ -564,7 +564,10 @@ fn lambert(
 
 /// `α + β x^m e^{dx+e} = 0` and `α x^m + γ e^{dx+e} = 0` for an integer
 /// `m >= 2`: taking `m`-th roots leaves `x e^{s x} = c`, so `x = W(s c)/s`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn power_exponential(
     graph: &mut Graph,
     pattern: &[(u32, u32)],

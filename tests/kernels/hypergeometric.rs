@@ -1,7 +1,7 @@
 //! Tests for complex-parameter pFq, 2F1, 1F1 and Tricomi U.
 
 // Reference values are printed with the digits mpmath gives; the extra digits are harmless.
-#![allow(clippy::excessive_precision)]
+#![allow(clippy::excessive_precision, reason = "intentional lint suppression")]
 
 use num_complex::Complex64;
 use rssn::kernels::hypergeometric::HypError;
@@ -292,7 +292,7 @@ fn convergence_acceleration_at_unit_argument() {
     assert!(hyp2f1_cplx(b, b, c(-2.0, 0.0), c(0.3, 0.0)).is_nan());
 }
 
-#[allow(clippy::approx_constant)] // `f64::consts::EULER_GAMMA` is unstable
+#[allow(clippy::approx_constant, reason = "intentional lint suppression")] // `f64::consts::EULER_GAMMA` is unstable
 fn e1_series(z: C) -> C {
     // E1(z) = -gamma - ln z - sum_{k>=1} (-z)^k / (k k!)
     let mut s = c(0.0, 0.0);
@@ -645,7 +645,11 @@ fn tricomi_u_with_large_real_parameters_matches_mpmath() {
 }
 
 #[test]
-#[allow(clippy::type_complexity, clippy::excessive_precision)]
+#[allow(
+    clippy::type_complexity,
+    clippy::excessive_precision,
+    reason = "intentional lint suppression"
+)]
 fn tricomi_u_with_large_complex_parameters_in_the_left_half_plane_matches_mpmath() {
     // R8: |a| from 60 to 100 (complex, Re a >= 0) against mpmath at 60 digits, z in the
     // left half plane and on the imaginary axis. Before the step limit for large
@@ -1607,7 +1611,7 @@ fn kummer_wronskian_with_large_parameters() {
 }
 
 #[test]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")]
 fn kummer_small_argument_with_a_large_numerator() {
     // |z| <= 1/2 with |a| >> |b|: the terms of the series grow by |a z| / |b|
     // before they decay, which costs that many digits in the direct sum. The

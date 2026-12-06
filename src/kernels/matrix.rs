@@ -1171,7 +1171,10 @@ impl<T: Field> Matrix<T> {
     /// This function will return an error if:
     /// - The matrix is not square.
     /// - The matrix is singular or reduction fails.
-    #[allow(clippy::suspicious_operation_groupings)]
+    #[allow(
+        clippy::suspicious_operation_groupings,
+        reason = "intentional lint suppression"
+    )]
     pub fn determinant_block(&self) -> Result<T, String> {
         if self.rows != self.cols {
             return Err("Matrix must \

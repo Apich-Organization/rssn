@@ -8,7 +8,7 @@ fn permutation_rows(rows: Vec<Vec<u32>>) -> Vec<Vec<usize>> {
         .map(|row| row.into_iter().map(|v| v as usize).collect())
         .collect()
 }
-#[allow(clippy::indexing_slicing)] // Called only after exact CodecExport arity validation.
+#[allow(clippy::indexing_slicing, reason = "indices and arithmetic are bounded by validated dimensions")] // Called only after exact CodecExport arity validation.
 fn native_discrete_preflight(
     name: &str,
     args: &[Value],

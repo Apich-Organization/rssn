@@ -409,7 +409,10 @@ pub fn solve_socp(
 }
 
 /// Fills the primal, equality and dual residuals at `(x, s, y, nu)`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn residual_vectors(
     c: &[f64],
     g: &[Vec<f64>],
@@ -688,7 +691,10 @@ fn jordan_inv_apply(
 
 /// Solves for `(dx, ds, dy, dnu)` given a pre-factored KKT matrix and scaled
 /// complementarity target `W^{-1} ds + W dy = ds_target`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn solve_direction_with_lu(
     lu: &dense::Lu,
     blocks: &[Block],

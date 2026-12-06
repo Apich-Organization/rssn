@@ -599,7 +599,10 @@ pub fn matmul(
     device.copy(a, 0, &mut joined, 0, a.len())?;
     device.copy(b, 0, &mut joined, a.len(), b.len())?;
     let kernel = device.compile(&matmul_kernel()?)?;
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let params = [n as f64];
     device.launch_cols(&*kernel, m * n, &joined, &[m * k, k * n], &params, c)
 }
@@ -651,7 +654,11 @@ pub struct Ensemble {
 /// # Errors
 /// [`DeviceError::InvalidKernel`] when `rhs` is not an ODE right-hand side
 /// for `n_state` variables (see [`super::rk4_step`]).
-#[allow(clippy::too_many_lines, clippy::many_single_char_names)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 pub fn dopri5_step(
     rhs: &KernelIr,
     n_state: usize,

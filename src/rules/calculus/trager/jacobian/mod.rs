@@ -56,6 +56,10 @@ pub(crate) enum Error {
     /// The proposed prime or its smooth model could not be admitted.
     NotGoodReduction,
     /// Both proposed places have the same residual characteristic.
+    #[allow(
+        dead_code,
+        reason = "retained for TorsionBound characteristic mismatch diagnostics"
+    )]
     SameCharacteristic,
     /// Work budget or enumerator representation exhausted.
     Budget,
@@ -366,16 +370,19 @@ impl JacobianOrder {
     }
 
     /// The exact reduced Jacobian group order.
+    #[allow(dead_code, reason = "certificate inspection getter")]
     pub(crate) const fn order(&self) -> &BigUint {
         &self.order
     }
 
     /// The counts over the first `g` residue field extensions.
+    #[allow(dead_code, reason = "certificate inspection getter")]
     pub(crate) fn counts(&self) -> &[u64] {
         &self.counts
     }
 
     /// Coefficients of the zeta numerator in increasing degree.
+    #[allow(dead_code, reason = "certificate inspection getter")]
     pub(crate) fn numerator(&self) -> &[BigInt] {
         &self.numerator
     }
@@ -393,6 +400,10 @@ pub(crate) struct TorsionBound {
 
 impl TorsionBound {
     /// Builds both order certificates on the same characteristic-zero model.
+    #[allow(
+        dead_code,
+        reason = "torsion-bound certificate constructor retained for algebraic integration"
+    )]
     pub(crate) fn prove(
         model: &KummerModel,
         first: PrimePlace,

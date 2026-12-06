@@ -2608,7 +2608,12 @@ fn poly_lcm(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "invariant guaranteed by preceding validation"
+    )]
 
     use super::*;
     use crate::kernels::qlinalg;

@@ -375,7 +375,10 @@ impl SimplexMesh {
         }
         // Bisection order: longest split edge first (ties by vertex pair), so
         // the same order is used from both sides of every face.
-        #[allow(clippy::items_after_statements)] // recursive helper local to the refinement
+        #[allow(
+            clippy::items_after_statements,
+            reason = "intentional lint suppression"
+        )] // recursive helper local to the refinement
         fn bisect(
             cell: &[usize],
             split: &HashMap<(usize, usize), usize>,
@@ -1432,7 +1435,7 @@ struct ResidualFace {
     weight: ResidualSquare,
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn residual_cell_gradients(
     dim: usize,
     map: &ResidualMap,
@@ -1485,7 +1488,7 @@ fn residual_cell_gradients(
     Ok((gradients, measure))
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn residual_face_geometry(
     dim: usize,
     map: &ResidualMap,
@@ -1850,7 +1853,7 @@ impl SimplexResidualEstimator {
     }
 }
 
-#[allow(clippy::single_call_fn)]
+#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
 fn residual_faces(mesh: &SimplexMesh) -> Result<Vec<ResidualFace>, String> {
     let dim = mesh.dim;
     if dim == 1 {
@@ -1935,7 +1938,10 @@ pub type Adaptive = (FemSpace, Vec<f64>, Vec<(usize, f64)>);
 /// # Errors
 /// If `degree` is not 1 or 2, `theta` is outside `(0, 1]`, `max_steps` is
 /// zero, or one of the solves fails.
-#[allow(clippy::too_many_arguments)] // mirrors `solve_static` plus the adaptive controls
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // mirrors `solve_static` plus the adaptive controls
 pub fn solve_adaptive(
     mesh: &SimplexMesh,
     prob: &FemProblem<'_>,
@@ -1962,7 +1968,10 @@ pub fn solve_adaptive(
 ///
 /// # Errors
 /// As [`solve_adaptive`].
-#[allow(clippy::too_many_arguments)] // same controls as `solve_adaptive`
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // same controls as `solve_adaptive`
 pub fn solve_adaptive_var(
     mesh: &SimplexMesh,
     prob: &FemProblemVar<'_>,
@@ -1985,7 +1994,10 @@ pub fn solve_adaptive_var(
     )
 }
 
-#[allow(clippy::too_many_arguments)] // same controls as `solve_adaptive`
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // same controls as `solve_adaptive`
 fn solve_adaptive_data(
     mesh: &SimplexMesh,
     prob: &Data<'_>,
@@ -2036,7 +2048,10 @@ fn solve_adaptive_data(
 ///
 /// # Errors
 /// Invalid state/control data, incompatible boundary conditions, or failed linear solve.
-#[allow(clippy::too_many_arguments)] // Explicit restart state and physical time.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // Explicit restart state and physical time.
 pub fn heat_step(
     space: &FemSpace,
     prob: &FemProblem<'_>,
@@ -2056,7 +2071,10 @@ pub fn heat_step(
 ///
 /// # Errors
 /// Invalid nodal source/state data, controls, boundary data, or linear solve.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn heat_step_nodal_source(
     space: &FemSpace,
     prob: &FemProblem<'_>,
@@ -2085,7 +2103,10 @@ pub fn heat_step_nodal_source(
         Some((before, after)),
     )
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn heat_step_source_data(
     space: &FemSpace,
     prob: &FemProblem<'_>,

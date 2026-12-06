@@ -156,7 +156,7 @@ pub(super) fn advance_row<const VOLUME: bool>(
         simd.avx2 && simd.fma
     } {
         // SAFETY: the probed CPU supports both target features.
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
         unsafe {
             avx::<VOLUME>(rows, out, grid.courant2);
         };

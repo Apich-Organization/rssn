@@ -31,7 +31,7 @@ impl std::error::Error for ExactError {}
 ///
 /// # Errors
 /// Returns [`ExactError::Shape`] for inconsistent dimensions or size overflow.
-#[allow(clippy::type_complexity)] // Three named matrix factors preserve the established API.
+#[allow(clippy::type_complexity, reason = "intentional lint suppression")] // Three named matrix factors preserve the established API.
 pub fn lu_exact(
     n: usize,
     a: &[BigRational],

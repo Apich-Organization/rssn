@@ -236,7 +236,10 @@ impl Control {
 // The stochastic allocation uses a finite q-moment: q=2 for Brownian noise and
 // q<alpha for stable noise. The drift allocation scales linearly with time.
 // These are local coupled-error estimates, not a certified global error bound.
-#[allow(clippy::too_many_arguments)] // explicit state, noise and schedule inputs stay in one numerical step contract
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // explicit state, noise and schedule inputs stay in one numerical step contract
 fn segment<S, D>(
     control: &mut Control,
     tree: &NoiseTree,
@@ -330,7 +333,10 @@ const fn method_scheme(method: Method) -> Option<DriftImplicitScheme> {
         | _ => None,
     }
 }
-#[allow(clippy::too_many_arguments)] // explicit state, noise and schedule inputs stay in one numerical step contract
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // explicit state, noise and schedule inputs stay in one numerical step contract
 fn brownian_step<D, F>(
     drift: &D,
     diffusion: &F,
@@ -861,7 +867,10 @@ where
     })
 }
 
-#[allow(clippy::too_many_arguments)] // explicit state, noise and schedule inputs stay in one numerical step contract
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // explicit state, noise and schedule inputs stay in one numerical step contract
 pub(super) fn prescribed_step<D, F>(
     drift: &D,
     diffusion: &F,

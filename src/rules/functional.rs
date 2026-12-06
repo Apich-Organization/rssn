@@ -235,7 +235,7 @@ dim_powers_rule!(dim_fredholm_eigenvalues, 0: 1, 1: 1, 2: 1);
 /// The norm order is taken from the graph when it is an exact rational;
 /// a symbolic order has no exponent representable in the dimension algebra
 /// here, so the result is reported as unknown rather than guessed.
-#[allow(clippy::unnecessary_wraps)] // DimRule::Custom signature
+#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")] // DimRule::Custom signature
 fn dim_lp_norm(
     ctx: &DimCtx<'_>,
     args: &[DimTerm],
@@ -715,7 +715,10 @@ fn gram_schmidt(
 // ----------------------------------------------------------------------
 
 /// `f + λ ∫_lower^upper K(x, t) y(t) dt` for a concrete `y(x)`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn iterate(
     cx: &mut Cx<'_>,
     algebra: OpAlgebra,
@@ -779,7 +782,10 @@ fn successive(
 
 /// Degenerate kernel `Σ a_i(x) b_i(t)`: with `c_k = ∫ b_k(t) y(t) dt`,
 /// `c_k - λ Σ_i c_i ∫ b_k a_i = ∫ b_k f`, a linear system.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn solve_degenerate(
     cx: &mut Cx<'_>,
     algebra: OpAlgebra,

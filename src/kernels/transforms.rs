@@ -391,7 +391,7 @@ fn split_real_spectrum(
     }
 }
 
-#[allow(clippy::needless_bitwise_bool)] // Eager boolean reductions allow vectorisation.
+#[allow(clippy::needless_bitwise_bool, reason = "intentional lint suppression")] // Eager boolean reductions allow vectorisation.
 fn inverse_real_scale(
     spectrum: &[Complex64],
     n: usize,

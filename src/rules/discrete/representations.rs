@@ -50,7 +50,8 @@
     clippy::needless_range_loop,
     clippy::float_cmp,
     clippy::cast_sign_loss,
-    clippy::manual_midpoint
+    clippy::manual_midpoint,
+    reason = "precision/range checked by caller invariants"
 )]
 
 use std::collections::HashMap;
@@ -517,7 +518,10 @@ impl CyclicLift {
 }
 
 /// The character table of the group with multiplication table `t`.
-#[allow(clippy::too_many_lines)] // one algorithm: constants, eigenvectors, degrees, lifting
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)] // one algorithm: constants, eigenvectors, degrees, lifting
 pub(crate) fn character_table(t: &Tab) -> Option<CharTable> {
     let n = t.n;
     let classes = t.classes();

@@ -616,7 +616,10 @@ fn roots_of(
                 let s = graph.int(sign);
                 let signed = build::mul(graph, &[s, offset]);
                 let point = build::add(graph, &[centre_node, signed]);
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let value = if discriminant.is_negative() {
                     Complex64::new(to_f(&centre), sign as f64 * root_d)
                 } else {
@@ -640,7 +643,10 @@ fn roots_of(
             let radius = build::pow(graph, modulus, exponent);
             let base_angle = i64::from(value.is_negative());
             let mut out = Vec::with_capacity(n);
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let r = to_f(&value.abs()).powf(1.0 / n as f64);
             for k in 0..n_i {
                 // angle = pi (base + 2k) / n
@@ -651,7 +657,10 @@ fn roots_of(
                 let angle = build::mul(graph, &[fraction, pi, unit]);
                 let rotation = build::call(graph, ops.exp, &[angle]);
                 let point = build::mul(graph, &[radius, rotation]);
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 let theta = std::f64::consts::PI * numerator as f64 / n as f64;
                 out.push((point, Complex64::from_polar(r, theta)));
             }
@@ -1002,7 +1011,10 @@ where
     for k in 0..v.len() {
         let (a, b) = (v[k], v[(k + 1) % v.len()]);
         for j in 1..=per_edge {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let t = j as f64 / per_edge as f64;
             let value = f(a + (b - a) * t);
             if !ok(value) {
@@ -1016,7 +1028,10 @@ where
             previous = value;
         }
     }
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     Some((winding / std::f64::consts::TAU).round() as i64)
 }
 
@@ -1079,8 +1094,14 @@ impl Analysis {
         Some(cx.simplify(value))
     }
 
-    #[allow(clippy::too_many_lines)]
-    #[allow(clippy::tuple_array_conversions)] // false positive: the tuple is a destructuring of separate values, not a conversion
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
+    #[allow(
+        clippy::tuple_array_conversions,
+        reason = "intentional lint suppression"
+    )] // false positive: the tuple is a destructuring of separate values, not a conversion
     fn compute(
         &self,
         cx: &mut Cx<'_>,
@@ -1676,7 +1697,10 @@ impl Analysis {
             );
             env.bind(ys, 0.47 - 0.29 * f64::from(k));
             for (j, &c) in constants.iter().enumerate() {
-                #[allow(clippy::cast_precision_loss)]
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 env.bind(c, 0.45 + 0.17 * j as f64);
             }
             let (Some(a), Some(b)) = (cx.graph.eval(first, &env), cx.graph.eval(second, &env))
@@ -1695,7 +1719,10 @@ impl Analysis {
     }
 
     /// Cuts of the principal branches occurring in `f`.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cohesive algorithm kept together for clarity"
+    )]
     fn branch_cut(
         &self,
         cx: &mut Cx<'_>,

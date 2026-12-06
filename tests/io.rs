@@ -435,7 +435,7 @@ fn circular_field_streamlines_stay_on_the_circle() {
 }
 
 #[test]
-#[allow(clippy::float_cmp)] // the uniform field integrates `y` exactly, so equality is the test
+#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // the uniform field integrates `y` exactly, so equality is the test
 fn uniform_field_streamlines_are_straight_lines() {
     let seeds = [(0.0, -0.5), (0.0, 0.5)];
     let paths =

@@ -1187,7 +1187,10 @@ where
 /// # Errors
 /// See [`imex_rk_with`].
 #[deprecated(note = "use `imex_rk_with` with `ImexOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn imex_rk<E, I>(
     f_ex: E,
     f_im: I,
@@ -1222,7 +1225,10 @@ where
 /// # Errors
 /// [`OdeError::Invalid`], [`OdeError::SolveFailed`], [`OdeError::NonFinite`],
 /// or [`OdeError::StepLimit`].
-#[allow(clippy::too_many_arguments)] // preserve the public IMEX signature
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // preserve the public IMEX signature
 pub fn imex_rk_adaptive<E, I>(
     f_ex: E,
     f_im: I,
@@ -1272,7 +1278,10 @@ where
 ///
 /// # Errors
 /// As [`imex_rk_with`] and [`imex_rk_adaptive`].
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 pub fn imex_rk_step_mode<E, I>(
     f_ex: E,
     f_im: I,
@@ -1759,7 +1768,10 @@ pub fn variational_lobatto_with<G: Fn(&[f64]) -> Vec<f64>>(
 /// # Errors
 /// See [`variational_lobatto_with`].
 #[deprecated(note = "use `variational_lobatto_with` with `VariationalOptions`")]
-#[allow(clippy::too_many_arguments)] // legacy signature kept as a thin wrapper
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // legacy signature kept as a thin wrapper
 pub fn variational_lobatto<G: Fn(&[f64]) -> Vec<f64>>(
     mass: &Mat,
     grad_v: G,

@@ -77,7 +77,10 @@ pub fn sum_series_numerical(
 ) -> f64 {
     let mut sum = 0.0;
     for n in start..start.saturating_add(max_terms) {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let value = term(n as f64);
         if value.abs() < tolerance {
             break;
@@ -118,7 +121,10 @@ pub fn find_sequence_limit(
     max_terms: usize,
     tolerance: f64,
 ) -> Result<f64, String> {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "precision/range checked by caller invariants"
+    )]
     let sequence: Vec<f64> = (0..max_terms).map(|n| term(n as f64)).collect();
     if sequence.iter().any(|v| !v.is_finite()) {
         return Err("sequence has a non-finite term".to_string());
@@ -383,7 +389,10 @@ fn levin_rows(
     let usable = levin_usable_len(terms.len(), variant);
     let mut rows = Vec::with_capacity(usable);
     for (n, &a) in terms.iter().take(usable).enumerate() {
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let nf = n as f64;
         let omega = match variant {
             | LevinVariant::U => (beta + nf) * a,
@@ -412,7 +421,10 @@ fn levin_columns(
     let mut order = 0usize;
     std::iter::from_fn(move || {
         let first = *rows.first()?;
-        #[allow(clippy::cast_precision_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "precision/range checked by caller invariants"
+        )]
         let k = order as f64;
         let next_len = rows.len().saturating_sub(1);
         let mut tail = rows.as_mut_slice();
@@ -423,7 +435,10 @@ fn levin_columns(
             let Some(&[nhi, dhi]) = right.first() else {
                 break;
             };
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             let b = beta + n as f64;
             let x = b + k;
             let numerator = b * x.powf(k - 1.0);

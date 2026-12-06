@@ -156,7 +156,10 @@ fn starts(
                     *seed = seed
                         .wrapping_mul(6_364_136_223_846_793_005)
                         .wrapping_add(1_442_695_040_888_963_407);
-                    #[allow(clippy::cast_precision_loss)]
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "precision/range checked by caller invariants"
+                    )]
                     let unit = (*seed >> 11) as f64 / (1_u64 << 53) as f64;
                     radius * (2.0 * unit - 1.0)
                 })

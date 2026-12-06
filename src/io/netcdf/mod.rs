@@ -954,7 +954,10 @@ fn encode_values(
         match nc_type {
             | NcType::F64 => out.extend_from_slice(&value.to_be_bytes()),
             | NcType::F32 => {
-                #[allow(clippy::cast_possible_truncation)]
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "precision/range checked by caller invariants"
+                )]
                 out.extend_from_slice(&(value as f32).to_be_bytes());
             },
             | other => {
@@ -991,7 +994,10 @@ fn encode_values(
                         if !(-2_147_483_648.0..=2_147_483_647.0).contains(&truncated) {
                             return Err(format!("value {value} does not fit in 32 bits"));
                         }
-                        #[allow(clippy::cast_possible_truncation)]
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "precision/range checked by caller invariants"
+                        )]
                         out.extend_from_slice(&(truncated as i32).to_be_bytes());
                     },
                 }

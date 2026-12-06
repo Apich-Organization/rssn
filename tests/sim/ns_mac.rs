@@ -295,7 +295,10 @@ struct CylinderStats {
 /// `seed` selects the symmetry-breaking initial condition: `0` none, `1` a
 /// mirror-symmetric (lift-free) strain field, `2` a localized vortex behind
 /// the body, `3`/`4` the vortex / nothing with the body offset by `0.3 D`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn cylinder_run(
     cpd: usize,
     (lx, ly): (f64, f64),

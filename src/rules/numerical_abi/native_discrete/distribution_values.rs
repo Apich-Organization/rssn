@@ -1,5 +1,5 @@
 //! Distribution enum specializations with explicit sample reference measures.
-#![allow(clippy::wildcard_imports)] // Shared typed method helpers.
+#![allow(clippy::wildcard_imports, reason = "intentional lint suppression")] // Shared typed method helpers.
 use super::*;
 use crate::kernels::distributions::Distribution;
 use crate::kernels::distributions::MultivariateDistribution;

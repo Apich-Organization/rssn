@@ -449,7 +449,10 @@ pub fn levin(
 /// A message when no pair of successive collocations agrees: typically a
 /// stationary point of the phase, or an integrand that is itself
 /// oscillatory.
-#[allow(clippy::too_many_arguments)] // flat signature mirroring `levin` plus the two stopping controls
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)] // flat signature mirroring `levin` plus the two stopping controls
 pub fn levin_adaptive(
     f: &dyn Fn(f64) -> f64,
     g: &dyn Fn(f64) -> f64,
@@ -487,7 +490,12 @@ pub fn levin_adaptive(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "invariant guaranteed by preceding validation"
+    )]
 
     use super::*;
 

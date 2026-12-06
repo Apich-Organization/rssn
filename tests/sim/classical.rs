@@ -1378,6 +1378,6 @@ mod strengthened {
     }
 
     // Keep the `Matrix` import used even when the eigenvector checks above change.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "retained for diagnostics, verification, or tests")]
     fn _assert_matrix_type(_: &Matrix<f64>) {}
 }

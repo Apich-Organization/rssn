@@ -476,7 +476,10 @@ pub(super) fn interval_families(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn radial_families(
     cx: &mut Cx<'_>,
     r: NodeId,
@@ -764,7 +767,11 @@ fn exp_of(
 
 /// The time dependence of one mode: `a₂ T'' + a₁ T' + s T + f = 0` with
 /// `T(0) = c0`, `T'(0) = c1`; for steady problems `T = −f/s`.
-#[allow(clippy::too_many_arguments, clippy::many_single_char_names)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::many_single_char_names,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn time_factor(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -1052,7 +1059,10 @@ fn vanishes_on_integers(
     for k in 0..5_u32 {
         for m in from..from + 14 {
             let mut env = sample_env(cx.graph, h, k);
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "precision/range checked by caller invariants"
+            )]
             env.bind(n_symbol, m as f64);
             match cx.graph.eval(h, &env) {
                 | Some(v) if v.is_finite() && v.abs() < 1e-9 => {},
@@ -1966,7 +1976,10 @@ enum Faces {
 /// `sinh(κ (L - ξ))/sinh(κ L)` across (Laplace's equation, Helmholtz-type
 /// operators), plus the expansion of the source with homogeneous ends.
 /// [`Faces::Other`] when the problem is not of this kind.
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "cohesive algorithm kept together for clarity"
+)]
 fn faces(
     cx: &mut Cx<'_>,
     p: &Problem,

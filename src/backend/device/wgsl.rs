@@ -98,7 +98,10 @@ impl KernelEmitter for WgslEmitter {
 /// A WGSL `f32` expression for a constant.
 #[must_use]
 pub fn f32_literal(c: f64) -> String {
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "precision/range checked by caller invariants"
+    )]
     let x = c as f32;
     if x.is_nan() {
         "bitcast<f32>(0x7fc00000u)".into()
