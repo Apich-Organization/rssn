@@ -520,6 +520,29 @@ struct ResidueAlgebra {
 }
 
 impl ResidueAlgebra {
+    pub(super) fn from_factor(
+        field: &Field,
+        factor: &[Value],
+    ) -> Exact<Self> {
+        let Layer::Algebraic { defining, .. } = field.0.as_ref() else {
+            return Err(FieldError::PresentationMismatch);
+        };
+        let base = field.base().ok_or(FieldError::PresentationMismatch)?;
+        let defining = defining
+            .iter()
+            .map(|c| {
+                let (num, _) = fraction_coordinates(c, base);
+                normal::remainder_mod(&num, factor)
+            })
+            .collect::<Exact<Vec<_>>>()?;
+        let residue = vec![Vec::new(); defining.len().saturating_sub(1)];
+        Ok(Self {
+            factor: factor.to_vec(),
+            defining,
+            residue,
+        })
+    }
+
     fn dimension(&self) -> usize {
         self.residue.len() * (self.factor.len() - 1)
     }

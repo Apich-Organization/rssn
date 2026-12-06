@@ -24,13 +24,12 @@ use num_traits::ToPrimitive;
 
 use super::Q;
 use super::elem::Coeff;
+use super::modular_linear;
 use super::poly;
 use super::rational_rde::RdeError;
 use super::rational_rde::{
     self,
 };
-use super::solve::null_vector_field;
-use super::solve::solve_field;
 use crate::rules::calculus::algebraic_field as x;
 use crate::rules::calculus::algebraic_field::Frac;
 use crate::rules::poly::univariate::QPoly;
@@ -655,8 +654,8 @@ impl<'a> BoundedSystem<'a> {
         Ok(())
     }
 
-    fn solve(mut self) -> Checked<Option<Vec<Frac>>> {
-        let solution = solve_field(&mut self.matrix, &mut self.rhs, self.columns);
+    fn solve(self) -> Checked<Option<Vec<Frac>>> {
+        let solution = modular_linear::solve_rational_system(&self.matrix, &self.rhs, self.columns);
         self.render(solution)
     }
 
@@ -675,7 +674,7 @@ impl<'a> BoundedSystem<'a> {
         }
         let mut rhs = vec![Q::zero(); self.columns + 1];
         rhs[self.columns] = Q::one();
-        let solution = solve_field(&mut transpose, &mut rhs, rows);
+        let solution = modular_linear::solve_rational_system(&transpose, &rhs, rows);
         if let Some(functional) = &solution
             && !self.check_functional(functional)?
         {
@@ -706,8 +705,11 @@ impl<'a> BoundedSystem<'a> {
         Ok(rhs == Q::one() && lhs.iter().all(num_traits::Zero::is_zero))
     }
 
-    fn nonzero(mut self) -> Checked<Option<Vec<Frac>>> {
-        let solution = check(null_vector_field(&mut self.matrix, self.columns))?;
+    fn nonzero(self) -> Checked<Option<Vec<Frac>>> {
+        let solution = check(modular_linear::null_vector_rational(
+            &self.matrix,
+            self.columns,
+        ))?;
         self.render(solution)
     }
 

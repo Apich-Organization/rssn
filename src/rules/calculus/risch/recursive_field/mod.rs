@@ -6,6 +6,7 @@
 
 mod admission;
 mod arithmetic;
+mod cache;
 mod constants;
 mod expression;
 mod factor;
@@ -61,12 +62,14 @@ enum Layer {
         base: Field,
         rate: Value,
         kind: Monomial,
+        cache: cache::SharedCache,
     },
     Algebraic {
         base: Field,
         defining: Polynomial,
         derivative: Polynomial,
         number_field: bool,
+        cache: cache::SharedCache,
     },
 }
 
@@ -115,6 +118,17 @@ impl PartialEq for Field {
 impl Eq for Field {}
 
 impl Field {
+    pub(super) fn ptr_id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    pub(super) fn cache(&self) -> Option<&cache::SharedCache> {
+        match self.0.as_ref() {
+            | Layer::Rationals => None,
+            | Layer::RationalFunction { cache, .. } | Layer::Algebraic { cache, .. } => Some(cache),
+        }
+    }
+
     pub(super) fn rationals() -> Self {
         Self(Arc::new(Layer::Rationals))
     }
@@ -150,10 +164,15 @@ impl Field {
         kind: Monomial,
     ) -> Exact<Self> {
         self.check(&rate)?;
+        let cache = self
+            .cache()
+            .cloned()
+            .unwrap_or_else(cache::new_shared_cache);
         Ok(Self(Arc::new(Layer::RationalFunction {
             base: self.clone(),
             rate,
             kind,
+            cache,
         })))
     }
 
@@ -216,11 +235,16 @@ impl Field {
         if !poly::is_zero(&relation) {
             return Err(FieldError::Arithmetic);
         }
+        let cache = self
+            .cache()
+            .cloned()
+            .unwrap_or_else(cache::new_shared_cache);
         Ok(Self(Arc::new(Layer::Algebraic {
             base: self.clone(),
             defining,
             derivative,
             number_field,
+            cache,
         })))
     }
 
@@ -267,7 +291,7 @@ impl Field {
 }
 
 impl Value {
-    fn field(&self) -> Option<&Field> {
+    pub(super) fn field(&self) -> Option<&Field> {
         match &self.0 {
             | Form::Fraction { field, .. } | Form::Algebraic { field, .. } => Some(field),
             | Form::Rational(_) | Form::Unfinished(_) => None,

@@ -39,6 +39,7 @@ pub(super) use riemann_roch::normalized_places::constant_field::split_constant_p
 
 pub(super) use syntax::Root;
 pub(super) use syntax::TragerDecision;
+pub(super) use syntax::TragerObstruction;
 pub(super) use syntax::analyze;
 pub(super) use syntax::find_root;
 pub(super) use syntax::fractional_power;

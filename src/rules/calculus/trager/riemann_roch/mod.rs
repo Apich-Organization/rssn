@@ -291,7 +291,7 @@ struct Problem<C> {
     matrix: SparseMat<C>,
 }
 
-impl<C: Clone + std::fmt::Debug + Eq> Problem<C> {
+impl<C: Clone + std::fmt::Debug + Eq + 'static> Problem<C> {
     fn new<F: Coefficients<Value = C>>(
         field: &F,
         h: &[C],
@@ -452,6 +452,32 @@ impl<C: Clone + std::fmt::Debug + Eq> Problem<C> {
         if self.matrix.rows >= columns
             && let Some(modular_rank) = modular_rank
         {
+            // When C = Q (indicated by modular_rank being provided), use our
+            // modular rank + Dixon lifting solver for the full nullspace.
+            let any_q_matrix: Option<&SparseMat<Q>> =
+                (&self.matrix as &dyn std::any::Any).downcast_ref();
+            if let Some(q_matrix) = any_q_matrix {
+                let (maybe_vec, witness_prime) =
+                    crate::rules::calculus::risch::modular_linear::solve_sparse_nullspace(q_matrix)
+                        .ok_or(Stop::Arithmetic)?;
+                checkpoint()?;
+                return match maybe_vec {
+                    | Some(vec) => {
+                        let any_vec: Box<dyn std::any::Any> = Box::new(vec);
+                        let coords = *any_vec.downcast::<Vec<C>>().map_err(|_| Stop::Arithmetic)?;
+                        if !self.satisfies(field, &coords) {
+                            return Err(Stop::Arithmetic);
+                        }
+                        Ok(LinearDecision::Found(coords))
+                    },
+                    | None => {
+                        Ok(LinearDecision::Empty(ZeroSpace {
+                            columns,
+                            witness_prime,
+                        }))
+                    },
+                };
+            }
             for prime in sparse_exact::word_primes().take(2) {
                 if modular_rank(&self.matrix, prime) == Some(columns) {
                     checkpoint()?;

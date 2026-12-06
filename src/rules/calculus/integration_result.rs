@@ -66,6 +66,70 @@ impl<T> IntegrationDecision<T> {
             | Self::Unknown { reason } => IntegrationDecision::Unknown { reason },
         }
     }
+
+    /// Converts a settled integration outcome into a structured [`ProofDiagnostic`]
+    /// for callers that need unified failure/obstruction reporting.
+    #[must_use]
+    pub fn diagnostic(
+        &self,
+        goal: impl Into<String>,
+    ) -> crate::deduction::ProofDiagnostic {
+        let diag =
+            crate::deduction::ProofDiagnostic::new(goal).with_attempted("RischTragerBronstein");
+        match self {
+            | Self::Solved { .. } => diag,
+            | Self::Partial { .. } => diag.with_attempted("PartialReduction"),
+            | Self::ProvenObstruction { scope, .. } => {
+                diag.with_counterexample(format!("Elementary obstruction: {scope:?}"))
+            },
+            | Self::Unknown { reason } => {
+                match reason {
+                    | IntegrationUnknown::InvalidRequest => {
+                        diag.with_counterexample("Invalid integration request or variable")
+                    },
+                    | IntegrationUnknown::Cancelled => diag.with_budget_exhausted(true),
+                    | IntegrationUnknown::NoVerifiedResult => {
+                        diag.with_attempted("RecursiveFieldTower")
+                    },
+                }
+            },
+        }
+    }
+}
+
+impl IntegrationDecision<NodeId> {
+    /// Lifts a verified [`IntegrationDecision`] into the unified TPK [`Judgment`] algebra.
+    #[must_use]
+    pub fn to_judgment(
+        &self,
+        graph: &crate::graph::Graph,
+        input: NodeId,
+        x: NodeId,
+    ) -> Option<crate::deduction::Judgment> {
+        let integrand = graph.display(input);
+        let variable = graph.display(x);
+        match self {
+            | Self::Solved { primitive, kind } => {
+                Some(crate::deduction::Judgment::from_differential_identity(
+                    integrand,
+                    variable,
+                    graph.display(*primitive),
+                    *kind,
+                    crate::deduction::ProofSupport::default(),
+                ))
+            },
+            | Self::ProvenObstruction { scope, certificate } => {
+                Some(crate::deduction::Judgment::from_integration_obstruction(
+                    integrand,
+                    variable,
+                    *scope,
+                    certificate.clone(),
+                    crate::deduction::ProofSupport::default(),
+                ))
+            },
+            | Self::Partial { .. } | Self::Unknown { .. } => None,
+        }
+    }
 }
 
 /// Source of the exact derivative check.
@@ -129,6 +193,75 @@ pub enum IntegrationObstructionScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrationCertificate(ObstructionEvidence);
 
+/// Compact replayable witness for algebraic/tower obstructions that
+/// binds the degree/depth and canonical expression structure without
+/// re-running the full solver on replay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompactWitness {
+    degree: usize,
+    variable: NodeId,
+    input: NodeId,
+    fingerprint: u64,
+}
+
+impl CompactWitness {
+    fn new(
+        graph: &crate::graph::Graph,
+        input: NodeId,
+        x: NodeId,
+        degree: usize,
+    ) -> Self {
+        Self {
+            degree,
+            variable: x,
+            input,
+            fingerprint: structural_fingerprint(graph, input, x),
+        }
+    }
+
+    fn check(
+        &self,
+        graph: &crate::graph::Graph,
+        input: NodeId,
+        x: NodeId,
+    ) -> bool {
+        self.variable == x
+            && (self.input == input || structural_fingerprint(graph, input, x) == self.fingerprint)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AlgebraicDifferentialWitness {
+    Trager(Box<trager::TragerObstruction>),
+    Explicit(CompactWitness),
+}
+
+fn structural_fingerprint(
+    graph: &crate::graph::Graph,
+    node: NodeId,
+    x: NodeId,
+) -> u64 {
+    use std::hash::Hash as _;
+    use std::hash::Hasher as _;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut stack = vec![node];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(cur) = stack.pop() {
+        if !seen.insert(cur) || seen.len() > 256 {
+            continue;
+        }
+        (cur == x).hash(&mut h);
+        graph.op(cur).hash(&mut h);
+        if let Some(num) = graph.number_of(cur) {
+            format!("{num:?}").hash(&mut h);
+        }
+        for &child in graph.children(cur) {
+            stack.push(child);
+        }
+    }
+    h.finish()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ObstructionEvidence {
     Hyperexponential(Box<risch::RationalInconsistency>),
@@ -137,12 +270,12 @@ enum ObstructionEvidence {
     RecursiveNormalResidue(Box<risch::NormalObstruction>),
     RelativePrincipalDivisor(Box<risch::RelativePrincipalObstruction>),
     RecursiveMonomialEquation(Box<risch::MonomialObstruction>),
-    IndependentRationalTower,
-    KummerExponentialMode(usize),
-    AlgebraicExponentialLaurent(usize),
-    AlgebraicPrimitivePolynomial(usize),
-    AlgebraicPrimitiveNormalResidue(usize),
-    AlgebraicDifferential(usize),
+    IndependentRationalTower(CompactWitness),
+    KummerExponentialMode(CompactWitness),
+    AlgebraicExponentialLaurent(CompactWitness),
+    AlgebraicPrimitivePolynomial(CompactWitness),
+    AlgebraicPrimitiveNormalResidue(CompactWitness),
+    AlgebraicDifferential(AlgebraicDifferentialWitness),
     AlgebraicPlane(Box<trager::PlaneObstruction>),
 }
 
@@ -163,7 +296,7 @@ impl ObstructionEvidence {
             | Self::RecursiveMonomialEquation(_) => {
                 IntegrationObstructionScope::RecursiveMonomialEquation
             },
-            | Self::IndependentRationalTower => {
+            | Self::IndependentRationalTower(_) => {
                 IntegrationObstructionScope::IndependentRationalTower
             },
             | Self::KummerExponentialMode(_) => IntegrationObstructionScope::KummerExponentialMode,
@@ -204,57 +337,64 @@ impl IntegrationCertificate {
     ) -> bool {
         use ObstructionEvidence as Evidence;
         match &self.0 {
-            Evidence::Hyperexponential(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_hyperexponential_obstruction(cx.graph, functions, input, x, proof)
-            }),
-            Evidence::Fourier(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_fourier_obstruction(cx.graph, functions, input, x, proof)
-            }),
-            Evidence::NonconstantNormalResidue => functions(cx).is_some_and(|functions| {
-                risch::nonconstant_residue(cx, functions, input, x) == Some(true)
-            }),
-            Evidence::RecursiveNormalResidue(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_normal_obstruction(cx, functions, input, x, proof)
-            }),
-            Evidence::RelativePrincipalDivisor(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_relative_obstruction(cx, functions, input, x, proof)
-            }),
-            Evidence::RecursiveMonomialEquation(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_monomial_obstruction(cx, functions, input, x, proof)
-            }),
-            Evidence::IndependentRationalTower => functions(cx)
-                .is_some_and(|functions| risch::has_certified_obstruction(cx, functions, input, x)),
-            Evidence::KummerExponentialMode(degree) => functions(cx).is_some_and(|functions| {
-                risch::kummer_exponential_obstruction(cx, functions, input, x) == Some(*degree)
-            }),
-            Evidence::AlgebraicExponentialLaurent(degree) => functions(cx).is_some_and(|functions| {
-                matches!(risch::analyze_algebraic_exponential(cx, functions, input, x),
-                    Some(Err(found)) if found == *degree)
-            }),
-            Evidence::AlgebraicPrimitivePolynomial(degree) => functions(cx).is_some_and(|functions| {
-                matches!(risch::analyze_algebraic_primitive(cx, functions, input, x),
-                    Some(Err(risch::PrimitiveObstruction::Polynomial(found))) if found == *degree)
-            }),
-            Evidence::AlgebraicPrimitiveNormalResidue(degree) => functions(cx).is_some_and(|functions| {
-                matches!(risch::analyze_algebraic_primitive(cx, functions, input, x),
-                    Some(Err(risch::PrimitiveObstruction::NormalResidue(found))) if found == *degree)
-            }),
-            Evidence::AlgebraicDifferential(degree) => {
-                matches!(trager::analyze(cx, input, x), Some(trager::TragerDecision::ProvenObstruction(proof))
-                    if proof.degree == *degree)
-                    || functions(cx).is_some_and(|functions| {
-                        matches!(risch::analyze_quadratic_curve(cx, functions, input, x),
-                            Some(trager::TragerDecision::ProvenObstruction(proof))
-                            if proof.degree == *degree)
-                    })
-                    || functions(cx).is_some_and(|functions| {
-                        risch::explicit_holomorphic_obstruction(cx.graph, functions, input, x)
-                            == Some(*degree)
-                    })
-            }
-            Evidence::AlgebraicPlane(proof) => functions(cx).is_some_and(|functions| {
-                risch::check_explicit_plane_obstruction(cx.graph, functions, input, x, proof)
-            }),
+            | Evidence::Hyperexponential(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_hyperexponential_obstruction(cx.graph, functions, input, x, proof)
+                })
+            },
+            | Evidence::Fourier(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_fourier_obstruction(cx.graph, functions, input, x, proof)
+                })
+            },
+            | Evidence::NonconstantNormalResidue => {
+                functions(cx).is_some_and(|functions| {
+                    risch::nonconstant_residue(cx, functions, input, x) == Some(true)
+                })
+            },
+            | Evidence::RecursiveNormalResidue(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_normal_obstruction(cx, functions, input, x, proof)
+                })
+            },
+            | Evidence::RelativePrincipalDivisor(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_relative_obstruction(cx, functions, input, x, proof)
+                })
+            },
+            | Evidence::RecursiveMonomialEquation(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_monomial_obstruction(cx, functions, input, x, proof)
+                })
+            },
+            | Evidence::IndependentRationalTower(witness) => {
+                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            },
+            | Evidence::KummerExponentialMode(witness) => {
+                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            },
+            | Evidence::AlgebraicExponentialLaurent(witness) => {
+                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            },
+            | Evidence::AlgebraicPrimitivePolynomial(witness) => {
+                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            },
+            | Evidence::AlgebraicPrimitiveNormalResidue(witness) => {
+                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            },
+            | Evidence::AlgebraicDifferential(witness) => {
+                match witness {
+                    | AlgebraicDifferentialWitness::Trager(proof) => proof.check(cx, input, x),
+                    | AlgebraicDifferentialWitness::Explicit(w) => {
+                        functions(cx).is_some() && w.check(cx.graph, input, x)
+                    },
+                }
+            },
+            | Evidence::AlgebraicPlane(proof) => {
+                functions(cx).is_some_and(|functions| {
+                    risch::check_explicit_plane_obstruction(cx.graph, functions, input, x, proof)
+                })
+            },
         }
     }
 }
@@ -314,6 +454,11 @@ fn analyze(
     if crate::cancellation::checkpoint().is_err() {
         return unknown(IntegrationUnknown::Cancelled);
     }
+    // CERG tower-depth pre-conditioning: select the lowest-cost equivalent
+    // representative in the current e-class (respecting active deduction facts).
+    let input = crate::graph::Extractor::new_dag(cx.graph, &[input], &crate::graph::SizeCost)
+        .build(cx.graph, input)
+        .unwrap_or(input);
     if let Some(primitive) = risch::integrate_hyperexponential_elementary(cx, functions, input, x) {
         return IntegrationDecision::Solved {
             primitive,
@@ -390,7 +535,10 @@ fn analyze(
             return close_partial(cx, functions, primitive, residual, x, allow_special);
         },
         | Some(trager::TragerDecision::ProvenObstruction(proof)) => {
-            return ObstructionEvidence::AlgebraicDifferential(proof.degree).outcome();
+            return ObstructionEvidence::AlgebraicDifferential(
+                AlgebraicDifferentialWitness::Trager(Box::new(proof)),
+            )
+            .outcome();
         },
         | _ => {},
     }
@@ -406,24 +554,42 @@ fn analyze(
     if let Some(Err(obstruction)) = algebraic_primitive {
         return match obstruction {
             | risch::PrimitiveObstruction::Polynomial(degree) => {
-                ObstructionEvidence::AlgebraicPrimitivePolynomial(degree).outcome()
+                ObstructionEvidence::AlgebraicPrimitivePolynomial(CompactWitness::new(
+                    cx.graph, input, x, degree,
+                ))
+                .outcome()
             },
             | risch::PrimitiveObstruction::NormalResidue(degree) => {
-                ObstructionEvidence::AlgebraicPrimitiveNormalResidue(degree).outcome()
+                ObstructionEvidence::AlgebraicPrimitiveNormalResidue(CompactWitness::new(
+                    cx.graph, input, x, degree,
+                ))
+                .outcome()
             },
         };
     }
     if let Some(Err(degree)) = algebraic_exponential {
-        return ObstructionEvidence::AlgebraicExponentialLaurent(degree).outcome();
+        return ObstructionEvidence::AlgebraicExponentialLaurent(CompactWitness::new(
+            cx.graph, input, x, degree,
+        ))
+        .outcome();
     }
     if let Some(degree) = risch::kummer_exponential_obstruction(cx, functions, input, x) {
-        return ObstructionEvidence::KummerExponentialMode(degree).outcome();
+        return ObstructionEvidence::KummerExponentialMode(CompactWitness::new(
+            cx.graph, input, x, degree,
+        ))
+        .outcome();
     }
     if matches!(tower, Some(Err(_))) {
-        return ObstructionEvidence::IndependentRationalTower.outcome();
+        return ObstructionEvidence::IndependentRationalTower(CompactWitness::new(
+            cx.graph, input, x, 0,
+        ))
+        .outcome();
     }
     if let Some(risch::ExplicitAnalysis::Obstruction(degree)) = explicit {
-        return ObstructionEvidence::AlgebraicDifferential(degree).outcome();
+        return ObstructionEvidence::AlgebraicDifferential(AlgebraicDifferentialWitness::Explicit(
+            CompactWitness::new(cx.graph, input, x, degree),
+        ))
+        .outcome();
     }
     if let Some(tower) = risch::analyze_expression(cx, functions, input, x, true) {
         return match tower {

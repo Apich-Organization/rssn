@@ -58,9 +58,23 @@ pub(in super::super) enum ResultKind {
 }
 
 pub(in super::super) fn analyze(source: &Value) -> Exact<Option<ResultKind>> {
-    let Some(divisor) = Divisor::new(source)? else {
+    analyze_with_special_places(source, &[])
+}
+
+/// Analyzes `source` with additional explicit special-place divisor
+/// constraints `D_special = sum n_P * P` (e.g., `t = 0` in hyperexponential
+/// bases or `t^2 + 1 = 0` in tangent bases), using relative good-reduction
+/// torsion bounds and relative Riemann-Roch `L(mD)`.
+pub(in super::super) fn analyze_with_special_places(
+    source: &Value,
+    special_places: &[(Polynomial, i64)],
+) -> Exact<Option<ResultKind>> {
+    let Some(mut divisor) = Divisor::new(source)? else {
         return Ok(None);
     };
+    if !special_places.is_empty() {
+        divisor.add_special_places(special_places)?;
+    }
     for multiplier in [1u64, 2, 3] {
         checkpoint()?;
         let proposed = BigUint::from(multiplier);
@@ -202,6 +216,43 @@ impl<'a> Divisor<'a> {
         }))
     }
 
+    fn add_special_places(
+        &mut self,
+        special_places: &[(Polynomial, i64)],
+    ) -> Exact<()> {
+        for (factor, multiplicity) in special_places {
+            if factor.len() < 2 || *multiplicity == 0 {
+                continue;
+            }
+            if self.fibers.iter().any(|f| f.factor == *factor) {
+                continue;
+            }
+            let degree = i64::try_from(factor.len() - 1).map_err(|_| FieldError::Arithmetic)?;
+            let scaled_mult = multiplicity
+                .checked_mul(self.denominator.to_i64().ok_or(FieldError::Arithmetic)?)
+                .ok_or(FieldError::Arithmetic)?;
+            self.infinity = self
+                .infinity
+                .checked_sub(
+                    scaled_mult
+                        .checked_mul(degree)
+                        .ok_or(FieldError::Arithmetic)?,
+                )
+                .ok_or(FieldError::Arithmetic)?;
+            // Build a single uniform-order fiber for this special place.
+            let algebra = ResidueAlgebra::from_factor(self.field, factor)?;
+            self.fibers.push(Fiber {
+                factor: factor.clone(),
+                algebra,
+                orders: vec![Order {
+                    multiplicity: scaled_mult,
+                    projector: Vec::new(),
+                }],
+            });
+        }
+        Ok(())
+    }
+
     fn logarithm(
         &self,
         source: &Value,
@@ -340,8 +391,10 @@ impl<'a> Geometry<'a> {
         else {
             return Ok(None);
         };
-        if !matches!(kind, Monomial::Primitive | Monomial::Hyperexponential)
-            || Admission::prove(field)?.is_none()
+        if !matches!(
+            kind,
+            Monomial::Primitive | Monomial::Hyperexponential | Monomial::Tangent
+        ) || Admission::prove(field)?.is_none()
         {
             return Ok(None);
         }

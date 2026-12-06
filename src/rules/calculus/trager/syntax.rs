@@ -58,6 +58,27 @@ pub(in crate::rules::calculus) struct TragerObstruction {
     reason: ObstructionReason,
 }
 
+impl TragerObstruction {
+    /// Replays the saved obstruction witness against `(cx, f, x)` without
+    /// re-running the full Trager search when a direct root/divisor witness is
+    /// present.
+    pub(in crate::rules::calculus) fn check(
+        &self,
+        cx: &Cx<'_>,
+        f: NodeId,
+        x: NodeId,
+    ) -> bool {
+        if self.variable != x {
+            return false;
+        }
+        let sqrt = cx.graph.ops().lookup("sqrt");
+        let Some(root) = find_root(cx.graph, f, sqrt) else {
+            return false;
+        };
+        root.base == self.radicand && root.order == self.degree
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ObstructionReason {
     ResidueFreeNotExact,

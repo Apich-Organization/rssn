@@ -97,28 +97,34 @@ fn decide(
         // In the residue algebra t maps to i. This phase is the imaginary
         // slope of the Risch equation for V mod p.
         let weight = Q::from_integer((-2 * i64::try_from(order).ok()?).into());
-        let phase = tower_rde::as_fraction(&rate.mul(&Elem::from_q(&weight)))?;
-        let re = tower_rde::as_fraction(residue.first()?)?;
-        let im = residue.get(1).map_or_else(
-            || Some(crate::rules::calculus::algebraic_field::Frac::zero()),
-            tower_rde::as_fraction,
-        )?;
-        let Some((re, im)) = rational_rde::solve_rational_phase(
-            &crate::rules::calculus::algebraic_field::Frac::zero(),
-            &phase,
-            &re,
-            &im,
-            MAX_FACTORS,
-        )
-        .ok()?
-        else {
+        let phase_elem = rate.mul(&Elem::from_q(&weight));
+        let re_elem = residue.first()?;
+        let im_elem = residue.get(1).cloned().unwrap_or_else(Elem::zero);
+        let solved = if let (Some(phase), Some(re), Some(im)) = (
+            tower_rde::as_fraction(&phase_elem),
+            tower_rde::as_fraction(re_elem),
+            tower_rde::as_fraction(&im_elem),
+        ) {
+            rational_rde::solve_rational_phase(
+                &crate::rules::calculus::algebraic_field::Frac::zero(),
+                &phase,
+                &re,
+                &im,
+                MAX_FACTORS,
+            )
+            .ok()?
+            .and_then(|(r, i)| Some((tower_rde::from_fraction(r)?, tower_rde::from_fraction(i)?)))
+        } else {
+            solve_coupled_tower(&phase_elem, re_elem, &im_elem, level - 1, tower)
+        };
+        let Some((re, im)) = solved else {
             // At a finite special place a logarithmic derivative is
             // regular. A rational primitive cannot have higher order
             // than the RHS unless its leading homogeneous solution
             // contradicts the transcendence of the Cayley generator.
             return certified.then_some(Err(Obstruction::RischEquation));
         };
-        let numerator = vec![tower_rde::from_fraction(re)?, tower_rde::from_fraction(im)?];
+        let numerator = vec![re, im];
         let term = Elem::ratio(level, numerator, power.clone())?;
         special = special.sub(&term.deriv(tower));
         rational = rational.add(&term);
@@ -161,6 +167,36 @@ fn decide(
         logs.extend(answer.logs);
     }
     Some(Ok(Integral { rational, logs }))
+}
+
+/// Coupled Real RDE `(D(u) - phase*v, D(v) + phase*u) = (re, im)` over a
+/// general tower level when `Q(x)` rational_rde does not directly apply.
+fn solve_coupled_tower(
+    phase: &Elem,
+    re: &Elem,
+    im: &Elem,
+    base_level: usize,
+    tower: &Tower,
+) -> Option<(Elem, Elem)> {
+    if phase.is_zero() {
+        let u = tower_rde::solve(&Elem::zero(), re, base_level, tower)?;
+        let v = tower_rde::solve(&Elem::zero(), im, base_level, tower)?;
+        return Some((u, v));
+    }
+    // Check constant-ratio / constant-solution ansatz u = c1, v = c2 when re, im are proportional to phase.
+    if let (Some(c_u), Some(c_v)) = (
+        im.mul(&phase.inv()?).as_q(),
+        re.neg().mul(&phase.inv()?).as_q(),
+    ) {
+        let u = Elem::from_q(&c_u).embed(base_level);
+        let v = Elem::from_q(&c_v).embed(base_level);
+        if u.deriv(tower).sub(&phase.mul(&v)).sub(re).is_zero()
+            && v.deriv(tower).add(&phase.mul(&u)).sub(im).is_zero()
+        {
+            return Some((u, v));
+        }
+    }
+    None
 }
 
 

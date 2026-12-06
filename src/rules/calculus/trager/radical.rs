@@ -282,3 +282,86 @@ fn integrate_polynomial_coordinate(
     }
     Ok(Some(answer))
 }
+
+/// Relative integral basis for `Y^n = H(t)` over an arbitrary coefficient
+/// field `K[t]` (generalizing `RadicalBasis` from `Q[x]` to `K[t]`).
+#[allow(dead_code)]
+pub(super) struct RelativeRadicalBasis {
+    pub radicand: Vec<crate::rules::calculus::risch::elem::Elem>,
+    pub factors: Vec<(Vec<crate::rules::calculus::risch::elem::Elem>, u32)>,
+    pub divisors: Vec<Vec<crate::rules::calculus::risch::elem::Elem>>,
+    pub connection_num: Vec<Vec<crate::rules::calculus::risch::elem::Elem>>,
+    pub connection_den: Vec<Vec<crate::rules::calculus::risch::elem::Elem>>,
+}
+
+#[allow(dead_code)]
+impl RelativeRadicalBasis {
+    /// Builds the integral basis `(1, Y/D_1, ..., Y^(n-1)/D_{n-1})` over `K[t]`
+    /// where `D_j = prod p_i^{floor(j * m_i / n)}` from square-free factorization
+    /// of `H(t)` in `K[t]`.
+    pub(super) fn new(
+        radicand: Vec<crate::rules::calculus::risch::elem::Elem>,
+        rank: usize,
+        tower: &crate::rules::calculus::risch::tower::Tower,
+        level: usize,
+    ) -> Option<Self> {
+        use crate::rules::calculus::risch::elem::Coeff as _;
+        use crate::rules::calculus::risch::elem::Elem;
+        use crate::rules::calculus::risch::poly as rpoly;
+        if rank < 2 || rpoly::is_zero(&radicand) {
+            return None;
+        }
+        let factors = {
+            let lead = radicand.last()?.inv()?;
+            let monic = rpoly::scale(&radicand, &lead);
+            let mut repeated = rpoly::gcd(&monic, &rpoly::formal_derivative(&monic));
+            let mut rest = rpoly::exact_div(&monic, &repeated)?;
+            let mut out = Vec::new();
+            let mut order = 1u32;
+            while rpoly::degree(&rest).is_some_and(|d| d > 0) {
+                let overlap = rpoly::gcd(&rest, &repeated);
+                let factor = rpoly::exact_div(&rest, &overlap)?;
+                if rpoly::degree(&factor).is_some_and(|d| d > 0) {
+                    out.push((factor, order));
+                }
+                rest = overlap;
+                repeated = rpoly::exact_div(&repeated, &rest)?;
+                order += 1;
+            }
+            out
+        };
+        let h_der = rpoly::derivative_x(&radicand, level, tower);
+        let mut divisors = Vec::with_capacity(rank);
+        let mut connection_num = Vec::with_capacity(rank);
+        let mut connection_den = Vec::with_capacity(rank);
+        for index in 0..rank {
+            let mut divisor = vec![Elem::one()];
+            for (factor, multiplicity) in &factors {
+                let power = index.checked_mul(usize::try_from(*multiplicity).ok()?)? / rank;
+                for _ in 0..power {
+                    divisor = rpoly::mul(&divisor, factor);
+                }
+            }
+            let d_der = rpoly::derivative_x(&divisor, level, tower);
+            let scale = Elem::from_q(&BigRational::new(index.into(), rank.into()));
+            // (j/n) * H'/H - D_j'/D_j = ((j/n)*H'*D_j - H*D_j') / (H * D_j)
+            let term1 = rpoly::scale(&rpoly::mul(&h_der, &divisor), &scale);
+            let term2 = rpoly::mul(&radicand, &d_der);
+            let num = rpoly::sub(&term1, &term2);
+            let den = rpoly::mul(&radicand, &divisor);
+            let g = rpoly::gcd(&num, &den);
+            let num = rpoly::exact_div(&num, &g)?;
+            let den = rpoly::exact_div(&den, &g)?;
+            divisors.push(divisor);
+            connection_num.push(num);
+            connection_den.push(den);
+        }
+        Some(Self {
+            radicand,
+            factors,
+            divisors,
+            connection_num,
+            connection_den,
+        })
+    }
+}

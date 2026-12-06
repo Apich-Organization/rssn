@@ -19,7 +19,6 @@ use num_traits::ToPrimitive;
 use num_traits::Zero;
 
 use crate::kernels::sparse_exact::Rationals;
-use crate::kernels::sparse_exact::Solution;
 use crate::kernels::sparse_exact::SparseMat;
 use crate::kernels::sparse_exact::{
     self,
@@ -134,29 +133,12 @@ pub(in super::super::super) fn principal_function(
     let system = Problem::new(curve, divisor, multiple, algebra, local)?;
     checkpoint()?;
     let columns = system.matrix.cols;
-    if system.matrix.rows >= columns {
-        for prime in sparse_exact::word_primes().take(2) {
-            if rank_mod(&system.matrix, prime) == Some(columns) {
-                checkpoint()?;
-                return Ok(Principal::Empty(ZeroSpace {
-                    columns,
-                    rank_prime: Some(prime),
-                }));
-            }
-            checkpoint()?;
-        }
-    }
-    let zeros = vec![Q::zero(); system.matrix.rows];
-    let solved = sparse_exact::solve(&mut Rationals, &system.matrix, &zeros);
+    let (maybe_vec, rank_prime) =
+        crate::rules::calculus::risch::modular_linear::solve_sparse_nullspace(&system.matrix)
+            .ok_or(Stop::Arithmetic)?;
     checkpoint()?;
-    let Some(Solution::Family { nullspace, .. }) = solved else {
-        return Err(Stop::Arithmetic);
-    };
-    let Some(coordinates) = nullspace.into_iter().next() else {
-        return Ok(Principal::Empty(ZeroSpace {
-            columns,
-            rank_prime: None,
-        }));
+    let Some(coordinates) = maybe_vec else {
+        return Ok(Principal::Empty(ZeroSpace { columns, rank_prime }));
     };
     if !system.satisfies(&coordinates) {
         return Err(Stop::Arithmetic);

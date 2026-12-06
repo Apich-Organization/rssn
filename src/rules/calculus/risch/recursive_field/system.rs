@@ -97,6 +97,39 @@ pub(super) fn integrate(
     .and_then(|mut values| values.pop()))
 }
 
+/// Solves the Coupled Real RDE:
+/// `D(u) + a*u - eta_prime*v = f`, `D(v) + a*v + eta_prime*u = g`
+/// over an arbitrary recursive/algebraic base field.
+pub(super) fn solve_coupled(
+    base: &Field,
+    a: &Value,
+    eta_prime: &Value,
+    f: &Value,
+    g: &Value,
+) -> Exact<Option<(Value, Value)>> {
+    base.check(a)?;
+    base.check(eta_prime)?;
+    base.check(f)?;
+    base.check(g)?;
+    let system = System {
+        matrix: vec![
+            vec![a.clone(), eta_prime.neg()],
+            vec![eta_prime.clone(), a.clone()],
+        ],
+        rhs: vec![f.clone(), g.clone()],
+        constraints: Vec::new(),
+    };
+    let Some(mut sol) = system.solve(base)? else {
+        return Ok(None);
+    };
+    if sol.len() != 2 {
+        return Ok(None);
+    }
+    let v = sol.pop().ok_or(FieldError::Arithmetic)?;
+    let u = sol.pop().ok_or(FieldError::Arithmetic)?;
+    Ok(Some((u, v)))
+}
+
 /// Coordinates after the first have derivative zero. They preserve joint
 /// freedom and are solved with the primitive, including at the base field.
 /// The result contains `y, c1, c2, ...` for `Dy + slope*y = rhs + Σ ci*span[i]`.
@@ -109,17 +142,30 @@ pub(super) fn solve_span(
     field.check(slope)?;
     field.check(rhs)?;
     if !span.is_empty()
-        && let Layer::RationalFunction { base, kind, rate } = field.0.as_ref()
+        && let Layer::RationalFunction { base, kind, rate, .. } = field.0.as_ref()
         && let Ok(Some(solution)) = parametric::solve(field, base, *kind, rate, slope, rhs, span)
     {
         return Ok(Some(solution));
     }
     if span.is_empty()
-        && let Layer::RationalFunction { base, kind, rate } = field.0.as_ref()
+        && let Layer::RationalFunction { base, kind, rate, .. } = field.0.as_ref()
         && !matches!(kind, Monomial::Variable)
         && base.check(slope).is_ok()
     {
-        if let Ok(Some(value)) = solve_monomial(field, base, *kind, rate, slope, rhs) {
+        if let Some(cache) = field.cache()
+            && let Ok(guard) = cache.lock()
+            && let Some(cached) = guard.get_sub_rde(field, slope, rhs)?
+        {
+            return Ok(cached.map(|v| vec![v]));
+        }
+        let solved = solve_monomial(field, base, *kind, rate, slope, rhs);
+        if let Ok(sol) = &solved
+            && let Some(cache) = field.cache()
+            && let Ok(mut guard) = cache.lock()
+        {
+            let _ = guard.insert_sub_rde(field, slope.clone(), rhs.clone(), sol.clone());
+        }
+        if let Ok(Some(value)) = solved {
             return Ok(Some(vec![value]));
         }
     }

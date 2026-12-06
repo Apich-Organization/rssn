@@ -48,6 +48,7 @@ pub(crate) use powerseries::laurent_expansion;
 mod gruntz;
 mod series;
 mod series_interchange;
+mod special_registry;
 mod tensor;
 #[cfg(test)]
 mod tests;

@@ -95,7 +95,7 @@ impl LayerProof {
     fn prove(field: &Field) -> Exact<Option<Self>> {
         match field.0.as_ref() {
             | Layer::Rationals => Ok(None),
-            | Layer::RationalFunction { base, rate, kind } => {
+            | Layer::RationalFunction { base, rate, kind, .. } => {
                 match kind {
                     | Monomial::Variable => Ok(is_constant_field(base).then_some(Self::Variable)),
                     | Monomial::Primitive => {
@@ -149,6 +149,7 @@ impl LayerProof {
                     base,
                     rate,
                     kind: Monomial::Variable,
+                    ..
                 },
             ) => Ok(is_constant_field(base) && rate.is_one()),
             | (
@@ -165,6 +166,7 @@ impl LayerProof {
                     base,
                     rate,
                     kind: Monomial::Primitive,
+                    ..
                 },
             ) => Ok(place.multiplicity == 1 && place.check_normal(base, rate)?),
             | (
@@ -173,6 +175,7 @@ impl LayerProof {
                     base,
                     rate,
                     kind: Monomial::Hyperexponential,
+                    ..
                 },
             )
             | (
@@ -181,6 +184,7 @@ impl LayerProof {
                     base,
                     rate,
                     kind: Monomial::Tangent,
+                    ..
                 },
             ) => proof.check(base, rate),
             | (Self::Eisenstein(place), Layer::Algebraic { base, defining, .. }) => {
@@ -449,4 +453,98 @@ fn is_constant_field(field: &Field) -> bool {
                 ..
             }
     )
+}
+
+/// Structure Theorem (Risch-Ax-Rosenlicht) dependency check for hyperexponentials:
+/// if `rate == k * r_i` for an existing hyperexponential generator `t_i` (`t_i'/t_i = r_i`)
+/// and a nonzero small integer `k`, returns `t_i^k`.
+pub(super) fn find_hyperexponential_dependency(
+    field: &Field,
+    rate: &Value,
+) -> Exact<Option<Value>> {
+    let mut current = Some(field);
+    while let Some(layer) = current {
+        if let Layer::RationalFunction {
+            rate: layer_rate,
+            kind: Monomial::Hyperexponential,
+            ..
+        } = layer.0.as_ref()
+            && !layer_rate.is_zero()
+            && let Ok(ratio) = rate.quotient(layer_rate)
+            && let Some(q) = ratio.as_q()
+            && q.is_integer()
+            && let Some(k) = num_traits::ToPrimitive::to_i64(q.numer())
+            && k != 0
+            && k.abs() <= 12
+        {
+            return Ok(Some(layer.generator()?.power(k)?));
+        }
+        current = layer.base();
+    }
+    Ok(None)
+}
+
+/// Structure Theorem dependency check for tangent layers:
+/// if `rate == k * r_i` for an existing tangent generator `t_i` (`t_i'/(1+t_i^2) = r_i`)
+/// and a nonzero small integer `k`, returns `tan(k * u_i)` as a rational function of `t_i`.
+pub(super) fn find_tangent_dependency(
+    field: &Field,
+    rate: &Value,
+) -> Exact<Option<Value>> {
+    let mut current = Some(field);
+    while let Some(layer) = current {
+        if let Layer::RationalFunction {
+            rate: layer_rate,
+            kind: Monomial::Tangent,
+            ..
+        } = layer.0.as_ref()
+            && !layer_rate.is_zero()
+            && let Ok(ratio) = rate.quotient(layer_rate)
+            && let Some(q) = ratio.as_q()
+            && q.is_integer()
+            && let Some(k) = num_traits::ToPrimitive::to_i64(q.numer())
+            && k != 0
+            && k.abs() <= 8
+        {
+            let t = layer.generator()?;
+            let abs_k = k.unsigned_abs();
+            let mut acc = t.clone();
+            for _ in 1..abs_k {
+                let num = acc.sum(&t)?;
+                let den = Value::one().difference(&acc.product(&t)?)?;
+                acc = num.quotient(&den)?;
+            }
+            if k < 0 {
+                acc = acc.neg();
+            }
+            return Ok(Some(acc));
+        }
+        current = layer.base();
+    }
+    Ok(None)
+}
+
+/// Structure Theorem dependency check for primitive layers:
+/// if `rate == c * r_i` for an existing primitive generator `p_i` (`p_i' = r_i`)
+/// and `c in Q`, returns `(p_i, c)`.
+pub(super) fn find_primitive_dependency(
+    field: &Field,
+    rate: &Value,
+) -> Exact<Option<(Value, super::Q)>> {
+    let mut current = Some(field);
+    while let Some(layer) = current {
+        if let Layer::RationalFunction {
+            rate: layer_rate,
+            kind: Monomial::Primitive,
+            ..
+        } = layer.0.as_ref()
+            && !layer_rate.is_zero()
+            && let Ok(ratio) = rate.quotient(layer_rate)
+            && let Some(c) = ratio.as_q()
+        {
+            return Ok(Some((layer.generator()?, c)));
+        }
+        current = layer.base();
+    }
+    Ok(None)
 }

@@ -95,34 +95,7 @@ pub(super) fn integrate_normalized_special(
     residual: NodeId,
     x: NodeId,
 ) -> Option<NodeId> {
-    // These built-ins each verify their coefficient-field reduction and
-    // use the differentiated identity of the selected special function.
-    if let Some(answer) = super::risch::integrate_hyperexponential(cx, functions, residual, x)
-        .or_else(|| super::risch::logarithmic_integral(cx, functions, residual, x))
-        .or_else(|| super::risch::integrate_kummer(cx, functions, residual, x))
-        .or_else(|| super::risch::integrate_curve_special(cx, functions, residual, x))
-    {
-        return Some(answer);
-    }
-    let integral = cx.graph.ops().lookup("integral")?;
-    let additional = cx
-        .graph
-        .ops()
-        .attr::<NormalizedSpecialTable>(integral)?
-        .0
-        .clone();
-    for rule in additional {
-        crate::cancellation::checkpoint().ok()?;
-        if let Some(candidate) = rule(cx, residual, x) {
-            let derivative = cx.graph.node(functions.diff, &[candidate, x]);
-            let derivative = cx.simplify(derivative);
-            let residual = cx.simplify(residual);
-            if cx.graph.same(derivative, residual) {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    super::special_registry::SpecialResidualRegistry::standard().resolve(cx, functions, residual, x)
 }
 
 /// The square root of a polynomial that is a perfect square with a
@@ -1970,6 +1943,19 @@ pub(super) fn antiderivative(
     let term = reciprocal_trig_as_cos_sin(cx, functions, term, false);
     if opaque_in(cx.graph, term, symbol, functions.diff) {
         return None;
+    }
+    // Canonical recursive_field::Field lowering & exact differential tower pass
+    // before heuristic table/by-parts fallback.
+    if let Some((primitive, residual)) =
+        super::risch::reduce_expression(cx, functions, term, variable)
+    {
+        if cx.graph.number_of(residual).is_some_and(Number::is_zero) {
+            return Some(cx.simplify(primitive));
+        }
+        if let Some(special) = integrate_normalized_special(cx, functions, residual, variable) {
+            let combined = cx.graph.node(core::ADD, &[primitive, special]);
+            return Some(cx.simplify(combined));
+        }
     }
     let mut integrator = Integrator {
         cx,

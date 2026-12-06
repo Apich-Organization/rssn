@@ -135,14 +135,25 @@ pub(super) fn reduce_twisted(
 /// Newton--Yun square-free decomposition without factoring over the lower
 /// field. The returned factors are monic, coprime across multiplicities.
 pub(super) fn square_free(polynomial: &[Value]) -> Exact<Vec<(Polynomial, u32)>> {
+    check_polynomial(polynomial)?;
+    let cache = polynomial
+        .iter()
+        .find_map(Value::field)
+        .and_then(super::Field::cache);
+    if let Some(cache) = cache
+        && let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get_sqfree(polynomial)?
+    {
+        return Ok(hit);
+    }
     let lead = polynomial
         .last()
         .ok_or(FieldError::InvalidRelation)?
         .reciprocal()?;
-    let polynomial = poly::scale(polynomial, &lead);
-    check_polynomial(&polynomial)?;
-    let repeated = gcd(&polynomial, &poly::formal_derivative(&polynomial))?;
-    let mut rest = divide(&polynomial, &repeated)?;
+    let scaled = poly::scale(polynomial, &lead);
+    check_polynomial(&scaled)?;
+    let repeated = gcd(&scaled, &poly::formal_derivative(&scaled))?;
+    let mut rest = divide(&scaled, &repeated)?;
     let mut repeated = repeated;
     let mut result = Vec::new();
     let mut order = 1u32;
@@ -160,6 +171,11 @@ pub(super) fn square_free(polynomial: &[Value]) -> Exact<Vec<(Polynomial, u32)>>
     if repeated.len() != 1 {
         return Err(FieldError::Arithmetic);
     }
+    if let Some(cache) = cache
+        && let Ok(mut guard) = cache.lock()
+    {
+        let _ = guard.insert_sqfree(polynomial.to_vec(), result.clone());
+    }
     Ok(result)
 }
 
@@ -169,8 +185,24 @@ pub(super) fn gcd(
 ) -> Exact<Polynomial> {
     check_polynomial(left)?;
     check_polynomial(right)?;
+    let cache = left
+        .iter()
+        .chain(right.iter())
+        .find_map(Value::field)
+        .and_then(super::Field::cache);
+    if let Some(cache) = cache
+        && let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get_gcd(left, right)?
+    {
+        return Ok(hit);
+    }
     let gcd = poly::checked_gcd(left, right).ok_or(FieldError::Arithmetic)?;
     check_polynomial(&gcd)?;
+    if let Some(cache) = cache
+        && let Ok(mut guard) = cache.lock()
+    {
+        let _ = guard.insert_gcd(left.to_vec(), right.to_vec(), gcd.clone());
+    }
     Ok(gcd)
 }
 

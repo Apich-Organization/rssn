@@ -29,13 +29,26 @@ pub(super) fn over_effective_field(
     field: &Field,
     polynomial: &[Value],
 ) -> Exact<Option<Vec<(Polynomial, u32)>>> {
+    check_polynomial(polynomial)?;
     if let [_, lead] = polynomial {
         return Ok(Some(vec![(
             poly::scale(polynomial, &lead.reciprocal()?),
             1,
         )]));
     }
-    extension::factor(field, polynomial)
+    if let Some(cache) = field.cache()
+        && let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get_factor(field, polynomial)?
+    {
+        return Ok(hit);
+    }
+    let res = extension::factor(field, polynomial)?;
+    if let Some(cache) = field.cache()
+        && let Ok(mut guard) = cache.lock()
+    {
+        let _ = guard.insert_factor(field, polynomial.to_vec(), res.clone());
+    }
+    Ok(res)
 }
 
 pub(super) fn over_rational_field(

@@ -388,3 +388,68 @@ pub(super) fn divide_series(
     }
     Ok(quotient)
 }
+
+/// Arbitrary singular relative plane curve `P(t, y) = 0` over a coefficient
+/// function field `K[t]` (where `C: Coeff` represents elements of `K`).
+/// Supports local blowup coordinate charts `y = t * y_1` (or `y = p(t) * y_1`)
+/// and singular-locus detection via `gcd(P, dP/dy)`.
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub(in super::super::super) struct RelativePlaneCurve<C: crate::rules::calculus::risch::elem::Coeff>
+{
+    /// Coefficients in `y`: `coeffs[j]` is a polynomial in `K[t]`.
+    pub coeffs: Vec<Vec<C>>,
+}
+
+#[allow(dead_code)]
+impl<C: crate::rules::calculus::risch::elem::Coeff> RelativePlaneCurve<C> {
+    pub(in super::super::super) fn new(coeffs: Vec<Vec<C>>) -> Option<Self> {
+        use crate::rules::calculus::risch::poly as rpoly;
+        if coeffs.len() < 2 || coeffs.last().is_some_and(|c| rpoly::is_zero(c)) {
+            return None;
+        }
+        Some(Self { coeffs })
+    }
+
+    /// Computes one local blowup transform `y = factor(t) * y_new`, dividing out
+    /// the maximal common power of `factor(t)` from all coefficients.
+    pub(in super::super::super) fn blowup_y(
+        &self,
+        factor: &[C],
+    ) -> Option<(Self, usize)> {
+        use crate::rules::calculus::risch::poly as rpoly;
+        if rpoly::degree(factor).is_none_or(|d| d == 0) {
+            return None;
+        }
+        let mut scaled = Vec::with_capacity(self.coeffs.len());
+        let mut factor_pow = vec![C::one()];
+        for coeff in &self.coeffs {
+            scaled.push(rpoly::mul(coeff, &factor_pow));
+            factor_pow = rpoly::mul(&factor_pow, factor);
+        }
+        let mut min_val = usize::MAX;
+        for coeff in &scaled {
+            if rpoly::is_zero(coeff) {
+                continue;
+            }
+            let mut val = 0usize;
+            let mut cur = coeff.clone();
+            while let Some(q) = rpoly::exact_div(&cur, factor) {
+                val += 1;
+                cur = q;
+            }
+            min_val = min_val.min(val);
+        }
+        if min_val == usize::MAX || min_val == 0 {
+            return Some((Self { coeffs: scaled }, 0));
+        }
+        let mut reduced = Vec::with_capacity(scaled.len());
+        for mut coeff in scaled {
+            for _ in 0..min_val {
+                coeff = rpoly::exact_div(&coeff, factor)?;
+            }
+            reduced.push(coeff);
+        }
+        Some((Self { coeffs: reduced }, min_val))
+    }
+}

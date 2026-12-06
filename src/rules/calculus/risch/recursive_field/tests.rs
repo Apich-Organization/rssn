@@ -504,3 +504,130 @@ fn coupled_mode_obstruction_replays_over_an_algebraic_connection() {
             .is_none()
     );
 }
+
+#[test]
+fn exp_atan_algebraic_rde_direct_tower() {
+    let x_field = Field::rationals().variable().unwrap();
+    let x = x_field.generator().unwrap();
+    let one_plus_x2 = x.power(2).unwrap().sum(&Value::one()).unwrap();
+    let y_field = x_field
+        .algebraic(vec![one_plus_x2.neg(), Value::zero(), Value::one()])
+        .unwrap();
+    let y = y_field.generator().unwrap();
+    let rate = y.power(-2).unwrap();
+    let t_field = y_field.hyperexponential(rate).unwrap();
+    let t = t_field.generator().unwrap();
+    let integrand = x
+        .product(&t)
+        .unwrap()
+        .quotient(&y.power(3).unwrap())
+        .unwrap();
+    let solved = system::integrate(&integrand, &x_field).unwrap().unwrap();
+    let expected = x
+        .difference(&Value::one())
+        .unwrap()
+        .product(&t)
+        .unwrap()
+        .quotient(&integer(2).product(&y).unwrap())
+        .unwrap();
+    assert_eq!(solved, expected);
+    assert_eq!(solved.differential().unwrap(), integrand);
+}
+
+#[test]
+fn expression_lowers_and_integrates_exp_atan_directly() {
+    use crate::graph::Cx;
+    use crate::graph::Engine;
+    use crate::graph::Env;
+    use crate::graph::Graph;
+    use crate::graph::Number;
+    use crate::rules::calculus::integrate::Functions;
+
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &[crate::rules::calculus::calculus()]).unwrap();
+    let input = graph.parse("x * exp(atan(x)) / (1 + x^2)^(3/2)").unwrap();
+    let x = graph.parse("x").unwrap();
+    let env = Env::symbolic();
+    let mut cx = Cx {
+        graph: &mut graph,
+        engine: &engine,
+        env: &env,
+    };
+    let op = cx.graph.ops().lookup("integral").unwrap();
+    let functions = *cx.graph.ops().attr::<Functions>(op).unwrap();
+    let (primitive, residual) = reduce_expression(&mut cx, functions, input, x).unwrap();
+    assert!(cx.graph.number_of(residual).is_some_and(Number::is_zero));
+    let diff = cx.graph.node(functions.diff, &[primitive, x]);
+    let diff_s = cx.simplify(diff);
+    let input_s = cx.simplify(input);
+    if !cx.graph.same(diff_s, input_s) {
+        let sym_x = cx.graph.symbol_of(x).unwrap();
+        for point in [0.37_f64, 0.91, 1.63] {
+            let mut env = Env::symbolic();
+            env.bind(sym_x, point);
+            let want = cx.graph.eval(input_s, &env).unwrap();
+            let got = cx.graph.eval(diff_s, &env).unwrap();
+            assert!(
+                (want - got).abs() < 1e-10 * (1.0 + want.abs()),
+                "at x={point}: diff={} ({got}) vs input={} ({want})",
+                cx.graph.display(diff_s),
+                cx.graph.display(input_s),
+            );
+        }
+    }
+}
+
+#[test]
+fn structure_theorem_eliminates_tan_double_angle_and_exp_powers() {
+    let x_field = Field::rationals().variable().unwrap();
+    let x = x_field.generator().unwrap();
+    let t_field = x_field.tangent(Value::one()).unwrap();
+    let t = t_field.generator().unwrap();
+    let double_tan = admission::find_tangent_dependency(&t_field, &integer(2))
+        .unwrap()
+        .unwrap();
+    let expected = integer(2)
+        .product(&t)
+        .unwrap()
+        .quotient(&Value::one().difference(&t.power(2).unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(double_tan, expected);
+
+    let e_field = x_field.hyperexponential(x.clone()).unwrap();
+    let e = e_field.generator().unwrap();
+    let sq_exp =
+        admission::find_hyperexponential_dependency(&e_field, &integer(2).product(&x).unwrap())
+            .unwrap()
+            .unwrap();
+    assert_eq!(sq_exp, e.power(2).unwrap());
+}
+
+#[test]
+fn tower_cache_rejects_unfinished_values() {
+    let x_field = Field::rationals().variable().unwrap();
+    let x = x_field.generator().unwrap();
+    let unfinished = Value(Form::Unfinished(FieldError::NonUnit));
+    let err = normal::gcd(&[x.clone(), Value::one()], &[unfinished, Value::one()]).unwrap_err();
+    assert_eq!(err, FieldError::NonUnit);
+}
+
+#[test]
+fn coupled_real_rde_and_tangent_special_reduction() {
+    let x_field = Field::rationals().variable().unwrap();
+    let t_field = x_field.tangent(Value::one()).unwrap();
+    let t = t_field.generator().unwrap();
+    // 1 / (1 + t^2) is not reduced by normal::reduce, but polar_rde::reduce_tangent_special
+    // handles (1 + t^2)^m for m >= 1 via Coupled Real RDE; for (u + v*t)/(1 + t^2)
+    // with exact derivative D(t/(1+t^2)) = (1 - t^2)/(1 + t^2) = 2/(1+t^2) - 1,
+    // test D(1/(1+t^2)) = -2*t/(1+t^2).
+    let target = integer(-2)
+        .product(&t)
+        .unwrap()
+        .quotient(&Value::one().sum(&t.power(2).unwrap()).unwrap())
+        .unwrap();
+    let red = polar_rde::reduce_tangent_special(&t_field, &target)
+        .unwrap()
+        .unwrap();
+    assert!(red.remainder.is_zero());
+    assert_eq!(red.exact.differential().unwrap(), target);
+}

@@ -587,6 +587,13 @@ fn reduce_layers(
             }
         }
     }
+    if let Some(field) = value.field()
+        && let Ok(Some(tangent_special)) =
+            polar_rde::reduce_tangent_special(field, &reduction.remainder)
+    {
+        reduction.exact = reduction.exact.sum(&tangent_special.exact)?;
+        reduction.remainder = tangent_special.remainder;
+    }
     if let Some(field) = value.field() {
         let coefficient = if reduction
             .remainder
@@ -892,25 +899,169 @@ impl Lower<'_> {
                 ]
                 .contains(&op) =>
             {
-                let argument = self.read(argument, depth)?;
-                let derivative = argument.differential().ok()?;
+                if op == self.functions.exp {
+                    if let Some(direct) = self.try_exp_shortcut(argument, depth) {
+                        return Some(direct);
+                    }
+                    let derivative = self.exponential_log_derivative(argument, depth)?;
+                    if derivative.is_zero() {
+                        return Some(Value::one());
+                    }
+                    if let Ok(Some(dep)) =
+                        super::admission::find_hyperexponential_dependency(&self.field, &derivative)
+                    {
+                        return Some(dep);
+                    }
+                    return self.adjoin(node, self.field.hyperexponential(derivative).ok()?);
+                }
+                if op == self.functions.sin || op == self.functions.cos {
+                    return self.lower_sin_cos(op, argument, depth);
+                }
+                let argument_val = self.read(argument, depth)?;
+                let derivative = argument_val.differential().ok()?;
                 if derivative.is_zero() {
                     return None;
                 }
-                let field = if op == self.functions.exp {
-                    self.field.hyperexponential(derivative)
-                } else if op == self.functions.ln {
-                    self.field.primitive(derivative.quotient(&argument).ok()?)
-                } else if op == self.functions.tan {
-                    self.field.tangent(derivative)
+                if op == self.functions.tan {
+                    if let Ok(Some(dep)) =
+                        super::admission::find_tangent_dependency(&self.field, &derivative)
+                    {
+                        return Some(dep);
+                    }
+                    return self.adjoin(node, self.field.tangent(derivative).ok()?);
+                }
+                let rate = if op == self.functions.ln {
+                    derivative.quotient(&argument_val).ok()?
                 } else {
-                    let denominator = Value::one().sum(&argument.power(2).ok()?).ok()?;
-                    self.field
-                        .primitive(derivative.quotient(&denominator).ok()?)
+                    let denominator = Value::one().sum(&argument_val.power(2).ok()?).ok()?;
+                    derivative.quotient(&denominator).ok()?
                 };
+                if op == self.functions.ln
+                    && let Ok(Some((prev, coeff))) =
+                        super::admission::find_primitive_dependency(&self.field, &rate)
+                    && self.graph.op(argument) == core::POW
+                    && let [_, _] = self.graph.children(argument)
+                {
+                    return prev.product(&Value::from_q(&coeff)).ok();
+                }
+                let field = self.field.primitive(rate);
                 self.adjoin(node, field.ok()?)
             },
             | _ => None,
+        }
+    }
+
+    fn try_exp_shortcut(
+        &mut self,
+        argument: NodeId,
+        depth: usize,
+    ) -> Option<Value> {
+        if self.graph.op(argument) == self.functions.ln
+            && let [inner] = self.graph.children(argument)
+        {
+            return self.read(*inner, depth);
+        }
+        None
+    }
+
+    /// Computes D(arg) without adjoining unnecessary Primitive layers for
+    /// `atan(g)` or `ln(g)` inside `exp(arg)`.
+    fn exponential_log_derivative(
+        &mut self,
+        argument: NodeId,
+        depth: usize,
+    ) -> Option<Value> {
+        let op = self.graph.op(argument);
+        let args = self.graph.children(argument).to_vec();
+        if op == self.functions.atan
+            && let [g] = args.as_slice()
+        {
+            let g_val = self.read(*g, depth)?;
+            let g_der = g_val.differential().ok()?;
+            let den = Value::one().sum(&g_val.power(2).ok()?).ok()?;
+            return g_der.quotient(&den).ok();
+        }
+        if op == self.functions.ln
+            && let [g] = args.as_slice()
+        {
+            let g_val = self.read(*g, depth)?;
+            let g_der = g_val.differential().ok()?;
+            return g_der.quotient(&g_val).ok();
+        }
+        if op == core::ADD {
+            return args.iter().try_fold(Value::zero(), |acc, &term| {
+                let d = self.exponential_log_derivative(term, depth)?;
+                acc.sum(&d).ok()
+            });
+        }
+        if op == core::MUL
+            && args.len() == 2
+            && let Some(q) = self.graph.number_of(args[0]).and_then(Number::to_rational)
+        {
+            let d = self.exponential_log_derivative(args[1], depth)?;
+            return d.product(&Value::from_q(&q)).ok();
+        }
+        self.read(argument, depth)?.differential().ok()
+    }
+
+    fn lower_sin_cos(
+        &mut self,
+        op: crate::graph::OpId,
+        argument: NodeId,
+        depth: usize,
+    ) -> Option<Value> {
+        // Structure Theorem: sin(atan(g)) = g/sqrt(1+g^2), cos(atan(g)) = 1/sqrt(1+g^2).
+        if self.graph.op(argument) == self.functions.atan
+            && let [g] = self.graph.children(argument).to_vec().as_slice()
+        {
+            let g_val = self.read(*g, depth)?;
+            let one_plus_g2 = Value::one().sum(&g_val.power(2).ok()?).ok()?;
+            let half = super::Q::new(1.into(), 2.into());
+            let half_node = self.graph.num(Number::rat(half));
+            let two_node = self.graph.int(2);
+            let g_sq = self.graph.node(core::POW, &[*g, two_node]);
+            let one_node = self.graph.int(1);
+            let sum_node = self.graph.node(core::ADD, &[one_node, g_sq]);
+            let sqrt_node = self.graph.node(core::POW, &[sum_node, half_node]);
+            let y = if let Some(existing) = self.radicals.get(&(sum_node, 2)).cloned() {
+                existing
+            } else {
+                let relation = vec![one_plus_g2.neg(), Value::zero(), Value::one()];
+                let root = self.adjoin(sqrt_node, self.field.algebraic(relation).ok()?)?;
+                self.radicals.insert((sum_node, 2), root.clone());
+                root
+            };
+            return if op == self.functions.sin {
+                g_val.quotient(&y).ok()
+            } else {
+                y.reciprocal().ok()
+            };
+        }
+        // General real tangent representation: t = tan(u/2), sin(u) = 2t/(1+t^2), cos(u) = (1-t^2)/(1+t^2).
+        let u_val = self.read(argument, depth)?;
+        let u_der = u_val.differential().ok()?;
+        if u_der.is_zero() {
+            return None;
+        }
+        let half = super::Q::new(1.into(), 2.into());
+        let half_rate = u_der.product(&Value::from_q(&half)).ok()?;
+        let t = if let Ok(Some(dep)) =
+            super::admission::find_tangent_dependency(&self.field, &half_rate)
+        {
+            dep
+        } else {
+            let half_node = self.graph.num(Number::rat(half));
+            let half_arg = product(self.graph, &[half_node, argument]);
+            let tan_node = self.graph.node(self.functions.tan, &[half_arg]);
+            self.adjoin(tan_node, self.field.tangent(half_rate).ok()?)?
+        };
+        let t2 = t.power(2).ok()?;
+        let denom = Value::one().sum(&t2).ok()?;
+        if op == self.functions.sin {
+            let two = Value::from_q(&super::Q::from_integer(2.into()));
+            two.product(&t).ok()?.quotient(&denom).ok()
+        } else {
+            Value::one().difference(&t2).ok()?.quotient(&denom).ok()
         }
     }
 
