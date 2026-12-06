@@ -89,6 +89,27 @@ LIR 前端可以声明一条指令需要的 binary64 值类别。后端根据生
 
 `Installer::scoped_theorem` 注册高阶绑定模式、候选模板和可选条件，供预算限制下的搜索使用。注册阶段校验模式结构，每次应用时无捕获地实例化，再用可独立检查的精确实数、代入或同余证据推出等式。搜索可以尝试同一等价类中代价较低且顶层算子匹配的代表项，并重放到原操作数的已证路径。积分换序等解析定理在各自检查器重放后也提供这种路径。普通重写的依赖记录单独保留。Aevia 通过 `verified = true` 的字面 `@rule` 声明发布同一类定理模式。
 
+### CERG–TPK 融合架构（默认计算图原生接入）
+
+自动证明与演绎内核已直接融入 `Session::compute` 的默认饱和化闭环中：
+
+```mermaid
+flowchart LR
+    Graph["Graph (等价图 + Prop 共图)"] -->|"Facts::derive_facts + O(n) SOS"| Facts["按修订号缓存的 Facts"]
+    Facts -->|"schedule::propagate_props"| CoGraph["Prop True/False 共图"]
+    Ctx["deduction::Context + DecisionCache"] -->|"exact_condition / decide_predicate"| CoGraph
+    CoGraph -->|"try_case_merge"| Cond["Conditional 内核 (exact_ite / guarded)"]
+    CoGraph -->|"解锁条件重写"| Rules["条件规则 (abs, sqrt, atan, ln)"]
+    Ctx -->|"DifferentiateIntegral / Schwarz / LimitIntegral"| Interchange["默认微积分换序内核"]
+    Interchange -->|"Judgment::from_operator_commutativity"| TPK["证明轨迹 DAG (union_certified_judgment)"]
+    Rules -->|"PolySignChecker (SOS/CAD) & ProofDiagnostic"| TPK
+```
+
+- **多项式 SOS 符号自动推断（`graph/deduction.rs`、`graph/facts.rs`）**：`Graph::derive_facts` 对已知实数叶子的有界多项式节点执行 `O(n)` 对角平方和（`try_diagonal_sos`）检查，并将 `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` 结论按图修订号缓存，自动解锁 `abs`、`sqrt`、`atan`、`ln` 等条件规则。
+- **共图传播与分支合并（`graph/schedule.rs`、`deduction/branch.rs`、`rules/logic.rs`）**：`propagate_props` 增量将 `deduction::Context` 判定同步到 `Prop` 共图，`Conditional` 内核优先通过 `try_case_merge` 折叠真假已决或两臂等价的 `exact_ite`/`guarded`。
+- **默认微积分换序内核（`rules/calculus/interchange.rs`、`deduction/interchange_ext.rs`）**：`DifferentiateIntegral`（固定区间与广义积分 `ImproperLeibnizCertificate`）、`SchwarzSymmetry`（按字典序规范化混合偏导）与 `LimitIntegralInterchange`（MCT/DCT 控制/单调收敛）作为默认 `Tier::Reduce` 内核运行；其中 `SchwarzSymmetry` 与 `LimitIntegralInterchange` 实现 `CertifiedKernel` 并通过 `Installer::certified_kernel`（`CertifiedKernelBridge`）自动完成 `Judgment` 校验与证明轨迹记录。
+- **统一 Risch–Trager–Bronstein 积分塔（`rules/calculus/risch/`、`trager/`）**：共享 `TowerCache`、小矩阵 `rref_small` 与 `modular_linear` Dixon 提升、`SpecialResidualRegistry` 以及 `Session::diagnose_integral` 诊断入口。
+
 测度层处理有限个独立区间测度的乘积。`lebesgue_integral` 和 `counting_integral` 保留扩展实数语义，并区分连续坐标与整数坐标。Tonelli 需要联合 Borel 可测和非负性。带符号的 Fubini 由有限乘积上的有界性、已声明的绝对可积性，或可重放的绝对收敛比较证明。收敛检查覆盖有限核心、各轴尾部和受支持的反常积分有限奇异端点，可用精确有理多项式、指数或几何比较取得支配证据和有理尾界。一维积分和级数也可依据 Dirichlet 或 Abel 证书判定部分振荡情形。普通收敛、条件收敛、绝对发散和普通发散分别记录。 [Tao《测度论》§1.7.4](https://terrytao.wordpress.com/wp-content/uploads/2012/12/gsm-126-tao5-measure-book.pdf#page=218)
 
 在某点应用形式微积分结果时，保留尚未求解的算子所使用的变化坐标。`evaluate_at` 绑定该坐标，直到内层运算可以求解。结果允许无捕获代入时，直接使用代入后的表达式。

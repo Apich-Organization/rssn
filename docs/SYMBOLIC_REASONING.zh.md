@@ -34,3 +34,10 @@ print(s.compute(request).text)
 用 `Session::explain_measure_integral` 和 `Session::explain_disintegrated_integral` 查询证书，对应的 `check_*` 方法按原请求和当前前提重放。`Session::explain_convergence` 区分通常收敛、条件收敛、绝对收敛及已有证书支持的发散结论。
 
 Tonelli 检查相关的 σ-有限性、可测性及非负性。带符号的 Fubini 换序要求绝对可积。支持的模型包括依赖边界、加权和限制积、计数与原子因子、部分非线性联合奇点，以及有显式后验核的有限标签联合测度。其他命名测度需要可核查模型或显式前提。缺少支持的坐标图或比较证书时，收敛分析可以保留未定。[有限联合测度](FINITE_JOINT_MEASURES.md) · [测度用例](../tests/general_measure.rs)
+
+## 默认计算图融合、非线性 PolySign 与统一诊断
+
+- **自动 SOS 推导与共图传播**：在常规 `Session::compute` 中，`Graph::derive_facts` 通过 `O(n)` 对角 SOS 自动推导多项式符号，`propagate_props` 将 `deduction::Context` 判定同步至 `Prop` 共图，`Conditional` 通过 `deduction::try_case_merge` 自动合并分支。
+- **默认微积分换序内核**：当 `deduction::Context` 中存在相应前提时，`DifferentiateIntegral`（含广义积分 `ImproperLeibnizCertificate`）、`SchwarzSymmetry`（混合偏导对称）与 `LimitIntegralInterchange`（MCT/DCT）会在 `Tier::Reduce` 自动触发，并将 `Judgment` 写入可信证明内核。
+- **非线性多项式符号判定（`PolySign`）**：通过 `deduction::prove_sparse_poly_sign` 使用 SOS/CAD 证明或反驳多项式不等式，并在失败时返回精确有理数反例。
+- **统一验证与诊断**：使用 `Session::verify_judgment` 核查任意 `Judgment`，使用 `Session::diagnose_integral` 获取结构化 `ProofDiagnostic`（已尝试策略、最小缺失前提、反例或预算状态）。[极限证明测试](../tests/extreme_proving.rs) · [极限积分测试](../tests/extreme_integration.rs)

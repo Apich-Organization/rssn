@@ -88,6 +88,27 @@ LIR frontends can state a binary64 class requirement at an instruction. The back
 
 Numeric evaluation visits the selected arm only. A `guarded` refinement chooses its candidate when exact evaluation establishes the guard at the given bindings. Otherwise the scheduler and evaluator use the original term. Condition checks evaluate finite binary64 bindings as exact rationals.
 
+### Unified CERG–TPK Architecture (Default-Compute Integration)
+
+The deduction kernel and e-graph are fused into one closed loop during normal `Session::compute`:
+
+```mermaid
+flowchart LR
+    Graph["Graph (E-Graph + Prop Co-Graph)"] -->|"Facts::derive_facts + O(n) SOS"| Facts["Revision-Cached Facts"]
+    Facts -->|"schedule::propagate_props"| CoGraph["Prop True/False Co-Graph"]
+    Ctx["deduction::Context + DecisionCache"] -->|"exact_condition / decide_predicate"| CoGraph
+    CoGraph -->|"try_case_merge"| Cond["Conditional Kernel (exact_ite / guarded)"]
+    CoGraph -->|"unlocks guarded rewrites"| Rules["Conditional Rules (abs, sqrt, atan, ln)"]
+    Ctx -->|"DifferentiateIntegral / Schwarz / LimitIntegral"| Interchange["Default Calculus Interchange Kernels"]
+    Interchange -->|"Judgment::from_operator_commutativity"| TPK["Proof Trace DAG (union_certified_judgment)"]
+    Rules -->|"PolySignChecker (SOS/CAD) & ProofDiagnostic"| TPK
+```
+
+- **Polynomial SOS Fact Inference (`graph/deduction.rs`, `graph/facts.rs`)**: `Graph::derive_facts` runs bounded `O(n)` diagonal sum-of-squares (`try_diagonal_sos`) on polynomial e-nodes whose leaves are known real, caching `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` facts per graph revision so conditional rewrites (`abs`, `sqrt`, `atan`, `ln`) fire automatically.
+- **Co-Graph & Branch Case-Merge (`graph/schedule.rs`, `deduction/branch.rs`, `rules/logic.rs`)**: `propagate_props` incrementally bridges `deduction::Context` into the `Prop` co-graph, and `Conditional` invokes `try_case_merge` to collapse `exact_ite`/`guarded` whenever the guard is decided or both arms share an e-class.
+- **Default Interchange Kernels (`rules/calculus/interchange.rs`, `deduction/interchange_ext.rs`)**: `DifferentiateIntegral` (fixed-interval & `ImproperLeibnizCertificate`), `SchwarzSymmetry` (lexical-order mixed-partial canonicalization), and `LimitIntegralInterchange` (MCT/DCT) run in `Tier::Reduce`. `SchwarzSymmetry` and `LimitIntegralInterchange` implement `CertifiedKernel` and are installed via `Installer::certified_kernel` (`CertifiedKernelBridge`), which automatically verifies `Judgment`s and records certified proof-trace edges in the Trusted Proof Kernel (`deduction/kernel.rs`).
+- **Unified Risch–Trager–Bronstein Tower (`rules/calculus/risch/`, `trager/`)**: Shares `TowerCache`, small-matrix `rref_small` / `modular_linear` Dixon lifting, `SpecialResidualRegistry`, and `Session::diagnose_integral`.
+
 `Installer::scoped_theorem` registers a binder-aware pattern, template and optional conditions for bounded search. Installation validates the schema. Each application constructs capture-free terms and derives the proposed equality from independently checked exact-real, substitution or congruence evidence. The search can try lower-cost e-class representatives with a matching operator head and replay a certified path to the original operand. Calculus interchanges also publish edges after their own checkers replay the theorem. Ordinary rewrites carry a separate dependency trace. Aevia publishes the same schemas from literal `@rule` declarations with `verified = true`.
 
 The measure layer checks finite products of interval measures. `lebesgue_integral` and `counting_integral` preserve extended-real semantics and distinguish continuous variables from integer axes. Tonelli checks joint Borel measurability and nonnegativity. The signed form of Fubini uses finite-product boundedness, a declaration of absolute integrability, or a replayed absolute convergence comparison. The convergence checker covers a finite core, real or integer tails and supported singular finite endpoints of improper integrals. It can certify pointwise domination and rational tail bounds using exact rational-polynomial, exponential or geometric comparisons. One-dimensional signed convergence uses Dirichlet and Abel certificates for supported oscillatory integrands or summands. Ordinary convergence, conditional convergence, absolute divergence and ordinary divergence have separate conclusions. [Tao, Measure Theory §1.7.4](https://terrytao.wordpress.com/wp-content/uploads/2012/12/gsm-126-tao5-measure-book.pdf#page=218)
