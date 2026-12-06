@@ -1293,7 +1293,8 @@ fn explicit_plane_curves_lift_multiple_independent_algebraic_residues() {
 
 #[test]
 fn rational_exponential_combines_ei_and_two_kummer_pullbacks() {
-    use rssn::api::{IntegrationDecision, IntegrationMethod};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationMethod;
     let session = Session::new();
     let phase = "(x^2+2+1/x^2)";
     let slope = "(2*x-2/x^3)";
@@ -1405,7 +1406,8 @@ fn a_nonnormal_cubic_residue_field_is_completed_before_logarithmic_integration()
 
 #[test]
 fn mixed_tower_normal_places_share_positive_and_negative_public_paths() {
-    use rssn::api::{IntegrationDecision, IntegrationObstructionScope};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationObstructionScope;
 
     let session = Session::new();
     let x = session.sym("x");
@@ -1451,7 +1453,8 @@ fn mixed_tower_normal_residue_logs_extend_the_effective_constants() {
 
 #[test]
 fn mixed_tower_residual_can_use_a_registered_special_primitive() {
-    use rssn::api::{IntegrationDecision, IntegrationMethod};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationMethod;
 
     let session = Session::new();
     let x = session.sym("x");
@@ -1484,7 +1487,8 @@ fn mixed_tower_residue_splitting_preserves_an_existing_real_constant_embedding()
 
 #[test]
 fn relative_algebraic_covers_replay_finite_normal_residue_obstructions() {
-    use rssn::api::{IntegrationDecision, IntegrationObstructionScope};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationObstructionScope;
 
     let session = Session::new();
     let x = session.sym("x");
@@ -1525,7 +1529,8 @@ fn a_relative_kummer_principal_function_reaches_the_normal_entry() {
 
 #[test]
 fn relative_kummer_principal_divisor_witnesses_replay_on_varying_curves() {
-    use rssn::api::{IntegrationDecision, IntegrationObstructionScope};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationObstructionScope;
 
     let session = Session::new();
     let x = session.sym("x");
@@ -1573,7 +1578,8 @@ fn a_relative_kummer_model_keeps_two_independent_constant_residue_directions() {
 
 #[test]
 fn relative_kummer_evidence_binds_a_direction_in_a_new_constant_field() {
-    use rssn::api::{IntegrationDecision, IntegrationObstructionScope};
+    use rssn::api::IntegrationDecision;
+    use rssn::api::IntegrationObstructionScope;
 
     let session = Session::new();
     let config = Config::new();

@@ -1,8 +1,16 @@
 //! Normal finite-pole reduction over a recursive rational-function layer.
 
+use super::Exact;
+use super::FieldError;
+use super::Form;
+use super::Polynomial;
+use super::Value;
 use super::arithmetic::differential_polynomial;
-use super::{Exact, FieldError, Form, Polynomial, Value, check_polynomial, checkpoint};
-use crate::rules::calculus::risch::{Q, elem::Coeff, poly};
+use super::check_polynomial;
+use super::checkpoint;
+use crate::rules::calculus::risch::Q;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::poly;
 
 pub(in super::super) struct NormalReduction {
     pub(in super::super) exact: Value,

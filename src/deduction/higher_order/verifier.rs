@@ -155,7 +155,12 @@ impl Support {
 ///
 /// # Errors
 /// Reports an ill-typed goal, a rejected proof step or an exhausted budget.
-pub fn check(theory: &Theory, goal: &Goal, certificate: &Certificate, limits: Limits) -> Check<()> {
+pub fn check(
+    theory: &Theory,
+    goal: &Goal,
+    certificate: &Certificate,
+    limits: Limits,
+) -> Check<()> {
     let mut kernel = Kernel::new(theory, goal, limits)?;
     kernel.replay(goal, certificate)
 }
@@ -181,7 +186,11 @@ impl Theory {
     ///
     /// # Errors
     /// Reports duplicate declarations and over-budget type descriptions.
-    pub fn declare(&mut self, name: impl Into<Arc<str>>, sort: Sort) -> Check<()> {
+    pub fn declare(
+        &mut self,
+        name: impl Into<Arc<str>>,
+        sort: Sort,
+    ) -> Check<()> {
         let name = name.into();
         if self.constants.contains_key(&name) {
             return Err(CheckError::Duplicate);
@@ -224,7 +233,11 @@ pub(super) struct Kernel<'a> {
 }
 
 impl<'a> Kernel<'a> {
-    pub(super) fn new(theory: &'a Theory, goal: &'a Goal, limits: Limits) -> Check<Self> {
+    pub(super) fn new(
+        theory: &'a Theory,
+        goal: &'a Goal,
+        limits: Limits,
+    ) -> Check<Self> {
         let mut work = Work::new(limits);
         let depth = work.depth;
         let types = Types {
@@ -248,13 +261,20 @@ impl<'a> Kernel<'a> {
         })
     }
 
-    fn replay(&mut self, goal: &Goal, certificate: &Certificate) -> Check<()> {
+    fn replay(
+        &mut self,
+        goal: &Goal,
+        certificate: &Certificate,
+    ) -> Check<()> {
         let depth = self.work.depth;
         let derived = self.infer(certificate, depth)?;
         convertible(&derived, &goal.conclusion, &mut self.work, depth)
     }
 
-    fn mark_premise(&mut self, index: usize) {
+    fn mark_premise(
+        &mut self,
+        index: usize,
+    ) {
         if index < self.input_premises
             && let Some(support) = &mut self.support
         {
@@ -262,7 +282,12 @@ impl<'a> Kernel<'a> {
         }
     }
 
-    fn under_premise(&mut self, premise: Term, body: &Certificate, depth: usize) -> Check<Term> {
+    fn under_premise(
+        &mut self,
+        premise: Term,
+        body: &Certificate,
+        depth: usize,
+    ) -> Check<Term> {
         self.premises.push(premise);
         let result = self.infer(body, depth);
         self.premises.pop();
@@ -286,12 +311,20 @@ impl<'a> Kernel<'a> {
         result
     }
 
-    fn normalized(&mut self, proof: &Certificate, depth: usize) -> Check<Term> {
+    fn normalized(
+        &mut self,
+        proof: &Certificate,
+        depth: usize,
+    ) -> Check<Term> {
         let statement = self.infer(proof, depth)?;
         normalize(&statement, &mut self.work, depth)
     }
 
-    fn equality(&mut self, proof: &Certificate, depth: usize) -> Check<(Arc<Term>, Arc<Term>)> {
+    fn equality(
+        &mut self,
+        proof: &Certificate,
+        depth: usize,
+    ) -> Check<(Arc<Term>, Arc<Term>)> {
         if let Term::Equal(left, right) = self.normalized(proof, depth)? {
             Ok((left, right))
         } else {
@@ -299,10 +332,14 @@ impl<'a> Kernel<'a> {
         }
     }
 
-    pub(super) fn infer(&mut self, proof: &Certificate, depth: usize) -> Check<Term> {
+    pub(super) fn infer(
+        &mut self,
+        proof: &Certificate,
+        depth: usize,
+    ) -> Check<Term> {
         let depth = self.work.spend(depth)?;
         match proof {
-            Certificate::Hypothesis(index) => {
+            | Certificate::Hypothesis(index) => {
                 let index = *index as usize;
                 let premise = self
                     .premises
@@ -311,8 +348,8 @@ impl<'a> Kernel<'a> {
                     .ok_or(CheckError::Unbound)?;
                 self.mark_premise(index);
                 Ok(premise)
-            }
-            Certificate::Theorem(name) => {
+            },
+            | Certificate::Theorem(name) => {
                 let statement = self
                     .types
                     .theory
@@ -323,16 +360,16 @@ impl<'a> Kernel<'a> {
                     support.theorems.insert(Arc::clone(name));
                 }
                 Ok(statement)
-            }
-            Certificate::Truth => Ok(Term::Truth),
-            Certificate::FalseElim(conclusion, contradiction) => {
+            },
+            | Certificate::Truth => Ok(Term::Truth),
+            | Certificate::FalseElim(conclusion, contradiction) => {
                 self.types.proposition(conclusion, &mut self.work, depth)?;
                 let absurd = self.infer(contradiction, depth)?;
                 convertible(&absurd, &Term::Falsehood, &mut self.work, depth)?;
                 Ok(conclusion.clone())
-            }
-            Certificate::AndIntro(a, b) => Ok(self.infer(a, depth)?.and(self.infer(b, depth)?)),
-            Certificate::AndLeft(evidence) | Certificate::AndRight(evidence) => {
+            },
+            | Certificate::AndIntro(a, b) => Ok(self.infer(a, depth)?.and(self.infer(b, depth)?)),
+            | Certificate::AndLeft(evidence) | Certificate::AndRight(evidence) => {
                 let Term::And(a, b) = self.normalized(evidence, depth)? else {
                     return Err(CheckError::Rule);
                 };
@@ -341,16 +378,16 @@ impl<'a> Kernel<'a> {
                 } else {
                     (*b).clone()
                 })
-            }
-            Certificate::OrLeft(evidence, other) => {
+            },
+            | Certificate::OrLeft(evidence, other) => {
                 self.types.proposition(other, &mut self.work, depth)?;
                 Ok(self.infer(evidence, depth)?.or(other.clone()))
-            }
-            Certificate::OrRight(other, evidence) => {
+            },
+            | Certificate::OrRight(other, evidence) => {
                 self.types.proposition(other, &mut self.work, depth)?;
                 Ok(other.clone().or(self.infer(evidence, depth)?))
-            }
-            Certificate::OrElim {
+            },
+            | Certificate::OrElim {
                 choice,
                 left,
                 right,
@@ -365,22 +402,22 @@ impl<'a> Kernel<'a> {
                 convertible(&first, conclusion, &mut self.work, depth)?;
                 convertible(&second, conclusion, &mut self.work, depth)?;
                 Ok(conclusion.clone())
-            }
-            Certificate::ImpliesIntro(premise, body) => {
+            },
+            | Certificate::ImpliesIntro(premise, body) => {
                 self.types.proposition(premise, &mut self.work, depth)?;
                 Ok(premise
                     .clone()
                     .implies(self.under_premise(premise.clone(), body, depth)?))
-            }
-            Certificate::ImpliesElim(main, premise) => {
+            },
+            | Certificate::ImpliesElim(main, premise) => {
                 let Term::Implies(expected, conclusion) = self.normalized(main, depth)? else {
                     return Err(CheckError::Rule);
                 };
                 let supplied = self.infer(premise, depth)?;
                 convertible(&expected, &supplied, &mut self.work, depth)?;
                 Ok((*conclusion).clone())
-            }
-            Certificate::ForallIntro { sort, eigen, body } => {
+            },
+            | Certificate::ForallIntro { sort, eigen, body } => {
                 let proved = self.with_eigen(*eigen, sort.clone(), depth, |kernel| {
                     kernel.infer(body, depth)
                 })?;
@@ -388,16 +425,16 @@ impl<'a> Kernel<'a> {
                     sort.clone(),
                     close(&proved, *eigen, &mut self.work, depth)?,
                 ))
-            }
-            Certificate::ForallElim(main, witness) => {
+            },
+            | Certificate::ForallElim(main, witness) => {
                 let Term::Forall(sort, body) = self.normalized(main, depth)? else {
                     return Err(CheckError::Rule);
                 };
                 let supplied = self.types.of(witness, &mut self.work, depth)?;
                 same_sort(&sort, &supplied, &mut self.work, depth)?;
                 open(&body, witness, &mut self.work, depth)
-            }
-            Certificate::ExistsIntro {
+            },
+            | Certificate::ExistsIntro {
                 statement,
                 witness,
                 evidence,
@@ -412,8 +449,8 @@ impl<'a> Kernel<'a> {
                 let proved = self.infer(evidence, depth)?;
                 convertible(&instance, &proved, &mut self.work, depth)?;
                 Ok(statement.clone())
-            }
-            Certificate::ExistsElim {
+            },
+            | Certificate::ExistsElim {
                 existential,
                 eigen,
                 body,
@@ -429,29 +466,29 @@ impl<'a> Kernel<'a> {
                     convertible(&derived, conclusion, &mut kernel.work, depth)
                 })?;
                 Ok(conclusion.clone())
-            }
-            Certificate::Reflexivity(term) => {
+            },
+            | Certificate::Reflexivity(term) => {
                 self.types.of(term, &mut self.work, depth)?;
                 Ok(term.clone().equal(term.clone()))
-            }
-            Certificate::Symmetry(proof) => {
+            },
+            | Certificate::Symmetry(proof) => {
                 let (left, right) = self.equality(proof, depth)?;
                 Ok(Term::Equal(right, left))
-            }
-            Certificate::Transitivity(first, second) => {
+            },
+            | Certificate::Transitivity(first, second) => {
                 let (left, middle) = self.equality(first, depth)?;
                 let (intermediate, right) = self.equality(second, depth)?;
                 convertible(&middle, &intermediate, &mut self.work, depth)?;
                 Ok(Term::Equal(left, right))
-            }
-            Certificate::Congruence(function, argument) => {
+            },
+            | Certificate::Congruence(function, argument) => {
                 let (left, right) = self.equality(function, depth)?;
                 let (a, b) = self.equality(argument, depth)?;
                 let statement = Term::Apply(left, a).equal(Term::Apply(right, b));
                 self.types.proposition(&statement, &mut self.work, depth)?;
                 Ok(statement)
-            }
-            Certificate::Extensionality {
+            },
+            | Certificate::Extensionality {
                 left,
                 right,
                 eigen,
@@ -471,8 +508,8 @@ impl<'a> Kernel<'a> {
                     convertible(&expected, &proved, &mut kernel.work, depth)
                 })?;
                 Ok(result)
-            }
-            Certificate::Substitute {
+            },
+            | Certificate::Substitute {
                 equality,
                 motive,
                 evidence,
@@ -483,11 +520,8 @@ impl<'a> Kernel<'a> {
                 let proof = self.infer(evidence, depth)?;
                 convertible(&before, &proof, &mut self.work, depth)?;
                 Ok(Term::Apply(Arc::new(motive.clone()), right))
-            }
-            Certificate::OrderedReal {
-                conclusion,
-                evidence,
-            } => {
+            },
+            | Certificate::OrderedReal { conclusion, evidence } => {
                 self.types.proposition(conclusion, &mut self.work, depth)?;
                 let statement = normalize(conclusion, &mut self.work, depth)?;
                 let Some((context, claim)) = super::real::project(
@@ -517,20 +551,20 @@ impl<'a> Kernel<'a> {
                     return Err(CheckError::Rule);
                 }
                 Ok(conclusion.clone())
-            }
-            Certificate::Convert(evidence, conclusion) => {
+            },
+            | Certificate::Convert(evidence, conclusion) => {
                 self.types.proposition(conclusion, &mut self.work, depth)?;
                 let proved = self.infer(evidence, depth)?;
                 convertible(&proved, conclusion, &mut self.work, depth)?;
                 Ok(conclusion.clone())
-            }
-            Certificate::ByContradiction(proposition, evidence) => {
+            },
+            | Certificate::ByContradiction(proposition, evidence) => {
                 self.types.proposition(proposition, &mut self.work, depth)?;
                 let complement = proposition.clone().implies(Term::Falsehood);
                 let contradiction = self.under_premise(complement, evidence, depth)?;
                 convertible(&contradiction, &Term::Falsehood, &mut self.work, depth)?;
                 Ok(proposition.clone())
-            }
+            },
         }
     }
 }

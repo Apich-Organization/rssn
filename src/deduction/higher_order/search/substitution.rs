@@ -29,7 +29,10 @@ struct Predecessor {
 }
 
 impl Predecessor {
-    fn prove(self, evidence: Proof) -> Proof {
+    fn prove(
+        self,
+        evidence: Proof,
+    ) -> Proof {
         Arc::new(Certificate::Substitute {
             equality: self.equality,
             motive: self.motive,
@@ -111,7 +114,12 @@ impl Search<'_> {
         self.substitute_argument(goal, facts, depth)
     }
 
-    fn substitute_argument(&mut self, goal: &Term, facts: &[Fact], depth: usize) -> Attempt {
+    fn substitute_argument(
+        &mut self,
+        goal: &Term,
+        facts: &[Fact],
+        depth: usize,
+    ) -> Attempt {
         let Term::Apply(target_function, target_argument) = goal else {
             return Ok(None);
         };
@@ -155,7 +163,11 @@ impl Search<'_> {
         Ok(None)
     }
 
-    fn substitution_sites(&mut self, goal: &Term, depth: usize) -> Check<Vec<Term>> {
+    fn substitution_sites(
+        &mut self,
+        goal: &Term,
+        depth: usize,
+    ) -> Check<Vec<Term>> {
         let mut queue = VecDeque::from([goal.clone()]);
         let mut terms = Vec::new();
         while let Some(term) = queue.pop_front() {

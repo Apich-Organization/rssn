@@ -1,6 +1,8 @@
 //! Exact rational ranks, affine separation and transverse minors.
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
 use super::super::super::super::Rational;
 use super::super::power::AffineForm;
@@ -26,7 +28,10 @@ impl Separation {
     }
 }
 
-pub(super) fn separation(forms: &[&AffineForm], n: usize) -> Option<Separation> {
+pub(super) fn separation(
+    forms: &[&AffineForm],
+    n: usize,
+) -> Option<Separation> {
     let mut system: Vec<Vec<_>> = forms
         .iter()
         .enumerate()
@@ -46,19 +51,27 @@ pub(super) fn separation(forms: &[&AffineForm], n: usize) -> Option<Separation> 
     eliminate(&mut system, n);
     system.into_iter().find_map(|row| {
         let constant = row.get(n)?;
-        (row[..n].iter().all(Zero::is_zero) && !constant.is_zero()).then(|| Separation {
-            coefficients: row[n + 1..].to_vec(),
-            constant: constant.clone(),
+        (row[..n].iter().all(Zero::is_zero) && !constant.is_zero()).then(|| {
+            Separation {
+                coefficients: row[n + 1..].to_vec(),
+                constant: constant.clone(),
+            }
         })
     })
 }
 
-pub(super) fn transverse_rank(forms: &[&AffineForm], columns: &[usize]) -> usize {
+pub(super) fn transverse_rank(
+    forms: &[&AffineForm],
+    columns: &[usize],
+) -> usize {
     let mut system = project(forms, columns);
     eliminate(&mut system, columns.len()).0
 }
 
-pub(super) fn best_minor(forms: &[&AffineForm], columns: &[usize]) -> Option<TransverseBasis> {
+pub(super) fn best_minor(
+    forms: &[&AffineForm],
+    columns: &[usize],
+) -> Option<TransverseBasis> {
     if forms.is_empty() || forms.len() > columns.len() {
         return None;
     }
@@ -88,7 +101,10 @@ pub(super) fn best_minor(forms: &[&AffineForm], columns: &[usize]) -> Option<Tra
     best
 }
 
-fn project(forms: &[&AffineForm], columns: &[usize]) -> Vec<Vec<Rational>> {
+fn project(
+    forms: &[&AffineForm],
+    columns: &[usize],
+) -> Vec<Vec<Rational>> {
     forms
         .iter()
         .map(|form| {
@@ -106,7 +122,10 @@ fn project(forms: &[&AffineForm], columns: &[usize]) -> Vec<Vec<Rational>> {
     clippy::indexing_slicing,
     reason = "the matrices are rectangular by construction"
 )]
-fn eliminate(rows: &mut [Vec<Rational>], columns: usize) -> (usize, Rational) {
+fn eliminate(
+    rows: &mut [Vec<Rational>],
+    columns: usize,
+) -> (usize, Rational) {
     let mut rank = 0;
     let mut determinant = Rational::one();
     for column in 0..columns {

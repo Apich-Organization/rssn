@@ -7,21 +7,38 @@
     reason = "the indices are bounded by checked matrix and jet dimensions"
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 use num_integer::Integer;
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
-use crate::kernels::sparse_exact::{self, Rationals, Solution, SparseMat};
+use crate::kernels::sparse_exact::Rationals;
+use crate::kernels::sparse_exact::Solution;
+use crate::kernels::sparse_exact::SparseMat;
+use crate::kernels::sparse_exact::{
+    self,
+};
 use crate::rules::poly::univariate as poly;
 
 use super::super::super::reduction::Budget;
 use super::super::rank_mod;
 use super::super::rational;
 use super::super::trace_envelope::TraceEnvelope;
+use super::BasePlace;
+use super::Curve;
+use super::Element;
+use super::Fiber;
+use super::LocalBudget;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 use super::jets;
-use super::{BasePlace, Curve, Element, Fiber, LocalBudget, Q, Stop, checkpoint};
 
 /// The exact multiplicity of each branch in a complete normalized fiber.
 #[derive(Clone, Debug, Eq, PartialEq)]

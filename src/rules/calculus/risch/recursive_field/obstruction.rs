@@ -3,10 +3,21 @@
 //! stored finite place, differential reduction, or minimal polynomial.
 
 use super::super::elem::Coeff;
-use super::admission::{Admission, SimplePlace};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Monomial;
+use super::Polynomial;
+use super::Q;
+use super::Value;
+use super::admission::Admission;
+use super::admission::SimplePlace;
 use super::arithmetic::differential_polynomial;
+use super::normal;
+use super::poly;
 use super::residues::ResiduePolynomial;
-use super::{Exact, Field, FieldError, Form, Layer, Monomial, Polynomial, Q, Value, normal, poly};
 
 #[derive(Clone, Debug)]
 pub(in crate::rules::calculus) struct NormalObstruction {
@@ -249,23 +260,27 @@ impl Statement {
         let layers = super::mapping::generators(field);
         let signature = layers
             .iter()
-            .map(|field| match field.0.as_ref() {
-                | Layer::RationalFunction { rate, kind, .. } => Ok(LayerData::RationalFunction(
-                    *kind,
-                    Coordinates::capture(&layers, rate)?,
-                )),
-                | Layer::Algebraic {
-                    defining,
-                    number_field,
-                    ..
-                } => {
-                    let coefficients = defining
-                        .iter()
-                        .map(|value| Coordinates::capture(&layers, value))
-                        .collect::<Exact<Vec<_>>>()?;
-                    Ok(LayerData::Algebraic(coefficients, *number_field))
-                },
-                | Layer::Rationals => Err(FieldError::InvalidRelation),
+            .map(|field| {
+                match field.0.as_ref() {
+                    | Layer::RationalFunction { rate, kind, .. } => {
+                        Ok(LayerData::RationalFunction(
+                            *kind,
+                            Coordinates::capture(&layers, rate)?,
+                        ))
+                    },
+                    | Layer::Algebraic {
+                        defining,
+                        number_field,
+                        ..
+                    } => {
+                        let coefficients = defining
+                            .iter()
+                            .map(|value| Coordinates::capture(&layers, value))
+                            .collect::<Exact<Vec<_>>>()?;
+                        Ok(LayerData::Algebraic(coefficients, *number_field))
+                    },
+                    | Layer::Rationals => Err(FieldError::InvalidRelation),
+                }
             })
             .collect::<Exact<Vec<_>>>()?;
         Ok(Self {
@@ -298,11 +313,13 @@ impl Coordinates {
                 field,
                 numerator,
                 denominator,
-            } => Ok(Self::Fraction(
-                index(field)?,
-                capture(numerator)?,
-                capture(denominator)?,
-            )),
+            } => {
+                Ok(Self::Fraction(
+                    index(field)?,
+                    capture(numerator)?,
+                    capture(denominator)?,
+                ))
+            },
             | Form::Algebraic { field, coefficients } => {
                 Ok(Self::Algebraic(index(field)?, capture(coefficients)?))
             },
@@ -428,12 +445,14 @@ impl ForcedMode {
             | Layer::RationalFunction {
                 kind: Monomial::Hyperexponential,
                 ..
-            } if denominator[..shift].iter().all(Coeff::is_zero) => numerator
-                .iter()
-                .enumerate()
-                .filter(|(index, rhs)| *index != shift && !rhs.is_zero())
-                .map(|(index, _)| Self::Exponential(index))
-                .collect(),
+            } if denominator[..shift].iter().all(Coeff::is_zero) => {
+                numerator
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, rhs)| *index != shift && !rhs.is_zero())
+                    .map(|(index, _)| Self::Exponential(index))
+                    .collect()
+            },
             | _ => Vec::new(),
         };
         Ok(modes)

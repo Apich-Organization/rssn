@@ -7,12 +7,21 @@
     reason = "the indices are bounded by checked polynomial degrees and field-coordinate sizes"
 )]
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use super::super::super::coefficients::{Coefficients, Polynomials, trim};
+use super::super::super::coefficients::Coefficients;
+use super::super::super::coefficients::Polynomials;
+use super::super::super::coefficients::trim;
 use super::super::residue;
+use super::Failure;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 use super::linear;
-use super::{Failure, LocalBudget, Number, NumberField, Q, Stop, checkpoint};
 
 /// The exact value and the monic factor describing its points after base
 /// change. The factor is in the old closed place generator, over `K`.

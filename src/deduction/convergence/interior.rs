@@ -7,14 +7,24 @@ mod roots;
 
 use std::cmp::Ordering;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::{
-    BoxAxis, BoxEndpoint, Context, ConvergenceCertificate, ConvergenceClaim,
-    ConvergenceConclusion as Conclusion, ConvergenceMeasure, Evidence, Rational, RealForm, Replay,
-    numeric,
-};
-use model::{LocalBound, LocalExpr};
+use super::BoxAxis;
+use super::BoxEndpoint;
+use super::Context;
+use super::ConvergenceCertificate;
+use super::ConvergenceClaim;
+use super::ConvergenceConclusion as Conclusion;
+use super::ConvergenceMeasure;
+use super::Evidence;
+use super::Rational;
+use super::RealForm;
+use super::Replay;
+use super::numeric;
+use model::LocalBound;
+use model::LocalExpr;
 use roots::Isolation;
 
 const MAX_REFINEMENTS: usize = 96;
@@ -86,8 +96,8 @@ fn closed(value: &Rational) -> BoxEndpoint {
 
 fn point(endpoint: Option<&BoxEndpoint>) -> Option<Option<&Rational>> {
     match endpoint {
-        None => Some(None),
-        Some(value) => numeric(value).map(|(rational, _)| Some(rational)),
+        | None => Some(None),
+        | Some(value) => numeric(value).map(|(rational, _)| Some(rational)),
     }
 }
 
@@ -121,7 +131,7 @@ fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
                 && source_upper.is_none_or(|bound| bound > &interval.upper);
             if is_inside && interval.width() <= Rational::one() {
                 match measure {
-                    ConvergenceMeasure::Lebesgue => {
+                    | ConvergenceMeasure::Lebesgue => {
                         if let (Some(a), Some(b)) = (
                             expression.bound(&interval, &sturm, true),
                             expression.bound(&interval, &sturm, false),
@@ -136,8 +146,8 @@ fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
                                 break;
                             }
                         }
-                    }
-                    ConvergenceMeasure::Counting => {
+                    },
+                    | ConvergenceMeasure::Counting => {
                         if !interval.lower.is_integer() && !interval.upper.is_integer() {
                             let a = interval.lower.ceil();
                             let b = interval.upper.floor();
@@ -148,7 +158,7 @@ fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
                             )));
                             break;
                         }
-                    }
+                    },
                 }
             }
             interval.tighten(&sturm)?;
@@ -175,18 +185,21 @@ fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
 }
 
 impl InteriorProof {
-    pub(super) fn derive(context: &Context, claim: &ConvergenceClaim) -> Option<Self> {
+    pub(super) fn derive(
+        context: &Context,
+        claim: &ConvergenceClaim,
+    ) -> Option<Self> {
         let plan = partition(claim)?;
         let pieces = plan
             .pieces
             .into_iter()
             .map(|cell| {
                 Some(match cell {
-                    ExpectedPiece::Isolated(evidence) => Piece::Isolated(evidence),
-                    ExpectedPiece::Regular(claim) => {
+                    | ExpectedPiece::Isolated(evidence) => Piece::Isolated(evidence),
+                    | ExpectedPiece::Regular(claim) => {
                         let evidence = context.find_convergence_with_endpoints(&claim).ok()?;
                         Piece::Regular(ConvergenceCertificate { claim, evidence })
-                    }
+                    },
                 })
             })
             .collect::<Option<_>>()?;
@@ -211,13 +224,15 @@ impl InteriorProof {
                 .pieces
                 .iter()
                 .zip(&plan.pieces)
-                .all(|(stored, expected)| match (stored, expected) {
-                    (Piece::Isolated(a), ExpectedPiece::Isolated(b)) => a == b,
-                    (Piece::Regular(proof), ExpectedPiece::Regular(claim)) => {
-                        !matches!(proof.evidence, Evidence::Interior { .. })
-                            && context.check_convergence_using(claim, proof, replay)
+                .all(|(stored, expected)| {
+                    match (stored, expected) {
+                        | (Piece::Isolated(a), ExpectedPiece::Isolated(b)) => a == b,
+                        | (Piece::Regular(proof), ExpectedPiece::Regular(claim)) => {
+                            !matches!(proof.evidence, Evidence::Interior { .. })
+                                && context.check_convergence_using(claim, proof, replay)
+                        },
+                        | _ => false,
                     }
-                    _ => false,
                 })
     }
 
@@ -225,9 +240,11 @@ impl InteriorProof {
         let results = self
             .pieces
             .iter()
-            .map(|p| match p {
-                Piece::Regular(proof) => Some(proof.conclusion()),
-                Piece::Isolated(proof) => proof.conclusion(),
+            .map(|p| {
+                match p {
+                    | Piece::Regular(proof) => Some(proof.conclusion()),
+                    | Piece::Isolated(proof) => proof.conclusion(),
+                }
             })
             .collect::<Option<Vec<_>>>()?;
         Some(combine(&results))
@@ -242,14 +259,19 @@ impl InteriorProof {
     pub(super) fn quantitative_bound(&self) -> Option<Rational> {
         self.pieces
             .iter()
-            .map(|p| match p {
-                Piece::Regular(proof) => proof.quantitative_bound(),
-                Piece::Isolated(proof) => proof.quantitative_bound(),
+            .map(|p| {
+                match p {
+                    | Piece::Regular(proof) => proof.quantitative_bound(),
+                    | Piece::Isolated(proof) => proof.quantitative_bound(),
+                }
             })
             .sum()
     }
 
-    pub(super) fn far_tail_bound(&self, radius: &Rational) -> Option<Rational> {
+    pub(super) fn far_tail_bound(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         if self
             .root_intervals()
             .any(|(a, b)| a.abs().max(b.abs()) >= *radius)
@@ -290,7 +312,10 @@ pub(super) fn combine(results: &[Conclusion]) -> Conclusion {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AnalyticExpr, Arc, BTreeSet, Op};
+    use super::super::AnalyticExpr;
+    use super::super::Arc;
+    use super::super::BTreeSet;
+    use super::super::Op;
     use super::*;
 
     #[test]

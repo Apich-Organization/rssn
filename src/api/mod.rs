@@ -1276,7 +1276,9 @@ impl Session {
     /// # Errors
     /// Reports a foreign term, inconsistent premises, or cancellation.
     pub fn explain_measure_integral(
-        &self, request: Term<'_>, config: &Config,
+        &self,
+        request: Term<'_>,
+        config: &Config,
     ) -> Result<crate::deduction::MeasureIntegralDecision, ComputeError> {
         self.inspect_scoped_request(request, config, rules::calculus::explain_measure_integral)
     }
@@ -1287,7 +1289,9 @@ impl Session {
     /// # Errors
     /// Reports a foreign term, inconsistent premises, or cancellation.
     pub fn check_measure_integral(
-        &self, request: Term<'_>, config: &Config,
+        &self,
+        request: Term<'_>,
+        config: &Config,
         proof: &crate::deduction::MeasureIntegralCertificate,
     ) -> Result<bool, ComputeError> {
         self.inspect_scoped_request(request, config, |graph, root, context| {
@@ -1300,9 +1304,15 @@ impl Session {
     /// # Errors
     /// Reports a foreign term, inconsistent premises, or cancellation.
     pub fn explain_disintegrated_integral(
-        &self, request: Term<'_>, config: &Config,
+        &self,
+        request: Term<'_>,
+        config: &Config,
     ) -> Result<crate::deduction::DisintegratedIntegralDecision, ComputeError> {
-        self.inspect_scoped_request(request, config, rules::calculus::explain_disintegrated_integral)
+        self.inspect_scoped_request(
+            request,
+            config,
+            rules::calculus::explain_disintegrated_integral,
+        )
     }
 
     /// Replay the exact joint law, both conditional kernels and integrability.
@@ -1310,7 +1320,9 @@ impl Session {
     /// # Errors
     /// Reports a foreign term, inconsistent premises, or cancellation.
     pub fn check_disintegrated_integral(
-        &self, request: Term<'_>, config: &Config,
+        &self,
+        request: Term<'_>,
+        config: &Config,
         proof: &crate::deduction::DisintegratedIntegralCertificate,
     ) -> Result<bool, ComputeError> {
         self.inspect_scoped_request(request, config, |graph, root, context| {

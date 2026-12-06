@@ -2,15 +2,29 @@
 
 use std::collections::BTreeSet;
 
-use crate::deduction::{
-    BoxAxis, BoxEndpoint, Context, DisintegratedIntegralCertificate, DisintegratedIntegralClaim,
-    DisintegratedIntegralDecision, DisintegratedIntegralUnknown, DisintegrationUnknown,
-    FiniteJointMeasure, LabeledMeasure, RealForm,
-};
-use crate::graph::{Arity, DimRule, Graph, NodeId, OpDescriptor, OpId, RuleError, rule::Installer};
+use crate::deduction::BoxAxis;
+use crate::deduction::BoxEndpoint;
+use crate::deduction::Context;
+use crate::deduction::DisintegratedIntegralCertificate;
+use crate::deduction::DisintegratedIntegralClaim;
+use crate::deduction::DisintegratedIntegralDecision;
+use crate::deduction::DisintegratedIntegralUnknown;
+use crate::deduction::DisintegrationUnknown;
+use crate::deduction::FiniteJointMeasure;
+use crate::deduction::LabeledMeasure;
+use crate::deduction::RealForm;
+use crate::graph::Arity;
+use crate::graph::DimRule;
+use crate::graph::Graph;
+use crate::graph::NodeId;
+use crate::graph::OpDescriptor;
+use crate::graph::OpId;
+use crate::graph::RuleError;
+use crate::graph::rule::Installer;
 use crate::kernel::signature::DynamicReason;
 
-use super::general_measure::{lower_fiber_measure, node_rational};
+use super::general_measure::lower_fiber_measure;
+use super::general_measure::node_rational;
 use super::interchange::lower_analytic;
 
 const MAX_NODES: usize = 512;
@@ -104,7 +118,10 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<JointSwap, RuleError> {
     })
 }
 
-fn syntax(graph: &Graph, node: NodeId) -> Option<Syntax> {
+fn syntax(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<Syntax> {
     graph.ops().attr(graph.op(node)).copied()
 }
 
@@ -117,11 +134,14 @@ struct Plan {
     claim: DisintegratedIntegralClaim,
 }
 
-fn request(graph: &Graph, root: NodeId) -> Option<Plan> {
+fn request(
+    graph: &Graph,
+    root: NodeId,
+) -> Option<Plan> {
     let (labels_first, expected) = match syntax(graph, root)? {
-        Syntax::Labels => (true, Syntax::GivenLabel),
-        Syntax::Observations => (false, Syntax::Posterior),
-        _ => return None,
+        | Syntax::Labels => (true, Syntax::GivenLabel),
+        | Syntax::Observations => (false, Syntax::Posterior),
+        | _ => return None,
     };
     let &[inner, outside, law] = graph.children(root) else {
         return None;
@@ -216,7 +236,11 @@ pub(crate) fn check(
 }
 
 impl JointSwap {
-    pub(super) fn accepts(self, graph: &Graph, node: NodeId) -> bool {
+    pub(super) fn accepts(
+        self,
+        graph: &Graph,
+        node: NodeId,
+    ) -> bool {
         matches!(
             syntax(graph, node),
             Some(Syntax::Labels | Syntax::Observations)

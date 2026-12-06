@@ -3,13 +3,31 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rssn::deduction::{
-    AnalyticExpr, AnalyticOperator as Op, AnalyticPredicate, AtomicMass, BoxAxis, BoxEndpoint,
-    CellWeight, Context, DisintegratedIntegralClaim, DisintegratedIntegralDecision,
-    DisintegratedIntegralUnknown, DisintegrationDecision, DisintegrationUnknown,
-    FiniteJointMeasure, KernelVersion, LabeledMeasure, MeasureContract, MeasureExpr, MeasureRegion,
-    ObservationCell, Predicate, ProductIntegralTheorem, Rational, RealForm, Relation,
-};
+use rssn::deduction::AnalyticExpr;
+use rssn::deduction::AnalyticOperator as Op;
+use rssn::deduction::AnalyticPredicate;
+use rssn::deduction::AtomicMass;
+use rssn::deduction::BoxAxis;
+use rssn::deduction::BoxEndpoint;
+use rssn::deduction::CellWeight;
+use rssn::deduction::Context;
+use rssn::deduction::DisintegratedIntegralClaim;
+use rssn::deduction::DisintegratedIntegralDecision;
+use rssn::deduction::DisintegratedIntegralUnknown;
+use rssn::deduction::DisintegrationDecision;
+use rssn::deduction::DisintegrationUnknown;
+use rssn::deduction::FiniteJointMeasure;
+use rssn::deduction::KernelVersion;
+use rssn::deduction::LabeledMeasure;
+use rssn::deduction::MeasureContract;
+use rssn::deduction::MeasureExpr;
+use rssn::deduction::MeasureRegion;
+use rssn::deduction::ObservationCell;
+use rssn::deduction::Predicate;
+use rssn::deduction::ProductIntegralTheorem;
+use rssn::deduction::Rational;
+use rssn::deduction::RealForm;
+use rssn::deduction::Relation;
 
 fn q(value: i32) -> Rational {
     Rational::from_integer(value.into())
@@ -20,11 +38,17 @@ fn val(value: i32) -> Arc<AnalyticExpr> {
 fn slot(index: usize) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Coordinate(index))
 }
-fn op(operation: Op, args: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
+fn op(
+    operation: Op,
+    args: Vec<Arc<AnalyticExpr>>,
+) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Primitive(operation, args))
 }
 
-fn ambient(lower: BoxEndpoint, upper: i32) -> BoxAxis {
+fn ambient(
+    lower: BoxEndpoint,
+    upper: i32,
+) -> BoxAxis {
     BoxAxis {
         lower: Some(lower),
         upper: Some(BoxEndpoint::Closed(RealForm::constant(q(upper)))),
@@ -38,21 +62,30 @@ fn open(lower: i32) -> BoxEndpoint {
     BoxEndpoint::Open(RealForm::constant(q(lower)))
 }
 
-fn restricted(base: MeasureExpr, region: MeasureRegion) -> MeasureExpr {
+fn restricted(
+    base: MeasureExpr,
+    region: MeasureRegion,
+) -> MeasureExpr {
     MeasureExpr::Restrict {
         base: Box::new(base),
         region,
     }
 }
 
-fn weighted(base: MeasureExpr, density: Arc<AnalyticExpr>) -> MeasureExpr {
+fn weighted(
+    base: MeasureExpr,
+    density: Arc<AnalyticExpr>,
+) -> MeasureExpr {
     MeasureExpr::Weighted {
         base: Box::new(base),
         density,
     }
 }
 
-fn comparison(relation: Relation, target: i32) -> MeasureRegion {
+fn comparison(
+    relation: Relation,
+    target: i32,
+) -> MeasureRegion {
     MeasureRegion::Comparison {
         left: slot(0),
         relation,
@@ -60,14 +93,20 @@ fn comparison(relation: Relation, target: i32) -> MeasureRegion {
     }
 }
 
-fn with_label(label: i32, measure: MeasureExpr) -> LabeledMeasure {
+fn with_label(
+    label: i32,
+    measure: MeasureExpr,
+) -> LabeledMeasure {
     LabeledMeasure {
         label: q(label),
         measure,
     }
 }
 
-fn atom(point: i32, mass: i32) -> AtomicMass {
+fn atom(
+    point: i32,
+    mass: i32,
+) -> AtomicMass {
     AtomicMass {
         point: q(point),
         weight: q(mass),
@@ -106,8 +145,8 @@ fn mixture() -> FiniteJointMeasure {
 
 fn integral_of_observation(piece: &CellWeight) -> Rational {
     let integral = match &piece.cell {
-        ObservationCell::Point(point) => point.clone(),
-        ObservationCell::Interval { lower, upper } => (upper.pow(2) - lower.pow(2)) / q(2),
+        | ObservationCell::Point(point) => point.clone(),
+        | ObservationCell::Interval { lower, upper } => (upper.pow(2) - lower.pow(2)) / q(2),
     };
     &piece.weight * integral
 }
@@ -219,16 +258,18 @@ fn weighted_continuous_and_atomic_fibers_reorder_with_a_genuine_posterior() {
 #[test]
 fn zero_mass_versions_are_explicit_and_never_fill_a_positive_singular_atom() {
     let context = Context::default();
-    let integral = |lower, additional| DisintegratedIntegralClaim {
-        measure: FiniteJointMeasure {
-            observation: ambient(lower, 1),
-            fibers: vec![
-                with_label(0, MeasureExpr::Lebesgue),
-                with_label(1, additional),
-            ],
-        },
-        integrand: op(Op::Divide, vec![val(1), slot(1)]),
-        outer_symbols: BTreeSet::new(),
+    let integral = |lower, additional| {
+        DisintegratedIntegralClaim {
+            measure: FiniteJointMeasure {
+                observation: ambient(lower, 1),
+                fibers: vec![
+                    with_label(0, MeasureExpr::Lebesgue),
+                    with_label(1, additional),
+                ],
+            },
+            integrand: op(Op::Divide, vec![val(1), slot(1)]),
+            outer_symbols: BTreeSet::new(),
+        }
     };
     let safe = integral(open(0), MeasureExpr::FiniteAtomic(vec![atom(0, 1)]));
     let DisintegratedIntegralDecision::Proven(tonelli) =
@@ -251,9 +292,11 @@ fn zero_mass_versions_are_explicit_and_never_fill_a_positive_singular_atom() {
 #[test]
 fn missing_measure_laws_and_incompatible_observation_fibers_are_distinguished() {
     let context = Context::default();
-    let measure = |base| FiniteJointMeasure {
-        observation: ambient(closed(0), 3),
-        fibers: vec![with_label(0, base)],
+    let measure = |base| {
+        FiniteJointMeasure {
+            observation: ambient(closed(0), 3),
+            fibers: vec![with_label(0, base)],
+        }
     };
     let name: Arc<str> = "unresolved".into();
     let declared = measure(MeasureExpr::Declared(Arc::clone(&name)));

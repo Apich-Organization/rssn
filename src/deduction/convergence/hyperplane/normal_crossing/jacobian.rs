@@ -1,9 +1,17 @@
 //! Uniform injectivity on every measured slice of a convex chart box.
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::polynomial::{Interval, slope_interval};
-use super::{AnalyticExpr, Part, Rational, center, point, q};
+use super::super::polynomial::Interval;
+use super::super::polynomial::slope_interval;
+use super::AnalyticExpr;
+use super::Part;
+use super::Rational;
+use super::center;
+use super::point;
+use super::q;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Jacobian {
@@ -17,7 +25,11 @@ pub(super) struct Jacobian {
 /// injectivity for every pair in the slice. Every eigenvalue of the
 /// derivative perturbation has modulus at most `contraction`, so the
 /// product of the shifted eigenvalues bounds the absolute determinant.
-pub(super) fn select(levels: &[&AnalyticExpr], parts: &[Part], leb: &[usize]) -> Option<Jacobian> {
+pub(super) fn select(
+    levels: &[&AnalyticExpr],
+    parts: &[Part],
+    leb: &[usize],
+) -> Option<Jacobian> {
     if !(1..=leb.len()).contains(&levels.len()) {
         return None;
     }
@@ -74,7 +86,10 @@ fn derivative(
         .collect()
 }
 
-fn error_norm(inverse: &[Vec<Rational>], jacobian: &[Vec<Interval>]) -> Rational {
+fn error_norm(
+    inverse: &[Vec<Rational>],
+    jacobian: &[Vec<Interval>],
+) -> Rational {
     let rank = inverse.len();
     (0..rank)
         .map(|i| {

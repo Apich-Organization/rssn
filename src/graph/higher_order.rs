@@ -2,9 +2,18 @@
 
 use std::collections::HashMap;
 
-use crate::deduction::higher_order::{Binary, Binder, CheckError, Sort, Structure, Term};
+use crate::deduction::higher_order::Binary;
+use crate::deduction::higher_order::Binder;
+use crate::deduction::higher_order::CheckError;
+use crate::deduction::higher_order::Sort;
+use crate::deduction::higher_order::Structure;
+use crate::deduction::higher_order::Term;
 
-use super::{Arity, Graph, NodeId, OpDescriptor, OpId};
+use super::Arity;
+use super::Graph;
+use super::NodeId;
+use super::OpDescriptor;
+use super::OpId;
 
 type Scope = usize;
 type Check<T> = Result<T, CheckError>;
@@ -28,12 +37,19 @@ struct Encoding<'a> {
 }
 
 impl<'a> Encoding<'a> {
-    fn spend(&mut self, depth: usize) -> Check<usize> {
+    fn spend(
+        &mut self,
+        depth: usize,
+    ) -> Check<usize> {
         *self.steps = self.steps.checked_sub(1).ok_or(CheckError::Budget)?;
         depth.checked_sub(1).ok_or(CheckError::Budget)
     }
 
-    fn intern_node(&mut self, head: Constructor, children: &[NodeId]) -> Check<NodeId> {
+    fn intern_node(
+        &mut self,
+        head: Constructor,
+        children: &[NodeId],
+    ) -> Check<NodeId> {
         let operator = if let Some(&known) = self.operators.get(&head) {
             known
         } else {
@@ -52,7 +68,11 @@ impl<'a> Encoding<'a> {
             .ok_or(CheckError::Rule)
     }
 
-    fn enter(&mut self, scope: Scope, sort: &Sort) -> Scope {
+    fn enter(
+        &mut self,
+        scope: Scope,
+        sort: &Sort,
+    ) -> Scope {
         let key = (scope, sort.clone());
         *self.scopes.entry(key).or_insert_with(|| {
             let next = self.parents.len();
@@ -66,7 +86,12 @@ impl<'a> Encoding<'a> {
         self.graph.symbol_node(symbol)
     }
 
-    fn variable(&mut self, mut scope: Scope, index: u32, depth: usize) -> Check<NodeId> {
+    fn variable(
+        &mut self,
+        mut scope: Scope,
+        index: u32,
+        depth: usize,
+    ) -> Check<NodeId> {
         for _ in 0..index {
             if scope == 0 {
                 return Err(CheckError::Unbound);
@@ -87,27 +112,41 @@ impl<'a> Encoding<'a> {
         Ok(node)
     }
 
-    fn required_scope(&mut self, term: &'a Term, depth: usize) -> Check<usize> {
+    fn required_scope(
+        &mut self,
+        term: &'a Term,
+        depth: usize,
+    ) -> Check<usize> {
         let depth = self.spend(depth)?;
         let key = std::ptr::from_ref(term);
         if let Some(&known) = self.free_bounds.get(&key) {
             return Ok(known);
         }
         let distance = match term.structure() {
-            Structure::Binary(_, a, b) => self
-                .required_scope(a, depth)?
-                .max(self.required_scope(b, depth)?),
-            Structure::Binder(_, _, body) => self.required_scope(body, depth)?.saturating_sub(1),
-            Structure::Atom => match term {
-                Term::Bound(index) => (*index as usize).checked_add(1).ok_or(CheckError::Budget)?,
-                _ => 0,
+            | Structure::Binary(_, a, b) => {
+                self.required_scope(a, depth)?
+                    .max(self.required_scope(b, depth)?)
+            },
+            | Structure::Binder(_, _, body) => self.required_scope(body, depth)?.saturating_sub(1),
+            | Structure::Atom => {
+                match term {
+                    | Term::Bound(index) => {
+                        (*index as usize).checked_add(1).ok_or(CheckError::Budget)?
+                    },
+                    | _ => 0,
+                }
             },
         };
         self.free_bounds.insert(key, distance);
         Ok(distance)
     }
 
-    fn encode(&mut self, term: &'a Term, scope: Scope, depth: usize) -> Check<NodeId> {
+    fn encode(
+        &mut self,
+        term: &'a Term,
+        scope: Scope,
+        depth: usize,
+    ) -> Check<NodeId> {
         let depth = self.spend(depth)?;
         // Closed subterms are shared across scopes. Open ones keep their
         // typed binder path, including the frame introduced by a binder.
@@ -121,17 +160,17 @@ impl<'a> Encoding<'a> {
             return Ok(known);
         }
         let node = match term.structure() {
-            Structure::Binary(head, a, b) => {
+            | Structure::Binary(head, a, b) => {
                 let a = self.encode(a, scope, depth)?;
                 let b = self.encode(b, scope, depth)?;
                 self.intern_node(Constructor::Binary(head), &[a, b])?
-            }
-            Structure::Binder(head, sort, body) => {
+            },
+            | Structure::Binder(head, sort, body) => {
                 let inside = self.enter(scope, sort);
                 let body = self.encode(body, inside, depth)?;
                 self.intern_node(Constructor::Binder(head, inside), &[body])?
-            }
-            Structure::Atom => {
+            },
+            | Structure::Atom => {
                 if let Term::Bound(index) = term {
                     self.variable(scope, *index, depth)?
                 } else if let Some(&known) = self.atoms.get(term) {
@@ -141,7 +180,7 @@ impl<'a> Encoding<'a> {
                     self.atoms.insert(term, node);
                     node
                 }
-            }
+            },
         };
         self.scoped_nodes.insert(key, node);
         Ok(node)

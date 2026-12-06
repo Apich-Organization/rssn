@@ -29,7 +29,12 @@ use super::elliptic::WeightedPoint;
 use super::elliptic::torsion_bound;
 use super::field::Element;
 use super::field::Extension;
-use super::jacobian::{self, HyperellipticModel, KummerModel, TorsionBound};
+use super::jacobian::HyperellipticModel;
+use super::jacobian::KummerModel;
+use super::jacobian::TorsionBound;
+use super::jacobian::{
+    self,
+};
 use super::radical::RadicalBasis;
 use super::radical::Reduced;
 use super::reduction::Budget;
@@ -64,16 +69,18 @@ impl Logarithm {
         mut map: impl FnMut(&Element) -> Option<Element>,
     ) -> Option<Self> {
         match self {
-            Self::Rational(weight, argument) => Some(Self::Rational(weight, map(&argument)?)),
-            Self::Quadratic {
+            | Self::Rational(weight, argument) => Some(Self::Rational(weight, map(&argument)?)),
+            | Self::Quadratic {
                 square,
                 weight,
                 argument: [even, odd],
-            } => Some(Self::Quadratic {
-                square,
-                weight,
-                argument: [map(&even)?, map(&odd)?],
-            }),
+            } => {
+                Some(Self::Quadratic {
+                    square,
+                    weight,
+                    argument: [map(&even)?, map(&odd)?],
+                })
+            },
         }
     }
 
@@ -81,16 +88,19 @@ impl Logarithm {
     /// of the constant field. Its logarithmic derivative is therefore
     /// purely odd; multiplication by sqrt(square) produces a rational
     /// function-field element. Check that identity in the exact quotient.
-    pub(super) fn slope(&self, extension: &Extension) -> Option<Element> {
+    pub(super) fn slope(
+        &self,
+        extension: &Extension,
+    ) -> Option<Element> {
         match self {
-            Self::Rational(weight, argument) => {
+            | Self::Rational(weight, argument) => {
                 let slope = extension.mul(
                     &extension.derivative(argument)?,
                     &extension.inverse(argument)?,
                 )?;
                 extension.scale(&slope, &Frac::constant(weight.clone()))
-            }
-            Self::Quadratic {
+            },
+            | Self::Quadratic {
                 square,
                 weight,
                 argument: [a, b],
@@ -112,7 +122,7 @@ impl Logarithm {
                 let odd = extension.sub(&extension.mul(&db, a)?, &extension.mul(&da, b)?)?;
                 let slope = extension.mul(&odd, &extension.inverse(&norm)?)?;
                 extension.scale(&slope, &Frac::constant(square * weight))
-            }
+            },
         }
     }
 }
@@ -173,19 +183,19 @@ fn finite_logarithm(
     if extension.degree() == 2 && basis.radicand().len() == 4 {
         let points = elliptic_points(&fibers)?;
         match torsion_bound(basis.radicand(), &points) {
-            Some(Torsion::Incompatible(reductions)) => {
+            | Some(Torsion::Incompatible(reductions)) => {
                 return Some(LogSearch::InfiniteOrder(reductions));
-            }
-            Some(Torsion::RequiredOrder { order, reductions }) => {
+            },
+            | Some(Torsion::RequiredOrder { order, reductions }) => {
                 let argument = principal_function(extension, basis, &fibers, order, budget)?;
                 return Some(match argument {
-                    Some(argument) => {
+                    | Some(argument) => {
                         LogSearch::Found(unit / BigRational::from_integer(order.into()), argument)
-                    }
-                    None => LogSearch::NoPrincipalMultiple { order, reductions },
+                    },
+                    | None => LogSearch::NoPrincipalMultiple { order, reductions },
                 });
-            }
-            None => {}
+            },
+            | None => {},
         }
     }
     search_multiples(basis, unit, |multiple| {
@@ -249,7 +259,7 @@ fn good_reduction(basis: &RadicalBasis) -> Option<TorsionBound> {
 }
 
 pub(super) fn residue_unit<'a>(
-    residues: impl Iterator<Item = &'a BigRational> + Clone,
+    residues: impl Iterator<Item = &'a BigRational> + Clone
 ) -> BigRational {
     let common = residues
         .clone()
@@ -268,18 +278,21 @@ fn elliptic_points(fibers: &[Fiber]) -> Option<Vec<WeightedPoint>> {
                 continue;
             }
             match place.factor.as_slice() {
-                [constant, _] => points.push((fiber.point.clone(), -constant, place.order)),
+                | [constant, _] => points.push((fiber.point.clone(), -constant, place.order)),
                 // In a nonsplit fiber the two conjugate points are P,-P.
                 // With a common order they contribute zero to the class.
-                [_, _, _] => {}
-                _ => return None,
+                | [_, _, _] => {},
+                | _ => return None,
             }
         }
     }
     Some(points)
 }
 
-fn residue_fibers(basis: &RadicalBasis, coefficients: &[Frac]) -> Option<Vec<Fiber>> {
+fn residue_fibers(
+    basis: &RadicalBasis,
+    coefficients: &[Frac],
+) -> Option<Vec<Fiber>> {
     let rank = basis.divisors().len();
     let mut points = Vec::new();
     for (index, coefficient) in coefficients.iter().enumerate() {
@@ -325,9 +338,9 @@ fn residue_fibers(basis: &RadicalBasis, coefficients: &[Frac]) -> Option<Vec<Fib
             let factor = poly::monic(&q);
             let (_, residue) = poly::divrem(&residue_poly, &factor)?;
             let residue = match residue.as_slice() {
-                [] => BigRational::zero(),
-                [constant] => constant.clone(),
-                _ => return None,
+                | [] => BigRational::zero(),
+                | [constant] => constant.clone(),
+                | _ => return None,
             };
             places.push(Place {
                 factor,
@@ -385,7 +398,10 @@ pub(super) fn residue_denominator(
     Some(denominator)
 }
 
-fn radical_polynomial(rank: usize, radicand: BigRational) -> QPoly {
+fn radical_polynomial(
+    rank: usize,
+    radicand: BigRational,
+) -> QPoly {
     let mut polynomial = vec![BigRational::zero(); rank + 1];
     polynomial[0] = -radicand;
     polynomial[rank] = BigRational::one();
@@ -605,7 +621,10 @@ fn add_place_equations(
     Some(())
 }
 
-fn multiply_by_x(coefficients: &mut [BigRational], point: &BigRational) {
+fn multiply_by_x(
+    coefficients: &mut [BigRational],
+    point: &BigRational,
+) {
     for i in (0..coefficients.len()).rev() {
         coefficients[i] = &coefficients[i] * point;
         if i > 0 {
@@ -615,7 +634,11 @@ fn multiply_by_x(coefficients: &mut [BigRational], point: &BigRational) {
     }
 }
 
-fn taylor(polynomial: &[BigRational], point: &BigRational, count: usize) -> QPoly {
+fn taylor(
+    polynomial: &[BigRational],
+    point: &BigRational,
+    count: usize,
+) -> QPoly {
     let mut output = vec![BigRational::zero(); count];
     for term in polynomial.iter().rev() {
         multiply_by_x(&mut output, point);
@@ -627,7 +650,10 @@ fn taylor(polynomial: &[BigRational], point: &BigRational, count: usize) -> QPol
 }
 
 /// For H(0)=1, use H * (H^e)' = e * H' * H^e to avoid series roots.
-pub(super) fn series_power(h: &[BigRational], exponent: &BigRational) -> Option<QPoly> {
+pub(super) fn series_power(
+    h: &[BigRational],
+    exponent: &BigRational,
+) -> Option<QPoly> {
     let mut output = vec![BigRational::one()];
     for k in 1..h.len() {
         let mut value = BigRational::zero();
@@ -641,7 +667,10 @@ pub(super) fn series_power(h: &[BigRational], exponent: &BigRational) -> Option<
     Some(output)
 }
 
-pub(super) fn series_divide(numerator: QPoly, denominator: &[BigRational]) -> Option<QPoly> {
+pub(super) fn series_divide(
+    numerator: QPoly,
+    denominator: &[BigRational],
+) -> Option<QPoly> {
     let constant = denominator.first()?;
     if constant.is_zero() {
         return None;

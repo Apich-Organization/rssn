@@ -10,8 +10,19 @@ use num_traits::Zero;
 
 use super::super::coefficients::Coefficients;
 use super::super::rational;
-use super::plane::{divide_series, evaluate_polynomial, mul_series, pow_series};
-use super::{BasePlace, ClosedPlace, Curve, Element, LocalBudget, Number, Q, Stop, checkpoint};
+use super::BasePlace;
+use super::ClosedPlace;
+use super::Curve;
+use super::Element;
+use super::LocalBudget;
+use super::Number;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
+use super::plane::divide_series;
+use super::plane::evaluate_polynomial;
+use super::plane::mul_series;
+use super::plane::pow_series;
 
 /// The exact coefficients for `[first, past_last)` in the branch uniformizer.
 /// Zero coefficients are stored explicitly. Neither endpoint is inferred

@@ -1,8 +1,14 @@
 //! Exact factoring of real affine magnitudes with the original domain guards.
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{AnalyticExpr, Arc, Op, Rational, estimate};
+use super::super::AnalyticExpr;
+use super::super::Arc;
+use super::super::Op;
+use super::super::Rational;
+use super::super::estimate;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct AffineForm {
@@ -28,7 +34,10 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    fn from_affine(offset: Rational, coefficients: Vec<Rational>) -> Option<Self> {
+    fn from_affine(
+        offset: Rational,
+        coefficients: Vec<Rational>,
+    ) -> Option<Self> {
         let scale = coefficients
             .iter()
             .find(|coefficient| !coefficient.is_zero())?
@@ -50,7 +59,10 @@ impl Shape {
         })
     }
 
-    fn product(self, other: Self) -> Option<Self> {
+    fn product(
+        self,
+        other: Self,
+    ) -> Option<Self> {
         if self.event != other.event {
             return None;
         }
@@ -67,7 +79,10 @@ impl Shape {
         })
     }
 
-    fn scaled(mut self, scalar: &Rational) -> Option<Self> {
+    fn scaled(
+        mut self,
+        scalar: &Rational,
+    ) -> Option<Self> {
         if scalar.is_zero() {
             return None;
         }
@@ -91,12 +106,19 @@ impl Shape {
         }
     }
 
-    fn integer_power(self, exponent: i32) -> Option<Self> {
+    fn integer_power(
+        self,
+        exponent: i32,
+    ) -> Option<Self> {
         let magnitude = i32::try_from(exponent.unsigned_abs()).ok()?;
         if magnitude > 48 {
             return None;
         }
-        let base = if exponent < 0 { self.inverted() } else { self };
+        let base = if exponent < 0 {
+            self.inverted()
+        } else {
+            self
+        };
         Some(Self {
             event: base.event,
             order: base.order * Rational::from_integer(magnitude.into()),
@@ -111,7 +133,10 @@ impl Shape {
         })
     }
 
-    fn radical(self, degree: i32) -> Option<Self> {
+    fn radical(
+        self,
+        degree: i32,
+    ) -> Option<Self> {
         if degree == 2 && self.negative.into_iter().any(|sign| sign) {
             return None;
         }
@@ -126,12 +151,18 @@ impl Shape {
     }
 }
 
-fn arithmetic_constant(expression: &AnalyticExpr, dimensions: usize) -> Option<Rational> {
+fn arithmetic_constant(
+    expression: &AnalyticExpr,
+    dimensions: usize,
+) -> Option<Rational> {
     let (constant, coefficients) = estimate::total_affine(expression, dimensions)?;
     coefficients.iter().all(Zero::is_zero).then_some(constant)
 }
 
-fn pure(expression: &AnalyticExpr, dimensions: usize) -> Option<Shape> {
+fn pure(
+    expression: &AnalyticExpr,
+    dimensions: usize,
+) -> Option<Shape> {
     if let Some((offset, coefficients)) = estimate::total_affine(expression, dimensions) {
         return Shape::from_affine(offset, coefficients);
     }
@@ -150,22 +181,25 @@ fn pure(expression: &AnalyticExpr, dimensions: usize) -> Option<Shape> {
     })
 }
 
-fn monomial(expression: &AnalyticExpr, dimensions: usize) -> Option<Shape> {
+fn monomial(
+    expression: &AnalyticExpr,
+    dimensions: usize,
+) -> Option<Shape> {
     let AnalyticExpr::Primitive(operation, arguments) = expression else {
         return None;
     };
     let recurse = |arg: &AnalyticExpr| pure(arg, dimensions);
     match (operation, arguments.as_slice()) {
-        (Op::Abs, [arg]) => {
+        | (Op::Abs, [arg]) => {
             let mut factor = recurse(arg)?;
             factor.negative = [false; 2];
             Some(factor)
-        }
-        (Op::Negate, [arg]) => recurse(arg)?.scaled(&(-Rational::one())),
-        (Op::IntegerPower(exponent), [arg]) => recurse(arg)?.integer_power(*exponent),
-        (Op::Sqrt, [arg]) => recurse(arg)?.radical(2),
-        (Op::Cbrt, [arg]) => recurse(arg)?.radical(3),
-        (Op::Multiply, _) => {
+        },
+        | (Op::Negate, [arg]) => recurse(arg)?.scaled(&(-Rational::one())),
+        | (Op::IntegerPower(exponent), [arg]) => recurse(arg)?.integer_power(*exponent),
+        | (Op::Sqrt, [arg]) => recurse(arg)?.radical(2),
+        | (Op::Cbrt, [arg]) => recurse(arg)?.radical(3),
+        | (Op::Multiply, _) => {
             let mut shape = None::<Shape>;
             let mut scalar = Rational::one();
             for factor in arguments {
@@ -174,14 +208,14 @@ fn monomial(expression: &AnalyticExpr, dimensions: usize) -> Option<Shape> {
                 } else {
                     let candidate = recurse(factor)?;
                     shape = Some(match shape {
-                        Some(current) => current.product(candidate)?,
-                        None => candidate,
+                        | Some(current) => current.product(candidate)?,
+                        | None => candidate,
                     });
                 }
             }
             shape?.scaled(&scalar)
-        }
-        (Op::Divide, [a, b]) => {
+        },
+        | (Op::Divide, [a, b]) => {
             if let Some(num) = arithmetic_constant(a, dimensions) {
                 return recurse(b)?.inverted().scaled(&num);
             }
@@ -192,14 +226,17 @@ fn monomial(expression: &AnalyticExpr, dimensions: usize) -> Option<Shape> {
                 return recurse(a)?.scaled(&den.recip());
             }
             recurse(a)?.product(recurse(b)?.inverted())
-        }
-        _ => None,
+        },
+        | _ => None,
     }
 }
 
 const MAX_LEVEL_FACTORS: usize = 8;
 
-fn insert_group(groups: &mut Vec<Shape>, shape: Shape) -> Option<()> {
+fn insert_group(
+    groups: &mut Vec<Shape>,
+    shape: Shape,
+) -> Option<()> {
     if let Some(position) = groups.iter().position(|old| old.event == shape.event) {
         let merged = groups.remove(position).product(shape)?;
         groups.insert(position, merged);
@@ -250,7 +287,7 @@ fn structural_monomial(
         return None;
     };
     match (operation, arguments.as_slice()) {
-        (Op::Multiply, _) => {
+        | (Op::Multiply, _) => {
             let mut scaling = Rational::one();
             let mut factors = Vec::new();
             for argument in arguments {
@@ -265,8 +302,8 @@ fn structural_monomial(
             let first = factors.first_mut()?;
             *first = first.clone().scaled(&scaling)?;
             Some(factors)
-        }
-        (Op::Divide, [a, b]) => {
+        },
+        | (Op::Divide, [a, b]) => {
             if let Some(scalar) = arithmetic_constant(a, dimensions) {
                 let mut factors: Vec<_> = expand(b)?.into_iter().map(Shape::inverted).collect();
                 let first = factors.first_mut()?;
@@ -286,18 +323,20 @@ fn structural_monomial(
                 }
             }
             Some(factors)
-        }
-        (Op::Negate, [arg]) => {
+        },
+        | (Op::Negate, [arg]) => {
             let mut factors = expand(arg)?;
             let first = factors.first_mut()?;
             *first = first.clone().scaled(&(-Rational::one()))?;
             Some(factors)
-        }
-        (Op::IntegerPower(exponent), [arg]) => expand(arg)?
-            .into_iter()
-            .map(|factor| factor.integer_power(*exponent))
-            .collect(),
-        (Op::Abs | Op::Sqrt | Op::Cbrt, [arg]) => {
+        },
+        | (Op::IntegerPower(exponent), [arg]) => {
+            expand(arg)?
+                .into_iter()
+                .map(|factor| factor.integer_power(*exponent))
+                .collect()
+        },
+        | (Op::Abs | Op::Sqrt | Op::Cbrt, [arg]) => {
             let factors = expand(arg)?;
             if *operation == Op::Sqrt {
                 let mut negative = false;
@@ -319,15 +358,15 @@ fn structural_monomial(
                         factor.negative = [false; 2];
                     }
                     match operation {
-                        Op::Abs => Some(factor),
-                        Op::Sqrt => factor.radical(2),
-                        Op::Cbrt => factor.radical(3),
-                        _ => None,
+                        | Op::Abs => Some(factor),
+                        | Op::Sqrt => factor.radical(2),
+                        | Op::Cbrt => factor.radical(3),
+                        | _ => None,
                     }
                 })
                 .collect()
-        }
-        _ => None,
+        },
+        | _ => None,
     }
 }
 
@@ -417,9 +456,9 @@ fn collect_groups(
         }
     }
     let amplitude = match amplitude.len() {
-        0 => Arc::new(AnalyticExpr::Rational(Rational::one())),
-        1 => amplitude.pop()?,
-        _ => Arc::new(AnalyticExpr::Primitive(Op::Multiply, amplitude)),
+        | 0 => Arc::new(AnalyticExpr::Rational(Rational::one())),
+        | 1 => amplitude.pop()?,
+        | _ => Arc::new(AnalyticExpr::Primitive(Op::Multiply, amplitude)),
     };
     Some((groups, amplitude))
 }
@@ -435,26 +474,26 @@ fn collect(
         && let AnalyticExpr::Primitive(operation, arguments) = expression.as_ref()
     {
         match (operation, arguments.as_slice()) {
-            (Op::Multiply, _) => {
+            | (Op::Multiply, _) => {
                 for argument in arguments {
                     collect(argument, inverse, recognize, factors);
                 }
                 return;
-            }
-            (Op::Divide, [numerator, denominator]) if !inverse => {
+            },
+            | (Op::Divide, [numerator, denominator]) if !inverse => {
                 collect(numerator, false, recognize, factors);
                 collect(denominator, true, recognize, factors);
                 return;
-            }
-            (Op::Negate, [argument]) => {
+            },
+            | (Op::Negate, [argument]) => {
                 factors.push(Factor {
                     source: Arc::new(AnalyticExpr::Rational(-Rational::one())),
                     shapes: Vec::new(),
                 });
                 collect(argument, inverse, recognize, factors);
                 return;
-            }
-            _ => {}
+            },
+            | _ => {},
         }
     }
     let (source, shapes) = if inverse {

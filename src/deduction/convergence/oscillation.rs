@@ -1,12 +1,22 @@
 //! Quantitative one-dimensional Dirichlet and Abel comparisons. A real
 //! rational power product has a provable eventual logarithmic derivative.
 
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
-use super::estimate::{affine, estimate};
+use super::AnalyticExpr;
+use super::Arc;
+use super::ConvergenceClaim;
+use super::ConvergenceMeasure;
+use super::Op;
+use super::Part;
+use super::Rational;
+use super::estimate::affine;
+use super::estimate::estimate;
 use super::polynomial::Quotient;
 use super::tails::power_upper;
-use super::{AnalyticExpr, Arc, ConvergenceClaim, ConvergenceMeasure, Op, Part, Rational};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct OscillatoryTail {
@@ -16,7 +26,10 @@ pub(super) struct OscillatoryTail {
 }
 
 impl OscillatoryTail {
-    pub(super) fn remainder(&self, radius: &Rational) -> Option<Rational> {
+    pub(super) fn remainder(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         Some(&self.remainder_coefficient * power_upper(radius, &self.power)?)
     }
 }
@@ -38,7 +51,7 @@ pub(super) fn compare(
         return None;
     };
     let (amplitude, bounded_primitive) = match claim.measures.as_slice() {
-        [ConvergenceMeasure::Lebesgue] => {
+        | [ConvergenceMeasure::Lebesgue] => {
             let (argument, amplitude) = extract_oscillator(&claim.expression)?;
             estimate(&argument, std::slice::from_ref(part))?;
             let slope = if let Some((_, slopes)) = affine(&argument, 1) {
@@ -51,11 +64,11 @@ pub(super) fn compare(
                 return None;
             }
             (amplitude, q(2) / abs_slope)
-        }
-        [ConvergenceMeasure::Counting] if ratio == &(-Rational::one()) => {
+        },
+        | [ConvergenceMeasure::Counting] if ratio == &(-Rational::one()) => {
             (Arc::clone(&claim.expression), Rational::one())
-        }
-        _ => return None,
+        },
+        | _ => return None,
     };
     let (power, coefficient, multiplier, bounded_away_from_zero) =
         amplitude_model(amplitude, part, *negative, start)?;
@@ -77,7 +90,10 @@ fn q(value: i32) -> Rational {
     Rational::from_integer(value.into())
 }
 
-fn primitive(op: Op, args: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
+fn primitive(
+    op: Op,
+    args: Vec<Arc<AnalyticExpr>>,
+) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Primitive(op, args))
 }
 
@@ -94,7 +110,7 @@ fn extract<T>(
         return None;
     };
     match (op, arguments.as_slice()) {
-        (Op::Multiply, _) => {
+        | (Op::Multiply, _) => {
             let (index, (factor, rest)) = arguments
                 .iter()
                 .enumerate()
@@ -102,27 +118,29 @@ fn extract<T>(
             let mut other = arguments.clone();
             *other.get_mut(index)? = rest;
             Some((factor, primitive(*op, other)))
-        }
-        (Op::Divide, [numerator, denominator]) => {
+        },
+        | (Op::Divide, [numerator, denominator]) => {
             let (factor, rest) = extract(numerator, select)?;
             Some((factor, primitive(*op, vec![rest, Arc::clone(denominator)])))
-        }
-        (Op::Negate, [argument]) => {
+        },
+        | (Op::Negate, [argument]) => {
             let (factor, rest) = extract(argument, select)?;
             Some((factor, primitive(*op, vec![rest])))
-        }
-        _ => None,
+        },
+        | _ => None,
     }
 }
 
 fn extract_oscillator(
-    expression: &Arc<AnalyticExpr>,
+    expression: &Arc<AnalyticExpr>
 ) -> Option<(Arc<AnalyticExpr>, Arc<AnalyticExpr>)> {
-    extract(expression, &|term| match term {
-        AnalyticExpr::Primitive(Op::Sin | Op::Cos, args) if args.len() == 1 => {
-            args.first().cloned()
+    extract(expression, &|term| {
+        match term {
+            | AnalyticExpr::Primitive(Op::Sin | Op::Cos, args) if args.len() == 1 => {
+                args.first().cloned()
+            },
+            | _ => None,
         }
-        _ => None,
     })
 }
 
@@ -143,18 +161,18 @@ fn check_abel_multiplier(
     rational.derivative_sign_on_tail(start)?;
     let magnitude = rational.tail(start)?;
     match op {
-        Op::Atan => Some((q(2), magnitude.sign != 0 && magnitude.power >= 0)),
-        Op::Exp if magnitude.sign <= 0 => Some((Rational::one(), magnitude.power <= 0)),
-        Op::Exp if magnitude.power <= 0 => {
+        | Op::Atan => Some((q(2), magnitude.sign != 0 && magnitude.power >= 0)),
+        | Op::Exp if magnitude.sign <= 0 => Some((Rational::one(), magnitude.power <= 0)),
+        | Op::Exp if magnitude.power <= 0 => {
             let exponent = magnitude.upper.ceil().to_integer().to_i32()?;
             (exponent <= 256).then(|| (q(3).pow(exponent), true))
-        }
-        Op::Log if magnitude.sign > 0 && magnitude.power == 0 => {
+        },
+        | Op::Log if magnitude.sign > 0 && magnitude.power == 0 => {
             let nonzero = magnitude.lower > Rational::one() || magnitude.upper < Rational::one();
             // Every positive u has |ln(u)| <= u + 1/u.
             Some((&magnitude.upper + magnitude.lower.recip(), nonzero))
-        }
-        _ => None,
+        },
+        | _ => None,
     }
 }
 
@@ -185,7 +203,10 @@ fn amplitude_model(
     None
 }
 
-fn power_model(amplitude: &AnalyticExpr, part: &Part) -> Option<(Rational, Rational)> {
+fn power_model(
+    amplitude: &AnalyticExpr,
+    part: &Part,
+) -> Option<(Rational, Rational)> {
     let Part::Tail { negative, start } = part else {
         return None;
     };
@@ -219,8 +240,8 @@ fn power_model(amplitude: &AnalyticExpr, part: &Part) -> Option<(Rational, Ratio
         for (rational, exponent) in factors {
             let derivative = rational.logarithmic_derivative()?.scaled(&exponent);
             slope = Some(match slope {
-                Some(current) => current.plus(derivative)?,
-                None => derivative,
+                | Some(current) => current.plus(derivative)?,
+                | None => derivative,
             });
         }
         if slope?.tail(start)?.sign >= 0 {
@@ -251,18 +272,20 @@ fn factor(
         return None;
     };
     match (op, arguments.as_slice()) {
-        (Op::Multiply, _) => arguments
-            .iter()
-            .try_for_each(|a| factor(a, reflected, power.clone(), factors)),
-        (Op::Divide, [a, b]) => {
+        | (Op::Multiply, _) => {
+            arguments
+                .iter()
+                .try_for_each(|a| factor(a, reflected, power.clone(), factors))
+        },
+        | (Op::Divide, [a, b]) => {
             factor(a, reflected, power.clone(), factors)?;
             factor(b, reflected, -power, factors)
-        }
-        (Op::Negate, [a]) => factor(a, reflected, power, factors),
-        (Op::IntegerPower(n), [a]) => factor(a, reflected, power * q(*n), factors),
-        (Op::Abs, [a]) => factor(a, reflected, power, factors),
-        (Op::Sqrt, [a]) => factor(a, reflected, power / q(2), factors),
-        (Op::Cbrt, [a]) => factor(a, reflected, power / q(3), factors),
-        _ => None,
+        },
+        | (Op::Negate, [a]) => factor(a, reflected, power, factors),
+        | (Op::IntegerPower(n), [a]) => factor(a, reflected, power * q(*n), factors),
+        | (Op::Abs, [a]) => factor(a, reflected, power, factors),
+        | (Op::Sqrt, [a]) => factor(a, reflected, power / q(2), factors),
+        | (Op::Cbrt, [a]) => factor(a, reflected, power / q(3), factors),
+        | _ => None,
     }
 }

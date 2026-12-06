@@ -62,10 +62,10 @@ fn comparison(
     depth: usize,
 ) -> Check<Option<Comparison>> {
     let (a, b, relation) = match term {
-        Term::Equal(a, b) => (a, b, Relation::Eq),
-        Term::Less(a, b) => (a, b, Relation::Lt),
-        Term::LessEqual(a, b) => (a, b, Relation::Le),
-        _ => return Ok(None),
+        | Term::Equal(a, b) => (a, b, Relation::Eq),
+        | Term::Less(a, b) => (a, b, Relation::Lt),
+        | Term::LessEqual(a, b) => (a, b, Relation::Le),
+        | _ => return Ok(None),
     };
     let Some((a, _)) = form(a, types, work, depth)? else {
         return Ok(None);
@@ -84,10 +84,10 @@ fn form(
 ) -> Check<Option<(RealForm, u64)>> {
     let depth = work.spend(depth)?;
     let atom = match term {
-        Term::Parameter(index) => Some(format!("parameter:{index}")),
-        Term::Eigen(index) => Some(format!("eigen:{index}")),
-        Term::Constant(name) => Some(format!("constant:{name}")),
-        _ => None,
+        | Term::Parameter(index) => Some(format!("parameter:{index}")),
+        | Term::Eigen(index) => Some(format!("eigen:{index}")),
+        | Term::Constant(name) => Some(format!("constant:{name}")),
+        | _ => None,
     };
     if let Some(atom) = atom {
         return Ok(if types.of(term, work, depth)? == Sort::Real {
@@ -97,14 +97,14 @@ fn form(
         });
     }
     match term {
-        Term::Real(number) => {
+        | Term::Real(number) => {
             let bits = number.numer().bits().max(number.denom().bits()).max(1);
             if bits > MAX_BITS {
                 return Ok(None);
             }
             Ok(Some((RealForm::constant(number.clone()), bits)))
-        }
-        Term::AddReal(a, b) | Term::MultiplyReal(a, b) => {
+        },
+        | Term::AddReal(a, b) | Term::MultiplyReal(a, b) => {
             let Some((a, size_a)) = form(a, types, work, depth)? else {
                 return Ok(None);
             };
@@ -121,7 +121,7 @@ fn form(
                 a.multiply(b)
             };
             Ok(value.map(|value| (value, bits)))
-        }
-        _ => Ok(None),
+        },
+        | _ => Ok(None),
     }
 }

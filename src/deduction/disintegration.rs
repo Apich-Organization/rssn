@@ -7,13 +7,19 @@ mod tests;
 
 use std::sync::Arc;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::{AtomicMass, BoxAxis, Context, MeasureExpr, Rational};
-pub use integral::{
-    DisintegratedIntegralCertificate, DisintegratedIntegralClaim, DisintegratedIntegralDecision,
-    DisintegratedIntegralUnknown,
-};
+use super::AtomicMass;
+use super::BoxAxis;
+use super::Context;
+use super::MeasureExpr;
+use super::Rational;
+pub use integral::DisintegratedIntegralCertificate;
+pub use integral::DisintegratedIntegralClaim;
+pub use integral::DisintegratedIntegralDecision;
+pub use integral::DisintegratedIntegralUnknown;
 use partition::Table;
 
 /// One component of a joint measure at an exact label. Components with
@@ -54,24 +60,27 @@ pub enum ObservationCell {
 impl ObservationCell {
     /// Whether this carrier contains the supplied exact observation.
     #[must_use]
-    pub fn contains(&self, value: &Rational) -> bool {
+    pub fn contains(
+        &self,
+        value: &Rational,
+    ) -> bool {
         match self {
-            Self::Point(point) => point == value,
-            Self::Interval { lower, upper } => lower < value && value < upper,
+            | Self::Point(point) => point == value,
+            | Self::Interval { lower, upper } => lower < value && value < upper,
         }
     }
 
     fn reference_mass(&self) -> Rational {
         match self {
-            Self::Point(_) => Rational::one(),
-            Self::Interval { lower, upper } => upper - lower,
+            | Self::Point(_) => Rational::one(),
+            | Self::Interval { lower, upper } => upper - lower,
         }
     }
 
     fn representative(&self) -> Rational {
         match self {
-            Self::Point(point) => point.clone(),
-            Self::Interval { lower, upper } => (lower + upper) / Rational::from_integer(2.into()),
+            | Self::Point(point) => point.clone(),
+            | Self::Interval { lower, upper } => (lower + upper) / Rational::from_integer(2.into()),
         }
     }
 }
@@ -154,7 +163,10 @@ pub enum KernelVersion<'a, T> {
     NullMarginal(&'a [T]),
 }
 
-fn version<'a, T>(mass: &Rational, weights: &'a [T]) -> KernelVersion<'a, T> {
+fn version<'a, T>(
+    mass: &Rational,
+    weights: &'a [T],
+) -> KernelVersion<'a, T> {
     if mass.is_zero() {
         KernelVersion::NullMarginal(weights)
     } else {
@@ -228,7 +240,10 @@ impl DisintegrationCertificate {
     /// Observation kernel at a specified label. Unmeasured labels use
     /// the same fixed null version as labels of zero mass.
     #[must_use]
-    pub fn conditional_at(&self, label: &Rational) -> KernelVersion<'_, CellWeight> {
+    pub fn conditional_at(
+        &self,
+        label: &Rational,
+    ) -> KernelVersion<'_, CellWeight> {
         self.labels
             .binary_search_by(|fiber| fiber.label.cmp(label))
             .ok()
@@ -241,7 +256,10 @@ impl DisintegrationCertificate {
     /// Posterior on a specified observation. The least source label is
     /// the canonical null version outside the positive-marginal carriers.
     #[must_use]
-    pub fn posterior_at(&self, observation: &Rational) -> KernelVersion<'_, AtomicMass> {
+    pub fn posterior_at(
+        &self,
+        observation: &Rational,
+    ) -> KernelVersion<'_, AtomicMass> {
         self.observations
             .iter()
             .find(|fiber| fiber.marginal.cell.contains(observation))
@@ -257,7 +275,10 @@ impl DisintegrationCertificate {
         self.labels.iter().map(|fiber| &fiber.marginal_mass).sum()
     }
 
-    fn derive(claim: FiniteJointMeasure, table: &Table) -> Option<Self> {
+    fn derive(
+        claim: FiniteJointMeasure,
+        table: &Table,
+    ) -> Option<Self> {
         let (null_observation, null_label) = defaults(table)?;
         let labels = table
             .labels
@@ -272,9 +293,11 @@ impl DisintegrationCertificate {
                         .cells
                         .iter()
                         .zip(row)
-                        .map(|(cell, value)| CellWeight {
-                            cell: cell.clone(),
-                            weight: value / &marginal_mass,
+                        .map(|(cell, value)| {
+                            CellWeight {
+                                cell: cell.clone(),
+                                weight: value / &marginal_mass,
+                            }
                         })
                         .collect()
                 };
@@ -302,9 +325,11 @@ impl DisintegrationCertificate {
                         .labels
                         .iter()
                         .zip(&table.coefficients)
-                        .map(|(label, row)| AtomicMass {
-                            point: label.clone(),
-                            weight: &row[j] / &marginal,
+                        .map(|(label, row)| {
+                            AtomicMass {
+                                point: label.clone(),
+                                weight: &row[j] / &marginal,
+                            }
                         })
                         .collect()
                 };
@@ -326,7 +351,10 @@ impl DisintegrationCertificate {
         })
     }
 
-    fn check(&self, table: &Table) -> bool {
+    fn check(
+        &self,
+        table: &Table,
+    ) -> bool {
         let Some((null_observation, null_label)) = defaults(table) else {
             return false;
         };
@@ -413,7 +441,10 @@ fn defaults(table: &Table) -> Option<(Vec<CellWeight>, Vec<AtomicMass>)> {
     Some((observation, label))
 }
 
-fn row_mass(row: &[Rational], cells: &[ObservationCell]) -> Rational {
+fn row_mass(
+    row: &[Rational],
+    cells: &[ObservationCell],
+) -> Rational {
     row.iter()
         .zip(cells)
         .map(|(value, cell)| value * cell.reference_mass())
@@ -431,13 +462,18 @@ fn nonnegative(value: &Rational) -> bool {
 impl Context {
     /// Construct both finite kernels and the common joint-density certificate.
     #[must_use]
-    pub fn decide_disintegration(&self, claim: FiniteJointMeasure) -> DisintegrationDecision {
+    pub fn decide_disintegration(
+        &self,
+        claim: FiniteJointMeasure,
+    ) -> DisintegrationDecision {
         match Table::derive(self, &claim) {
-            Ok(table) => DisintegrationCertificate::derive(claim, &table).map_or(
-                DisintegrationDecision::Unknown(DisintegrationUnknown::UnsupportedDomain),
-                |proof| DisintegrationDecision::Proven(Box::new(proof)),
-            ),
-            Err(reason) => DisintegrationDecision::Unknown(reason),
+            | Ok(table) => {
+                DisintegrationCertificate::derive(claim, &table).map_or(
+                    DisintegrationDecision::Unknown(DisintegrationUnknown::UnsupportedDomain),
+                    |proof| DisintegrationDecision::Proven(Box::new(proof)),
+                )
+            },
+            | Err(reason) => DisintegrationDecision::Unknown(reason),
         }
     }
 

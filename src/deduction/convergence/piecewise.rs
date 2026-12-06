@@ -1,11 +1,24 @@
 //! Independent lexical branches of a one-dimensional measure expression.
 
-use super::{
-    AnalyticExpr, Arc, BTreeSet, BoxAxis, BoxEndpoint, Context, ConvergenceCertificate,
-    ConvergenceClaim, ConvergenceConclusion, ConvergenceDecision, ConvergenceMeasure,
-    ConvergenceUnknown, GeometricFactor, ProofSupport, Rational, RealForm, Replay, interior,
-    numeric,
-};
+use super::AnalyticExpr;
+use super::Arc;
+use super::BTreeSet;
+use super::BoxAxis;
+use super::BoxEndpoint;
+use super::Context;
+use super::ConvergenceCertificate;
+use super::ConvergenceClaim;
+use super::ConvergenceConclusion;
+use super::ConvergenceDecision;
+use super::ConvergenceMeasure;
+use super::ConvergenceUnknown;
+use super::GeometricFactor;
+use super::ProofSupport;
+use super::Rational;
+use super::RealForm;
+use super::Replay;
+use super::interior;
+use super::numeric;
 
 /// Separate expressions on the open cells formed by the cuts. A cut's
 /// own value is evaluated independently, and only on a measure that can
@@ -76,12 +89,12 @@ impl Context {
         let pieces = subclaims(&claim)
             .ok_or(ConvergenceUnknown::UnsupportedForm)?
             .into_iter()
-            .map(
-                |statement| match self.decide_improper_convergence(statement) {
-                    ConvergenceDecision::Proven(proof) => Ok(proof),
-                    ConvergenceDecision::Unknown(reason) => Err(reason),
-                },
-            )
+            .map(|statement| {
+                match self.decide_improper_convergence(statement) {
+                    | ConvergenceDecision::Proven(proof) => Ok(proof),
+                    | ConvergenceDecision::Unknown(reason) => Err(reason),
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(PiecewiseConvergenceCertificate { claim, pieces })
     }
@@ -152,19 +165,23 @@ fn subclaims(claim: &PiecewiseConvergenceClaim) -> Option<Vec<ConvergenceClaim>>
     }
     let mut lower = claim.axis.lower.clone();
     let mut pieces = Vec::new();
-    let statement = |expression, lower, upper| ConvergenceClaim {
-        expression,
-        axes: vec![BoxAxis { lower, upper }],
-        measures: vec![claim.measure],
-        geometric_factors: claim
-            .geometric_ratio
-            .iter()
-            .map(|ratio| GeometricFactor {
-                coordinate: 0,
-                ratio: ratio.clone(),
-            })
-            .collect(),
-        outer_symbols: claim.outer_symbols.clone(),
+    let statement = |expression, lower, upper| {
+        ConvergenceClaim {
+            expression,
+            axes: vec![BoxAxis { lower, upper }],
+            measures: vec![claim.measure],
+            geometric_factors: claim
+                .geometric_ratio
+                .iter()
+                .map(|ratio| {
+                    GeometricFactor {
+                        coordinate: 0,
+                        ratio: ratio.clone(),
+                    }
+                })
+                .collect(),
+            outer_symbols: claim.outer_symbols.clone(),
+        }
     };
     for ((cut, expression), value) in claim.cuts.iter().zip(&claim.cells).zip(&claim.cut_values) {
         let boundary = BoxEndpoint::Open(RealForm::constant(cut.clone()));

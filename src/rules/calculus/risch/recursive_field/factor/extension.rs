@@ -7,12 +7,26 @@
 //!
 //! [Trager, Algebraic Factoring and Rational Function Integration](https://www.cecm.sfu.ca/~mmonagan/teaching/TopicsinCA19/TragerFactor.pdf).
 
+use super::super::Layer;
+use super::super::Q;
 use super::super::admission::Admission;
-use super::super::arithmetic::{coordinates, fraction_coordinates};
-use super::super::mapping::{ArithmeticMap, generators};
-use super::super::{Layer, Q, check_polynomial, checkpoint, normal, poly};
-use super::{Exact, Field, FieldError, Polynomial, Value, over_rational_field, verify};
-use crate::rules::calculus::risch::{elem::Coeff, solve};
+use super::super::arithmetic::coordinates;
+use super::super::arithmetic::fraction_coordinates;
+use super::super::check_polynomial;
+use super::super::checkpoint;
+use super::super::mapping::ArithmeticMap;
+use super::super::mapping::generators;
+use super::super::normal;
+use super::super::poly;
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Polynomial;
+use super::Value;
+use super::over_rational_field;
+use super::verify;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::solve;
 
 const MAX_EXTENSION_DEGREE: usize = 32;
 const MAX_NORM_DEGREE: usize = 96;

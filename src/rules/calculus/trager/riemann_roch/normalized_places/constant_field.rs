@@ -2,10 +2,18 @@
 //! Each étale component supplies a checked embedding of the previous
 //! field. The result retains that embedding along with all conjugates.
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use super::super::coefficients::{Coefficients, Polynomials};
-use super::{LocalBudget, Number, NumberField, Q, Stop, checkpoint, residue};
+use super::super::coefficients::Coefficients;
+use super::super::coefficients::Polynomials;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
+use super::residue;
 
 pub(in crate::rules::calculus) struct ConstantSplitting {
     pub(in crate::rules::calculus) modulus: Vec<Q>,

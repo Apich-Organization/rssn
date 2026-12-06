@@ -2,9 +2,16 @@
 //! A multiplier with only simple poles at normal places preserves the
 //! descending pole order. The leading residue determines each local step.
 
-use super::arithmetic::{differential_polynomial, fraction_coordinates};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Value;
+use super::arithmetic::differential_polynomial;
+use super::arithmetic::fraction_coordinates;
+use super::check_polynomial;
+use super::checkpoint;
 use super::normal;
-use super::{Exact, Field, FieldError, Value, check_polynomial, checkpoint, poly};
+use super::poly;
 use crate::rules::calculus::risch::elem::Coeff;
 
 pub(super) struct Reduction {

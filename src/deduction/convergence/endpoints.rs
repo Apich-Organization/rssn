@@ -1,12 +1,21 @@
 //! Exact change of variable for a finite open endpoint. The transformed
 //! closed finite core and infinite tail retain all original pole guards.
 
-use num_traits::{One, Signed};
+use num_traits::One;
+use num_traits::Signed;
 
-use super::{
-    AnalyticExpr, Arc, BoxAxis, BoxEndpoint, ConvergenceCertificate, ConvergenceClaim,
-    ConvergenceConclusion as Conclusion, ConvergenceMeasure, Op, Rational, RealForm, numeric,
-};
+use super::AnalyticExpr;
+use super::Arc;
+use super::BoxAxis;
+use super::BoxEndpoint;
+use super::ConvergenceCertificate;
+use super::ConvergenceClaim;
+use super::ConvergenceConclusion as Conclusion;
+use super::ConvergenceMeasure;
+use super::Op;
+use super::Rational;
+use super::RealForm;
+use super::numeric;
 
 #[derive(Clone, Debug)]
 struct Inversion {
@@ -31,14 +40,14 @@ pub(super) fn split(claim: &ConvergenceClaim) -> Option<Vec<EndpointCell>> {
         let mut pieces = Vec::new();
         let mut inner = axis.clone();
         let width = match (lower, upper) {
-            (Some((lower, _)), Some((upper, _))) => {
+            | (Some((lower, _)), Some((upper, _))) => {
                 let size = upper - lower;
                 if !size.is_positive() {
                     return None;
                 }
                 (size / Rational::from_integer(3.into())).min(Rational::one())
-            }
-            _ => Rational::one(),
+            },
+            | _ => Rational::one(),
         };
         if *measure == ConvergenceMeasure::Lebesgue {
             for (endpoint, from_lower) in [(lower, true), (upper, false)] {
@@ -105,8 +114,8 @@ pub(super) fn split(claim: &ConvergenceClaim) -> Option<Vec<EndpointCell>> {
 
 fn numeric_endpoint(endpoint: Option<&BoxEndpoint>) -> Option<Option<(&Rational, bool)>> {
     match endpoint {
-        Some(value) => numeric(value).map(Some),
-        None => Some(None),
+        | Some(value) => numeric(value).map(Some),
+        | None => Some(None),
     }
 }
 
@@ -114,7 +123,10 @@ fn closed_at(value: Rational) -> BoxEndpoint {
     BoxEndpoint::Closed(RealForm::constant(value))
 }
 
-fn primitive(op: Op, arguments: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
+fn primitive(
+    op: Op,
+    arguments: Vec<Arc<AnalyticExpr>>,
+) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Primitive(op, arguments))
 }
 
@@ -154,22 +166,28 @@ fn substitute(
     replacements: &[Option<Arc<AnalyticExpr>>],
 ) -> Arc<AnalyticExpr> {
     match expression.as_ref() {
-        AnalyticExpr::Coordinate(slot) => replacements
-            .get(*slot)
-            .and_then(Option::as_ref)
-            .map_or_else(|| Arc::clone(expression), Arc::clone),
-        AnalyticExpr::Primitive(op, arguments) => primitive(
-            *op,
-            arguments
-                .iter()
-                .map(|term| substitute(term, replacements))
-                .collect(),
-        ),
-        AnalyticExpr::BinaryFunction(name, [a, b]) => Arc::new(AnalyticExpr::BinaryFunction(
-            Arc::clone(name),
-            [substitute(a, replacements), substitute(b, replacements)],
-        )),
-        _ => Arc::clone(expression),
+        | AnalyticExpr::Coordinate(slot) => {
+            replacements
+                .get(*slot)
+                .and_then(Option::as_ref)
+                .map_or_else(|| Arc::clone(expression), Arc::clone)
+        },
+        | AnalyticExpr::Primitive(op, arguments) => {
+            primitive(
+                *op,
+                arguments
+                    .iter()
+                    .map(|term| substitute(term, replacements))
+                    .collect(),
+            )
+        },
+        | AnalyticExpr::BinaryFunction(name, [a, b]) => {
+            Arc::new(AnalyticExpr::BinaryFunction(
+                Arc::clone(name),
+                [substitute(a, replacements), substitute(b, replacements)],
+            ))
+        },
+        | _ => Arc::clone(expression),
     }
 }
 
@@ -185,11 +203,18 @@ impl EndpointCell {
             .then(|| distance.recip())
     }
 
-    pub(super) fn inverted(&self, axis: usize) -> bool {
+    pub(super) fn inverted(
+        &self,
+        axis: usize,
+    ) -> bool {
         self.inversions.get(axis).is_some_and(Option::is_some)
     }
 
-    pub(super) fn within_radius(&self, axis: usize, radius: &Rational) -> bool {
+    pub(super) fn within_radius(
+        &self,
+        axis: usize,
+        radius: &Rational,
+    ) -> bool {
         if let Some(change) = self.inversions.get(axis).and_then(Option::as_ref) {
             let distance = if change.from_lower {
                 &change.point + &change.width
@@ -208,7 +233,11 @@ impl EndpointCell {
         })
     }
 
-    pub(super) fn at_endpoint(&self, axis: usize, value: &Rational) -> bool {
+    pub(super) fn at_endpoint(
+        &self,
+        axis: usize,
+        value: &Rational,
+    ) -> bool {
         self.inversions
             .get(axis)
             .and_then(Option::as_ref)

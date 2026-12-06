@@ -8,8 +8,16 @@ use num_traits::ToPrimitive as _;
 use crate::kernels::modular::Barrett;
 use crate::kernels::number_theory::is_prime_miller_rabin;
 
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Q;
+use super::Value;
+use super::checkpoint;
 use super::mapping::generators;
-use super::{Exact, Field, FieldError, Form, Layer, Q, Value, checkpoint, poly};
+use super::poly;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Place {

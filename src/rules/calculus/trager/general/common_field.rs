@@ -5,23 +5,32 @@
 use std::collections::BTreeMap;
 
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::rules::poly::univariate::{self as poly, QPoly};
+use crate::rules::poly::univariate::QPoly;
+use crate::rules::poly::univariate::{
+    self as poly,
+};
 
 use super::super::super::algebraic_field as rational;
 use super::super::field::Element;
 use super::super::riemann_roch::NumberField;
-use super::super::riemann_roch::normalized_places::residue_directions::{
-    Options, PreparedResidues, Projection,
-};
-use super::super::riemann_roch::normalized_places::{Curve, LocalBudget};
+use super::super::riemann_roch::normalized_places::Curve;
+use super::super::riemann_roch::normalized_places::LocalBudget;
+use super::super::riemann_roch::normalized_places::residue_directions::Options;
+use super::super::riemann_roch::normalized_places::residue_directions::PreparedResidues;
+use super::super::riemann_roch::normalized_places::residue_directions::Projection;
 
 const MAX_CONSTANT_DEGREE: usize = 16;
 const MAX_RESIDUE_FIELDS: usize = 6;
 const MAX_SQUARE_CLASSES: usize = 4;
 
-pub(super) fn project(curve: &Curve, input: &Element, local: LocalBudget) -> Option<Projection> {
+pub(super) fn project(
+    curve: &Curve,
+    input: &Element,
+    local: LocalBudget,
+) -> Option<Projection> {
     let residues = PreparedResidues::new(curve, input, local).ok()?;
     let mut irrational = residues
         .minimal_polynomials()
@@ -61,7 +70,10 @@ pub(super) fn project(curve: &Curve, input: &Element, local: LocalBudget) -> Opt
     None
 }
 
-fn insert_discriminant(squares: &mut Vec<Q>, polynomial: &[Q]) -> Option<()> {
+fn insert_discriminant(
+    squares: &mut Vec<Q>,
+    polynomial: &[Q],
+) -> Option<()> {
     let [constant, linear, leading] = polynomial else {
         return None;
     };
@@ -208,9 +220,8 @@ mod tests {
             ])
             .unwrap();
         let local = LocalBudget::default();
-        use super::super::super::riemann_roch::normalized_places::second_kind::{
-            PolarReduction, hermite_reduce,
-        };
+        use super::super::super::riemann_roch::normalized_places::second_kind::PolarReduction;
+        use super::super::super::riemann_roch::normalized_places::second_kind::hermite_reduce;
         let PolarReduction::Reduced(reduction) = hermite_reduce(
             &curve,
             &input,

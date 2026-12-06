@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
-use super::super::{
-    AnalyticExpr, BoxAxis, Context, Regularity, RegularityCertificate, RegularityDecision,
-    Relation, regularity::CoordinateComparison, support::Replay,
-};
+use super::super::AnalyticExpr;
+use super::super::BoxAxis;
+use super::super::Context;
+use super::super::Regularity;
+use super::super::RegularityCertificate;
+use super::super::RegularityDecision;
+use super::super::Relation;
+use super::super::regularity::CoordinateComparison;
+use super::super::support::Replay;
 
 const MAX_REGION_NODES: usize = 192;
 const MAX_REGION_DEPTH: usize = 40;
@@ -95,11 +100,22 @@ impl MeasureRegion {
         Some(Self::And(clauses))
     }
 
-    pub(super) fn rebase(&self, offset: usize, n: usize, budget: &mut usize) -> Option<Self> {
+    pub(super) fn rebase(
+        &self,
+        offset: usize,
+        n: usize,
+        budget: &mut usize,
+    ) -> Option<Self> {
         self.rebase_at(offset, n, budget, 0)
     }
 
-    fn rebase_at(&self, offset: usize, n: usize, budget: &mut usize, depth: usize) -> Option<Self> {
+    fn rebase_at(
+        &self,
+        offset: usize,
+        n: usize,
+        budget: &mut usize,
+        depth: usize,
+    ) -> Option<Self> {
         spend(budget, depth)?;
         let rebase = |source: &Arc<AnalyticExpr>, budget: &mut usize| {
             rebind(source, budget, depth + 1, &|slot| {
@@ -107,63 +123,75 @@ impl MeasureRegion {
             })
         };
         Some(match self {
-            Self::All => Self::All,
-            Self::Empty => Self::Empty,
-            Self::Comparison {
+            | Self::All => Self::All,
+            | Self::Empty => Self::Empty,
+            | Self::Comparison {
                 left,
                 relation,
                 right,
-            } => Self::Comparison {
-                left: rebase(left, budget)?,
-                relation: *relation,
-                right: rebase(right, budget)?,
+            } => {
+                Self::Comparison {
+                    left: rebase(left, budget)?,
+                    relation: *relation,
+                    right: rebase(right, budget)?,
+                }
             },
-            Self::And(children) => Self::And(
-                children
-                    .iter()
-                    .map(|p| p.rebase_at(offset, n, budget, depth + 1))
-                    .collect::<Option<_>>()?,
-            ),
-            Self::Or(children) => Self::Or(
-                children
-                    .iter()
-                    .map(|p| p.rebase_at(offset, n, budget, depth + 1))
-                    .collect::<Option<_>>()?,
-            ),
-            Self::Not(child) => {
+            | Self::And(children) => {
+                Self::And(
+                    children
+                        .iter()
+                        .map(|p| p.rebase_at(offset, n, budget, depth + 1))
+                        .collect::<Option<_>>()?,
+                )
+            },
+            | Self::Or(children) => {
+                Self::Or(
+                    children
+                        .iter()
+                        .map(|p| p.rebase_at(offset, n, budget, depth + 1))
+                        .collect::<Option<_>>()?,
+                )
+            },
+            | Self::Not(child) => {
                 Self::Not(Box::new(child.rebase_at(offset, n, budget, depth + 1)?))
-            }
+            },
         })
     }
 
-    pub(super) fn conjunction_constraints(&self, output: &mut Vec<CoordinateComparison>) {
+    pub(super) fn conjunction_constraints(
+        &self,
+        output: &mut Vec<CoordinateComparison>,
+    ) {
         match self {
-            Self::Comparison {
+            | Self::Comparison {
                 left,
                 relation,
                 right,
             } => {
                 output.push((Arc::clone(left), *relation, Arc::clone(right)));
-            }
-            Self::And(children) => {
+            },
+            | Self::And(children) => {
                 for child in children {
                     child.conjunction_constraints(output);
                 }
-            }
-            _ => {}
+            },
+            | _ => {},
         }
     }
 
-    pub(super) fn expressions<'a>(&'a self, output: &mut Vec<&'a Arc<AnalyticExpr>>) {
+    pub(super) fn expressions<'a>(
+        &'a self,
+        output: &mut Vec<&'a Arc<AnalyticExpr>>,
+    ) {
         match self {
-            Self::Comparison { left, right, .. } => output.extend([left, right]),
-            Self::And(children) | Self::Or(children) => {
+            | Self::Comparison { left, right, .. } => output.extend([left, right]),
+            | Self::And(children) | Self::Or(children) => {
                 for child in children {
                     child.expressions(output);
                 }
-            }
-            Self::Not(child) => child.expressions(output),
-            Self::All | Self::Empty => {}
+            },
+            | Self::Not(child) => child.expressions(output),
+            | Self::All | Self::Empty => {},
         }
     }
 }
@@ -185,8 +213,8 @@ impl RegionProof {
             .into_iter()
             .map(|expr| {
                 match context.decide_regularity(Arc::clone(expr), axes, Regularity::Measurable) {
-                    RegularityDecision::Proven(proof) => Some(proof),
-                    RegularityDecision::Missing(_) => None,
+                    | RegularityDecision::Proven(proof) => Some(proof),
+                    | RegularityDecision::Missing(_) => None,
                 }
             })
             .collect::<Option<_>>()
@@ -239,23 +267,27 @@ fn rebind(
 ) -> Option<Arc<AnalyticExpr>> {
     spend(budget, depth)?;
     Some(match expression.as_ref() {
-        AnalyticExpr::Rational(value) if value.denom() <= &0.into() => return None,
-        AnalyticExpr::Coordinate(slot) => Arc::new(AnalyticExpr::Coordinate(rebinding(*slot)?)),
-        AnalyticExpr::Primitive(operation, arguments) => Arc::new(AnalyticExpr::Primitive(
-            *operation,
-            arguments
-                .iter()
-                .map(|arg| rebind(arg, budget, depth + 1, rebinding))
-                .collect::<Option<_>>()?,
-        )),
-        AnalyticExpr::BinaryFunction(name, [a, b]) => Arc::new(AnalyticExpr::BinaryFunction(
-            Arc::clone(name),
-            [
-                rebind(a, budget, depth + 1, rebinding)?,
-                rebind(b, budget, depth + 1, rebinding)?,
-            ],
-        )),
-        _ => Arc::clone(expression),
+        | AnalyticExpr::Rational(value) if value.denom() <= &0.into() => return None,
+        | AnalyticExpr::Coordinate(slot) => Arc::new(AnalyticExpr::Coordinate(rebinding(*slot)?)),
+        | AnalyticExpr::Primitive(operation, arguments) => {
+            Arc::new(AnalyticExpr::Primitive(
+                *operation,
+                arguments
+                    .iter()
+                    .map(|arg| rebind(arg, budget, depth + 1, rebinding))
+                    .collect::<Option<_>>()?,
+            ))
+        },
+        | AnalyticExpr::BinaryFunction(name, [a, b]) => {
+            Arc::new(AnalyticExpr::BinaryFunction(
+                Arc::clone(name),
+                [
+                    rebind(a, budget, depth + 1, rebinding)?,
+                    rebind(b, budget, depth + 1, rebinding)?,
+                ],
+            ))
+        },
+        | _ => Arc::clone(expression),
     })
 }
 
@@ -267,19 +299,24 @@ pub(super) fn visit_coordinates(
 ) -> Option<()> {
     spend(budget, depth)?;
     match expression {
-        AnalyticExpr::Coordinate(slot) => visit(*slot),
-        AnalyticExpr::Rational(value) if value.denom() <= &0.into() => None,
-        AnalyticExpr::Primitive(_, args) => args
-            .iter()
-            .try_for_each(|arg| visit_coordinates(arg, budget, depth + 1, visit)),
-        AnalyticExpr::BinaryFunction(_, args) => args
-            .iter()
-            .try_for_each(|arg| visit_coordinates(arg, budget, depth + 1, visit)),
-        _ => Some(()),
+        | AnalyticExpr::Coordinate(slot) => visit(*slot),
+        | AnalyticExpr::Rational(value) if value.denom() <= &0.into() => None,
+        | AnalyticExpr::Primitive(_, args) => {
+            args.iter()
+                .try_for_each(|arg| visit_coordinates(arg, budget, depth + 1, visit))
+        },
+        | AnalyticExpr::BinaryFunction(_, args) => {
+            args.iter()
+                .try_for_each(|arg| visit_coordinates(arg, budget, depth + 1, visit))
+        },
+        | _ => Some(()),
     }
 }
 
-fn spend(budget: &mut usize, depth: usize) -> Option<()> {
+fn spend(
+    budget: &mut usize,
+    depth: usize,
+) -> Option<()> {
     if depth > MAX_REGION_DEPTH {
         return None;
     }

@@ -1,18 +1,34 @@
 //! Replay ordinary graph equality candidates in a nominal typed model.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::deduction::higher_order::{
-    Certificate, CheckError, Goal, Limits, SearchResult, Sort, Support, Term, Theory,
-    UnknownReason, check_with_support, prove,
-};
-use crate::deduction::{
-    Certificate as RealCertificate, Comparison, Context, Rational, RealForm, Relation,
-};
+use crate::deduction::Certificate as RealCertificate;
+use crate::deduction::Comparison;
+use crate::deduction::Context;
+use crate::deduction::Rational;
+use crate::deduction::RealForm;
+use crate::deduction::Relation;
+use crate::deduction::higher_order::Certificate;
+use crate::deduction::higher_order::CheckError;
+use crate::deduction::higher_order::Goal;
+use crate::deduction::higher_order::Limits;
+use crate::deduction::higher_order::SearchResult;
+use crate::deduction::higher_order::Sort;
+use crate::deduction::higher_order::Support;
+use crate::deduction::higher_order::Term;
+use crate::deduction::higher_order::Theory;
+use crate::deduction::higher_order::UnknownReason;
+use crate::deduction::higher_order::check_with_support;
+use crate::deduction::higher_order::prove;
 
+use super::EqualitySupport;
+use super::Graph;
+use super::NodeId;
+use super::Payload;
+use super::SymbolId;
 use super::op::core;
-use super::{EqualitySupport, Graph, NodeId, Payload, SymbolId};
 
 const MAX_PREMISES: usize = 64;
 
@@ -86,8 +102,8 @@ pub fn prove_typed_graph_candidate(
     limits: Limits,
 ) -> Check<TypedGraphResult> {
     match prove_candidate(graph, context, theory, query, limits) {
-        Err(CheckError::Budget) => Ok(TypedGraphResult::Unknown(UnknownReason::Budget)),
-        outcome => outcome,
+        | Err(CheckError::Budget) => Ok(TypedGraphResult::Unknown(UnknownReason::Budget)),
+        | outcome => outcome,
     }
 }
 
@@ -132,8 +148,8 @@ fn prove_candidate(
         ..limits
     };
     let certificate = match prove(theory, &goal, limits)? {
-        SearchResult::Proven(certificate) => certificate,
-        SearchResult::Unknown(reason) => return Ok(TypedGraphResult::Unknown(reason)),
+        | SearchResult::Proven(certificate) => certificate,
+        | SearchResult::Unknown(reason) => return Ok(TypedGraphResult::Unknown(reason)),
     };
     let typed_support = check_with_support(theory, &goal, &certificate, limits)?;
     sources.retain(|source| typed_support.premises().contains(&source.index));
@@ -154,7 +170,11 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-    fn new(graph: &'a Graph, bindings: &'a [(NodeId, Sort)], steps: usize) -> Check<Self> {
+    fn new(
+        graph: &'a Graph,
+        bindings: &'a [(NodeId, Sort)],
+        steps: usize,
+    ) -> Check<Self> {
         let mut lower = Self {
             graph,
             bindings,
@@ -176,12 +196,19 @@ impl<'a> Lowering<'a> {
         Ok(lower)
     }
 
-    fn spend(&mut self, depth: usize) -> Check<usize> {
+    fn spend(
+        &mut self,
+        depth: usize,
+    ) -> Check<usize> {
         self.steps = self.steps.checked_sub(1).ok_or(CheckError::Budget)?;
         depth.checked_sub(1).ok_or(CheckError::Budget)
     }
 
-    fn term(&mut self, node: NodeId, depth: usize) -> Check<Term> {
+    fn term(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Check<Term> {
         let depth = self.spend(depth)?;
         if let Some(term) = self.terms.get(&node) {
             return Ok(term.clone());
@@ -192,19 +219,21 @@ impl<'a> Lowering<'a> {
         }
         let children = graph.children(node);
         let term = match (graph.op(node), children) {
-            (core::SYM, []) => {
+            | (core::SYM, []) => {
                 let symbol = graph.as_symbol(node).ok_or(CheckError::Rule)?;
                 Term::Parameter(*self.parameters.get(&symbol).ok_or(CheckError::Unbound)?)
-            }
-            (core::LIT, []) => match graph.payload(node) {
-                Some(Payload::Bool(true)) => Term::Truth,
-                Some(Payload::Bool(false)) => Term::Falsehood,
-                Some(Payload::Num(number)) if number.is_exact() => {
-                    Term::Real(number.to_rational().ok_or(CheckError::Type)?)
-                }
-                _ => return Err(CheckError::Type),
             },
-            (core::ADD, children) | (core::MUL, children) => {
+            | (core::LIT, []) => {
+                match graph.payload(node) {
+                    | Some(Payload::Bool(true)) => Term::Truth,
+                    | Some(Payload::Bool(false)) => Term::Falsehood,
+                    | Some(Payload::Num(number)) if number.is_exact() => {
+                        Term::Real(number.to_rational().ok_or(CheckError::Type)?)
+                    },
+                    | _ => return Err(CheckError::Type),
+                }
+            },
+            | (core::ADD, children) | (core::MUL, children) => {
                 let add = graph.op(node) == core::ADD;
                 let combine = if add {
                     Term::add_real
@@ -219,15 +248,17 @@ impl<'a> Lowering<'a> {
                 } else {
                     Term::Real(Rational::from_integer(i32::from(!add).into()))
                 }
-            }
-            (core::APPLY, [head, args @ ..]) if !args.is_empty() => {
+            },
+            | (core::APPLY, [head, args @ ..]) if !args.is_empty() => {
                 let function = self.term(*head, depth)?;
                 args.iter().try_fold(function, |function, &arg| {
                     Ok(function.apply(self.term(arg, depth)?))
                 })?
-            }
-            (core::EQ, [left, right]) => self.term(*left, depth)?.equal(self.term(*right, depth)?),
-            _ => return Err(CheckError::Rule),
+            },
+            | (core::EQ, [left, right]) => {
+                self.term(*left, depth)?.equal(self.term(*right, depth)?)
+            },
+            | _ => return Err(CheckError::Rule),
         };
         self.terms.insert(node, term.clone());
         Ok(term)
@@ -285,7 +316,7 @@ impl<'a> Lowering<'a> {
     ) -> Check<Option<RealForm>> {
         let depth = self.spend(depth)?;
         Ok(match term {
-            Term::Parameter(index) => {
+            | Term::Parameter(index) => {
                 let Some(&(node, Sort::Real)) = self.bindings.get(*index as usize) else {
                     return Ok(None);
                 };
@@ -296,9 +327,9 @@ impl<'a> Lowering<'a> {
                 }
                 inputs.insert(Arc::from(name));
                 Some(RealForm::symbol(name))
-            }
-            Term::Real(value) => Some(RealForm::constant(value.clone())),
-            Term::AddReal(a, b) | Term::MultiplyReal(a, b) => {
+            },
+            | Term::Real(value) => Some(RealForm::constant(value.clone())),
+            | Term::AddReal(a, b) | Term::MultiplyReal(a, b) => {
                 let Some(a) = self.real_form(context, a, inputs, depth)? else {
                     return Ok(None);
                 };
@@ -310,8 +341,8 @@ impl<'a> Lowering<'a> {
                 } else {
                     a.multiply(b)
                 }
-            }
-            _ => None,
+            },
+            | _ => None,
         })
     }
 }

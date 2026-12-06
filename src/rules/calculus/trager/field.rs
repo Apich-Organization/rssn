@@ -101,13 +101,19 @@ impl Extension {
         self.basis(1)
     }
 
-    fn basis(&self, index: usize) -> Element {
+    fn basis(
+        &self,
+        index: usize,
+    ) -> Element {
         let mut coefficients = vec![Frac::zero(); index];
         coefficients.push(Frac::constant(BigRational::one()));
         Element(coefficients)
     }
 
-    pub(super) fn element(&self, coefficients: Vec<Frac>) -> Option<Element> {
+    pub(super) fn element(
+        &self,
+        coefficients: Vec<Frac>,
+    ) -> Option<Element> {
         let coefficients = trim(coefficients);
         if coefficients.len() <= self.degree() {
             return Some(Element(coefficients));
@@ -115,11 +121,18 @@ impl Extension {
         Some(Element(div_rem(coefficients, &self.defining_over_field)?.1))
     }
 
-    pub(super) fn scalar(&self, coefficient: Frac) -> Element {
+    pub(super) fn scalar(
+        &self,
+        coefficient: Frac,
+    ) -> Element {
         Element(trim(vec![coefficient]))
     }
 
-    pub(super) fn add(&self, a: &Element, b: &Element) -> Option<Element> {
+    pub(super) fn add(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Option<Element> {
         let mut output = a.0.clone();
         output.resize(a.0.len().max(b.0.len()), Frac::zero());
         for (coefficient, other) in output.iter_mut().zip(&b.0) {
@@ -128,11 +141,19 @@ impl Extension {
         Some(Element(trim(output)))
     }
 
-    pub(super) fn sub(&self, a: &Element, b: &Element) -> Option<Element> {
+    pub(super) fn sub(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Option<Element> {
         Some(Element(sub(a.0.clone(), &b.0)?))
     }
 
-    pub(super) fn mul(&self, a: &Element, b: &Element) -> Option<Element> {
+    pub(super) fn mul(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Option<Element> {
         if a.is_zero() || b.is_zero() {
             return Some(Element::default());
         }
@@ -180,7 +201,11 @@ impl Extension {
         Some(Element(trim(result)))
     }
 
-    pub(super) fn scale(&self, a: &Element, scalar: &Frac) -> Option<Element> {
+    pub(super) fn scale(
+        &self,
+        a: &Element,
+        scalar: &Frac,
+    ) -> Option<Element> {
         let scaled =
             a.0.iter()
                 .map(|coefficient| coefficient.mul(scalar))
@@ -188,7 +213,11 @@ impl Extension {
         Some(Element(trim(scaled)))
     }
 
-    pub(super) fn pow(&self, base: &Element, exponent: i64) -> Option<Element> {
+    pub(super) fn pow(
+        &self,
+        base: &Element,
+        exponent: i64,
+    ) -> Option<Element> {
         let mut result = self.basis(0);
         let mut power = if exponent < 0 {
             self.inverse(base)?
@@ -208,14 +237,20 @@ impl Extension {
         Some(result)
     }
 
-    pub(super) fn inverse(&self, element: &Element) -> Option<Element> {
+    pub(super) fn inverse(
+        &self,
+        element: &Element,
+    ) -> Option<Element> {
         if let [coefficient] = element.coefficients() {
             return Some(self.scalar(Frac::constant(BigRational::one()).div(coefficient)?));
         }
         Some(Element(invert_mod(&element.0, &self.defining_over_field)?))
     }
 
-    pub(super) fn derivative(&self, element: &Element) -> Option<Element> {
+    pub(super) fn derivative(
+        &self,
+        element: &Element,
+    ) -> Option<Element> {
         let coefficient_derivatives = Element(trim(
             element
                 .0
@@ -240,7 +275,10 @@ impl Extension {
         )
     }
 
-    pub(super) fn multiply_by_separant(&self, value: &Element) -> Option<Element> {
+    pub(super) fn multiply_by_separant(
+        &self,
+        value: &Element,
+    ) -> Option<Element> {
         let coefficients = self
             .defining
             .iter()
@@ -255,7 +293,10 @@ impl Extension {
 
     /// Basis reciprocal to `1,Y,...` under the trace pairing. The numerator
     /// of its j-th element is the high part of `P`, shifted by `j+1` in Y.
-    pub(super) fn trace_dual(&self, index: usize) -> Option<Element> {
+    pub(super) fn trace_dual(
+        &self,
+        index: usize,
+    ) -> Option<Element> {
         let high_part = Element(
             self.defining_over_field
                 .get(index.checked_add(1)?..)?
@@ -266,7 +307,7 @@ impl Extension {
 }
 
 pub(super) fn common_denominator<'a>(
-    coefficients: impl IntoIterator<Item = &'a Frac>,
+    coefficients: impl IntoIterator<Item = &'a Frac>
 ) -> Option<QPoly> {
     let mut denominator = vec![BigRational::one()];
     for coefficient in coefficients {
@@ -277,7 +318,10 @@ pub(super) fn common_denominator<'a>(
     Some(denominator)
 }
 
-pub(super) fn numerator_over(coefficient: &Frac, denominator: &[BigRational]) -> Option<QPoly> {
+pub(super) fn numerator_over(
+    coefficient: &Frac,
+    denominator: &[BigRational],
+) -> Option<QPoly> {
     let multiplier = rational::div_exact(denominator, &coefficient.den)?;
     Some(poly::mul(&coefficient.num, &multiplier))
 }
@@ -289,7 +333,10 @@ fn trim(mut coefficients: Vec<Frac>) -> Vec<Frac> {
     coefficients
 }
 
-fn sub(mut a: Vec<Frac>, b: &[Frac]) -> Option<Vec<Frac>> {
+fn sub(
+    mut a: Vec<Frac>,
+    b: &[Frac],
+) -> Option<Vec<Frac>> {
     a.resize(a.len().max(b.len()), Frac::zero());
     for (coefficient, other) in a.iter_mut().zip(b) {
         *coefficient = coefficient.sub(other)?;
@@ -297,7 +344,10 @@ fn sub(mut a: Vec<Frac>, b: &[Frac]) -> Option<Vec<Frac>> {
     Some(trim(a))
 }
 
-fn mul(a: &[Frac], b: &[Frac]) -> Option<Vec<Frac>> {
+fn mul(
+    a: &[Frac],
+    b: &[Frac],
+) -> Option<Vec<Frac>> {
     if a.is_empty() || b.is_empty() {
         return Some(Vec::new());
     }
@@ -316,7 +366,10 @@ fn mul(a: &[Frac], b: &[Frac]) -> Option<Vec<Frac>> {
     Some(trim(output))
 }
 
-fn div_rem(mut remainder: Vec<Frac>, divisor: &[Frac]) -> Option<(Vec<Frac>, Vec<Frac>)> {
+fn div_rem(
+    mut remainder: Vec<Frac>,
+    divisor: &[Frac],
+) -> Option<(Vec<Frac>, Vec<Frac>)> {
     let leading = divisor.last()?;
     let mut quotient = Vec::new();
     if remainder.len() >= divisor.len() {
@@ -336,7 +389,10 @@ fn div_rem(mut remainder: Vec<Frac>, divisor: &[Frac]) -> Option<(Vec<Frac>, Vec
     Some((trim(quotient), remainder))
 }
 
-fn invert_mod(value: &[Frac], modulus: &[Frac]) -> Option<Vec<Frac>> {
+fn invert_mod(
+    value: &[Frac],
+    modulus: &[Frac],
+) -> Option<Vec<Frac>> {
     let mut left = modulus.to_vec();
     let mut right = value.to_vec();
     let mut previous = Vec::new();

@@ -62,7 +62,10 @@ struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn new(facts: &'a [Fact], allow_guesses: bool) -> Self {
+    fn new(
+        facts: &'a [Fact],
+        allow_guesses: bool,
+    ) -> Self {
         Self {
             facts,
             remaining: MAX_INSTANCES,
@@ -83,7 +86,11 @@ impl Application {
         }
     }
 
-    fn after(mut self, step: Step, conclusion: Term) -> Self {
+    fn after(
+        mut self,
+        step: Step,
+        conclusion: Term,
+    ) -> Self {
         self.steps.push(step);
         self.conclusion = conclusion;
         self
@@ -123,25 +130,25 @@ impl Search<'_> {
                     self.keep_plan(&mut plans.direct, &plan);
                 }
                 match plan.conclusion {
-                    Term::Equal(..) => self.keep_plan(&mut plans.equalities, &plan),
-                    Term::Falsehood => self.keep_plan(&mut plans.contradictions, &plan),
-                    Term::Exists(..) | Term::Or(..) => self.keep_plan(&mut plans.cases, &plan),
-                    _ => {}
+                    | Term::Equal(..) => self.keep_plan(&mut plans.equalities, &plan),
+                    | Term::Falsehood => self.keep_plan(&mut plans.contradictions, &plan),
+                    | Term::Exists(..) | Term::Or(..) => self.keep_plan(&mut plans.cases, &plan),
+                    | _ => {},
                 }
             }
             match plan.conclusion.clone() {
-                Term::Forall(sort, body) => {
+                | Term::Forall(sort, body) => {
                     let placeholder = marker(plan.sorts.len())?;
                     plan.sorts.push(sort);
                     let opened = open(&body, &placeholder, &mut self.kernel.work, depth)?;
                     pending.push_back((index, plan.after(Step::Instantiate, opened)));
-                }
-                Term::Implies(premise, conclusion) => {
+                },
+                | Term::Implies(premise, conclusion) => {
                     plan.conditions.push(premise.as_ref().clone());
                     pending
                         .push_back((index, plan.after(Step::Apply, conclusion.as_ref().clone())));
-                }
-                Term::And(left, right) => {
+                },
+                | Term::And(left, right) => {
                     pending.push_back((
                         index,
                         plan.clone().after(Step::ProjectLeft, left.as_ref().clone()),
@@ -150,14 +157,18 @@ impl Search<'_> {
                         index,
                         plan.after(Step::ProjectRight, right.as_ref().clone()),
                     ));
-                }
-                _ => {}
+                },
+                | _ => {},
             }
         }
         Ok(plans)
     }
 
-    fn keep_plan(&mut self, plans: &mut Vec<Application>, plan: &Application) {
+    fn keep_plan(
+        &mut self,
+        plans: &mut Vec<Application>,
+        plan: &Application,
+    ) {
         if plans.len() == MAX_PLANS {
             self.truncated = true;
         } else {
@@ -190,8 +201,8 @@ impl Search<'_> {
         let mut remaining = Vec::new();
         for source in sources {
             let (formula, sorts) = match &source {
-                CaseSource::Fact(fact) => (&fact.term, &[][..]),
-                CaseSource::Application(plan) => (&plan.conclusion, plan.sorts.as_slice()),
+                | CaseSource::Fact(fact) => (&fact.term, &[][..]),
+                | CaseSource::Application(plan) => (&plan.conclusion, plan.sorts.as_slice()),
             };
             if self.relevant_case(formula, sorts, &targets, depth)? {
                 relevant.push(source);
@@ -208,10 +219,10 @@ impl Search<'_> {
         }
         for source in relevant.into_iter().chain(remaining) {
             let proof = match source {
-                CaseSource::Fact(fact) => self.use_case_fact(fact, goal, depth)?,
-                CaseSource::Application(plan) => {
+                | CaseSource::Fact(fact) => self.use_case_fact(fact, goal, depth)?,
+                | CaseSource::Application(plan) => {
                     self.split_application(plan, goal, facts, depth)?
-                }
+                },
             };
             if proof.is_some() {
                 return Ok(proof);
@@ -229,15 +240,15 @@ impl Search<'_> {
     ) -> Check<bool> {
         let depth = self.kernel.work.spend(depth)?;
         match formula {
-            Term::Falsehood => return Ok(true),
-            Term::And(left, right) | Term::Or(left, right) => {
+            | Term::Falsehood => return Ok(true),
+            | Term::And(left, right) | Term::Or(left, right) => {
                 return Ok(self.relevant_case(left, sorts, targets, depth)?
                     || self.relevant_case(right, sorts, targets, depth)?);
-            }
-            Term::Forall(_, body) | Term::Exists(_, body) | Term::Implies(_, body) => {
+            },
+            | Term::Forall(_, body) | Term::Exists(_, body) | Term::Implies(_, body) => {
                 return self.relevant_case(body, sorts, targets, depth);
-            }
-            _ => {}
+            },
+            | _ => {},
         }
         for target in targets {
             if might_match(formula, target, sorts, &mut self.kernel.work, depth)? {
@@ -295,7 +306,12 @@ impl Search<'_> {
         )
     }
 
-    fn matches_goal(&mut self, fact: Fact, goal: &Term, depth: usize) -> Check<Option<Proof>> {
+    fn matches_goal(
+        &mut self,
+        fact: Fact,
+        goal: &Term,
+        depth: usize,
+    ) -> Check<Option<Proof>> {
         Ok(
             attempt(convertible(&fact.term, goal, &mut self.kernel.work, depth))?
                 .map(|()| fact.evidence),
@@ -381,8 +397,8 @@ impl Search<'_> {
                 .ok_or(CheckError::Budget)?;
             return self.branch(|search| {
                 match search.replay_application(plan, assignments, depth)? {
-                    Some(fact) => continue_with(search, fact, depth),
-                    None => Ok(None),
+                    | Some(fact) => continue_with(search, fact, depth),
+                    | None => Ok(None),
                 }
             });
         };
@@ -503,7 +519,7 @@ impl Search<'_> {
         for step in &plan.steps {
             self.kernel.work.spend(depth)?;
             let (conclusion, evidence): (Term, Proof) = match (step, instance.term) {
-                (Step::Instantiate, Term::Forall(sort, body)) => {
+                | (Step::Instantiate, Term::Forall(sort, body)) => {
                     let witness = assignments.next().ok_or(CheckError::Rule)?;
                     let Some(actual) =
                         attempt(self.kernel.types.of(witness, &mut self.kernel.work, depth))?
@@ -517,8 +533,8 @@ impl Search<'_> {
                         open(&body, witness, &mut self.kernel.work, depth)?,
                         Arc::new(Certificate::ForallElim(instance.evidence, witness.clone())),
                     )
-                }
-                (Step::Apply, Term::Implies(premise, conclusion)) => {
+                },
+                | (Step::Apply, Term::Implies(premise, conclusion)) => {
                     let Some(evidence) = self.prove(&premise, depth)? else {
                         return Ok(None);
                     };
@@ -526,16 +542,20 @@ impl Search<'_> {
                         conclusion.as_ref().clone(),
                         Arc::new(Certificate::ImpliesElim(instance.evidence, evidence)),
                     )
-                }
-                (Step::ProjectLeft, Term::And(left, _)) => (
-                    left.as_ref().clone(),
-                    Arc::new(Certificate::AndLeft(instance.evidence)),
-                ),
-                (Step::ProjectRight, Term::And(_, right)) => (
-                    right.as_ref().clone(),
-                    Arc::new(Certificate::AndRight(instance.evidence)),
-                ),
-                _ => return Ok(None),
+                },
+                | (Step::ProjectLeft, Term::And(left, _)) => {
+                    (
+                        left.as_ref().clone(),
+                        Arc::new(Certificate::AndLeft(instance.evidence)),
+                    )
+                },
+                | (Step::ProjectRight, Term::And(_, right)) => {
+                    (
+                        right.as_ref().clone(),
+                        Arc::new(Certificate::AndRight(instance.evidence)),
+                    )
+                },
+                | _ => return Ok(None),
             };
             instance = Fact {
                 term: normalize(&conclusion, &mut self.kernel.work, depth)?,

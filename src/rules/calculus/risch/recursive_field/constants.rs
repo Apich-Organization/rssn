@@ -2,18 +2,26 @@
 //! Exact root isolation selects a compatible component. Numerical root
 //! ordering and approximate equality are not used in field admission.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use num_traits::ToPrimitive as _;
 
-use crate::graph::{Graph, NodeId, Number};
+use crate::graph::Graph;
+use crate::graph::NodeId;
+use crate::graph::Number;
 use crate::rules::calculus::integrate::Functions;
-use crate::rules::calculus::risch::{algebraic_extension, elem::Coeff, product};
+use crate::rules::calculus::risch::algebraic_extension;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::product;
 use crate::rules::calculus::trager;
-use crate::rules::poly::{algebra, univariate};
+use crate::rules::poly::algebra;
+use crate::rules::poly::univariate;
 
+use super::Field;
+use super::Q;
+use super::Value;
 use super::mapping::DifferentialMap;
-use super::{Field, Q, Value};
 
 pub(super) struct Seeds {
     pub(super) field: Field,

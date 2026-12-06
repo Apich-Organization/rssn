@@ -87,7 +87,10 @@ impl Field {
         self.size
     }
 
-    pub(super) fn basis_generator(&self, polynomial: &[u64]) -> u64 {
+    pub(super) fn basis_generator(
+        &self,
+        polynomial: &[u64],
+    ) -> u64 {
         if self.modulus.is_empty() {
             self.arith.neg(polynomial[0])
         } else {
@@ -95,7 +98,11 @@ impl Field {
         }
     }
 
-    pub(super) fn root(&self, poly: &[u64], budget: &mut Budget) -> Result<u64, Error> {
+    pub(super) fn root(
+        &self,
+        poly: &[u64],
+        budget: &mut Budget,
+    ) -> Result<u64, Error> {
         if let [constant, 1] = poly {
             return Ok(self.arith.neg(*constant));
         }
@@ -109,7 +116,12 @@ impl Field {
         Err(Error::Arithmetic)
     }
 
-    pub(super) fn embed(&self, prime: &Self, mut value: u64, root: u64) -> u64 {
+    pub(super) fn embed(
+        &self,
+        prime: &Self,
+        mut value: u64,
+        root: u64,
+    ) -> u64 {
         // Expand the decoded power-basis coordinates at the target root.
         let mut result = 0;
         let mut power = 1;
@@ -123,14 +135,22 @@ impl Field {
         result
     }
 
-    pub(super) fn evaluate(&self, poly: &[u64], value: u64) -> u64 {
+    pub(super) fn evaluate(
+        &self,
+        poly: &[u64],
+        value: u64,
+    ) -> u64 {
         poly.iter()
             .rev()
             .fold(0, |acc, &coef| self.add(self.mul(acc, value), coef))
     }
 
     /// Counts roots of T^rank-value using cyclicity of F*.
-    pub(super) fn nth_roots(&self, value: u64, rank: u64) -> u64 {
+    pub(super) fn nth_roots(
+        &self,
+        value: u64,
+        rank: u64,
+    ) -> u64 {
         if value == 0 {
             return 1;
         }
@@ -178,7 +198,10 @@ impl Field {
         Ok(representatives)
     }
 
-    fn normal_basis(&self, budget: &mut Budget) -> Result<Vec<u64>, Error> {
+    fn normal_basis(
+        &self,
+        budget: &mut Budget,
+    ) -> Result<Vec<u64>, Error> {
         let degree = self.modulus.len().max(1);
         let mut conjugates = vec![0; degree];
         let mut rows = vec![vec![0; degree]; degree];
@@ -198,7 +221,10 @@ impl Field {
         Err(Error::Arithmetic)
     }
 
-    fn conjugates_span(&self, rows: &mut [Vec<u64>]) -> Result<bool, Error> {
+    fn conjugates_span(
+        &self,
+        rows: &mut [Vec<u64>],
+    ) -> Result<bool, Error> {
         for column in 0..rows.len() {
             let Some(pivot) = (column..rows.len()).find(|&r| rows[r][column] != 0) else {
                 return Ok(false);
@@ -219,7 +245,11 @@ impl Field {
         Ok(true)
     }
 
-    fn add(&self, mut a: u64, mut b: u64) -> u64 {
+    fn add(
+        &self,
+        mut a: u64,
+        mut b: u64,
+    ) -> u64 {
         let p = self.arith.modulus();
         if self.modulus.is_empty() {
             return self.arith.add(a, b);
@@ -235,7 +265,11 @@ impl Field {
         result
     }
 
-    fn sub(&self, mut a: u64, mut b: u64) -> u64 {
+    fn sub(
+        &self,
+        mut a: u64,
+        mut b: u64,
+    ) -> u64 {
         let p = self.arith.modulus();
         if self.modulus.is_empty() {
             return self.arith.sub(a, b);
@@ -251,7 +285,11 @@ impl Field {
         result
     }
 
-    fn mul(&self, a: u64, b: u64) -> u64 {
+    fn mul(
+        &self,
+        a: u64,
+        b: u64,
+    ) -> u64 {
         if self.modulus.is_empty() {
             return self.arith.mul(a, b);
         }
@@ -292,7 +330,11 @@ impl Field {
             .fold(0, |acc, &digit| acc * p + digit)
     }
 
-    fn pow(&self, mut value: u64, mut exponent: u64) -> u64 {
+    fn pow(
+        &self,
+        mut value: u64,
+        mut exponent: u64,
+    ) -> u64 {
         if self.modulus.is_empty() {
             return self.arith.pow(value, exponent);
         }
@@ -310,19 +352,29 @@ impl Field {
     }
 }
 
-fn decode(mut code: u64, prime: u64, digits: &mut [u64]) {
+fn decode(
+    mut code: u64,
+    prime: u64,
+    digits: &mut [u64],
+) {
     for digit in digits {
         *digit = code % prime;
         code /= prime;
     }
 }
 
-fn extension_size(prime: &Field, degree: usize) -> Result<u64, Error> {
+fn extension_size(
+    prime: &Field,
+    degree: usize,
+) -> Result<u64, Error> {
     let power = u32::try_from(degree).map_err(|_| Error::Budget)?;
     prime.size.checked_pow(power).ok_or(Error::Budget)
 }
 
-pub(super) fn derivative(field: &Field, poly: &[u64]) -> Vec<u64> {
+pub(super) fn derivative(
+    field: &Field,
+    poly: &[u64],
+) -> Vec<u64> {
     let p = field.arith.modulus();
     trim(
         poly.iter()
@@ -333,7 +385,11 @@ pub(super) fn derivative(field: &Field, poly: &[u64]) -> Vec<u64> {
     )
 }
 
-pub(super) fn coprime(field: &Field, left: &[u64], right: &[u64]) -> Result<bool, Error> {
+pub(super) fn coprime(
+    field: &Field,
+    left: &[u64],
+    right: &[u64],
+) -> Result<bool, Error> {
     let mut left = trim(left.to_vec());
     let mut right = trim(right.to_vec());
     while !right.is_empty() {
@@ -379,7 +435,12 @@ fn trim(mut poly: Vec<u64>) -> Vec<u64> {
     poly
 }
 
-fn multiply_mod(field: &Field, a: &[u64], b: &[u64], modulus: &[u64]) -> Result<Vec<u64>, Error> {
+fn multiply_mod(
+    field: &Field,
+    a: &[u64],
+    b: &[u64],
+    modulus: &[u64],
+) -> Result<Vec<u64>, Error> {
     if a.is_empty() || b.is_empty() {
         return Ok(Vec::new());
     }
@@ -392,7 +453,11 @@ fn multiply_mod(field: &Field, a: &[u64], b: &[u64], modulus: &[u64]) -> Result<
     remainder(field, result, modulus)
 }
 
-fn frobenius(field: &Field, input: &[u64], modulus: &[u64]) -> Result<Vec<u64>, Error> {
+fn frobenius(
+    field: &Field,
+    input: &[u64],
+    modulus: &[u64],
+) -> Result<Vec<u64>, Error> {
     let mut exponent = field.size;
     let mut power = input.to_vec();
     let mut out = vec![1];
@@ -410,7 +475,10 @@ fn frobenius(field: &Field, input: &[u64], modulus: &[u64]) -> Result<Vec<u64>, 
 
 /// Counts distinct roots in this field, including over a nonsplit
 /// residue field of a number-field prime.
-pub(super) fn root_count(field: &Field, polynomial: &[u64]) -> Result<u64, Error> {
+pub(super) fn root_count(
+    field: &Field,
+    polynomial: &[u64],
+) -> Result<u64, Error> {
     if polynomial.last() != Some(&1) {
         return Err(Error::Arithmetic);
     }
@@ -487,7 +555,11 @@ fn add_fiber_counts(
     Ok(())
 }
 
-fn frobenius_root_count(field: &Field, polynomial: &[u64], image: &[u64]) -> Result<u64, Error> {
+fn frobenius_root_count(
+    field: &Field,
+    polynomial: &[u64],
+    image: &[u64],
+) -> Result<u64, Error> {
     let mut left = polynomial.to_vec();
     let mut right = image.to_vec();
     right.resize(right.len().max(2), 0);
@@ -530,7 +602,11 @@ fn visit_primitive_necklaces(
 /// The factor degrees that can obstruct irreducibility include one at most
 /// floor(n/2). Each degree i is tested by gcd with X^(p^i)-X. The final
 /// Frobenius identity also rules out repeated factors.
-fn irreducible(prime: &Field, poly: &[u64], budget: &mut Budget) -> Result<bool, Error> {
+fn irreducible(
+    prime: &Field,
+    poly: &[u64],
+    budget: &mut Budget,
+) -> Result<bool, Error> {
     let degree = poly.len() - 1;
     if degree == 1 {
         return Ok(true);

@@ -145,9 +145,9 @@ fn analyze_over_domain(
             &phases,
             allow_special,
         ) {
-            Some(Ok(primitive)) => return Some(Ok(primitive)),
-            Some(Err(())) if can_obstruct => return Some(Err(domain.generator.order())),
-            _ => (),
+            | Some(Ok(primitive)) => return Some(Ok(primitive)),
+            | Some(Err(())) if can_obstruct => return Some(Err(domain.generator.order())),
+            | _ => (),
         }
     }
     if allow_special {
@@ -169,8 +169,8 @@ fn analyze_over_domain(
                 })
                 .flatten();
             match exact {
-                Some(primitive) => primitives.push((mode, primitive, true)),
-                None => primitives.push((mode, b, false)),
+                | Some(primitive) => primitives.push((mode, primitive, true)),
+                | None => primitives.push((mode, b, false)),
             }
             continue;
         }
@@ -183,9 +183,9 @@ fn analyze_over_domain(
                 Some(extension.add(&sum, &extension.mul(rate, &scale)?))
             })?;
         match domain.connection(&extension, &slope, &b) {
-            Ok(Some(primitive)) => primitives.push((mode, primitive, true)),
-            Ok(None) if can_obstruct => return Some(Err(domain.generator.order())),
-            Ok(None) | Err(_) => unresolved = true,
+            | Ok(Some(primitive)) => primitives.push((mode, primitive, true)),
+            | Ok(None) if can_obstruct => return Some(Err(domain.generator.order())),
+            | Ok(None) | Err(_) => unresolved = true,
         }
     }
     if unresolved {
@@ -285,12 +285,12 @@ fn render_mode(
     let mut factors = vec![coefficient];
     for (power, generator) in mode.into_iter().zip(generators) {
         match power {
-            0 => {}
-            1 => factors.push(generator.node),
-            _ => {
+            | 0 => {},
+            | 1 => factors.push(generator.node),
+            | _ => {
                 let power = graph.int(power);
                 factors.push(graph.node(core::POW, &[generator.node, power]));
-            }
+            },
         }
     }
     super::product(graph, &factors)
@@ -307,7 +307,10 @@ pub(super) struct LaurentReader<'a, 'g> {
 }
 
 impl<'a, 'g> LaurentReader<'a, 'g> {
-    pub(super) fn new(decoder: Lower<'a, 'g>, generators: &[Generator]) -> Self {
+    pub(super) fn new(
+        decoder: Lower<'a, 'g>,
+        generators: &[Generator],
+    ) -> Self {
         Self {
             decoder,
             index: generators
@@ -325,7 +328,10 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         self.decoder.inverse_bases
     }
 
-    fn spend(&mut self, amount: usize) -> Option<()> {
+    fn spend(
+        &mut self,
+        amount: usize,
+    ) -> Option<()> {
         self.fuel = self.fuel.checked_sub(amount)?;
         if self.fuel % 16 == 0 {
             crate::cancellation::checkpoint().ok()?;
@@ -333,7 +339,10 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         Some(())
     }
 
-    pub(super) fn read(&mut self, node: NodeId) -> Option<Modes> {
+    pub(super) fn read(
+        &mut self,
+        node: NodeId,
+    ) -> Option<Modes> {
         if let Some(value) = self.memo.get(&node) {
             return Some(value.clone());
         }
@@ -351,7 +360,10 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         Some(result)
     }
 
-    fn expansion(&mut self, node: NodeId) -> Option<Modes> {
+    fn expansion(
+        &mut self,
+        node: NodeId,
+    ) -> Option<Modes> {
         if let Some(&index) = self.index.get(&node) {
             let mut mode = self.zero.clone();
             mode[index] = 1;
@@ -364,7 +376,7 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         let op = graph.op(node);
         let operands = graph.children(node).to_vec();
         match (op, operands.as_slice()) {
-            (core::ADD, _) => {
+            | (core::ADD, _) => {
                 let mut out = Modes::new();
                 for operand in operands {
                     for (mode, value) in self.read(operand)? {
@@ -372,21 +384,21 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
                     }
                 }
                 Some(out)
-            }
-            (core::MUL, _) => {
+            },
+            | (core::MUL, _) => {
                 let mut product = self.one();
                 for operand in operands {
                     let term = self.read(operand)?;
                     product = self.multiply(&product, &term)?;
                 }
                 Some(product)
-            }
-            (core::POW, &[base, exponent]) => {
+            },
+            | (core::POW, &[base, exponent]) => {
                 let exponent = graph.number_of(exponent)?.to_i64()?;
                 let argument = self.read(base)?;
                 self.power(argument, exponent)
-            }
-            _ => None,
+            },
+            | _ => None,
         }
     }
 
@@ -397,7 +409,11 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         )])
     }
 
-    fn power(&mut self, mut value: Modes, power: i64) -> Option<Modes> {
+    fn power(
+        &mut self,
+        mut value: Modes,
+        power: i64,
+    ) -> Option<Modes> {
         if power.unsigned_abs() > MAX_POWER {
             return None;
         }
@@ -431,7 +447,11 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         Some(out)
     }
 
-    fn multiply(&mut self, left: &Modes, right: &Modes) -> Option<Modes> {
+    fn multiply(
+        &mut self,
+        left: &Modes,
+        right: &Modes,
+    ) -> Option<Modes> {
         self.spend(left.len().checked_mul(right.len())?)?;
         let mut out = Modes::new();
         for (left_mode, a) in left {
@@ -448,10 +468,15 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         Some(out)
     }
 
-    fn insert(&self, out: &mut Modes, mode: Vec<i64>, value: Element) -> Option<()> {
+    fn insert(
+        &self,
+        out: &mut Modes,
+        mode: Vec<i64>,
+        value: Element,
+    ) -> Option<()> {
         let value = match out.remove(&mode) {
-            Some(previous) => self.decoder.extension.add(&previous, &value),
-            None => value,
+            | Some(previous) => self.decoder.extension.add(&previous, &value),
+            | None => value,
         };
         if !is_bounded(&value) {
             return None;

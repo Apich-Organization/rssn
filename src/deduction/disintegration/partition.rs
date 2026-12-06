@@ -1,17 +1,32 @@
 //! An exact partition for finite mixtures of scalar Borel measures.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
-use super::super::{
-    AnalyticExpr, AnalyticPredicate, BoxEndpoint, Decision, MeasureContract, MeasureRegion,
-    Predicate, Regularity, RegularityDecision, Relation, convergence::total_affine,
-};
-use super::{
-    BoxAxis, Context, DisintegrationUnknown as Missing, FiniteJointMeasure, MeasureExpr,
-    ObservationCell, Rational, exact,
-};
+use super::super::AnalyticExpr;
+use super::super::AnalyticPredicate;
+use super::super::BoxEndpoint;
+use super::super::Decision;
+use super::super::MeasureContract;
+use super::super::MeasureRegion;
+use super::super::Predicate;
+use super::super::Regularity;
+use super::super::RegularityDecision;
+use super::super::Relation;
+use super::super::convergence::total_affine;
+use super::BoxAxis;
+use super::Context;
+use super::DisintegrationUnknown as Missing;
+use super::FiniteJointMeasure;
+use super::MeasureExpr;
+use super::ObservationCell;
+use super::Rational;
+use super::exact;
 
 const MAX_FIBERS: usize = 64;
 const MAX_BREAKS: usize = 256;
@@ -66,7 +81,10 @@ struct Build<'a> {
 }
 
 impl Table {
-    pub(super) fn derive(context: &Context, source: &FiniteJointMeasure) -> Result<Self, Missing> {
+    pub(super) fn derive(
+        context: &Context,
+        source: &FiniteJointMeasure,
+    ) -> Result<Self, Missing> {
         if source.fibers.is_empty() {
             return Err(Missing::UnsupportedDomain);
         }
@@ -115,9 +133,9 @@ impl Domain<'_> {
     fn new(axis: &BoxAxis) -> Result<Domain<'_>, Missing> {
         fn endpoint(value: Option<&BoxEndpoint>) -> Result<(&Rational, bool), Missing> {
             let (form, closed) = match value {
-                Some(BoxEndpoint::Open(form)) => (form, false),
-                Some(BoxEndpoint::Closed(form)) => (form, true),
-                None => return Err(Missing::UnsupportedDomain),
+                | Some(BoxEndpoint::Open(form)) => (form, false),
+                | Some(BoxEndpoint::Closed(form)) => (form, true),
+                | None => return Err(Missing::UnsupportedDomain),
             };
             let coordinate = form.constant_value().ok_or(Missing::UnsupportedDomain)?;
             if !exact(coordinate) {
@@ -138,12 +156,18 @@ impl Domain<'_> {
         })
     }
 
-    fn includes(&self, point: &Rational) -> bool {
+    fn includes(
+        &self,
+        point: &Rational,
+    ) -> bool {
         (self.lower < point || self.include_lower && self.lower == point)
             && (point < self.upper || self.include_upper && point == self.upper)
     }
 
-    fn partition(&self, cuts: &BTreeSet<Rational>) -> Vec<ObservationCell> {
+    fn partition(
+        &self,
+        cuts: &BTreeSet<Rational>,
+    ) -> Vec<ObservationCell> {
         let mut cells = Vec::new();
         let mut previous: Option<&Rational> = None;
         for cut in cuts {
@@ -163,7 +187,10 @@ impl Domain<'_> {
 }
 
 impl Build<'_> {
-    fn cut(&mut self, location: Rational) -> Result<(), Missing> {
+    fn cut(
+        &mut self,
+        location: Rational,
+    ) -> Result<(), Missing> {
         if self.domain.lower <= &location && &location <= self.domain.upper {
             self.cuts.insert(location);
             if self.cuts.len() > MAX_BREAKS {
@@ -173,7 +200,11 @@ impl Build<'_> {
         Ok(())
     }
 
-    fn fiber(&mut self, label: &Rational, mut source: &MeasureExpr) -> Result<Fiber, Missing> {
+    fn fiber(
+        &mut self,
+        label: &Rational,
+        mut source: &MeasureExpr,
+    ) -> Result<Fiber, Missing> {
         if !exact(label) {
             return Err(Missing::InvalidRational);
         }
@@ -184,11 +215,11 @@ impl Build<'_> {
             self.syntax = self.syntax.checked_sub(1).ok_or(Missing::Budget)?;
             depth = depth.checked_sub(1).ok_or(Missing::Budget)?;
             match source {
-                MeasureExpr::Restrict { base, region } => {
+                | MeasureExpr::Restrict { base, region } => {
                     constraints.push(self.guard(region, depth)?);
                     source = base;
-                }
-                MeasureExpr::Weighted { base, density } => {
+                },
+                | MeasureExpr::Weighted { base, density } => {
                     let (constant, slope) = self.affine(density)?;
                     if !slope.is_zero() {
                         return Err(Missing::UnsupportedPartition);
@@ -198,10 +229,10 @@ impl Build<'_> {
                     }
                     weight *= constant;
                     source = base;
-                }
-                MeasureExpr::Lebesgue => break Base::Lebesgue,
-                MeasureExpr::CountingIntegers => break Base::Atomic(self.integers()?),
-                MeasureExpr::FiniteAtomic(atoms) => {
+                },
+                | MeasureExpr::Lebesgue => break Base::Lebesgue,
+                | MeasureExpr::CountingIntegers => break Base::Atomic(self.integers()?),
+                | MeasureExpr::FiniteAtomic(atoms) => {
                     self.atoms = self.atoms.checked_sub(atoms.len()).ok_or(Missing::Budget)?;
                     let mut weighted = BTreeMap::<Rational, Rational>::new();
                     for atom in atoms {
@@ -217,14 +248,14 @@ impl Build<'_> {
                         }
                     }
                     break Base::Atomic(weighted);
-                }
-                MeasureExpr::Product(items) => {
+                },
+                | MeasureExpr::Product(items) => {
                     let [base] = items.as_slice() else {
                         return Err(Missing::IncompatibleFiber);
                     };
                     source = base;
-                }
-                MeasureExpr::Declared(identity) => {
+                },
+                | MeasureExpr::Declared(identity) => {
                     let premise = Predicate::Analytic(AnalyticPredicate::Measure(
                         MeasureContract::SigmaFiniteBorel(identity.clone()),
                     ));
@@ -232,7 +263,7 @@ impl Build<'_> {
                         return Err(Missing::UnsupportedReference(identity.clone()));
                     }
                     return Err(Missing::SigmaFinite(identity.clone()));
-                }
+                },
             }
         };
         Ok(Fiber {
@@ -266,7 +297,10 @@ impl Build<'_> {
         Ok(atoms)
     }
 
-    fn affine(&mut self, source: &AnalyticExpr) -> Result<(Rational, Rational), Missing> {
+    fn affine(
+        &mut self,
+        source: &AnalyticExpr,
+    ) -> Result<(Rational, Rational), Missing> {
         validate_syntax(source, 1, &mut self.syntax)?;
         if let Some((constant, slope)) = total_affine(source, 1)
             && let [slope] = slope.as_slice()
@@ -278,19 +312,23 @@ impl Build<'_> {
             std::slice::from_ref(self.ambient),
             Regularity::Measurable,
         ) {
-            RegularityDecision::Proven(_) => Err(Missing::UnsupportedPartition),
-            RegularityDecision::Missing(_) => Err(Missing::FiberMeasurability),
+            | RegularityDecision::Proven(_) => Err(Missing::UnsupportedPartition),
+            | RegularityDecision::Missing(_) => Err(Missing::FiberMeasurability),
         }
     }
 
-    fn guard(&mut self, region: &MeasureRegion, depth: usize) -> Result<Guard, Missing> {
+    fn guard(
+        &mut self,
+        region: &MeasureRegion,
+        depth: usize,
+    ) -> Result<Guard, Missing> {
         self.syntax = self.syntax.checked_sub(1).ok_or(Missing::Budget)?;
         let depth = depth.checked_sub(1).ok_or(Missing::Budget)?;
         Ok(match region {
-            MeasureRegion::All => Guard::Constant(true),
-            MeasureRegion::Empty => Guard::Constant(false),
-            MeasureRegion::Not(inner) => Guard::Not(Box::new(self.guard(inner, depth)?)),
-            MeasureRegion::And(items) | MeasureRegion::Or(items) => {
+            | MeasureRegion::All => Guard::Constant(true),
+            | MeasureRegion::Empty => Guard::Constant(false),
+            | MeasureRegion::Not(inner) => Guard::Not(Box::new(self.guard(inner, depth)?)),
+            | MeasureRegion::And(items) | MeasureRegion::Or(items) => {
                 let items = items
                     .iter()
                     .map(|child| self.guard(child, depth))
@@ -300,8 +338,8 @@ impl Build<'_> {
                 } else {
                     Guard::Or(items)
                 }
-            }
-            MeasureRegion::Comparison {
+            },
+            | MeasureRegion::Comparison {
                 left,
                 relation,
                 right,
@@ -318,49 +356,57 @@ impl Build<'_> {
                     offset,
                     relation: *relation,
                 }
-            }
+            },
         })
     }
 }
 
 impl Fiber {
-    fn coefficient(&self, cell: &ObservationCell) -> Rational {
+    fn coefficient(
+        &self,
+        cell: &ObservationCell,
+    ) -> Rational {
         let point = cell.representative();
         if !self.constraints.iter().all(|guard| guard.at(&point)) {
             return Rational::zero();
         }
         match (&self.base, cell) {
-            (Base::Lebesgue, ObservationCell::Interval { .. }) => self.weight.clone(),
-            (Base::Atomic(atoms), ObservationCell::Point(point)) => atoms
-                .get(point)
-                .map_or_else(Rational::zero, |weight| &self.weight * weight),
-            _ => Rational::zero(),
+            | (Base::Lebesgue, ObservationCell::Interval { .. }) => self.weight.clone(),
+            | (Base::Atomic(atoms), ObservationCell::Point(point)) => {
+                atoms
+                    .get(point)
+                    .map_or_else(Rational::zero, |weight| &self.weight * weight)
+            },
+            | _ => Rational::zero(),
         }
     }
 }
 
 impl Guard {
-    fn at(&self, point: &Rational) -> bool {
+    fn at(
+        &self,
+        point: &Rational,
+    ) -> bool {
         match self {
-            Self::Constant(value) => *value,
-            Self::Not(child) => !child.at(point),
-            Self::And(items) => items.iter().all(|item| item.at(point)),
-            Self::Or(items) => items.iter().any(|item| item.at(point)),
-            Self::Comparison {
+            | Self::Constant(value) => *value,
+            | Self::Not(child) => !child.at(point),
+            | Self::And(items) => items.iter().all(|item| item.at(point)),
+            | Self::Or(items) => items.iter().any(|item| item.at(point)),
+            | Self::Comparison {
                 slope,
                 offset,
                 relation,
             } => {
                 let difference = slope * point + offset;
                 match relation {
-                    Relation::Eq => difference.is_zero(),
-                    Relation::Ne => !difference.is_zero(),
-                    Relation::Lt => difference.is_negative(),
-                    Relation::Le => !difference.is_positive(),
-                    Relation::Gt => difference.is_positive(),
-                    Relation::Ge => !difference.is_negative(),
+                    | Relation::Eq => difference.is_zero(),
+                    | Relation::Ne => !difference.is_zero(),
+                    | Relation::Lt => difference.is_negative(),
+                    | Relation::Le => !difference.is_positive(),
+                    | Relation::Gt => difference.is_positive(),
+                    | Relation::Ge => !difference.is_negative(),
                 }
-            }
+            },
         }
     }
 }
@@ -380,25 +426,27 @@ pub(super) fn validate_syntax(
             return Err(Missing::Budget);
         }
         match term {
-            AnalyticExpr::Rational(value) if !exact(value) => return Err(Missing::InvalidRational),
-            AnalyticExpr::Coordinate(slot) if *slot >= coordinates => {
+            | AnalyticExpr::Rational(value) if !exact(value) => {
+                return Err(Missing::InvalidRational);
+            },
+            | AnalyticExpr::Coordinate(slot) if *slot >= coordinates => {
                 return Err(Missing::IncompatibleFiber);
-            }
-            AnalyticExpr::Primitive(operation, arguments) => {
+            },
+            | AnalyticExpr::Primitive(operation, arguments) => {
                 let arity = match operation {
-                    Op::Add | Op::Multiply => None,
-                    Op::Subtract | Op::Divide => Some(2),
-                    _ => Some(1),
+                    | Op::Add | Op::Multiply => None,
+                    | Op::Subtract | Op::Divide => Some(2),
+                    | _ => Some(1),
                 };
                 if arity.is_some_and(|expected| arguments.len() != expected) {
                     return Err(Missing::IncompatibleFiber);
                 }
                 pending.extend(arguments.iter().map(|child| (child.as_ref(), depth + 1)));
-            }
-            AnalyticExpr::BinaryFunction(_, arguments) => {
+            },
+            | AnalyticExpr::BinaryFunction(_, arguments) => {
                 pending.extend(arguments.iter().map(|child| (child.as_ref(), depth + 1)));
-            }
-            _ => {}
+            },
+            | _ => {},
         }
     }
     Ok(())

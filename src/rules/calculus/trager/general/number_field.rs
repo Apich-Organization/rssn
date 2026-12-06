@@ -3,23 +3,40 @@
 
 use num_bigint::BigUint;
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::rules::poly::univariate::{self, QPoly};
+use crate::rules::poly::univariate::QPoly;
+use crate::rules::poly::univariate::{
+    self,
+};
 
-use super::super::super::algebraic_field::{self as rational, Frac};
+use super::super::super::algebraic_field::Frac;
+use super::super::super::algebraic_field::{
+    self as rational,
+};
 use super::super::field::Element;
-use super::super::jacobian::{self, HyperellipticModel, TorsionBound, plane::PlaneModel};
+use super::super::jacobian::HyperellipticModel;
+use super::super::jacobian::TorsionBound;
+use super::super::jacobian::plane::PlaneModel;
+use super::super::jacobian::{
+    self,
+};
 use super::super::logarithms::MAX_MULTIPLE;
 use super::super::reduction::Budget;
 use super::super::riemann_roch::NumberField;
-use super::super::riemann_roch::normalized_places::{
-    Curve, LocalBudget,
-    residue_directions::Projection,
-    second_kind::Reduction,
-    tensor_rr::{Arithmetic, Prepared, Principal, TensorFunction},
-};
-use super::{Evidence, PlaneIntegration, PlaneObstruction, common_field};
+use super::super::riemann_roch::normalized_places::Curve;
+use super::super::riemann_roch::normalized_places::LocalBudget;
+use super::super::riemann_roch::normalized_places::residue_directions::Projection;
+use super::super::riemann_roch::normalized_places::second_kind::Reduction;
+use super::super::riemann_roch::normalized_places::tensor_rr::Arithmetic;
+use super::super::riemann_roch::normalized_places::tensor_rr::Prepared;
+use super::super::riemann_roch::normalized_places::tensor_rr::Principal;
+use super::super::riemann_roch::normalized_places::tensor_rr::TensorFunction;
+use super::Evidence;
+use super::PlaneIntegration;
+use super::PlaneObstruction;
+use super::common_field;
 
 pub(in crate::rules::calculus) struct NumberLogarithm {
     pub(in crate::rules::calculus) weight: Vec<Q>,
@@ -48,7 +65,12 @@ enum Witness {
 }
 
 impl EvidenceOverConstants {
-    pub(super) fn check(&self, defining: &[QPoly], curve: &Curve, input: &Element) -> Option<bool> {
+    pub(super) fn check(
+        &self,
+        defining: &[QPoly],
+        curve: &Curve,
+        input: &Element,
+    ) -> Option<bool> {
         let local = LocalBudget::default();
         let algebra = Budget::default();
         if !self.reduction.has_residues() || !self.reduction.check(curve, input, local).ok()? {
@@ -61,7 +83,7 @@ impl EvidenceOverConstants {
         let prepared =
             Prepared::new(curve, self.reduction.residual(), &self.projection, local).ok()?;
         match &self.evidence {
-            Witness::Nonprincipal {
+            | Witness::Nonprincipal {
                 direction,
                 bound,
                 zero_space,
@@ -74,8 +96,8 @@ impl EvidenceOverConstants {
                             .check(zero_space, *direction, bound.multiplier(), algebra)
                             .ok()?,
                 )
-            }
-            Witness::HolomorphicDefect { logarithms } => {
+            },
+            | Witness::HolomorphicDefect { logarithms } => {
                 if logarithms.len() != self.projection.directions().len() {
                     return Some(false);
                 }
@@ -91,7 +113,7 @@ impl EvidenceOverConstants {
                     logarithms,
                     local,
                 )?)
-            }
+            },
         }
     }
 }
@@ -102,7 +124,11 @@ enum Geometry<'a> {
 }
 
 impl<'a> Geometry<'a> {
-    fn new(defining: &[QPoly], curve: &'a Curve, field: &NumberField) -> Option<Self> {
+    fn new(
+        defining: &[QPoly],
+        curve: &'a Curve,
+        field: &NumberField,
+    ) -> Option<Self> {
         if let Some(model) = curve.plane_model() {
             return Some(Self::Plane(model));
         }
@@ -137,8 +163,8 @@ impl<'a> Geometry<'a> {
         budget: &mut jacobian::Budget,
     ) -> Result<TorsionBound, jacobian::Error> {
         match self {
-            Self::Plane(model) => model.torsion_bound_over(field, budget),
-            Self::Hyperelliptic(model) => TorsionBound::over_number_field(model, budget),
+            | Self::Plane(model) => model.torsion_bound_over(field, budget),
+            | Self::Hyperelliptic(model) => TorsionBound::over_number_field(model, budget),
         }
     }
 
@@ -149,8 +175,8 @@ impl<'a> Geometry<'a> {
         budget: &mut jacobian::Budget,
     ) -> Result<bool, jacobian::Error> {
         match self {
-            Self::Plane(model) => model.check_over(field, bound, budget),
-            Self::Hyperelliptic(model) => bound.check(model, budget),
+            | Self::Plane(model) => model.check_over(field, bound, budget),
+            | Self::Hyperelliptic(model) => bound.check(model, budget),
         }
     }
 }
@@ -198,8 +224,8 @@ pub(super) fn resolve_logarithm(
             prepared.solve(index, order, algebra).ok()
         };
         match decision {
-            Some(logarithm @ Principal::Found(_)) => logs.push((order.clone(), logarithm)),
-            Some(zero_space @ Principal::Empty(_)) if record_obstruction => {
+            | Some(logarithm @ Principal::Found(_)) => logs.push((order.clone(), logarithm)),
+            | Some(zero_space @ Principal::Empty(_)) if record_obstruction => {
                 let proof = EvidenceOverConstants {
                     reduction: reduction.clone(),
                     projection,
@@ -210,8 +236,8 @@ pub(super) fn resolve_logarithm(
                     },
                 };
                 return output_obstruction(defining, input, proof);
-            }
-            _ => {}
+            },
+            | _ => {},
         }
     }
     if logs.len() != projection.directions().len() {
@@ -295,7 +321,10 @@ fn verifies(
         .ok()
 }
 
-fn argument_coordinates(field: &NumberField, argument: &TensorFunction) -> Option<Vec<Vec<Frac>>> {
+fn argument_coordinates(
+    field: &NumberField,
+    argument: &TensorFunction,
+) -> Option<Vec<Vec<Frac>>> {
     let degree = field.generator().len() - 1;
     (0..degree)
         .map(|constant_index| {

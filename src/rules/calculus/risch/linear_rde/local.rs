@@ -7,11 +7,21 @@
 //! At a multiple pole an invertible leading matrix dominates the derivative.
 //! A singular leading matrix there requires the slower scalar annihilator.
 
-use super::{
-    Bound, Checked, MAX_DEGREE, RdeError, check, checkpoint, largest_positive_root, split_off,
+use super::Bound;
+use super::Checked;
+use super::MAX_DEGREE;
+use super::RdeError;
+use super::check;
+use super::checkpoint;
+use super::largest_positive_root;
+use super::split_off;
+use crate::rules::calculus::algebraic_field::Frac;
+use crate::rules::calculus::algebraic_field::{
+    self as x,
 };
-use crate::rules::calculus::algebraic_field::{self as x, Frac};
-use crate::rules::calculus::risch::{Q, elem::Coeff, rational_rde};
+use crate::rules::calculus::risch::Q;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::rational_rde;
 use crate::rules::poly::univariate::QPoly;
 
 pub(super) fn bounds(
@@ -43,15 +53,21 @@ pub(super) fn bounds(
     }
     Ok(Some(
         (0..b.len())
-            .map(|_| Bound {
-                denominator: denominator.clone(),
-                numerator_degree,
+            .map(|_| {
+                Bound {
+                    denominator: denominator.clone(),
+                    numerator_degree,
+                }
             })
             .collect(),
     ))
 }
 
-fn finite(a: &[Vec<Frac>], b: &[Frac], p: &[Q]) -> Checked<Option<usize>> {
+fn finite(
+    a: &[Vec<Frac>],
+    b: &[Frac],
+    p: &[Q],
+) -> Checked<Option<usize>> {
     // Reduced rational functions are used throughout. A denominator p
     // thus has exactly its own multiplicity as the pole order.
     let orders = a
@@ -107,7 +123,10 @@ fn finite(a: &[Vec<Frac>], b: &[Frac], p: &[Q]) -> Checked<Option<usize>> {
     pole_bound(order, density, leading, field)
 }
 
-fn infinity(a: &[Vec<Frac>], b: &[Frac]) -> Checked<Option<usize>> {
+fn infinity(
+    a: &[Vec<Frac>],
+    b: &[Frac],
+) -> Checked<Option<usize>> {
     let degree = |value: &Frac| {
         rational_rde::degree_at_infinity(value)
             .map(|n| n + 2)
@@ -163,14 +182,21 @@ fn pole_bound(
 struct ResidueField<'a>(&'a [Q]);
 
 impl ResidueField<'_> {
-    fn mul(&self, a: &[Q], b: &[Q]) -> Checked<QPoly> {
+    fn mul(
+        &self,
+        a: &[Q],
+        b: &[Q],
+    ) -> Checked<QPoly> {
         if a.is_empty() || b.is_empty() {
             return Ok(Vec::new());
         }
         check(x::rem(&x::mul(a, b), self.0))
     }
 
-    fn invertible(&self, matrix: &mut [Vec<QPoly>]) -> Checked<bool> {
+    fn invertible(
+        &self,
+        matrix: &mut [Vec<QPoly>],
+    ) -> Checked<bool> {
         for column in 0..matrix.len() {
             checkpoint()?;
             let Some(pivot) = (column..matrix.len()).find(|&row| !matrix[row][column].is_empty())
@@ -191,7 +217,10 @@ impl ResidueField<'_> {
         Ok(true)
     }
 
-    fn largest_resonance(&self, matrix: &[Vec<QPoly>]) -> Checked<usize> {
+    fn largest_resonance(
+        &self,
+        matrix: &[Vec<QPoly>],
+    ) -> Checked<usize> {
         let mut power = matrix.to_vec();
         let mut traces = Vec::new();
         let mut coefficients = vec![vec![Q::one()]];
@@ -226,7 +255,11 @@ impl ResidueField<'_> {
         largest_positive_root(&common)
     }
 
-    fn product(&self, a: &[Vec<QPoly>], b: &[Vec<QPoly>]) -> Checked<Vec<Vec<QPoly>>> {
+    fn product(
+        &self,
+        a: &[Vec<QPoly>],
+        b: &[Vec<QPoly>],
+    ) -> Checked<Vec<Vec<QPoly>>> {
         let mut result = vec![vec![Vec::new(); a.len()]; a.len()];
         for (row, output) in a.iter().zip(&mut result) {
             for (value, next) in row.iter().zip(b).filter(|(value, _)| !value.is_empty()) {

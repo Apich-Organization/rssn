@@ -6,26 +6,43 @@
 mod common_field;
 mod number_field;
 
+use crate::graph::Graph;
+use crate::graph::NodeId;
 use std::collections::HashSet;
-use crate::graph::{Graph, NodeId};
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
 use crate::rules::poly::univariate::QPoly;
 
 use super::super::algebraic_field::Frac;
 use super::field::Element;
-use super::jacobian::{self, TorsionBound};
-use super::logarithms::{MAX_MULTIPLE, residue_unit};
-use super::reduction::{Budget, Exactness, exact_primitive};
-use super::riemann_roch::normalized_places::{
-    Curve, Divisor, DivisorFiber, LocalBudget, Principal, principal_function,
+use super::jacobian::TorsionBound;
+use super::jacobian::{
+    self,
 };
+use super::logarithms::MAX_MULTIPLE;
+use super::logarithms::residue_unit;
+use super::reduction::Budget;
+use super::reduction::Exactness;
+use super::reduction::exact_primitive;
+use super::riemann_roch::normalized_places::Curve;
+use super::riemann_roch::normalized_places::Divisor;
+use super::riemann_roch::normalized_places::DivisorFiber;
+use super::riemann_roch::normalized_places::LocalBudget;
+use super::riemann_roch::normalized_places::Principal;
+use super::riemann_roch::normalized_places::principal_function;
 
+use super::riemann_roch::normalized_places::second_kind::ElementaryDecision;
+use super::riemann_roch::normalized_places::second_kind::NonElementary;
+use super::riemann_roch::normalized_places::second_kind::Obstruction;
+use super::riemann_roch::normalized_places::second_kind::PolarReduction;
+use super::riemann_roch::normalized_places::second_kind::Reduction;
 use super::riemann_roch::normalized_places::second_kind::{
-    self, ElementaryDecision, NonElementary, Obstruction, PolarReduction, Reduction,
+    self,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,7 +65,11 @@ enum Evidence {
 impl PlaneObstruction {
     /// Nothing in the proof is a graph identifier. The caller must lower
     /// the request on its selected regular branch before using this check.
-    pub(in crate::rules::calculus) fn check(&self, defining: &[QPoly], integrand: &[Frac]) -> bool {
+    pub(in crate::rules::calculus) fn check(
+        &self,
+        defining: &[QPoly],
+        integrand: &[Frac],
+    ) -> bool {
         if self.defining != defining || self.integrand != integrand {
             return false;
         }
@@ -65,13 +86,17 @@ impl PlaneObstruction {
         self.recheck_in(&curve, &integrand)
     }
 
-    fn recheck_in(&self, curve: &Curve, integrand: &Element) -> Option<bool> {
+    fn recheck_in(
+        &self,
+        curve: &Curve,
+        integrand: &Element,
+    ) -> Option<bool> {
         let local = LocalBudget::default();
         let algebra = Budget::default();
         match &self.evidence {
-            Evidence::SecondKind(proof) => proof.check(curve, integrand, algebra, local).ok(),
-            Evidence::OverConstants(proof) => proof.check(&self.defining, curve, integrand),
-            Evidence::Nonprincipal { bound, zero_space } => {
+            | Evidence::SecondKind(proof) => proof.check(curve, integrand, algebra, local).ok(),
+            | Evidence::OverConstants(proof) => proof.check(&self.defining, curve, integrand),
+            | Evidence::Nonprincipal { bound, zero_space } => {
                 let model = curve.plane_model()?;
                 let (_, divisor) = residue_divisor(curve, integrand, local)?;
                 let mut counted = jacobian::Budget::new(65_536);
@@ -82,7 +107,7 @@ impl PlaneObstruction {
                             .check(curve, &divisor, bound.multiplier(), algebra, local)
                             .ok()?,
                 )
-            }
+            },
         }
     }
 }
@@ -119,8 +144,14 @@ pub(in crate::rules::calculus) fn explicit_plane_obstruction(
     curve.plane_model()?;
     let input = super::syntax::lower_explicit(graph, curve.extension(), aliases, input, x)?;
     let PlaneIntegration::Obstruction(proof) = resolve_logarithm(
-        &defining, &curve, &input, true, LocalBudget::default(), Budget::default(),
-    )? else {
+        &defining,
+        &curve,
+        &input,
+        true,
+        LocalBudget::default(),
+        Budget::default(),
+    )?
+    else {
         return None;
     };
     Some(proof)
@@ -152,7 +183,14 @@ pub(in crate::rules::calculus) fn analyze_plane_residues(
     let curve = Curve::new(defining.clone()).ok()?;
     curve.plane_model()?;
     let input = curve.extension().element(integrand)?;
-    resolve_logarithm(&defining, &curve, &input, true, LocalBudget::default(), Budget::default())
+    resolve_logarithm(
+        &defining,
+        &curve,
+        &input,
+        true,
+        LocalBudget::default(),
+        Budget::default(),
+    )
 }
 
 pub(in crate::rules::calculus) fn analyze_plane(
@@ -166,7 +204,7 @@ pub(in crate::rules::calculus) fn analyze_plane(
     let algebra = Budget::default();
     let reduced = if record_obstruction {
         match second_kind::analyze(&curve, &input, algebra, local).ok() {
-            Some(
+            | Some(
                 ElementaryDecision::Exact(reduction)
                 | ElementaryDecision::Logarithmic(reduction)
                 | ElementaryDecision::Unqualified {
@@ -174,7 +212,7 @@ pub(in crate::rules::calculus) fn analyze_plane(
                     ..
                 },
             ) => Some(reduction),
-            Some(ElementaryDecision::NonElementary(proof)) => {
+            | Some(ElementaryDecision::NonElementary(proof)) => {
                 let result = PlaneObstruction {
                     defining,
                     integrand,
@@ -183,13 +221,13 @@ pub(in crate::rules::calculus) fn analyze_plane(
                 return result
                     .recheck()?
                     .then_some(PlaneIntegration::Obstruction(Box::new(result)));
-            }
-            _ => None,
+            },
+            | _ => None,
         }
     } else {
         match second_kind::hermite_reduce(&curve, &input, algebra, local).ok() {
-            Some(PolarReduction::Reduced(reduction)) => Some(reduction),
-            _ => None,
+            | Some(PolarReduction::Reduced(reduction)) => Some(reduction),
+            | _ => None,
         }
     };
     if let Some(reduction) = &reduced
@@ -302,8 +340,8 @@ fn resolve_logarithm(
         search(&order)?
     };
     match decision {
-        Principal::Found(logand) => render(order, logand.argument()),
-        Principal::Empty(_) => {
+        | Principal::Found(logand) => render(order, logand.argument()),
+        | Principal::Empty(_) => {
             if !record_obstruction {
                 return None;
             }
@@ -318,7 +356,7 @@ fn resolve_logarithm(
             evidence
                 .recheck_in(curve, input)?
                 .then_some(PlaneIntegration::Obstruction(Box::new(evidence)))
-        }
+        },
     }
 }
 
@@ -339,9 +377,9 @@ fn residue_divisor(
                 return None;
             };
             let residue = match coefficient.coordinates() {
-                [] => Q::zero(),
-                [r] => r.clone(),
-                _ => return None,
+                | [] => Q::zero(),
+                | [r] => r.clone(),
+                | _ => return None,
             };
             degree += &residue * Q::from_integer(branch.absolute_degree().into());
             residues.push(residue);

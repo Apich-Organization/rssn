@@ -85,7 +85,9 @@ impl AnalyticPredicate {
                     .map(AnalyticDeclaration::Continuous)
                     .or_else(|| context.c1_binary.get(name).map(AnalyticDeclaration::C1))
             },
-            | Self::NonnegativeBinary(_) | Self::AbsolutelyIntegrableBinary(_) | Self::Measure(_) => None,
+            | Self::NonnegativeBinary(_)
+            | Self::AbsolutelyIntegrableBinary(_)
+            | Self::Measure(_) => None,
             | Self::GeometricMajorant(majorant) => {
                 context
                     .geometric_majorants

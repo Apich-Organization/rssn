@@ -26,8 +26,9 @@ use super::super::algebraic_term as term;
 use super::chart::Reciprocal;
 use super::field::Element;
 use super::field::Extension;
+use super::logarithms::LogSearch;
+use super::logarithms::Logarithm;
 use super::logarithms::find_logarithm;
-use super::logarithms::{LogSearch, Logarithm};
 use super::radical::RadicalBasis;
 use super::radical::Reduced;
 use super::reduction::Budget;
@@ -109,8 +110,8 @@ pub(in crate::rules::calculus) fn integrate(
     x: NodeId,
 ) -> Option<NodeId> {
     match analyze_on_branch(cx, f, x, false)? {
-        TragerDecision::Solved { primitive, .. } => Some(primitive),
-        _ => None,
+        | TragerDecision::Solved { primitive, .. } => Some(primitive),
+        | _ => None,
     }
 }
 
@@ -159,16 +160,16 @@ fn analyze_on_branch(
     let integrand = lower.read(f, 0)?;
     let decision = integrate_in_extension(&extension, rhs.clone(), &integrand);
     let decision = match decision {
-        Some(AlgebraicDecision::Solved(_) | AlgebraicDecision::Obstruction(_)) => decision,
-        _ => {
+        | Some(AlgebraicDecision::Solved(_) | AlgebraicDecision::Obstruction(_)) => decision,
+        | _ => {
             let alternative = integrate_reciprocal(&extension, &rhs, &integrand);
             match alternative {
-                Some(AlgebraicDecision::Solved(_) | AlgebraicDecision::Obstruction(_)) => {
+                | Some(AlgebraicDecision::Solved(_) | AlgebraicDecision::Obstruction(_)) => {
                     alternative
-                }
-                _ => decision.or(alternative),
+                },
+                | _ => decision.or(alternative),
             }
-        }
+        },
     }?;
     let inverse_bases = lower.inverse_bases;
     let allowed = if lower.reciprocal_radical {
@@ -177,19 +178,19 @@ fn analyze_on_branch(
         base.den.clone()
     };
     let (exact, residual, logarithms) = match decision {
-        AlgebraicDecision::Solved(Primitive { exact, logarithms }) => (exact, None, logarithms),
-        AlgebraicDecision::Partial { exact, residual } if detailed => {
+        | AlgebraicDecision::Solved(Primitive { exact, logarithms }) => (exact, None, logarithms),
+        | AlgebraicDecision::Partial { exact, residual } if detailed => {
             (exact, Some(residual), Vec::new())
-        }
-        AlgebraicDecision::Obstruction(reason) if detailed => {
+        },
+        | AlgebraicDecision::Obstruction(reason) if detailed => {
             return Some(TragerDecision::ProvenObstruction(TragerObstruction {
                 variable: x,
                 radicand: root.base,
                 degree: root.order,
                 reason,
             }));
-        }
-        _ => return None,
+        },
+        | _ => return None,
     };
     let exact = prepare_rendering(&extension, &exact, &base.den, &allowed, &inverse_bases)?;
     let denominator = inverse_bases
@@ -217,7 +218,7 @@ fn analyze_on_branch(
     };
     for logarithm in logarithms {
         let (argument, coefficient) = match logarithm {
-            Logarithm::Rational(weight, argument) => {
+            | Logarithm::Rational(weight, argument) => {
                 let mut argument = render_argument(graph, &argument)?;
                 if graph.facts(x).has(Facts::REAL) && graph.facts(root.base).has(Facts::NONNEGATIVE)
                 {
@@ -225,8 +226,8 @@ fn analyze_on_branch(
                     argument = graph.node(abs, &[argument]);
                 }
                 (argument, term::rat_node(graph, &weight))
-            }
-            Logarithm::Quadratic {
+            },
+            | Logarithm::Quadratic {
                 square,
                 weight,
                 argument: [even, odd],
@@ -241,7 +242,7 @@ fn analyze_on_branch(
                 let argument = graph.node(core::POW, &[argument, two]);
                 let weight = term::rat_node(graph, &(weight / BigRational::from_integer(2.into())));
                 (argument, graph.node(core::MUL, &[root, weight]))
-            }
+            },
         };
         let term = term::log_node(graph, argument)?;
         pieces.push(graph.node(core::MUL, &[coefficient, term]));
@@ -266,19 +267,19 @@ fn integrate_reciprocal(
     let shifted = Extension::new(defining)?;
     let pulled = chart.pull(&shifted, integrand)?;
     let primitive = match integrate_in_extension(&shifted, radicand, &pulled)? {
-        AlgebraicDecision::Solved(primitive) => primitive,
-        AlgebraicDecision::Partial { exact, residual } => {
+        | AlgebraicDecision::Solved(primitive) => primitive,
+        | AlgebraicDecision::Partial { exact, residual } => {
             let exact = chart.push(extension, &exact)?;
             let residual = chart.push_form(extension, &residual)?;
             let check = extension.add(&extension.derivative(&exact)?, &residual)?;
             return (check == *integrand).then_some(AlgebraicDecision::Partial { exact, residual });
-        }
-        AlgebraicDecision::Obstruction(reason) => {
+        },
+        | AlgebraicDecision::Obstruction(reason) => {
             let check = chart.push_form(extension, &pulled)?;
             return (check == *integrand).then_some(AlgebraicDecision::Obstruction(
                 ObstructionReason::ReciprocalChart(Box::new(reason)),
             ));
-        }
+        },
     };
     let exact = chart.push(extension, &primitive.exact)?;
     let mut derivative = extension.derivative(&exact)?;
@@ -312,20 +313,20 @@ fn integrate_in_extension(
     };
     let exactness = basis.integrate_reduced(extension, &reduced.remainder, budget.columns);
     match exactness {
-        Ok(Exactness::Exact(tail)) => {
+        | Ok(Exactness::Exact(tail)) => {
             return Some(AlgebraicDecision::Solved(Primitive {
                 exact: extension.add(&reduced.exact, &tail)?,
                 logarithms: Vec::new(),
             }));
-        }
-        Ok(Exactness::NotExact) => {
+        },
+        | Ok(Exactness::NotExact) => {
             if let Some(decision) =
                 resolve_logarithm(extension, &basis, integrand, &reduced, budget)
             {
                 return Some(decision);
             }
-        }
-        Err(_) => {}
+        },
+        | Err(_) => {},
     }
     // The reduction checked D(exact)+remainder against the full input.
     // Retain that identity even if a later finite-terms subproblem stopped.
@@ -343,36 +344,38 @@ fn resolve_logarithm(
     budget: Budget,
 ) -> Option<AlgebraicDecision> {
     let logarithms = match find_logarithm(extension, basis, reduced, budget)? {
-        LogSearch::Found(weight, argument) => vec![Logarithm::Rational(weight, argument)],
-        LogSearch::NumberFieldFound(logarithms) => logarithms,
-        obstruction => {
+        | LogSearch::Found(weight, argument) => vec![Logarithm::Rational(weight, argument)],
+        | LogSearch::NumberFieldFound(logarithms) => logarithms,
+        | obstruction => {
             if !basis.geometrically_irreducible() {
                 return None;
             }
             let reason = match obstruction {
-                LogSearch::NoResidues => ObstructionReason::ResidueFreeNotExact,
-                LogSearch::InfiniteOrder(reductions) => ObstructionReason::InfiniteOrder {
-                    reductions: reductions.map(|r| (r.prime, r.order)),
+                | LogSearch::NoResidues => ObstructionReason::ResidueFreeNotExact,
+                | LogSearch::InfiniteOrder(reductions) => {
+                    ObstructionReason::InfiniteOrder {
+                        reductions: reductions.map(|r| (r.prime, r.order)),
+                    }
                 },
-                LogSearch::NoPrincipalMultiple { order, reductions } => {
+                | LogSearch::NoPrincipalMultiple { order, reductions } => {
                     ObstructionReason::NoPrincipalMultiple {
                         order,
                         reductions: reductions.map(|r| (r.prime, r.order)),
                     }
-                }
-                LogSearch::NonprincipalAfterGoodReduction(bound) => {
+                },
+                | LogSearch::NonprincipalAfterGoodReduction(bound) => {
                     ObstructionReason::NonprincipalAfterGoodReduction(bound)
-                }
-                LogSearch::NonprincipalHyperelliptic(proof) => {
+                },
+                | LogSearch::NonprincipalHyperelliptic(proof) => {
                     ObstructionReason::NonprincipalHyperelliptic(proof)
-                }
-                LogSearch::QuadraticNonprincipal(proof) => {
+                },
+                | LogSearch::QuadraticNonprincipal(proof) => {
                     ObstructionReason::QuadraticNonprincipal(proof)
-                }
-                LogSearch::Found(..) | LogSearch::NumberFieldFound(..) => return None,
+                },
+                | LogSearch::Found(..) | LogSearch::NumberFieldFound(..) => return None,
             };
             return Some(AlgebraicDecision::Obstruction(reason));
-        }
+        },
     };
     let mut slope = Element::default();
     for logarithm in &logarithms {
@@ -383,21 +386,21 @@ fn resolve_logarithm(
         .integrate_reduced(extension, &residual, budget.columns)
         .ok()?
     {
-        Exactness::Exact(tail) => {
+        | Exactness::Exact(tail) => {
             let exact = extension.add(&reduced.exact, &tail)?;
             if extension.add(&extension.derivative(&exact)?, &slope)? != *integrand {
                 return None;
             }
             Some(AlgebraicDecision::Solved(Primitive { exact, logarithms }))
-        }
-        Exactness::NotExact if basis.geometrically_irreducible() => {
+        },
+        | Exactness::NotExact if basis.geometrically_irreducible() => {
             // The witnessed logarithms exhaust the residues. Another
             // logarithmic term without residues has zero differential.
             Some(AlgebraicDecision::Obstruction(
                 ObstructionReason::LogarithmicRemainderNotExact,
             ))
-        }
-        Exactness::NotExact => None,
+        },
+        | Exactness::NotExact => None,
     }
 }
 
@@ -419,11 +422,11 @@ pub(in crate::rules::calculus) fn find_root(
         if let Some((base, exponent)) = fractional_power(graph, node, sqrt) {
             let order = exponent.denom().to_usize()?;
             match &mut found {
-                Some(root) if graph.same(root.base, base) => {
+                | Some(root) if graph.same(root.base, base) => {
                     root.order = (root.order / root.order.gcd(&order)).checked_mul(order)?;
-                }
-                Some(_) => return None,
-                None => found = Some(Root { base, order }),
+                },
+                | Some(_) => return None,
+                | None => found = Some(Root { base, order }),
             }
             if found.as_ref()?.order > MAX_RANK {
                 return None;
@@ -443,12 +446,12 @@ pub(in crate::rules::calculus) fn fractional_power(
 ) -> Option<(NodeId, BigRational)> {
     let op = graph.op(node);
     match graph.children(node) {
-        &[base] if Some(op) == sqrt => Some((base, BigRational::new(1.into(), 2.into()))),
-        &[base, exponent] if op == core::POW => {
+        | &[base] if Some(op) == sqrt => Some((base, BigRational::new(1.into(), 2.into()))),
+        | &[base, exponent] if op == core::POW => {
             let exponent = graph.number_of(exponent)?.to_rational()?;
             (!exponent.is_integer()).then_some((base, exponent))
-        }
-        _ => None,
+        },
+        | _ => None,
     }
 }
 
@@ -469,7 +472,8 @@ pub(super) fn lower_explicit(
         memo: HashMap::new(),
         inverse_bases: Vec::new(),
         reciprocal_radical: false,
-    }.read(input, 0)
+    }
+    .read(input, 0)
 }
 
 enum Branch<'a> {
@@ -490,7 +494,11 @@ struct Lower<'a> {
 }
 
 impl Lower<'_> {
-    fn read(&mut self, node: NodeId, depth: usize) -> Option<Element> {
+    fn read(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Element> {
         if let Some(element) = self.memo.get(&node) {
             return Some(element.clone());
         }
@@ -509,7 +517,11 @@ impl Lower<'_> {
         Some(element)
     }
 
-    fn read_node(&mut self, node: NodeId, depth: usize) -> Option<Element> {
+    fn read_node(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Element> {
         if node == self.x {
             return Some(
                 self.extension
@@ -540,19 +552,26 @@ impl Lower<'_> {
         if self.graph.ops().lookup(super::super::poly_eval::NAME) == Some(self.graph.op(node)) {
             let (&argument, coefficients) = args.split_first()?;
             let at = self.read(argument, depth)?;
-            return coefficients.iter().rev().try_fold(Element::default(), |sum, &coefficient| {
-                extension.add(&extension.mul(&sum, &at)?, &self.read(coefficient, depth)?)
-            });
+            return coefficients
+                .iter()
+                .rev()
+                .try_fold(Element::default(), |sum, &coefficient| {
+                    extension.add(&extension.mul(&sum, &at)?, &self.read(coefficient, depth)?)
+                });
         }
         match (self.graph.op(node), args.as_slice()) {
-            (core::ADD, _) => args.into_iter().try_fold(Element::default(), |sum, term| {
-                extension.add(&sum, &self.read(term, depth)?)
-            }),
-            (core::MUL, _) => args.into_iter().try_fold(
-                extension.scalar(Frac::constant(BigRational::one())),
-                |product, term| extension.mul(&product, &self.read(term, depth)?),
-            ),
-            (core::POW, &[base, exponent]) => {
+            | (core::ADD, _) => {
+                args.into_iter().try_fold(Element::default(), |sum, term| {
+                    extension.add(&sum, &self.read(term, depth)?)
+                })
+            },
+            | (core::MUL, _) => {
+                args.into_iter().try_fold(
+                    extension.scalar(Frac::constant(BigRational::one())),
+                    |product, term| extension.mul(&product, &self.read(term, depth)?),
+                )
+            },
+            | (core::POW, &[base, exponent]) => {
                 let exponent = self.graph.number_of(exponent)?.to_rational()?;
                 let argument = self.read(base, depth)?;
                 let powered = self.power(&argument, exponent.clone())?;
@@ -563,12 +582,16 @@ impl Lower<'_> {
                     self.inverse_bases.push((base, argument));
                 }
                 Some(powered)
-            }
-            _ => None,
+            },
+            | _ => None,
         }
     }
 
-    fn power(&self, base: &Element, exponent: BigRational) -> Option<Element> {
+    fn power(
+        &self,
+        base: &Element,
+        exponent: BigRational,
+    ) -> Option<Element> {
         let exponent = exponent
             .is_integer()
             .then(|| exponent.to_integer().to_i64())
@@ -656,12 +679,12 @@ fn render(
         }
         let coefficient = term::frac_node(graph, x, coefficient);
         let value = match index {
-            0 => coefficient,
-            _ => {
+            | 0 => coefficient,
+            | _ => {
                 let exponent = graph.num(Number::Int(index.into()));
                 let factor = graph.node(core::POW, &[branch, exponent]);
                 graph.node(core::MUL, &[coefficient, factor])
-            }
+            },
         };
         terms.push(value);
     }
@@ -670,8 +693,8 @@ fn render(
         return numerator;
     }
     let denominator = match factors {
-        [factor] => *factor,
-        _ => graph.node(core::MUL, factors),
+        | [factor] => *factor,
+        | _ => graph.node(core::MUL, factors),
     };
     let denominator = if rendering.denominator_power == 1 {
         denominator

@@ -1,6 +1,12 @@
 //! Checked substitution between differential presentations.
 
-use super::{Exact, Field, FieldError, Form, Layer, Monomial, Value};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Monomial;
+use super::Value;
 use crate::rules::calculus::risch::elem::Coeff;
 
 /// The map checks every declared relation and every generator derivative.
@@ -61,9 +67,10 @@ impl DifferentialMap {
                     rate,
                     kind: Monomial::Tangent,
                     ..
-                } => map
-                    .apply(rate)?
-                    .product(&Value::one().sum(&image.power(2)?)?)?,
+                } => {
+                    map.apply(rate)?
+                        .product(&Value::one().sum(&image.power(2)?)?)?
+                },
                 | Layer::RationalFunction { rate, .. } => map.apply(rate)?,
                 | Layer::Algebraic { derivative, .. } => map.evaluate(derivative, image)?,
                 | Layer::Rationals => return Err(FieldError::PresentationMismatch),
@@ -201,11 +208,13 @@ impl Field {
         }
         let layers = generators(self);
         let (old, start, mut images) = match layers.first() {
-            | Some(field) if is_constant_field(field) => (
-                field.clone(),
-                1,
-                vec![original_generator.ok_or(FieldError::PresentationMismatch)?],
-            ),
+            | Some(field) if is_constant_field(field) => {
+                (
+                    field.clone(),
+                    1,
+                    vec![original_generator.ok_or(FieldError::PresentationMismatch)?],
+                )
+            },
             | _ if original_generator.is_none() => (Self::rationals(), 0, Vec::new()),
             | _ => return Err(FieldError::PresentationMismatch),
         };
@@ -216,12 +225,14 @@ impl Field {
                 | Layer::RationalFunction { rate, kind, .. } => {
                     target.monomial(map.apply(rate)?, *kind)?
                 },
-                | Layer::Algebraic { defining, .. } => target.algebraic(
-                    defining
-                        .iter()
-                        .map(|value| map.apply(value))
-                        .collect::<Exact<Vec<_>>>()?,
-                )?,
+                | Layer::Algebraic { defining, .. } => {
+                    target.algebraic(
+                        defining
+                            .iter()
+                            .map(|value| map.apply(value))
+                            .collect::<Exact<Vec<_>>>()?,
+                    )?
+                },
                 | Layer::Rationals => return Err(FieldError::InvalidRelation),
             };
             images.push(target.generator()?);

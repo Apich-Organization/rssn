@@ -1,5 +1,6 @@
 use super::super::super::Frac;
-use super::super::residue_directions::{Options, project};
+use super::super::residue_directions::Options;
+use super::super::residue_directions::project;
 use super::*;
 
 fn integer(value: i32) -> Q {

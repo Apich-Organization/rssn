@@ -26,13 +26,15 @@ use super::elem::Coeff;
 use super::poly;
 use super::tower::Tower;
 
-pub(in crate::rules::calculus) use expression::{
-    TowerAnalysis, analyze_expression, check_monomial_obstruction, check_normal_obstruction,
-    check_relative_obstruction, reduce_expression,
-};
-pub(in crate::rules::calculus) use obstruction::{
-    MonomialObstruction, NormalObstruction, RelativePrincipalObstruction,
-};
+pub(in crate::rules::calculus) use expression::TowerAnalysis;
+pub(in crate::rules::calculus) use expression::analyze_expression;
+pub(in crate::rules::calculus) use expression::check_monomial_obstruction;
+pub(in crate::rules::calculus) use expression::check_normal_obstruction;
+pub(in crate::rules::calculus) use expression::check_relative_obstruction;
+pub(in crate::rules::calculus) use expression::reduce_expression;
+pub(in crate::rules::calculus) use obstruction::MonomialObstruction;
+pub(in crate::rules::calculus) use obstruction::NormalObstruction;
+pub(in crate::rules::calculus) use obstruction::RelativePrincipalObstruction;
 
 #[cfg(test)]
 use mapping::DifferentialMap;
@@ -316,15 +318,19 @@ impl Coeff for Value {
                 field,
                 numerator,
                 denominator,
-            } => Self(Form::Fraction {
-                field: field.clone(),
-                numerator: poly::neg(numerator),
-                denominator: denominator.clone(),
-            }),
-            | Form::Algebraic { field, coefficients } => Self(Form::Algebraic {
-                field: field.clone(),
-                coefficients: poly::neg(coefficients),
-            }),
+            } => {
+                Self(Form::Fraction {
+                    field: field.clone(),
+                    numerator: poly::neg(numerator),
+                    denominator: denominator.clone(),
+                })
+            },
+            | Form::Algebraic { field, coefficients } => {
+                Self(Form::Algebraic {
+                    field: field.clone(),
+                    coefficients: poly::neg(coefficients),
+                })
+            },
             | Form::Unfinished(_) => self.clone(),
         }
     }

@@ -4,22 +4,40 @@
 
 mod primitive_element;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use num_traits::ToPrimitive as _;
 
-use crate::graph::{Graph, NodeId, OpId};
+use crate::graph::Graph;
+use crate::graph::NodeId;
+use crate::graph::OpId;
 use crate::rules::calculus::algebraic_field::Frac;
 use crate::rules::calculus::poly_eval;
 use crate::rules::calculus::risch::Q;
-use crate::rules::calculus::risch::elem::{Coeff, Elem};
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::elem::Elem;
+use crate::rules::calculus::risch::linear_rde;
+use crate::rules::calculus::risch::poly;
 use crate::rules::calculus::risch::rational_rde::RdeError;
+use crate::rules::calculus::risch::term_of;
 use crate::rules::calculus::risch::tower::Tower;
-use crate::rules::calculus::risch::{linear_rde, poly, term_of, tower_rde};
+use crate::rules::calculus::risch::tower_rde;
 
+use super::DefiningGenerator;
+use super::Element;
+use super::Extension;
+use super::Lower;
+use super::MAX_NODES;
+use super::MAX_POWER;
+use super::elem_of;
 use super::fractional_power;
-use super::{DefiningGenerator, Element, Extension, Lower, MAX_NODES, MAX_POWER, elem_of};
-use primitive_element::{MAX_RANK, SquareClasses, eval, flatten, integral_relation, rescale};
+use primitive_element::MAX_RANK;
+use primitive_element::SquareClasses;
+use primitive_element::eval;
+use primitive_element::flatten;
+use primitive_element::integral_relation;
+use primitive_element::rescale;
 
 pub(super) struct Chart {
     branches: Vec<Branch>,
@@ -39,7 +57,10 @@ impl Chart {
     /// x-value even if both source generators are regular there. Converting
     /// back to the original power basis first cancels poles introduced only
     /// by that chart, so they are not emitted in the graph.
-    pub(super) fn expand(&self, value: &Element) -> Option<Element> {
+    pub(super) fn expand(
+        &self,
+        value: &Element,
+    ) -> Option<Element> {
         let result = Element(poly::trim(expand(&self.powers, &value.0)?));
         super::is_bounded(&result).then_some(result)
     }
@@ -100,7 +121,10 @@ impl Chart {
         Ok(Some(primitive))
     }
 
-    fn basis(&self, field: &Extension<'_>) -> Option<Vec<Element>> {
+    fn basis(
+        &self,
+        field: &Extension<'_>,
+    ) -> Option<Vec<Element>> {
         let mut basis = vec![field.scalar(Elem::one())];
         for branch in &self.branches {
             let generator = self.aliases.get(&branch.node)?;
@@ -115,7 +139,12 @@ impl Chart {
         (basis.len() == self.powers.len()).then_some(basis)
     }
 
-    pub(super) fn render(&self, graph: &mut Graph, x: NodeId, value: &Element) -> Option<NodeId> {
+    pub(super) fn render(
+        &self,
+        graph: &mut Graph,
+        x: NodeId,
+        value: &Element,
+    ) -> Option<NodeId> {
         if value.is_zero() {
             return Some(graph.int(0));
         }
@@ -134,13 +163,16 @@ impl Chart {
                 .collect();
         }
         match values.as_slice() {
-            [result] => Some(*result),
-            _ => None,
+            | [result] => Some(*result),
+            | _ => None,
         }
     }
 }
 
-fn expand(powers: &[Vec<Elem>], coefficients: &[Elem]) -> Option<Vec<Elem>> {
+fn expand(
+    powers: &[Vec<Elem>],
+    coefficients: &[Elem],
+) -> Option<Vec<Elem>> {
     if coefficients.len() > powers.len() {
         return None;
     }
@@ -161,7 +193,12 @@ fn expand(powers: &[Vec<Elem>], coefficients: &[Elem]) -> Option<Vec<Elem>> {
 /// The graph determines a topological order, so coefficients of a root
 /// may use any admitted earlier branch. Polynomial arithmetic below
 /// also supports several unrelated roots on the same base field.
-pub(super) fn build(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Option<Chart> {
+pub(super) fn build(
+    graph: &Graph,
+    sqrt: OpId,
+    input: NodeId,
+    x: NodeId,
+) -> Option<Chart> {
     let root_of = graph.ops().lookup("root_of");
     let roots = discover(graph, input, sqrt, root_of)?;
     if roots.len() < 2 {
@@ -180,10 +217,12 @@ pub(super) fn build(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Opti
     let mut certified = squares.extend(&defining).is_some();
     let defining = defining
         .into_iter()
-        .map(|coefficient| match coefficient.0.as_slice() {
-            [] => Some(Elem::zero()),
-            [scalar] => Some(scalar.clone()),
-            _ => None,
+        .map(|coefficient| {
+            match coefficient.0.as_slice() {
+                | [] => Some(Elem::zero()),
+                | [scalar] => Some(scalar.clone()),
+                | _ => None,
+            }
         })
         .collect::<Option<Vec<_>>>()?;
     let first_degree = defining.len().checked_sub(1)?;
@@ -261,8 +300,8 @@ pub(super) fn build(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Opti
         contents.certified = certified;
     }
     match chart {
-        DefiningGenerator::Compositum(contents) => Some(contents),
-        _ => None,
+        | DefiningGenerator::Compositum(contents) => Some(contents),
+        | _ => None,
     }
 }
 
@@ -318,8 +357,8 @@ fn relation(
             ext.power(value, exponent)
         } else {
             match value.0.as_slice() {
-                [scalar] => Some(Element(vec![scalar.pow_i(exponent)?])),
-                _ => None,
+                | [scalar] => Some(Element(vec![scalar.pow_i(exponent)?])),
+                | _ => None,
             }
         }
     };

@@ -15,24 +15,44 @@ mod arithmetic;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_bigint::{BigInt, BigUint};
-use num_traits::{One, ToPrimitive, Zero};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
+use num_traits::One;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
-use crate::kernels::sparse_exact::{self, Echelon, SparseMat};
+use crate::kernels::sparse_exact::Echelon;
+use crate::kernels::sparse_exact::SparseMat;
+use crate::kernels::sparse_exact::{
+    self,
+};
 use crate::rules::poly::univariate as poly;
 
 use super::super::super::reduction::Budget;
-use super::super::coefficients::{Coefficients, Linear};
+use super::super::coefficients::Coefficients;
+use super::super::coefficients::Linear;
 use super::super::rational;
+use super::BasePlace;
+use super::Curve;
+use super::Element;
+use super::Fiber;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::QPoly;
+use super::Stop;
+use super::checkpoint;
 use super::jets;
-use super::residue_directions::{Failure as ProjectionFailure, Projection, Stratum};
-use super::{
-    BasePlace, Curve, Element, Fiber, LocalBudget, Number, NumberField, Q, QPoly, Stop, checkpoint,
-};
+use super::residue_directions::Failure as ProjectionFailure;
+use super::residue_directions::Projection;
+use super::residue_directions::Stratum;
 
-pub(in super::super::super) use arithmetic::{Arithmetic, TensorFunction};
+pub(in super::super::super) use arithmetic::Arithmetic;
+pub(in super::super::super) use arithmetic::TensorFunction;
 
 /// The exact scope in which a tensor test could not proceed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,9 +127,9 @@ impl Principal {
         local: LocalBudget,
     ) -> Result<bool, Failure> {
         match Prepared::new(curve, differential, projection, local) {
-            Ok(prepared) => prepared.check(self, index, multiple, algebra),
-            Err(Failure::InvalidProjection) => Ok(false),
-            Err(error) => Err(error),
+            | Ok(prepared) => prepared.check(self, index, multiple, algebra),
+            | Err(Failure::InvalidProjection) => Ok(false),
+            | Err(error) => Err(error),
         }
     }
 }
@@ -176,15 +196,15 @@ impl<'a> Prepared<'a> {
             self.local,
         )?;
         let valid = match proof {
-            Principal::Found(proof) => {
+            | Principal::Found(proof) => {
                 system.satisfies(&proof.coordinates)
                     && system
                         .arithmetic
                         .linear_combination(&system.columns, &proof.coordinates)?
                         == proof.argument
                     && system.arithmetic.is_unit(&proof.argument)?
-            }
-            Principal::Empty(proof) => system.check_empty(proof)?,
+            },
+            | Principal::Empty(proof) => system.check_empty(proof)?,
         };
         checkpoint()?;
         Ok(valid)
@@ -400,7 +420,10 @@ impl<'a> Problem<'a> {
         Err(Failure::NoUnit)
     }
 
-    fn null_basis(&self, echelon: &Echelon<Number>) -> Result<Vec<Vec<Number>>, Stop> {
+    fn null_basis(
+        &self,
+        echelon: &Echelon<Number>,
+    ) -> Result<Vec<Vec<Number>>, Stop> {
         let mut used = vec![false; self.matrix.cols];
         for &(_, index) in &echelon.pivots {
             used[index] = true;
@@ -446,7 +469,10 @@ impl<'a> Problem<'a> {
         Ok(result)
     }
 
-    fn satisfies(&self, coordinates: &[Number]) -> bool {
+    fn satisfies(
+        &self,
+        coordinates: &[Number],
+    ) -> bool {
         if coordinates.len() != self.matrix.cols
             || coordinates.iter().any(|a| !self.field.admits(a))
         {
@@ -460,7 +486,10 @@ impl<'a> Problem<'a> {
         })
     }
 
-    fn check_empty(&self, proof: &ZeroSpace) -> Result<bool, Stop> {
+    fn check_empty(
+        &self,
+        proof: &ZeroSpace,
+    ) -> Result<bool, Stop> {
         if proof.columns != self.matrix.cols
             || proof.rows.len() != proof.columns
             || proof.rows.windows(2).any(|pair| pair[0] >= pair[1])

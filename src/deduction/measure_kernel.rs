@@ -7,20 +7,37 @@ mod region;
 mod tests;
 
 pub use contract::MeasureContract;
-pub use region::{DependentEndpoint, DependentInterval, MeasureRegion};
+pub use region::DependentEndpoint;
+pub use region::DependentInterval;
+pub use region::MeasureRegion;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use num_traits::Signed;
 
-use super::{
-    AnalyticExpr, AnalyticPredicate, BoxAxis, Certificate, Context, ConvergenceCertificate,
-    ConvergenceClaim, ConvergenceConclusion, ConvergenceDecision, ConvergenceMeasure, Decision,
-    PolynomialChart, Predicate, ProductIntegralTheorem, ProofSupport, Rational, Regularity,
-    RegularityCertificate, RegularityDecision, convergence::RestrictedChartCertificate,
-    regularity::CoordinateComparison, support::Replay,
-};
+use super::AnalyticExpr;
+use super::AnalyticPredicate;
+use super::BoxAxis;
+use super::Certificate;
+use super::Context;
+use super::ConvergenceCertificate;
+use super::ConvergenceClaim;
+use super::ConvergenceConclusion;
+use super::ConvergenceDecision;
+use super::ConvergenceMeasure;
+use super::Decision;
+use super::PolynomialChart;
+use super::Predicate;
+use super::ProductIntegralTheorem;
+use super::ProofSupport;
+use super::Rational;
+use super::Regularity;
+use super::RegularityCertificate;
+use super::RegularityDecision;
+use super::convergence::RestrictedChartCertificate;
+use super::regularity::CoordinateComparison;
+use super::support::Replay;
 use region::RegionProof;
 
 const MAX_COORDINATES: usize = 4;
@@ -164,10 +181,16 @@ struct DensityProof {
 }
 
 impl DensityProof {
-    fn derive(context: &Context, source: &Arc<AnalyticExpr>, axes: &[BoxAxis]) -> Option<Self> {
-        let prove = |property| match context.decide_regularity(Arc::clone(source), axes, property) {
-            RegularityDecision::Proven(certificate) => Some(certificate),
-            RegularityDecision::Missing(_) => None,
+    fn derive(
+        context: &Context,
+        source: &Arc<AnalyticExpr>,
+        axes: &[BoxAxis],
+    ) -> Option<Self> {
+        let prove = |property| {
+            match context.decide_regularity(Arc::clone(source), axes, property) {
+                | RegularityDecision::Proven(certificate) => Some(certificate),
+                | RegularityDecision::Missing(_) => None,
+            }
         };
         Some(Self {
             measurable: prove(Regularity::Measurable)?,
@@ -235,7 +258,10 @@ struct ContractProof {
 }
 
 impl ContractProof {
-    fn derive(context: &Context, requirement: MeasureContract) -> Option<Self> {
+    fn derive(
+        context: &Context,
+        requirement: MeasureContract,
+    ) -> Option<Self> {
         if !requirement.valid() {
             return None;
         }
@@ -249,7 +275,11 @@ impl ContractProof {
         })
     }
 
-    fn check(&self, context: &Context, replay: &mut Replay<'_>) -> bool {
+    fn check(
+        &self,
+        context: &Context,
+        replay: &mut Replay<'_>,
+    ) -> bool {
         self.requirement.valid()
             && replay.predicate(
                 context,
@@ -270,10 +300,10 @@ impl MeasureIntegralCertificate {
     #[must_use]
     pub const fn theorem(&self) -> ProductIntegralTheorem {
         match self.evidence {
-            IntegralEvidence::Nonnegative { .. } => ProductIntegralTheorem::Tonelli,
-            IntegralEvidence::Bounded { .. } | IntegralEvidence::Dominated { .. } => {
+            | IntegralEvidence::Nonnegative { .. } => ProductIntegralTheorem::Tonelli,
+            | IntegralEvidence::Bounded { .. } | IntegralEvidence::Dominated { .. } => {
                 ProductIntegralTheorem::Fubini
-            }
+            },
         }
     }
 
@@ -281,8 +311,11 @@ impl MeasureIntegralCertificate {
     #[must_use]
     pub fn convergence_certificate(&self) -> Option<&ConvergenceCertificate> {
         match &self.evidence {
-            IntegralEvidence::Dominated { convergence: AbsoluteProductProof::Ambient(convergence), .. } => Some(convergence),
-            _ => None,
+            | IntegralEvidence::Dominated {
+                convergence: AbsoluteProductProof::Ambient(convergence),
+                ..
+            } => Some(convergence),
+            | _ => None,
         }
     }
 
@@ -291,11 +324,13 @@ impl MeasureIntegralCertificate {
     #[must_use]
     pub fn polynomial_charts(&self) -> Vec<&PolynomialChart> {
         match &self.evidence {
-            IntegralEvidence::Dominated { convergence, .. } => match convergence {
-                AbsoluteProductProof::Ambient(proof) => proof.polynomial_charts(),
-                AbsoluteProductProof::Restricted(proof) => proof.polynomial_charts(),
+            | IntegralEvidence::Dominated { convergence, .. } => {
+                match convergence {
+                    | AbsoluteProductProof::Ambient(proof) => proof.polynomial_charts(),
+                    | AbsoluteProductProof::Restricted(proof) => proof.polynomial_charts(),
+                }
             },
-            _ => Vec::new(),
+            | _ => Vec::new(),
         }
     }
 
@@ -309,11 +344,17 @@ impl MeasureIntegralCertificate {
     /// Bound the absolute measured integral in the certified local tube
     /// union when a numerical chart comparison is available.
     #[must_use]
-    pub fn joint_null_tube_bound(&self, radius: &Rational) -> Option<Rational> {
+    pub fn joint_null_tube_bound(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         self.comparison_bound(Some(radius))
     }
 
-    fn comparison_bound(&self, radius: Option<&Rational>) -> Option<Rational> {
+    fn comparison_bound(
+        &self,
+        radius: Option<&Rational>,
+    ) -> Option<Rational> {
         let IntegralEvidence::Dominated {
             measures,
             convergence,
@@ -322,10 +363,14 @@ impl MeasureIntegralCertificate {
             return None;
         };
         let mut bound = match (convergence, radius) {
-            (AbsoluteProductProof::Ambient(proof), None) => proof.quantitative_bound(),
-            (AbsoluteProductProof::Restricted(proof), None) => proof.quantitative_bound(),
-            (AbsoluteProductProof::Ambient(proof), Some(radius)) => proof.joint_null_tube_bound(radius),
-            (AbsoluteProductProof::Restricted(proof), Some(radius)) => proof.joint_null_tube_bound(radius),
+            | (AbsoluteProductProof::Ambient(proof), None) => proof.quantitative_bound(),
+            | (AbsoluteProductProof::Restricted(proof), None) => proof.quantitative_bound(),
+            | (AbsoluteProductProof::Ambient(proof), Some(radius)) => {
+                proof.joint_null_tube_bound(radius)
+            },
+            | (AbsoluteProductProof::Restricted(proof), Some(radius)) => {
+                proof.joint_null_tube_bound(radius)
+            },
         }?;
         for proof in measures.iter().flatten() {
             let MeasureContract::LebesgueDominated { density, .. } = &proof.requirement else {
@@ -344,7 +389,10 @@ struct MeasurePlan<'a> {
 }
 
 impl MeasurePlan<'_> {
-    fn integrand(&self, claim: &MeasureIntegralClaim) -> Arc<AnalyticExpr> {
+    fn integrand(
+        &self,
+        claim: &MeasureIntegralClaim,
+    ) -> Arc<AnalyticExpr> {
         if self.densities.is_empty() {
             return Arc::clone(&claim.integrand);
         }
@@ -378,29 +426,29 @@ fn measure_plan(claim: &MeasureIntegralClaim) -> Option<MeasurePlan<'_>> {
             return None;
         }
         match measure {
-            MeasureExpr::Product(factors) => {
+            | MeasureExpr::Product(factors) => {
                 if factors.is_empty() {
                     return None;
                 }
                 for factor in factors {
                     visit(factor, depth + 1, fuel, region_fuel, output)?;
                 }
-            }
-            MeasureExpr::Restrict { base, region } => {
+            },
+            | MeasureExpr::Restrict { base, region } => {
                 let offset = output.leaves.len();
                 visit(base, depth + 1, fuel, region_fuel, output)?;
                 let n = output.leaves.len().checked_sub(offset)?;
                 output.regions.push(region.rebase(offset, n, region_fuel)?);
-            }
-            MeasureExpr::Weighted { base, density } => {
+            },
+            | MeasureExpr::Weighted { base, density } => {
                 let offset = output.leaves.len();
                 visit(base, depth + 1, fuel, region_fuel, output)?;
                 let n = output.leaves.len().checked_sub(offset)?;
                 output
                     .densities
                     .push(region::rebase_expression(density, offset, n, region_fuel)?);
-            }
-            MeasureExpr::FiniteAtomic(atoms) => {
+            },
+            | MeasureExpr::FiniteAtomic(atoms) => {
                 if atoms.len() > 4096
                     || atoms.iter().any(|a| {
                         a.point.denom() <= &0.into()
@@ -411,10 +459,10 @@ fn measure_plan(claim: &MeasureIntegralClaim) -> Option<MeasurePlan<'_>> {
                     return None;
                 }
                 output.leaves.push(measure);
-            }
-            MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers | MeasureExpr::Declared(_) => {
+            },
+            | MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers | MeasureExpr::Declared(_) => {
                 output.leaves.push(measure)
-            }
+            },
         }
         Some(())
     }
@@ -445,7 +493,10 @@ fn measure_plan(claim: &MeasureIntegralClaim) -> Option<MeasurePlan<'_>> {
 impl Context {
     /// Search for checked absolute integrability or a nonnegative integrand.
     #[must_use]
-    pub fn decide_measure_integral(&self, claim: MeasureIntegralClaim) -> MeasureIntegralDecision {
+    pub fn decide_measure_integral(
+        &self,
+        claim: MeasureIntegralClaim,
+    ) -> MeasureIntegralDecision {
         self.decide_measure_integral_using(claim, None)
     }
 
@@ -471,14 +522,18 @@ impl Context {
             let measure = plan
                 .leaves
                 .iter()
-                .map(|factor| match factor {
-                    MeasureExpr::Declared(name) => ContractProof::derive(
-                        self,
-                        MeasureContract::SigmaFiniteBorel(Arc::clone(name)),
-                    )
-                    .map(Some)
-                    .ok_or_else(|| Missing::SigmaFinite(Arc::clone(name))),
-                    _ => Ok(None),
+                .map(|factor| {
+                    match factor {
+                        | MeasureExpr::Declared(name) => {
+                            ContractProof::derive(
+                                self,
+                                MeasureContract::SigmaFiniteBorel(Arc::clone(name)),
+                            )
+                            .map(Some)
+                            .ok_or_else(|| Missing::SigmaFinite(Arc::clone(name)))
+                        },
+                        | _ => Ok(None),
+                    }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let region = RegionProof::derive(self, &plan.regions, &claim.ambient)
@@ -501,8 +556,8 @@ impl Context {
             })
         };
         match build() {
-            Ok(certificate) => MeasureIntegralDecision::Proven(Box::new(certificate)),
-            Err(reason) => MeasureIntegralDecision::Unknown(reason),
+            | Ok(certificate) => MeasureIntegralDecision::Proven(Box::new(certificate)),
+            | Err(reason) => MeasureIntegralDecision::Unknown(reason),
         }
     }
 
@@ -512,32 +567,42 @@ impl Context {
         plan: &MeasurePlan<'_>,
         theorem: Option<ProductIntegralTheorem>,
     ) -> Option<IntegralEvidence> {
-        use ProductIntegralTheorem::{Fubini, Tonelli};
+        use ProductIntegralTheorem::Fubini;
+        use ProductIntegralTheorem::Tonelli;
         let constraints = plan.conjunctive_constraints();
         let integrand = plan.integrand(claim);
-        let regularity = |property| match self.decide_regularity_in_region(
-            Arc::clone(&integrand),
-            &claim.ambient,
-            &constraints,
-            property,
-        ) {
-            RegularityDecision::Proven(proof) => Some(proof),
-            RegularityDecision::Missing(_) => None,
+        let regularity = |property| {
+            match self.decide_regularity_in_region(
+                Arc::clone(&integrand),
+                &claim.ambient,
+                &constraints,
+                property,
+            ) {
+                | RegularityDecision::Proven(proof) => Some(proof),
+                | RegularityDecision::Missing(_) => None,
+            }
         };
         if theorem != Some(Tonelli) {
             if let Some(measures) = plan
                 .leaves
                 .iter()
-                .map(|factor| match factor {
-                    MeasureExpr::Declared(name) => declared_comparison(self, name, true).map(Some),
-                    MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers => Some(None),
-                    _ => None,
+                .map(|factor| {
+                    match factor {
+                        | MeasureExpr::Declared(name) => {
+                            declared_comparison(self, name, true).map(Some)
+                        },
+                        | MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers => Some(None),
+                        | _ => None,
+                    }
                 })
                 .collect::<Option<Vec<_>>>()
                 && let Some(comparison) = convergence_claim(claim, plan, &measures)
                 && let Some(convergence) = self.measure_comparison(comparison, &plan.regions)
             {
-                return Some(IntegralEvidence::Dominated { measures, convergence });
+                return Some(IntegralEvidence::Dominated {
+                    measures,
+                    convergence,
+                });
             }
             if let Some(finite) = plan
                 .leaves
@@ -571,7 +636,8 @@ impl Context {
         comparison: ConvergenceClaim,
         regions: &[MeasureRegion],
     ) -> Option<AbsoluteProductProof> {
-        if let ConvergenceDecision::Proven(proof) = self.decide_improper_convergence(comparison.clone())
+        if let ConvergenceDecision::Proven(proof) =
+            self.decide_improper_convergence(comparison.clone())
             && proof.conclusion() == ConvergenceConclusion::Absolute
         {
             return Some(AbsoluteProductProof::Ambient(Box::new(proof)));
@@ -622,19 +688,21 @@ impl Context {
                 .leaves
                 .iter()
                 .zip(&proof.measure)
-                .all(|(factor, access)| match (factor, access) {
-                    (MeasureExpr::Declared(name), Some(proof)) => {
-                        proof.requirement == MeasureContract::SigmaFiniteBorel(Arc::clone(name))
-                            && proof.check(self, replay)
+                .all(|(factor, access)| {
+                    match (factor, access) {
+                        | (MeasureExpr::Declared(name), Some(proof)) => {
+                            proof.requirement == MeasureContract::SigmaFiniteBorel(Arc::clone(name))
+                                && proof.check(self, replay)
+                        },
+                        | (MeasureExpr::Declared(_), None) => false,
+                        | (
+                            MeasureExpr::Lebesgue
+                            | MeasureExpr::CountingIntegers
+                            | MeasureExpr::FiniteAtomic(_),
+                            None,
+                        ) => true,
+                        | _ => false,
                     }
-                    (MeasureExpr::Declared(_), None) => false,
-                    (
-                        MeasureExpr::Lebesgue
-                        | MeasureExpr::CountingIntegers
-                        | MeasureExpr::FiniteAtomic(_),
-                        None,
-                    ) => true,
-                    _ => false,
                 })
             || !proof
                 .region
@@ -676,11 +744,11 @@ impl Context {
             )
         };
         match &proof.evidence {
-            IntegralEvidence::Nonnegative { measurable, sign } => {
+            | IntegralEvidence::Nonnegative { measurable, sign } => {
                 verify(replay, Regularity::Measurable, measurable)
                     && verify(replay, Regularity::Nonnegative, sign)
-            }
-            IntegralEvidence::Bounded {
+            },
+            | IntegralEvidence::Bounded {
                 measurable,
                 bound,
                 finite,
@@ -693,8 +761,8 @@ impl Context {
                     )
                     && verify(replay, Regularity::Measurable, measurable)
                     && verify(replay, Regularity::UniformlyBounded, bound)
-            }
-            IntegralEvidence::Dominated {
+            },
+            | IntegralEvidence::Dominated {
                 measures,
                 convergence,
             } => {
@@ -706,25 +774,25 @@ impl Context {
                     .flatten()
                     .all(|proof| proof.check(self, replay))
                     && match convergence {
-                        AbsoluteProductProof::Ambient(proof) => {
+                        | AbsoluteProductProof::Ambient(proof) => {
                             proof.conclusion() == ConvergenceConclusion::Absolute
                                 && replay.improper_convergence(self, &comparison, proof)
-                        }
-                        AbsoluteProductProof::Restricted(proof) => {
+                        },
+                        | AbsoluteProductProof::Restricted(proof) => {
                             let region = MeasureRegion::And(plan.regions);
                             proof.check(self, &comparison, &region, replay)
-                        }
+                        },
                     }
-            }
+            },
         }
     }
 }
 
 fn is_unrestricted(region: &MeasureRegion) -> bool {
     match region {
-        MeasureRegion::All => true,
-        MeasureRegion::And(regions) => regions.iter().all(is_unrestricted),
-        _ => false,
+        | MeasureRegion::All => true,
+        | MeasureRegion::And(regions) => regions.iter().all(is_unrestricted),
+        | _ => false,
     }
 }
 
@@ -746,7 +814,11 @@ fn compact(axis: &BoxAxis) -> bool {
     axis.lower.is_some() && axis.upper.is_some()
 }
 
-fn declared_comparison(context: &Context, name: &str, density: bool) -> Option<ContractProof> {
+fn declared_comparison(
+    context: &Context,
+    name: &str,
+    density: bool,
+) -> Option<ContractProof> {
     let mut candidates = Vec::new();
     for premise in &context.predicates {
         premise.visit_atoms(|atom| {
@@ -755,13 +827,13 @@ fn declared_comparison(context: &Context, name: &str, density: bool) -> Option<C
                 && contract.valid()
             {
                 match contract {
-                    MeasureContract::MassAtMost { bound, .. } if !density => {
+                    | MeasureContract::MassAtMost { bound, .. } if !density => {
                         candidates.push((bound.clone(), contract.clone()))
-                    }
-                    MeasureContract::LebesgueDominated { density: bound, .. } if density => {
+                    },
+                    | MeasureContract::LebesgueDominated { density: bound, .. } if density => {
                         candidates.push((bound.clone(), contract.clone()))
-                    }
-                    _ => {}
+                    },
+                    | _ => {},
                 }
             }
         });
@@ -778,20 +850,22 @@ fn finite_measure(
     axis: &BoxAxis,
 ) -> Option<FiniteMeasure> {
     match measure {
-        MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers if compact(axis) => {
+        | MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers if compact(axis) => {
             Some(FiniteMeasure::FiniteInterval)
-        }
-        MeasureExpr::FiniteAtomic(_) => Some(FiniteMeasure::FiniteAtomic),
-        MeasureExpr::Declared(name) => declared_comparison(context, name, false)
-            .or_else(|| {
-                if compact(axis) {
-                    declared_comparison(context, name, true)
-                } else {
-                    None
-                }
-            })
-            .map(FiniteMeasure::Contract),
-        _ => None,
+        },
+        | MeasureExpr::FiniteAtomic(_) => Some(FiniteMeasure::FiniteAtomic),
+        | MeasureExpr::Declared(name) => {
+            declared_comparison(context, name, false)
+                .or_else(|| {
+                    if compact(axis) {
+                        declared_comparison(context, name, true)
+                    } else {
+                        None
+                    }
+                })
+                .map(FiniteMeasure::Contract)
+        },
+        | _ => None,
     }
 }
 
@@ -803,11 +877,12 @@ fn check_finite_measure(
     replay: &mut Replay<'_>,
 ) -> bool {
     match (measure, proof) {
-        (MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers, FiniteMeasure::FiniteInterval) => {
-            compact(axis)
-        }
-        (MeasureExpr::FiniteAtomic(_), FiniteMeasure::FiniteAtomic) => true,
-        (MeasureExpr::Declared(name), FiniteMeasure::Contract(contract)) => {
+        | (
+            MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers,
+            FiniteMeasure::FiniteInterval,
+        ) => compact(axis),
+        | (MeasureExpr::FiniteAtomic(_), FiniteMeasure::FiniteAtomic) => true,
+        | (MeasureExpr::Declared(name), FiniteMeasure::Contract(contract)) => {
             contract.requirement.name() == name.as_ref()
                 && (matches!(contract.requirement, MeasureContract::MassAtMost { .. })
                     || compact(axis)
@@ -816,8 +891,8 @@ fn check_finite_measure(
                             MeasureContract::LebesgueDominated { .. }
                         ))
                 && contract.check(context, replay)
-        }
-        _ => false,
+        },
+        | _ => false,
     }
 }
 

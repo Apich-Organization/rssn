@@ -34,7 +34,7 @@ impl MeasureContract {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::SigmaFiniteBorel(name)
+            | Self::SigmaFiniteBorel(name)
             | Self::MassAtMost { name, .. }
             | Self::LebesgueDominated { name, .. } => name,
         }
@@ -42,25 +42,28 @@ impl MeasureContract {
 
     pub(in super::super) fn valid(&self) -> bool {
         match self {
-            Self::SigmaFiniteBorel(_) => true,
-            Self::MassAtMost { bound, .. } | Self::LebesgueDominated { density: bound, .. } => {
+            | Self::SigmaFiniteBorel(_) => true,
+            | Self::MassAtMost { bound, .. } | Self::LebesgueDominated { density: bound, .. } => {
                 bound.denom() > &0.into() && !bound.is_negative()
-            }
+            },
         }
     }
 
-    pub(in super::super) fn implies(&self, other: &Self) -> bool {
+    pub(in super::super) fn implies(
+        &self,
+        other: &Self,
+    ) -> bool {
         if self.name() != other.name() || !self.valid() || !other.valid() {
             return false;
         }
         match (self, other) {
-            (_, Self::SigmaFiniteBorel(_)) => true,
-            (Self::MassAtMost { bound: lhs, .. }, Self::MassAtMost { bound: rhs, .. })
+            | (_, Self::SigmaFiniteBorel(_)) => true,
+            | (Self::MassAtMost { bound: lhs, .. }, Self::MassAtMost { bound: rhs, .. })
             | (
                 Self::LebesgueDominated { density: lhs, .. },
                 Self::LebesgueDominated { density: rhs, .. },
             ) => lhs <= rhs,
-            _ => false,
+            | _ => false,
         }
     }
 }

@@ -109,7 +109,9 @@ fn analyze_algebraic_form(
 ) -> Option<ExplicitAnalysis> {
     if allow_partial
         && let Some((defining, aliases)) = domain.explicit_integral_model()
-        && let Some(proof) = crate::rules::calculus::trager::explicit_plane_obstruction(cx.graph, aliases, f, x, defining)
+        && let Some(proof) = crate::rules::calculus::trager::explicit_plane_obstruction(
+            cx.graph, aliases, f, x, defining,
+        )
     {
         return Some(ExplicitAnalysis::PlaneObstruction(proof));
     }
@@ -133,8 +135,19 @@ fn analyze_algebraic_form(
         && matches!(domain.generator, DefiningGenerator::Compositum(_))
         && let Some((defining, integrand)) = &plane
         && defining.len() >= 4
-        && let Some(general) = crate::rules::calculus::trager::analyze_plane_residues(defining.clone(), integrand.clone())
-        && let Some(answer) = render_plane_result(cx, functions, x, domain, &extension, &inverse_bases, general)
+        && let Some(general) = crate::rules::calculus::trager::analyze_plane_residues(
+            defining.clone(),
+            integrand.clone(),
+        )
+        && let Some(answer) = render_plane_result(
+            cx,
+            functions,
+            x,
+            domain,
+            &extension,
+            &inverse_bases,
+            general,
+        )
     {
         return Some(answer);
     }
@@ -183,8 +196,17 @@ fn analyze_algebraic_form(
         }
     }
     if let Some((defining, integrand)) = plane
-        && let Some(general) = crate::rules::calculus::trager::analyze_plane(defining, integrand, allow_partial)
-        && let Some(answer) = render_plane_result(cx, functions, x, domain, &extension, &inverse_bases, general)
+        && let Some(general) =
+            crate::rules::calculus::trager::analyze_plane(defining, integrand, allow_partial)
+        && let Some(answer) = render_plane_result(
+            cx,
+            functions,
+            x,
+            domain,
+            &extension,
+            &inverse_bases,
+            general,
+        )
     {
         return Some(answer);
     }
@@ -194,10 +216,7 @@ fn analyze_algebraic_form(
     }
     let primitive = domain.render(cx.graph, &extension, reduction.exact, &inverse_bases, x)?;
     let residual = domain.render(cx.graph, &extension, reduction.residual, &inverse_bases, x)?;
-    Some(ExplicitAnalysis::Partial {
-        primitive,
-        residual,
-    })
+    Some(ExplicitAnalysis::Partial { primitive, residual })
 }
 
 fn render_plane_result(
@@ -218,45 +237,29 @@ fn render_plane_result(
             .map(Element)
     };
     match general {
-        PlaneIntegration::Obstruction(proof) => {
+        | PlaneIntegration::Obstruction(proof) => {
             return Some(ExplicitAnalysis::PlaneObstruction(proof));
-        }
-        PlaneIntegration::Exact(primitive) => {
+        },
+        | PlaneIntegration::Exact(primitive) => {
             if let Some(primitive) = convert(primitive).and_then(|primitive| {
                 domain.render(cx.graph, extension, primitive, inverse_bases, x)
             }) {
                 return Some(ExplicitAnalysis::Solved(primitive));
             }
-        }
-        PlaneIntegration::Partial {
-            primitive,
-            residual,
-        } => {
+        },
+        | PlaneIntegration::Partial { primitive, residual } => {
             let terms = (|| {
-                let primitive = domain.render(
-                    cx.graph,
-                    extension,
-                    convert(primitive)?,
-                    inverse_bases,
-                    x,
-                )?;
-                let residual = domain.render(
-                    cx.graph,
-                    extension,
-                    convert(residual)?,
-                    inverse_bases,
-                    x,
-                )?;
+                let primitive =
+                    domain.render(cx.graph, extension, convert(primitive)?, inverse_bases, x)?;
+                let residual =
+                    domain.render(cx.graph, extension, convert(residual)?, inverse_bases, x)?;
                 Some((primitive, residual))
             })();
             if let Some((primitive, residual)) = terms {
-                return Some(ExplicitAnalysis::Partial {
-                    primitive,
-                    residual,
-                });
+                return Some(ExplicitAnalysis::Partial { primitive, residual });
             }
-        }
-        PlaneIntegration::NumberFieldSolved {
+        },
+        | PlaneIntegration::NumberFieldSolved {
             exact,
             field,
             logarithms,
@@ -281,10 +284,17 @@ fn render_plane_result(
                         .into_iter()
                         .zip(&scales)
                         .map(|(part, scale)| {
-                            let coefficients = part.into_iter()
+                            let coefficients = part
+                                .into_iter()
                                 .map(|part| part.scale_poly(std::slice::from_ref(scale)))
                                 .collect::<Option<Vec<_>>>()?;
-                            domain.render(cx.graph, extension, convert(coefficients)?, inverse_bases, x)
+                            domain.render(
+                                cx.graph,
+                                extension,
+                                convert(coefficients)?,
+                                inverse_bases,
+                                x,
+                            )
                         })
                         .collect::<Option<Vec<_>>>()?;
                     let argument =
@@ -298,8 +308,8 @@ fn render_plane_result(
             if let Some(primitive) = primitive {
                 return Some(ExplicitAnalysis::Solved(primitive));
             }
-        }
-        PlaneIntegration::Solved {
+        },
+        | PlaneIntegration::Solved {
             exact,
             argument,
             weight,
@@ -307,13 +317,8 @@ fn render_plane_result(
             let terms = (|| {
                 let exact =
                     domain.render(cx.graph, extension, convert(exact)?, inverse_bases, x)?;
-                let argument = domain.render(
-                    cx.graph,
-                    extension,
-                    convert(argument)?,
-                    inverse_bases,
-                    x,
-                )?;
+                let argument =
+                    domain.render(cx.graph, extension, convert(argument)?, inverse_bases, x)?;
                 Some((exact, argument))
             })();
             if let Some((exact, argument)) = terms {
@@ -329,7 +334,7 @@ fn render_plane_result(
                     &[exact, logarithm],
                 )));
             }
-        }
+        },
     }
     None
 }
@@ -338,9 +343,18 @@ fn render_plane_result(
 /// when the residues themselves are small. A positive scale preserves
 /// the exact root order while moving the polynomial into a usable
 /// numeric range. Its powers transport every ascending coordinate.
-fn real_constant_generator(graph: &mut Graph, defining: &[BigInt]) -> Option<(NodeId, Vec<Q>)> {
-    let rational = defining.iter().cloned().map(Q::from_integer).collect::<Vec<_>>();
-    let index = crate::rules::poly::algebra::isolate(&rational).len().checked_sub(1)?;
+fn real_constant_generator(
+    graph: &mut Graph,
+    defining: &[BigInt],
+) -> Option<(NodeId, Vec<Q>)> {
+    let rational = defining
+        .iter()
+        .cloned()
+        .map(Q::from_integer)
+        .collect::<Vec<_>>();
+    let index = crate::rules::poly::algebra::isolate(&rational)
+        .len()
+        .checked_sub(1)?;
     real_constant_at(graph, defining, index)
 }
 
@@ -350,11 +364,17 @@ pub(in crate::rules::calculus::risch) fn real_constant_at(
     index: usize,
 ) -> Option<(NodeId, Vec<Q>)> {
     let degree = defining.len().checked_sub(1)?;
-    let exponent = defining[..degree].iter().enumerate()
+    let exponent = defining[..degree]
+        .iter()
+        .enumerate()
         .map(|(index, coefficient)| coefficient.bits().div_ceil((degree - index) as u64))
-        .max().unwrap_or(0);
+        .max()
+        .unwrap_or(0);
     if exponent <= 4 {
-        return Some((crate::rules::poly::rootof::make(graph, defining, index)?, vec![Q::one(); degree]));
+        return Some((
+            crate::rules::poly::rootof::make(graph, defining, index)?,
+            vec![Q::one(); degree],
+        ));
     }
     let unit = BigInt::from(1) << usize::try_from(exponent).ok()?;
     let scale = Q::from_integer(unit);
@@ -408,7 +428,9 @@ pub(in crate::rules::calculus) fn check_explicit_plane_obstruction(
             return Some(false);
         }
         if let Some((defining, aliases)) = domain.explicit_integral_model()
-            && let Some(checked) = crate::rules::calculus::trager::check_plane_obstruction(graph, aliases, input, x, defining, proof)
+            && let Some(checked) = crate::rules::calculus::trager::check_plane_obstruction(
+                graph, aliases, input, x, defining, proof,
+            )
         {
             return Some(checked);
         }
@@ -497,17 +519,22 @@ enum DefiningGenerator {
 impl DefiningGenerator {
     fn order(&self) -> usize {
         match self {
-            Self::Kummer { root, .. } => root.order,
-            Self::Explicit { polynomial, .. } => polynomial.len() - 1,
-            Self::Compositum(chart) => chart.defining.len() - 1,
+            | Self::Kummer { root, .. } => root.order,
+            | Self::Explicit { polynomial, .. } => polynomial.len() - 1,
+            | Self::Compositum(chart) => chart.defining.len() - 1,
         }
     }
 
     fn is_constant(&self) -> bool {
         match self {
-            Self::Kummer { radicand, .. } => radicand.as_q().is_some(),
-            Self::Explicit { constant, .. } => *constant,
-            Self::Compositum(chart) => chart.defining.iter().all(|coefficient| coefficient.as_q().is_some()),
+            | Self::Kummer { radicand, .. } => radicand.as_q().is_some(),
+            | Self::Explicit { constant, .. } => *constant,
+            | Self::Compositum(chart) => {
+                chart
+                    .defining
+                    .iter()
+                    .all(|coefficient| coefficient.as_q().is_some())
+            },
         }
     }
 
@@ -515,24 +542,24 @@ impl DefiningGenerator {
         match self {
             // The rational-base constructor has already checked geometric
             // irreducibility or admitted an irreducible number field.
-            Self::Kummer { .. } => true,
-            Self::Explicit { certified, .. } => *certified,
+            | Self::Kummer { .. } => true,
+            | Self::Explicit { certified, .. } => *certified,
             // A separable tensor algebra can be reducible. Only the
             // separately checked square classes establish a field over C.
-            Self::Compositum(chart) => chart.certified,
+            | Self::Compositum(chart) => chart.certified,
         }
     }
 
     fn modulus(&self) -> Option<Vec<Elem>> {
         match self {
-            Self::Kummer { root, radicand } => {
+            | Self::Kummer { root, radicand } => {
                 let mut modulus = vec![Elem::zero(); root.order.checked_add(1)?];
                 *modulus.first_mut()? = radicand.neg();
                 *modulus.last_mut()? = Elem::one();
                 Some(modulus)
-            }
-            Self::Explicit { polynomial, .. } => Some(polynomial.clone()),
-            Self::Compositum(chart) => Some(chart.defining.clone()),
+            },
+            | Self::Explicit { polynomial, .. } => Some(polynomial.clone()),
+            | Self::Compositum(chart) => Some(chart.defining.clone()),
         }
     }
 }
@@ -577,10 +604,7 @@ impl Domain {
             return None;
         }
         Some(Self {
-            generator: DefiningGenerator::Kummer {
-                root,
-                radicand: base,
-            },
+            generator: DefiningGenerator::Kummer { root, radicand: base },
             sqrt,
             generators,
             tower,
@@ -588,14 +612,21 @@ impl Domain {
         })
     }
 
-    fn rational_base(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Option<Self> {
+    fn rational_base(
+        graph: &Graph,
+        sqrt: OpId,
+        input: NodeId,
+        x: NodeId,
+    ) -> Option<Self> {
         let index = HashMap::new();
-        let domain = |generator| Self {
-            generator,
-            sqrt,
-            generators: Vec::new(),
-            tower: Tower::with_variable(),
-            index: HashMap::new(),
+        let domain = |generator| {
+            Self {
+                generator,
+                sqrt,
+                generators: Vec::new(),
+                tower: Tower::with_variable(),
+                index: HashMap::new(),
+            }
         };
         if let Some(root) = find_root(graph, input, Some(sqrt))
             && let Some(radicand) = elem_of(graph, root.base, 1, x, &index, &mut HashMap::new())
@@ -608,7 +639,12 @@ impl Domain {
         Self::from_explicit(graph, sqrt, input, x)
     }
 
-    fn from_explicit(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Option<Self> {
+    fn from_explicit(
+        graph: &Graph,
+        sqrt: OpId,
+        input: NodeId,
+        x: NodeId,
+    ) -> Option<Self> {
         Some(Self {
             generator: explicit_root(graph, input, x)?,
             sqrt,
@@ -618,7 +654,12 @@ impl Domain {
         })
     }
 
-    fn from_compositum(graph: &Graph, sqrt: OpId, input: NodeId, x: NodeId) -> Option<Self> {
+    fn from_compositum(
+        graph: &Graph,
+        sqrt: OpId,
+        input: NodeId,
+        x: NodeId,
+    ) -> Option<Self> {
         Some(Self {
             generator: DefiningGenerator::Compositum(compositum::build(graph, sqrt, input, x)?),
             sqrt,
@@ -657,15 +698,22 @@ impl Domain {
     }
 
     fn explicit_integral_model(&self) -> Option<(Vec<univariate::QPoly>, &HashSet<NodeId>)> {
-        let DefiningGenerator::Explicit { aliases, polynomial, .. } = &self.generator else {
+        let DefiningGenerator::Explicit {
+            aliases, polynomial, ..
+        } = &self.generator
+        else {
             return None;
         };
-        let defining = polynomial.iter().map(|coefficient| {
-            let fraction = tower_rde::as_fraction(coefficient)?;
-            (fraction.den == [Q::one()]).then_some(fraction.num)
-        }).collect::<Option<_>>()?;
+        let defining = polynomial
+            .iter()
+            .map(|coefficient| {
+                let fraction = tower_rde::as_fraction(coefficient)?;
+                (fraction.den == [Q::one()]).then_some(fraction.num)
+            })
+            .collect::<Option<_>>()?;
         Some((defining, aliases))
     }
+
     fn rational_coordinate(&self) -> Option<(NodeId, &Frac)> {
         if let DefiningGenerator::Explicit {
             node,
@@ -686,7 +734,8 @@ impl Domain {
         target: &Element,
     ) -> Result<Option<Element>, rational_rde::RdeError> {
         if let DefiningGenerator::Compositum(chart) = &self.generator {
-            return chart.connection(extension, multiplier, target)
+            return chart
+                .connection(extension, multiplier, target)
                 .or_else(|_| extension.rational_connection(multiplier, target));
         }
         extension.rational_connection(multiplier, target)
@@ -702,8 +751,8 @@ impl Domain {
     ) -> Option<NodeId> {
         let coordinates = |value: &Element| {
             let value = match &self.generator {
-                DefiningGenerator::Compositum(chart) => chart.expand(value)?,
-                _ => value.clone(),
+                | DefiningGenerator::Compositum(chart) => chart.expand(value)?,
+                | _ => value.clone(),
             };
             is_polynomial(&value).then_some(value)
         };
@@ -711,18 +760,20 @@ impl Domain {
             restore_denominator(extension, answer, inverse_bases, coordinates)?;
         let nodes = self.generators.iter().map(|g| g.node).collect::<Vec<_>>();
         let numerator = match &self.generator {
-            DefiningGenerator::Kummer { root, .. } => {
+            | DefiningGenerator::Kummer { root, .. } => {
                 let exponent = graph.num(Number::fraction(1, i64::try_from(root.order).ok()?)?);
                 let branch = graph.node(core::POW, &[root.base, exponent]);
                 polynomial_of(graph, &numerator.0, branch, x, &nodes)?
             },
-            DefiningGenerator::Explicit { node, .. } => {
-                let coefficients = numerator.0.iter()
+            | DefiningGenerator::Explicit { node, .. } => {
+                let coefficients = numerator
+                    .0
+                    .iter()
                     .map(|coefficient| term_of(graph, coefficient, x, &nodes))
                     .collect::<Option<Vec<_>>>()?;
                 super::super::super::poly_eval::node(graph, *node, &coefficients)
             },
-            DefiningGenerator::Compositum(chart) => chart.render(graph, x, &numerator)?,
+            | DefiningGenerator::Compositum(chart) => chart.render(graph, x, &numerator)?,
         };
         if denominator_power == 0 {
             return Some(numerator);
@@ -763,10 +814,12 @@ impl Domain {
             x,
             index: &self.index,
             base_memo: match &self.generator {
-                DefiningGenerator::Kummer { root, radicand } => {
+                | DefiningGenerator::Kummer { root, radicand } => {
                     HashMap::from([(root.base, radicand.clone())])
-                }
-                DefiningGenerator::Explicit { .. } | DefiningGenerator::Compositum(_) => HashMap::new(),
+                },
+                | DefiningGenerator::Explicit { .. } | DefiningGenerator::Compositum(_) => {
+                    HashMap::new()
+                },
             },
             memo: HashMap::new(),
             inverse_bases: Vec::new(),
@@ -800,7 +853,11 @@ fn irreducible(poly: &[Q]) -> bool {
     )
 }
 
-fn explicit_root(graph: &Graph, input: NodeId, x: NodeId) -> Option<DefiningGenerator> {
+fn explicit_root(
+    graph: &Graph,
+    input: NodeId,
+    x: NodeId,
+) -> Option<DefiningGenerator> {
     let root_of = graph.ops().lookup("root_of")?;
     let mut pending = vec![input];
     let mut seen = HashSet::new();
@@ -932,7 +989,11 @@ struct Lower<'a, 'g> {
 }
 
 impl Lower<'_, '_> {
-    fn read(&mut self, node: NodeId, depth: usize) -> Option<Element> {
+    fn read(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Element> {
         if let Some(value) = self.memo.get(&node) {
             return Some(value.clone());
         }
@@ -948,7 +1009,11 @@ impl Lower<'_, '_> {
         Some(result)
     }
 
-    fn read_node(&mut self, node: NodeId, depth: usize) -> Option<Element> {
+    fn read_node(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Element> {
         let extension = self.extension;
         if let DefiningGenerator::Explicit { aliases, .. } = self.generator
             && aliases.contains(&node)
@@ -1007,15 +1072,19 @@ impl Lower<'_, '_> {
                 });
         }
         match (op, children.as_slice()) {
-            (core::ADD, _) => children.iter().try_fold(Element::default(), |acc, &child| {
-                Some(extension.add(&acc, &self.read(child, depth)?))
-            }),
-            (core::MUL, _) => children
-                .iter()
-                .try_fold(extension.scalar(Elem::one()), |acc, &child| {
-                    extension.mul(&acc, &self.read(child, depth)?)
-                }),
-            (core::POW, &[base, exponent]) if !self.index.contains_key(&node) => {
+            | (core::ADD, _) => {
+                children.iter().try_fold(Element::default(), |acc, &child| {
+                    Some(extension.add(&acc, &self.read(child, depth)?))
+                })
+            },
+            | (core::MUL, _) => {
+                children
+                    .iter()
+                    .try_fold(extension.scalar(Elem::one()), |acc, &child| {
+                        extension.mul(&acc, &self.read(child, depth)?)
+                    })
+            },
+            | (core::POW, &[base, exponent]) if !self.index.contains_key(&node) => {
                 let exponent = self.graph.number_of(exponent)?.to_i64()?;
                 let argument = self.read(base, depth)?;
                 let result = bounded_power(extension, &argument, exponent)?;
@@ -1023,8 +1092,8 @@ impl Lower<'_, '_> {
                     self.remember_inverse_base(base, argument);
                 }
                 Some(result)
-            }
-            _ => {
+            },
+            | _ => {
                 let coefficient = elem_of(
                     self.graph,
                     node,
@@ -1034,11 +1103,15 @@ impl Lower<'_, '_> {
                     &mut self.base_memo,
                 )?;
                 Some(extension.scalar(coefficient))
-            }
+            },
         }
     }
 
-    fn remember_inverse_base(&mut self, node: NodeId, element: Element) {
+    fn remember_inverse_base(
+        &mut self,
+        node: NodeId,
+        element: Element,
+    ) {
         if self
             .inverse_bases
             .iter()
@@ -1049,7 +1122,11 @@ impl Lower<'_, '_> {
     }
 }
 
-fn bounded_power(extension: &Extension<'_>, element: &Element, exponent: i64) -> Option<Element> {
+fn bounded_power(
+    extension: &Extension<'_>,
+    element: &Element,
+    exponent: i64,
+) -> Option<Element> {
     if exponent.unsigned_abs() > MAX_POWER {
         return None;
     }

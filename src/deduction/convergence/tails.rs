@@ -7,11 +7,15 @@
 )]
 
 use num_bigint::BigInt;
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
 use super::super::Rational;
+use super::ConvergenceMeasure as Measure;
+use super::Part;
 use super::estimate::Term;
-use super::{ConvergenceMeasure as Measure, Part};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Divergence {
@@ -35,23 +39,23 @@ pub(super) fn integrate(
         let power = term.powers.get(index)?;
         let rate = term.rates.get(index)?;
         let amount = match part {
-            Part::Core { .. } => core_weight(part, measure, base)?,
-            Part::Tail { negative, start } => {
+            | Part::Core { .. } => core_weight(part, measure, base)?,
+            | Part::Tail { negative, start } => {
                 let requested = cut
                     .filter(|(axis, _)| *axis == index)
                     .map_or(start, |(_, replacement)| replacement.max(start));
                 match measure {
-                    Measure::Lebesgue => continuous_tail(power, rate, start, requested)?,
-                    Measure::Counting => {
+                    | Measure::Lebesgue => continuous_tail(power, rate, start, requested)?,
+                    | Measure::Counting => {
                         let ratio = if *negative {
                             base.recip()
                         } else {
                             base.clone()
                         };
                         discrete_tail(power, rate, &ratio, start, requested)?
-                    }
+                    },
                 }
-            }
+            },
         };
         result *= amount;
     }
@@ -120,7 +124,10 @@ fn discrete_tail(
     Some(power_upper(&first, power)? / ((Rational::one() - step) * delay))
 }
 
-fn exponential_step(rate: &Rational, upper: bool) -> Option<Rational> {
+fn exponential_step(
+    rate: &Rational,
+    upper: bool,
+) -> Option<Rational> {
     if upper && rate.is_negative() {
         return Some((Rational::one() - rate).recip());
     }
@@ -141,7 +148,10 @@ fn exponential_step(rate: &Rational, upper: bool) -> Option<Rational> {
 
 /// Exact algebraic upper approximation using an integer root bracket.
 /// For a negative exponent this still tends to zero as the start grows.
-pub(super) fn power_upper(value: &Rational, exponent: &Rational) -> Option<Rational> {
+pub(super) fn power_upper(
+    value: &Rational,
+    exponent: &Rational,
+) -> Option<Rational> {
     if value < &Rational::one() {
         return None;
     }
@@ -155,20 +165,27 @@ pub(super) fn power_upper(value: &Rational, exponent: &Rational) -> Option<Ratio
     }
     let floor = value.floor().to_integer().to_biguint()?;
     let lower = BigInt::from(floor.nth_root(denominator));
-    let estimate = if numerator > 0 { lower + 1 } else { lower };
+    let estimate = if numerator > 0 {
+        lower + 1
+    } else {
+        lower
+    };
     Some(Rational::from_integer(estimate).pow(numerator))
 }
 
-pub(super) fn core_measure(part: &Part, measure: Measure) -> Option<Rational> {
+pub(super) fn core_measure(
+    part: &Part,
+    measure: Measure,
+) -> Option<Rational> {
     let Part::Core { lower, upper, .. } = part else {
         return None;
     };
     Some(match measure {
-        Measure::Lebesgue => (upper - lower).max(Rational::zero()),
-        Measure::Counting => {
+        | Measure::Lebesgue => (upper - lower).max(Rational::zero()),
+        | Measure::Counting => {
             let (lo, hi) = integer_range(part)?;
             Rational::from_integer((hi - lo + BigInt::one()).max(BigInt::zero()))
-        }
+        },
     })
 }
 
@@ -193,13 +210,22 @@ pub(super) fn integer_range(part: &Part) -> Option<(BigInt, BigInt)> {
     Some((first, last))
 }
 
-pub(super) fn core_weight(part: &Part, measure: Measure, base: &Rational) -> Option<Rational> {
+pub(super) fn core_weight(
+    part: &Part,
+    measure: Measure,
+    base: &Rational,
+) -> Option<Rational> {
     let volume = core_measure(part, measure)?;
     if measure == Measure::Lebesgue || volume.is_zero() || base.is_one() {
         return Some(volume);
     }
     let (lo, hi) = integer_range(part)?;
-    let exponent = (if base < &Rational::one() { lo } else { hi }).to_i32()?;
+    let exponent = (if base < &Rational::one() {
+        lo
+    } else {
+        hi
+    })
+    .to_i32()?;
     if exponent.unsigned_abs() > 1024 {
         return None;
     }
@@ -226,20 +252,20 @@ pub(super) fn diverges(
     for (index, part) in parts.iter().enumerate() {
         let measure = measures[index];
         match part {
-            Part::Core { .. } => {
+            | Part::Core { .. } => {
                 if core_measure(part, measure).is_none_or(|value| value.is_zero()) {
                     return empty;
                 }
-            }
-            Part::Tail { negative, .. } => {
+            },
+            | Part::Tail { negative, .. } => {
                 let rate = &lower.rates[index];
                 let power = &lower.powers[index];
                 match measure {
-                    Measure::Lebesgue => {
+                    | Measure::Lebesgue => {
                         result.absolute |=
                             rate.is_positive() || rate.is_zero() && power >= &(-Rational::one());
-                    }
-                    Measure::Counting => {
+                    },
+                    | Measure::Counting => {
                         let base = if *negative {
                             geometric[index].recip()
                         } else {
@@ -252,9 +278,9 @@ pub(super) fn diverges(
                             result.nonzero_term_limit |=
                                 ratio > Rational::one() || ratio.is_one() && !power.is_negative();
                         }
-                    }
+                    },
                 }
-            }
+            },
         }
     }
     result

@@ -3,12 +3,22 @@
 //! on the same curve. Finite reductions and Riemann--Roch then apply
 //! without making a separate choice of conjugate for each residue.
 
+use super::super::super::Layer;
+use super::super::super::Q;
+use super::super::super::Value;
 use super::super::super::mapping::DifferentialMap;
-use super::super::super::{Layer, Q, Value};
-use super::super::{
-    Exact, Field, FieldError, Polynomial, ResidueAlgebra, checkpoint, normal, poly,
-};
-use super::{Geometry, PrincipalObstruction, ResultKind, analyze as analyze_rational};
+use super::super::Exact;
+use super::super::Field;
+use super::super::FieldError;
+use super::super::Polynomial;
+use super::super::ResidueAlgebra;
+use super::super::checkpoint;
+use super::super::normal;
+use super::super::poly;
+use super::Geometry;
+use super::PrincipalObstruction;
+use super::ResultKind;
+use super::analyze as analyze_rational;
 use crate::rules::calculus::risch::elem::Coeff;
 use crate::rules::calculus::trager;
 
@@ -85,10 +95,12 @@ pub(in super::super::super) fn analyze(source: &Value) -> Exact<Option<Decision>
                 match analyze_rational(&direction)? {
                     | Some(ResultKind::Principal {
                         logarithm, argument, ..
-                    }) => Some(vec![RelativeLogarithm {
-                        coefficient: logarithm,
-                        argument,
-                    }]),
+                    }) => {
+                        Some(vec![RelativeLogarithm {
+                            coefficient: logarithm,
+                            argument,
+                        }])
+                    },
                     | Some(ResultKind::Obstruction(principal)) => {
                         return Ok(Some(Decision::Obstruction(Box::new(Obstruction {
                             split: proof,
@@ -145,9 +157,11 @@ fn rational_direction(direction: &Value) -> Exact<Option<Vec<RelativeLogarithm>>
         let Some((terms, _)) = super::super::super::residues::logarithms(field, pole)? else {
             return Ok(None);
         };
-        logs.extend(terms.into_iter().map(|term| RelativeLogarithm {
-            coefficient: term.weight,
-            argument: term.argument,
+        logs.extend(terms.into_iter().map(|term| {
+            RelativeLogarithm {
+                coefficient: term.weight,
+                argument: term.argument,
+            }
         }));
     }
     Ok(Some(logs))
@@ -161,11 +175,13 @@ fn split(geometry: &Geometry<'_>) -> Exact<Option<SplittingProof>> {
             defining,
             number_field: true,
             ..
-        } => defining
-            .iter()
-            .map(Value::as_q)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(FieldError::InvalidRelation)?,
+        } => {
+            defining
+                .iter()
+                .map(Value::as_q)
+                .collect::<Option<Vec<_>>>()
+                .ok_or(FieldError::InvalidRelation)?
+        },
         | _ => return Err(FieldError::InvalidRelation),
     };
     let mut equations = Vec::new();

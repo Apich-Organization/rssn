@@ -6,8 +6,18 @@ pub(super) mod divisor;
 
 use num_integer::Integer as _;
 
-use super::arithmetic::{coordinates, fraction_coordinates};
-use super::{Exact, Field, FieldError, Layer, Polynomial, Q, Value, checkpoint, normal, poly};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Layer;
+use super::Polynomial;
+use super::Q;
+use super::Value;
+use super::arithmetic::coordinates;
+use super::arithmetic::fraction_coordinates;
+use super::checkpoint;
+use super::normal;
+use super::poly;
 use crate::rules::calculus::risch::elem::Coeff;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -270,6 +280,7 @@ impl<'a> Cover<'a> {
             residue,
         }))
     }
+
     fn etale_fiber(
         &self,
         factor: &[Value],

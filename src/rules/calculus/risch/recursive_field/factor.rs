@@ -6,12 +6,22 @@ mod extension;
 
 use crate::graph::Number;
 use crate::rules::calculus::risch::elem::Coeff;
-use crate::rules::poly::{multifactor, repr::Poly, univariate};
+use crate::rules::poly::multifactor;
+use crate::rules::poly::repr::Poly;
+use crate::rules::poly::univariate;
 
-use super::{
-    Exact, Field, FieldError, Form, Layer, Polynomial, Q, Value, check_polynomial, checkpoint,
-    normal, poly,
-};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Polynomial;
+use super::Q;
+use super::Value;
+use super::check_polynomial;
+use super::checkpoint;
+use super::normal;
+use super::poly;
 
 const MAX_TERMS: usize = 4096;
 
@@ -142,10 +152,12 @@ impl RationalChart {
         input: &Value,
     ) -> Exact<RationalPolynomial> {
         match &input.0 {
-            | Form::Rational(value) => Ok(RationalPolynomial::polynomial(Poly::monomial(
-                Vec::new(),
-                Number::rat(value.clone()),
-            ))),
+            | Form::Rational(value) => {
+                Ok(RationalPolynomial::polynomial(Poly::monomial(
+                    Vec::new(),
+                    Number::rat(value.clone()),
+                )))
+            },
             | Form::Fraction {
                 field,
                 numerator,

@@ -9,21 +9,43 @@
 
 pub(super) mod quadratic;
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 use num_rational::BigRational as Q;
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::rules::poly::univariate::{self as poly, QPoly};
-
-use super::super::algebraic_field::{self as rational, Frac};
-use super::field::Extension;
-use super::jacobian::{self, HyperellipticModel, TorsionBound};
-use super::logarithms::{
-    LogSearch, MAX_MULTIPLE, MAX_SERIES, residue_unit, series_divide, series_power,
+use crate::rules::poly::univariate::QPoly;
+use crate::rules::poly::univariate::{
+    self as poly,
 };
-use super::radical::{RadicalBasis, Reduced};
+
+use super::super::algebraic_field::Frac;
+use super::super::algebraic_field::{
+    self as rational,
+};
+use super::field::Extension;
+use super::jacobian::HyperellipticModel;
+use super::jacobian::TorsionBound;
+use super::jacobian::{
+    self,
+};
+use super::logarithms::LogSearch;
+use super::logarithms::MAX_MULTIPLE;
+use super::logarithms::MAX_SERIES;
+use super::logarithms::residue_unit;
+use super::logarithms::series_divide;
+use super::logarithms::series_power;
+use super::radical::RadicalBasis;
+use super::radical::Reduced;
 use super::reduction::Budget;
-use super::riemann_roch::{self, Divisor, FiberOrders, FiniteFiber, Principal};
+use super::riemann_roch::Divisor;
+use super::riemann_roch::FiberOrders;
+use super::riemann_roch::FiniteFiber;
+use super::riemann_roch::Principal;
+use super::riemann_roch::{
+    self,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Nonprincipal {
@@ -43,8 +65,8 @@ enum Residues {
 impl Residues {
     fn values(&self) -> impl Iterator<Item = &Q> + Clone {
         match self {
-            Self::Uniform(r) => [Some(r), None],
-            Self::Split {
+            | Self::Uniform(r) => [Some(r), None],
+            | Self::Split {
                 positive, negative, ..
             } => [Some(positive), Some(negative)],
         }
@@ -52,22 +74,27 @@ impl Residues {
         .flatten()
     }
 
-    fn orders(self, unit: &Q) -> Option<FiberOrders> {
+    fn orders(
+        self,
+        unit: &Q,
+    ) -> Option<FiberOrders> {
         let needed = |residue: Q| {
             let ratio = residue / unit;
             ratio.is_integer().then(|| ratio.to_integer())
         };
         match self {
-            Self::Uniform(r) => Some(FiberOrders::Uniform(needed(r)?)),
-            Self::Split {
+            | Self::Uniform(r) => Some(FiberOrders::Uniform(needed(r)?)),
+            | Self::Split {
                 root,
                 positive,
                 negative,
-            } => Some(FiberOrders::Split {
-                root,
-                positive: needed(positive)?,
-                negative: needed(negative)?,
-            }),
+            } => {
+                Some(FiberOrders::Split {
+                    root,
+                    positive: needed(positive)?,
+                    negative: needed(negative)?,
+                })
+            },
         }
     }
 }
@@ -97,10 +124,10 @@ pub(super) fn find_logarithm(
         |order: &BigUint| riemann_roch::principal_function(&h, &divisor, order, budget).ok();
     let proven = || TorsionBound::over_rationals(&model, &mut jacobian::Budget::new(65_536)).ok();
     match solve_divisor(search, proven)? {
-        DivisorDecision::Principal(order, logand) => {
+        | DivisorDecision::Principal(order, logand) => {
             render_logand(extension, denominator, unit, order, logand)
-        }
-        DivisorDecision::Obstruction(bound, zero_space) => {
+        },
+        | DivisorDecision::Obstruction(bound, zero_space) => {
             if !bound
                 .check(&model, &mut jacobian::Budget::new(65_536))
                 .ok()?
@@ -113,7 +140,7 @@ pub(super) fn find_logarithm(
             Some(LogSearch::NonprincipalHyperelliptic(Box::new(
                 Nonprincipal { bound, zero_space },
             )))
-        }
+        },
     }
 }
 
@@ -133,7 +160,10 @@ fn render_logand(
     Some(LogSearch::Found(weight, argument))
 }
 
-fn residue_divisor(h: &[Q], coefficients: &[Frac]) -> Option<(Q, Option<Divisor>)> {
+fn residue_divisor(
+    h: &[Q],
+    coefficients: &[Frac],
+) -> Option<(Q, Option<Divisor>)> {
     let zero = Frac::zero();
     let even = coefficients.first().unwrap_or(&zero);
     let odd = coefficients.get(1).unwrap_or(&zero);
@@ -192,7 +222,10 @@ fn residue_divisor(h: &[Q], coefficients: &[Frac]) -> Option<(Q, Option<Divisor>
     Some((unit, Some(Divisor { finite, infinity })))
 }
 
-fn support_factors(even: &Frac, odd: &Frac) -> Option<Vec<QPoly>> {
+fn support_factors(
+    even: &Frac,
+    odd: &Frac,
+) -> Option<Vec<QPoly>> {
     let shared = poly::gcd(&even.den, &odd.den);
     let support = poly::mul(&even.den, &rational::div_exact(&odd.den, &shared)?);
     if support.len() == 1 {
@@ -215,7 +248,10 @@ fn rational_value(p: &[Q]) -> Option<Q> {
     rest.iter().all(Zero::is_zero).then(|| first.clone())
 }
 
-fn at_finite(frac: &Frac, p: &[Q]) -> Option<QPoly> {
+fn at_finite(
+    frac: &Frac,
+    p: &[Q],
+) -> Option<QPoly> {
     if frac.is_zero() || !rational::rem(&frac.den, p)?.is_empty() {
         return Some(Vec::new());
     }
@@ -224,7 +260,12 @@ fn at_finite(frac: &Frac, p: &[Q]) -> Option<QPoly> {
     rational::rem(&poly::mul(&frac.num, &inverse), p)
 }
 
-fn split_values(even: &[Q], odd: &[Q], h: &[Q], p: &[Q]) -> Option<Residues> {
+fn split_values(
+    even: &[Q],
+    odd: &[Q],
+    h: &[Q],
+    p: &[Q],
+) -> Option<Residues> {
     let center = rational_value(even)?;
     if odd.iter().all(Zero::is_zero) {
         return Some(Residues::Uniform(center));
@@ -252,7 +293,11 @@ fn split_values(even: &[Q], odd: &[Q], h: &[Q], p: &[Q]) -> Option<Residues> {
 /// Coefficient of t^-1 after multiplying f(1/t) by t^(-weight-1).
 /// The caller accounts for the sign of dx=-dt/t². For the odd coordinate
 /// an optional reversed h supplies the normalized square root at infinity.
-fn at_infinity(frac: &Frac, weight: usize, h: Option<&[Q]>) -> Option<Q> {
+fn at_infinity(
+    frac: &Frac,
+    weight: usize,
+    h: Option<&[Q]>,
+) -> Option<Q> {
     let half = Q::new(1.into(), 2.into());
     at_infinity_power(frac, weight, h.map(|p| (p, &half)))
 }
@@ -328,7 +373,7 @@ fn solve_divisor<T, C>(
         search(&order)?
     };
     match decision {
-        Principal::Found(logand) => Some(DivisorDecision::Principal(order, logand)),
-        Principal::Empty(_) => Some(DivisorDecision::Obstruction(bound, decision)),
+        | Principal::Found(logand) => Some(DivisorDecision::Principal(order, logand)),
+        | Principal::Empty(_) => Some(DivisorDecision::Obstruction(bound, decision)),
     }
 }

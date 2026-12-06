@@ -854,7 +854,11 @@ impl Extractor {
             // theory. Equivalences found while reducing surrounding
             // mathematical expressions do not preserve that evaluation.
             let selector = usize::from(
-                graph.ops().get(graph.op(enode)).flags.has(OpFlags::DEFER_BRANCHES)
+                graph
+                    .ops()
+                    .get(graph.op(enode))
+                    .flags
+                    .has(OpFlags::DEFER_BRANCHES),
             );
             if graph.children(enode).is_empty() {
                 built.insert(class, enode);

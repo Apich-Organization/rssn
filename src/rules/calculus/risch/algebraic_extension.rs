@@ -38,10 +38,10 @@ pub(in crate::rules::calculus) use syntax::analyze_explicit;
 pub(in crate::rules::calculus) use syntax::analyze_quadratic_curve;
 pub(in crate::rules::calculus) use syntax::check_explicit_plane_obstruction;
 pub(in crate::rules::calculus) use syntax::explicit_holomorphic_obstruction;
-pub(super) use syntax::real_constant_at;
 pub(super) use syntax::integrate;
 pub(in crate::rules::calculus) use syntax::integrate_curve_special;
 pub(in crate::rules::calculus) use syntax::obstruction;
+pub(super) use syntax::real_constant_at;
 
 /// A reduced element of the quotient, in ascending powers of Y. Element
 /// values on one extension must be consumed by that same extension.
@@ -64,7 +64,10 @@ impl<'a> Extension<'a> {
     /// Validates a monic separable defining polynomial. A reducible but
     /// separable input is a product of fields. Its units and derivative are
     /// still well-defined, and positive identities hold on each branch.
-    fn new(tower: &'a Tower, modulus: Vec<Elem>) -> Option<Self> {
+    fn new(
+        tower: &'a Tower,
+        modulus: Vec<Elem>,
+    ) -> Option<Self> {
         let modulus = poly::trim(modulus);
         if modulus.len() < 3
             || !modulus.last()?.is_one()
@@ -96,37 +99,62 @@ impl<'a> Extension<'a> {
         Element(vec![Elem::zero(), Elem::one()])
     }
 
-    fn scalar(&self, coefficient: Elem) -> Element {
+    fn scalar(
+        &self,
+        coefficient: Elem,
+    ) -> Element {
         Element(poly::trim(vec![coefficient]))
     }
 
-    fn add(&self, a: &Element, b: &Element) -> Element {
+    fn add(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Element {
         Element(poly::add(&a.0, &b.0))
     }
 
-    fn sub(&self, a: &Element, b: &Element) -> Element {
+    fn sub(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Element {
         Element(poly::sub(&a.0, &b.0))
     }
 
-    fn mul(&self, a: &Element, b: &Element) -> Option<Element> {
+    fn mul(
+        &self,
+        a: &Element,
+        b: &Element,
+    ) -> Option<Element> {
         self.reduce(poly::mul(&a.0, &b.0))
     }
 
-    fn reduce(&self, coefficients: Vec<Elem>) -> Option<Element> {
+    fn reduce(
+        &self,
+        coefficients: Vec<Elem>,
+    ) -> Option<Element> {
         if coefficients.len() < self.modulus.len() {
             return Some(Element(poly::trim(coefficients)));
         }
         Some(Element(poly::divrem(&coefficients, &self.modulus)?.1))
     }
 
-    fn inverse(&self, element: &Element) -> Option<Element> {
+    fn inverse(
+        &self,
+        element: &Element,
+    ) -> Option<Element> {
         if let [coefficient] = element.0.as_slice() {
             return Some(self.scalar(coefficient.inv()?));
         }
         Some(Element(poly::inverse_mod(&element.0, &self.modulus)?))
     }
 
-    fn power(&self, element: &Element, exponent: i64) -> Option<Element> {
+    fn power(
+        &self,
+        element: &Element,
+        exponent: i64,
+    ) -> Option<Element> {
         let mut power = if exponent < 0 {
             self.inverse(element)?
         } else {
@@ -146,11 +174,17 @@ impl<'a> Extension<'a> {
         Some(result)
     }
 
-    fn derivative(&self, element: &Element) -> Option<Element> {
+    fn derivative(
+        &self,
+        element: &Element,
+    ) -> Option<Element> {
         self.derivative_polynomial(&element.0)
     }
 
-    fn derivative_polynomial(&self, coefficients: &[Elem]) -> Option<Element> {
+    fn derivative_polynomial(
+        &self,
+        coefficients: &[Elem],
+    ) -> Option<Element> {
         let direct = coefficients
             .iter()
             .map(|coefficient| coefficient.deriv(self.tower))
@@ -165,11 +199,14 @@ impl<'a> Extension<'a> {
     /// Attempts an in-field primitive of `input`. The coordinate solve is
     /// only enabled when D(Y) is a scalar times Y, which implies that each
     /// basis coordinate solves `Dv_j + j*(DY/Y)*v_j = input_j`.
-    fn primitive(&self, input: &Element) -> Option<Element> {
+    fn primitive(
+        &self,
+        input: &Element,
+    ) -> Option<Element> {
         let slope = match self.d_generator.0.as_slice() {
-            [] => Elem::zero(),
-            [zero, slope] if zero.is_zero() => slope.clone(),
-            _ => return None,
+            | [] => Elem::zero(),
+            | [zero, slope] if zero.is_zero() => slope.clone(),
+            | _ => return None,
         };
         let mut coefficients = Vec::with_capacity(input.0.len());
         for (index, coefficient) in input.0.iter().enumerate() {
@@ -419,7 +456,10 @@ impl<'a> Extension<'a> {
             .ok_or(RdeError::Arithmetic)
     }
 
-    fn trace(&self, value: &Element) -> Option<Elem> {
+    fn trace(
+        &self,
+        value: &Element,
+    ) -> Option<Elem> {
         let degree = poly::degree(&self.modulus)?;
         let y = self.generator();
         let mut image = value.0.clone();
@@ -436,7 +476,11 @@ impl<'a> Extension<'a> {
     /// If dividing by Dt puts both coefficients in Q(t), ordinary rational
     /// RDE over the coordinate t applies. This can find primitives at a
     /// normal pole even when the general tower's local recurrence stops.
-    fn solve_in_generator(&self, a: &Elem, b: &Elem) -> Option<Elem> {
+    fn solve_in_generator(
+        &self,
+        a: &Elem,
+        b: &Elem,
+    ) -> Option<Elem> {
         let level = self.tower.depth();
         if level <= 1 {
             return None;
@@ -461,7 +505,10 @@ fn rational_coordinates(solution: Vec<Frac>) -> Result<Element, rational_rde::Rd
     Ok(Element(poly::trim(coefficients)))
 }
 
-fn in_generator(element: &Elem, level: usize) -> Option<Frac> {
+fn in_generator(
+    element: &Elem,
+    level: usize,
+) -> Option<Frac> {
     if let Some(constant) = element.as_q() {
         return Some(Frac::constant(constant));
     }

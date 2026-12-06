@@ -14,11 +14,18 @@ mod tests;
 
 use super::super::super::reduction::Budget;
 use super::super::rational;
-use super::{Curve, Element, LocalBudget, Q, Stop, checkpoint};
+use super::Curve;
+use super::Element;
+use super::LocalBudget;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 
 pub(in super::super::super) use field::FieldProof;
+use polar::Candidate;
 pub(in super::super::super) use polar::Conflict;
-use polar::{Candidate, PoleTable, Problem};
+use polar::PoleTable;
+use polar::Problem;
 
 /// The exact split `f = D(g) + h` with `h dx` having at most simple poles.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,9 +153,11 @@ impl Obstruction {
     ) -> Result<bool, Stop> {
         match self {
             | Self::HigherPoles(proof) => proof.check(curve, input, algebra, local),
-            | Self::Holomorphic(reduction) => Ok(!reduction.residual().is_zero()
-                && !reduction.has_residues()
-                && reduction.check(curve, input, local)?),
+            | Self::Holomorphic(reduction) => {
+                Ok(!reduction.residual().is_zero()
+                    && !reduction.has_residues()
+                    && reduction.check(curve, input, local)?)
+            },
         }
     }
 }
@@ -229,18 +238,24 @@ pub(in super::super::super) fn analyze(
         },
     };
     match FieldProof::prove(curve, algebra.entries) {
-        | Ok(Some(field)) => Ok(ElementaryDecision::NonElementary(NonElementary {
-            field,
-            obstruction,
-        })),
-        | Ok(None) => Ok(ElementaryDecision::Unqualified {
-            obstruction,
-            reason: ScopeUnknown::Reducible,
-        }),
+        | Ok(Some(field)) => {
+            Ok(ElementaryDecision::NonElementary(NonElementary {
+                field,
+                obstruction,
+            }))
+        },
+        | Ok(None) => {
+            Ok(ElementaryDecision::Unqualified {
+                obstruction,
+                reason: ScopeUnknown::Reducible,
+            })
+        },
         | Err(Stop::Cancelled) => Err(Stop::Cancelled),
-        | Err(cause) => Ok(ElementaryDecision::Unqualified {
-            obstruction,
-            reason: ScopeUnknown::Admission(cause),
-        }),
+        | Err(cause) => {
+            Ok(ElementaryDecision::Unqualified {
+                obstruction,
+                reason: ScopeUnknown::Admission(cause),
+            })
+        },
     }
 }

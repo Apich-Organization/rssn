@@ -6,13 +6,20 @@
     reason = "coordinate vectors have the validated cell dimension"
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_traits::{One, Signed, ToPrimitive, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::ToPrimitive;
+use num_traits::Zero;
 
-use super::super::{AnalyticExpr, AnalyticOperator as Op, Rational};
+use super::super::AnalyticExpr;
+use super::super::AnalyticOperator as Op;
+use super::super::Rational;
 use super::Part;
-use super::polynomial::{Quotient, products};
+use super::polynomial::Quotient;
+use super::polynomial::products;
 
 const MAX_TERMS: usize = 64;
 const MAX_POWER: u32 = 48;
@@ -28,19 +35,23 @@ pub(super) enum Sign {
 impl Sign {
     fn negated(self) -> Self {
         match self {
-            Self::Nonnegative => Self::Nonpositive,
-            Self::Nonpositive => Self::Nonnegative,
-            other => other,
+            | Self::Nonnegative => Self::Nonpositive,
+            | Self::Nonpositive => Self::Nonnegative,
+            | other => other,
         }
     }
-    fn product(self, other: Self) -> Self {
+
+    fn product(
+        self,
+        other: Self,
+    ) -> Self {
         match (self, other) {
-            (Self::Zero, _) | (_, Self::Zero) => Self::Zero,
-            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
-            (Self::Nonnegative, Self::Nonpositive) | (Self::Nonpositive, Self::Nonnegative) => {
+            | (Self::Zero, _) | (_, Self::Zero) => Self::Zero,
+            | (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            | (Self::Nonnegative, Self::Nonpositive) | (Self::Nonpositive, Self::Nonnegative) => {
                 Self::Nonpositive
-            }
-            _ => Self::Nonnegative,
+            },
+            | _ => Self::Nonnegative,
         }
     }
 }
@@ -55,14 +66,21 @@ pub(super) struct Term {
 }
 
 impl Term {
-    fn constant(coefficient: Rational, n: usize) -> Self {
+    fn constant(
+        coefficient: Rational,
+        n: usize,
+    ) -> Self {
         Self {
             coefficient,
             powers: vec![Rational::zero(); n],
             rates: vec![Rational::zero(); n],
         }
     }
-    fn multiplied(&self, other: &Self) -> Self {
+
+    fn multiplied(
+        &self,
+        other: &Self,
+    ) -> Self {
         Self {
             coefficient: &self.coefficient * &other.coefficient,
             powers: self
@@ -79,6 +97,7 @@ impl Term {
                 .collect(),
         }
     }
+
     fn reciprocal(&self) -> Self {
         Self {
             coefficient: self.coefficient.recip(),
@@ -86,7 +105,12 @@ impl Term {
             rates: self.rates.iter().map(|p| -p).collect(),
         }
     }
-    fn rooted(&self, n: i32, upper: bool) -> Self {
+
+    fn rooted(
+        &self,
+        n: i32,
+        upper: bool,
+    ) -> Self {
         let one = Rational::one();
         let coefficient = if upper {
             self.coefficient.clone().max(one)
@@ -114,7 +138,11 @@ pub(super) struct Estimate {
 }
 
 impl Estimate {
-    fn interval(a: Rational, b: Rational, n: usize) -> Self {
+    fn interval(
+        a: Rational,
+        b: Rational,
+        n: usize,
+    ) -> Self {
         let (sign, lower) = if a.is_zero() && b.is_zero() {
             (Sign::Zero, None)
         } else if !a.is_negative() {
@@ -153,7 +181,10 @@ impl Estimate {
         }
     }
 
-    fn absolute(mut self, n: usize) -> Self {
+    fn absolute(
+        mut self,
+        n: usize,
+    ) -> Self {
         if let Some((a, b)) = &self.finite {
             let upper = a.abs().max(b.abs());
             let lower = if a.is_positive() || b.is_negative() {
@@ -175,7 +206,11 @@ impl Estimate {
         self
     }
 
-    fn add(self, other: Self, n: usize) -> Self {
+    fn add(
+        self,
+        other: Self,
+        n: usize,
+    ) -> Self {
         if let (Some((a, b)), Some((c, d))) = (&self.finite, &other.finite) {
             return Self::interval(a + c, b + d, n);
         }
@@ -186,7 +221,11 @@ impl Estimate {
             return self;
         }
         let agree = self.sign == other.sign && self.sign != Sign::Unknown;
-        let sign = if agree { self.sign } else { Sign::Unknown };
+        let sign = if agree {
+            self.sign
+        } else {
+            Sign::Unknown
+        };
         let lower = if agree {
             self.lower.or(other.lower)
         } else {
@@ -204,7 +243,11 @@ impl Estimate {
         }
     }
 
-    fn multiply(self, other: Self, n: usize) -> Self {
+    fn multiply(
+        self,
+        other: Self,
+        n: usize,
+    ) -> Self {
         if let (Some((a, b)), Some((c, d))) = (&self.finite, &other.finite) {
             let [lo, hi] = products(a, b, c, d);
             return Self::interval(lo, hi, n);
@@ -231,7 +274,10 @@ impl Estimate {
         }
     }
 
-    fn reciprocal(self, n: usize) -> Option<Self> {
+    fn reciprocal(
+        self,
+        n: usize,
+    ) -> Option<Self> {
         if let Some((a, b)) = &self.finite {
             if a.is_positive() || b.is_negative() {
                 return Some(Self::interval(b.recip(), a.recip(), n));
@@ -255,7 +301,11 @@ impl Estimate {
         })
     }
 
-    fn power(mut self, exponent: i32, n: usize) -> Option<Self> {
+    fn power(
+        mut self,
+        exponent: i32,
+        n: usize,
+    ) -> Option<Self> {
         let mut exponent_abs = exponent.unsigned_abs();
         if exponent_abs > MAX_POWER {
             return None;
@@ -296,7 +346,11 @@ impl Estimate {
         Some(result)
     }
 
-    fn root(self, degree: i32, n: usize) -> Option<Self> {
+    fn root(
+        self,
+        degree: i32,
+        n: usize,
+    ) -> Option<Self> {
         if degree == 2 && self.sign != Sign::Nonnegative && self.sign != Sign::Zero {
             return None;
         }
@@ -333,7 +387,10 @@ impl Estimate {
         })
     }
 
-    fn log(self, n: usize) -> Option<Self> {
+    fn log(
+        self,
+        n: usize,
+    ) -> Option<Self> {
         if self.sign != Sign::Nonnegative {
             return None;
         }
@@ -374,10 +431,12 @@ fn combine(terms: Vec<Term>) -> Option<Vec<Term>> {
         groups
             .into_iter()
             .filter(|(_, coefficient)| !coefficient.is_zero())
-            .map(|((powers, rates), coefficient)| Term {
-                coefficient,
-                powers,
-                rates,
+            .map(|((powers, rates), coefficient)| {
+                Term {
+                    coefficient,
+                    powers,
+                    rates,
+                }
             })
             .collect(),
     )
@@ -401,26 +460,32 @@ fn coarse(terms: &[Term]) -> Option<Term> {
     Some(result)
 }
 
-pub(super) fn slots(expression: &AnalyticExpr, used: &mut BTreeSet<usize>) {
+pub(super) fn slots(
+    expression: &AnalyticExpr,
+    used: &mut BTreeSet<usize>,
+) {
     match expression {
-        AnalyticExpr::Coordinate(slot) => {
+        | AnalyticExpr::Coordinate(slot) => {
             used.insert(*slot);
-        }
-        AnalyticExpr::Primitive(_, arguments) => {
+        },
+        | AnalyticExpr::Primitive(_, arguments) => {
             for arg in arguments {
                 slots(arg, used);
             }
-        }
-        AnalyticExpr::BinaryFunction(_, arguments) => {
+        },
+        | AnalyticExpr::BinaryFunction(_, arguments) => {
             for arg in arguments {
                 slots(arg, used);
             }
-        }
-        _ => {}
+        },
+        | _ => {},
     }
 }
 
-fn rational_shortcut(expression: &AnalyticExpr, parts: &[Part]) -> Option<Estimate> {
+fn rational_shortcut(
+    expression: &AnalyticExpr,
+    parts: &[Part],
+) -> Option<Estimate> {
     let mut used = BTreeSet::new();
     slots(expression, &mut used);
     if used.len() > 1 {
@@ -430,7 +495,7 @@ fn rational_shortcut(expression: &AnalyticExpr, parts: &[Part]) -> Option<Estima
     let part = parts.get(slot)?;
     let n = parts.len();
     match part {
-        Part::Core { lower, upper, .. } => {
+        | Part::Core { lower, upper, .. } => {
             let q = Quotient::parse(expression, slot, false)?;
             if !q.regular_on(lower, upper) {
                 return None;
@@ -439,8 +504,8 @@ fn rational_shortcut(expression: &AnalyticExpr, parts: &[Part]) -> Option<Estima
                 q.interval(lower, upper)
                     .map_or_else(Estimate::unrestricted, |(a, b)| Estimate::interval(a, b, n)),
             )
-        }
-        Part::Tail { negative, start } => {
+        },
+        | Part::Tail { negative, start } => {
             let q = Quotient::parse(expression, slot, *negative)?;
             let leading = q.tail(start)?;
             if leading.sign == 0 {
@@ -460,17 +525,23 @@ fn rational_shortcut(expression: &AnalyticExpr, parts: &[Part]) -> Option<Estima
                 },
                 finite: None,
             })
-        }
+        },
     }
 }
 
-pub(super) fn estimate(expression: &AnalyticExpr, parts: &[Part]) -> Option<Estimate> {
+pub(super) fn estimate(
+    expression: &AnalyticExpr,
+    parts: &[Part],
+) -> Option<Estimate> {
     estimate_using(expression, parts, false)
 }
 
 /// The numeric bound is pointwise on the closed finite box. The Borel
 /// mode admits a bounded step even if it is discontinuous there.
-pub(super) fn bounded_borel_on(expression: &AnalyticExpr, parts: &[Part]) -> Option<Rational> {
+pub(super) fn bounded_borel_on(
+    expression: &AnalyticExpr,
+    parts: &[Part],
+) -> Option<Rational> {
     if !parts
         .iter()
         .all(|part| matches!(part, Part::Core { lower, upper, .. } if lower <= upper))
@@ -488,7 +559,11 @@ pub(super) fn bounded_borel_on(expression: &AnalyticExpr, parts: &[Part]) -> Opt
         .sum()
 }
 
-fn estimate_using(expression: &AnalyticExpr, parts: &[Part], borel: bool) -> Option<Estimate> {
+fn estimate_using(
+    expression: &AnalyticExpr,
+    parts: &[Part],
+    borel: bool,
+) -> Option<Estimate> {
     let rational = rational_shortcut(expression, parts);
     if rational.as_ref().is_some_and(|proof| proof.upper.is_some()) {
         return rational;
@@ -496,83 +571,101 @@ fn estimate_using(expression: &AnalyticExpr, parts: &[Part], borel: bool) -> Opt
     estimate_structural(expression, parts, borel).or(rational)
 }
 
-fn estimate_structural(expression: &AnalyticExpr, parts: &[Part], borel: bool) -> Option<Estimate> {
+fn estimate_structural(
+    expression: &AnalyticExpr,
+    parts: &[Part],
+    borel: bool,
+) -> Option<Estimate> {
     let n = parts.len();
     let compare = |term: &AnalyticExpr| estimate_using(term, parts, borel);
     match expression {
-        AnalyticExpr::Coordinate(slot) => match parts.get(*slot)? {
-            Part::Core { lower, upper, .. } => {
-                Some(Estimate::interval(lower.clone(), upper.clone(), n))
+        | AnalyticExpr::Coordinate(slot) => {
+            match parts.get(*slot)? {
+                | Part::Core { lower, upper, .. } => {
+                    Some(Estimate::interval(lower.clone(), upper.clone(), n))
+                },
+                | Part::Tail { negative, .. } => {
+                    let mut term = Term::constant(Rational::one(), n);
+                    term.powers[*slot] = Rational::one();
+                    Some(Estimate {
+                        upper: Some(vec![term.clone()]),
+                        lower: Some(term),
+                        sign: if *negative {
+                            Sign::Nonpositive
+                        } else {
+                            Sign::Nonnegative
+                        },
+                        finite: None,
+                    })
+                },
             }
-            Part::Tail { negative, .. } => {
-                let mut term = Term::constant(Rational::one(), n);
-                term.powers[*slot] = Rational::one();
-                Some(Estimate {
-                    upper: Some(vec![term.clone()]),
-                    lower: Some(term),
-                    sign: if *negative {
-                        Sign::Nonpositive
+        },
+        | AnalyticExpr::Rational(q) => Some(Estimate::interval(q.clone(), q.clone(), n)),
+        | AnalyticExpr::Primitive(op, args) => {
+            match (op, args.as_slice()) {
+                | (Op::Add, _) => {
+                    args.iter().try_fold(
+                        Estimate::interval(Rational::zero(), Rational::zero(), n),
+                        |sum, arg| Some(sum.add(compare(arg)?, n)),
+                    )
+                },
+                | (Op::Multiply, _) => {
+                    args.iter().try_fold(
+                        Estimate::interval(Rational::one(), Rational::one(), n),
+                        |product, arg| Some(product.multiply(compare(arg)?, n)),
+                    )
+                },
+                | (Op::Subtract, [left, right]) => {
+                    Some(compare(left)?.add(compare(right)?.negated(), n))
+                },
+                | (Op::Negate, [arg]) => Some(compare(arg)?.negated()),
+                | (Op::Divide, [left, right]) => {
+                    Some(compare(left)?.multiply(compare(right)?.reciprocal(n)?, n))
+                },
+                | (Op::IntegerPower(p), [arg]) => compare(arg)?.power(*p, n),
+                | (Op::Sqrt, [arg]) => compare(arg)?.root(2, n),
+                | (Op::Cbrt, [arg]) => compare(arg)?.root(3, n),
+                | (Op::Abs, [arg]) => Some(compare(arg)?.absolute(n)),
+                | (Op::Log, [arg]) => compare(arg)?.log(n),
+                | (Op::Exp, [arg]) => exponential(arg, compare(arg)?, parts),
+                | (Op::Heaviside, [arg]) => {
+                    let sign = compare(arg)?;
+                    let definite = sign
+                        .lower
+                        .as_ref()
+                        .is_some_and(|term| term.coefficient.is_positive());
+                    let value = match (sign.sign, definite) {
+                        | (Sign::Zero, _) => Rational::new(1.into(), 2.into()),
+                        | (Sign::Nonnegative, true) => Rational::one(),
+                        | (Sign::Nonpositive, true) => Rational::zero(),
+                        | _ if borel => {
+                            return Some(Estimate::interval(Rational::zero(), Rational::one(), n));
+                        },
+                        | _ => return None,
+                    };
+                    Some(Estimate::interval(value.clone(), value, n))
+                },
+                | (Op::Sin | Op::Cos | Op::Atan, [arg]) => {
+                    compare(arg)?;
+                    let bound = if *op == Op::Atan {
+                        Rational::from_integer(2.into())
                     } else {
-                        Sign::Nonnegative
-                    },
-                    finite: None,
-                })
+                        Rational::one()
+                    };
+                    Some(Estimate::interval(-&bound, bound, n))
+                },
+                | _ => None,
             }
         },
-        AnalyticExpr::Rational(q) => Some(Estimate::interval(q.clone(), q.clone(), n)),
-        AnalyticExpr::Primitive(op, args) => match (op, args.as_slice()) {
-            (Op::Add, _) => args.iter().try_fold(
-                Estimate::interval(Rational::zero(), Rational::zero(), n),
-                |sum, arg| Some(sum.add(compare(arg)?, n)),
-            ),
-            (Op::Multiply, _) => args.iter().try_fold(
-                Estimate::interval(Rational::one(), Rational::one(), n),
-                |product, arg| Some(product.multiply(compare(arg)?, n)),
-            ),
-            (Op::Subtract, [left, right]) => Some(compare(left)?.add(compare(right)?.negated(), n)),
-            (Op::Negate, [arg]) => Some(compare(arg)?.negated()),
-            (Op::Divide, [left, right]) => {
-                Some(compare(left)?.multiply(compare(right)?.reciprocal(n)?, n))
-            }
-            (Op::IntegerPower(p), [arg]) => compare(arg)?.power(*p, n),
-            (Op::Sqrt, [arg]) => compare(arg)?.root(2, n),
-            (Op::Cbrt, [arg]) => compare(arg)?.root(3, n),
-            (Op::Abs, [arg]) => Some(compare(arg)?.absolute(n)),
-            (Op::Log, [arg]) => compare(arg)?.log(n),
-            (Op::Exp, [arg]) => exponential(arg, compare(arg)?, parts),
-            (Op::Heaviside, [arg]) => {
-                let sign = compare(arg)?;
-                let definite = sign
-                    .lower
-                    .as_ref()
-                    .is_some_and(|term| term.coefficient.is_positive());
-                let value = match (sign.sign, definite) {
-                    (Sign::Zero, _) => Rational::new(1.into(), 2.into()),
-                    (Sign::Nonnegative, true) => Rational::one(),
-                    (Sign::Nonpositive, true) => Rational::zero(),
-                    _ if borel => {
-                        return Some(Estimate::interval(Rational::zero(), Rational::one(), n));
-                    }
-                    _ => return None,
-                };
-                Some(Estimate::interval(value.clone(), value, n))
-            }
-            (Op::Sin | Op::Cos | Op::Atan, [arg]) => {
-                compare(arg)?;
-                let bound = if *op == Op::Atan {
-                    Rational::from_integer(2.into())
-                } else {
-                    Rational::one()
-                };
-                Some(Estimate::interval(-&bound, bound, n))
-            }
-            _ => None,
-        },
-        _ => None,
+        | _ => None,
     }
 }
 
-fn exponential(argument: &AnalyticExpr, estimate: Estimate, parts: &[Part]) -> Option<Estimate> {
+fn exponential(
+    argument: &AnalyticExpr,
+    estimate: Estimate,
+    parts: &[Part],
+) -> Option<Estimate> {
     let n = parts.len();
     let constant_bound = |q: &Rational| {
         let exponent = q.abs().ceil().to_integer().to_i32()?;
@@ -589,19 +682,17 @@ fn exponential(argument: &AnalyticExpr, estimate: Estimate, parts: &[Part]) -> O
         let mut rates = vec![Rational::zero(); n];
         for (index, (coordinate, coeff)) in parts.iter().zip(coefficients).enumerate() {
             match coordinate {
-                Part::Tail { negative, .. } => {
+                | Part::Tail { negative, .. } => {
                     rates[index] = if *negative { -coeff } else { coeff };
-                }
-                Part::Core {
-                    lower: lo,
-                    upper: hi,
-                    ..
+                },
+                | Part::Core {
+                    lower: lo, upper: hi, ..
                 } => {
                     let a = &coeff * lo;
                     let b = coeff * hi;
                     lower += a.clone().min(b.clone());
                     upper += a.max(b);
-                }
+                },
             }
         }
         let mut lo = Term::constant(constant_bound(&lower)?.recip(), n);
@@ -632,7 +723,7 @@ fn exponential(argument: &AnalyticExpr, estimate: Estimate, parts: &[Part]) -> O
             let mut bound = Term::constant(Rational::one(), n);
             let rate = &term.coefficient / Rational::from_integer(growing.len().into());
             match estimate.sign {
-                Sign::Nonpositive => {
+                | Sign::Nonpositive => {
                     for i in growing {
                         bound.rates[i] = -&rate;
                     }
@@ -642,8 +733,8 @@ fn exponential(argument: &AnalyticExpr, estimate: Estimate, parts: &[Part]) -> O
                         sign: Sign::Nonnegative,
                         finite: None,
                     });
-                }
-                Sign::Nonnegative => {
+                },
+                | Sign::Nonnegative => {
                     for i in growing {
                         bound.rates[i] = rate.clone();
                     }
@@ -653,8 +744,8 @@ fn exponential(argument: &AnalyticExpr, estimate: Estimate, parts: &[Part]) -> O
                         sign: Sign::Nonnegative,
                         finite: None,
                     });
-                }
-                _ => {}
+                },
+                | _ => {},
             }
         }
     }
@@ -716,47 +807,52 @@ fn affine_using(
         (constant * factor, variables)
     };
     match expression {
-        AnalyticExpr::Rational(value) => Some((value.clone(), zero())),
-        AnalyticExpr::Coordinate(slot) => {
+        | AnalyticExpr::Rational(value) => Some((value.clone(), zero())),
+        | AnalyticExpr::Coordinate(slot) => {
             let mut variables = zero();
             *variables.get_mut(*slot)? = Rational::one();
             Some((Rational::zero(), variables))
-        }
-        AnalyticExpr::Primitive(operation, args) => match (operation, args.as_slice()) {
-            (Op::Add, _) => args
-                .iter()
-                .try_fold((Rational::zero(), zero()), |acc, arg| {
-                    Some(sum(acc, recurse(arg)?, false))
-                }),
-            (Op::Subtract, [a, b]) => Some(sum(recurse(a)?, recurse(b)?, true)),
-            (Op::Negate, [a]) => Some(scale(recurse(a)?, -Rational::one())),
-            (Op::IntegerPower(0), [arg]) => {
-                if total {
-                    recurse(arg)?;
-                }
-                Some((Rational::one(), zero()))
-            }
-            (Op::IntegerPower(1), [a]) => recurse(a),
-            (Op::Multiply, _) => args.iter().try_fold((Rational::one(), zero()), |acc, arg| {
-                let term = recurse(arg)?;
-                if acc.1.iter().all(Zero::is_zero) {
-                    Some(scale(term, acc.0))
-                } else if term.1.iter().all(Zero::is_zero) {
-                    Some(scale(acc, term.0))
-                } else {
-                    None
-                }
-            }),
-            (Op::Divide, [a, b]) => {
-                let (denominator, vars) = recurse(b)?;
-                if !denominator.is_zero() && vars.iter().all(Zero::is_zero) {
-                    Some(scale(recurse(a)?, denominator.recip()))
-                } else {
-                    None
-                }
-            }
-            _ => None,
         },
-        _ => None,
+        | AnalyticExpr::Primitive(operation, args) => {
+            match (operation, args.as_slice()) {
+                | (Op::Add, _) => {
+                    args.iter()
+                        .try_fold((Rational::zero(), zero()), |acc, arg| {
+                            Some(sum(acc, recurse(arg)?, false))
+                        })
+                },
+                | (Op::Subtract, [a, b]) => Some(sum(recurse(a)?, recurse(b)?, true)),
+                | (Op::Negate, [a]) => Some(scale(recurse(a)?, -Rational::one())),
+                | (Op::IntegerPower(0), [arg]) => {
+                    if total {
+                        recurse(arg)?;
+                    }
+                    Some((Rational::one(), zero()))
+                },
+                | (Op::IntegerPower(1), [a]) => recurse(a),
+                | (Op::Multiply, _) => {
+                    args.iter().try_fold((Rational::one(), zero()), |acc, arg| {
+                        let term = recurse(arg)?;
+                        if acc.1.iter().all(Zero::is_zero) {
+                            Some(scale(term, acc.0))
+                        } else if term.1.iter().all(Zero::is_zero) {
+                            Some(scale(acc, term.0))
+                        } else {
+                            None
+                        }
+                    })
+                },
+                | (Op::Divide, [a, b]) => {
+                    let (denominator, vars) = recurse(b)?;
+                    if !denominator.is_zero() && vars.iter().all(Zero::is_zero) {
+                        Some(scale(recurse(a)?, denominator.recip()))
+                    } else {
+                        None
+                    }
+                },
+                | _ => None,
+            }
+        },
+        | _ => None,
     }
 }

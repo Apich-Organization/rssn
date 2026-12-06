@@ -204,13 +204,13 @@ fn power_phases(phase: &Frac) -> Option<Vec<PowerPhase>> {
             && let Some(value) = x::rem(&poly::mul(&phase.num, &inverse), &p)
         {
             match value.as_slice() {
-                [] => {
+                | [] => {
                     offsets.insert(Q::zero());
-                }
-                [constant] => {
+                },
+                | [constant] => {
                     offsets.insert(constant.clone());
-                }
-                _ => (),
+                },
+                | _ => (),
             }
         }
     }

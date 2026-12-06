@@ -4,13 +4,17 @@
 //! must therefore be exact. Limited integration preserves the constant
 //! left open by the derivative of each previous coefficient.
 
-use super::super::primitive_fraction::{Algebraic, Field, Fraction, Reduction};
+use super::super::primitive_fraction::Algebraic;
+use super::super::primitive_fraction::Field;
+use super::super::primitive_fraction::Fraction;
+use super::super::primitive_fraction::Reduction;
 use super::Domain;
 use super::Element;
 use super::Lower;
 use super::Q;
 use super::hyperexponential::LaurentReader;
-use super::{over_rational_base, product};
+use super::over_rational_base;
+use super::product;
 use crate::graph::Cx;
 use crate::graph::NodeId;
 use crate::graph::op::core;
@@ -20,7 +24,8 @@ use crate::rules::calculus::risch::elem::Coeff;
 use crate::rules::calculus::risch::elem::Elem;
 use crate::rules::calculus::risch::sum;
 use crate::rules::calculus::risch::tower::Kind;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::rules::calculus) enum Obstruction {
@@ -255,7 +260,11 @@ pub(super) struct FractionReader<'f, 'a, 'g> {
 }
 
 impl<'f, 'a, 'g> FractionReader<'f, 'a, 'g> {
-    pub(super) fn new(field: &'f Field, lower: Lower<'a, 'g>, generator: NodeId) -> Self {
+    pub(super) fn new(
+        field: &'f Field,
+        lower: Lower<'a, 'g>,
+        generator: NodeId,
+    ) -> Self {
         Self {
             field,
             lower,
@@ -272,7 +281,11 @@ impl<'f, 'a, 'g> FractionReader<'f, 'a, 'g> {
         self.lower.inverse_bases
     }
 
-    pub(super) fn read(&mut self, node: NodeId, depth: usize) -> Option<Fraction<'f>> {
+    pub(super) fn read(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Fraction<'f>> {
         if let Some(value) = self.memo.get(&node) {
             return Some(value.clone());
         }
@@ -297,28 +310,28 @@ impl<'f, 'a, 'g> FractionReader<'f, 'a, 'g> {
             )?
         } else {
             match (graph.op(node), graph.children(node)) {
-                (core::ADD, children) => {
+                | (core::ADD, children) => {
                     let mut sum = Fraction::constant(Algebraic::zero());
                     for &child in children {
                         sum = sum.add(&self.read(child, next)?)?;
                     }
                     sum
-                }
-                (core::MUL, children) => {
+                },
+                | (core::MUL, children) => {
                     let mut product = Fraction::constant(Algebraic::one());
                     for &child in children {
                         product = product.mul(&self.read(child, next)?)?;
                     }
                     product
-                }
-                (core::POW, &[base, exponent]) => {
+                },
+                | (core::POW, &[base, exponent]) => {
                     let power = graph.number_of(exponent)?.to_i64()?;
                     if power.unsigned_abs() > 32 {
                         return None;
                     }
                     self.read(base, next)?.power(power)?
-                }
-                _ => return None,
+                },
+                | _ => return None,
             }
         };
         self.memo.insert(node, value.clone());

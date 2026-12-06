@@ -12,9 +12,9 @@
     reason = "the indices are bounded by checked chart, degree and series dimensions"
 )]
 
+pub(in super::super) mod constant_field;
 mod jets;
 mod plane;
-pub(in super::super) mod constant_field;
 mod residue;
 pub(in super::super) mod residue_directions;
 pub(in super::super) mod second_kind;
@@ -25,22 +25,32 @@ mod tests;
 
 use std::sync::Arc;
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
 use crate::rules::poly::univariate as poly;
 use crate::rules::poly::univariate::QPoly;
 
-use super::super::field::{Element, Extension};
-use super::super::jacobian::plane::{PlaneModel, trace_discriminant};
+use super::super::field::Element;
+use super::super::field::Extension;
+use super::super::jacobian::plane::PlaneModel;
+use super::super::jacobian::plane::trace_discriminant;
 use super::super::reduction::Budget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 use super::coefficients::Coefficients;
 use super::trace_envelope::TraceEnvelope;
-use super::{Number, NumberField, Q, Stop, checkpoint};
 use plane::Plane;
 use residue::Embedding;
 
 pub(in super::super) use jets::LaurentJet;
-pub(in super::super) use space::{Divisor, DivisorFiber, Principal, principal_function};
+pub(in super::super) use space::Divisor;
+pub(in super::super) use space::DivisorFiber;
+pub(in super::super) use space::Principal;
+pub(in super::super) use space::principal_function;
 
 /// Separate bounds for closed residue arithmetic, strict transform trees,
 /// analytic precision and the global linear problem.
@@ -85,8 +95,8 @@ pub(in super::super) enum BasePlace {
 impl BasePlace {
     fn degree(&self) -> usize {
         match self {
-            Self::Finite(p) => p.len().saturating_sub(1),
-            Self::Infinity => 1,
+            | Self::Finite(p) => p.len().saturating_sub(1),
+            | Self::Infinity => 1,
         }
     }
 }
@@ -165,8 +175,8 @@ impl Curve {
         checkpoint()?;
         let is_infinity = base == BasePlace::Infinity;
         let (field, alpha) = match &base {
-            BasePlace::Finite(p) => residue::monic_root(p, budget)?,
-            BasePlace::Infinity => residue::monic_root(&[Q::zero(), Q::one()], budget)?,
+            | BasePlace::Finite(p) => residue::monic_root(p, budget)?,
+            | BasePlace::Infinity => residue::monic_root(&[Q::zero(), Q::one()], budget)?,
         };
         let degree = self.extension.degree();
         let scale = self.extension.infinity_scale();
@@ -302,7 +312,10 @@ impl Curve {
 /// Square-free discriminant implies a maximal affine order by the index
 /// formula. This certifies the finite power basis even if the given plane
 /// closure has singularities, or the branches over infinity are ramified.
-fn integral_affine(defining: &[QPoly], extension: &Extension) -> Option<usize> {
+fn integral_affine(
+    defining: &[QPoly],
+    extension: &Extension,
+) -> Option<usize> {
     let degree = extension.degree();
     let maximum_degree = degree
         .checked_mul(degree - 1)?
@@ -338,7 +351,11 @@ impl Fiber {
         &self.branches
     }
 
-    fn place_for(&self, curve: &Curve, branch: usize) -> Result<&ClosedPlace, Stop> {
+    fn place_for(
+        &self,
+        curve: &Curve,
+        branch: usize,
+    ) -> Result<&ClosedPlace, Stop> {
         if self.defining != curve.defining {
             return Err(Stop::Unsupported);
         }
@@ -441,10 +458,12 @@ impl ClosedPlace {
     pub(in super::super) const fn ramification(&self) -> usize {
         self.ramification
     }
+
     /// Absolute residue degree over `Q`.
     pub(in super::super) fn absolute_degree(&self) -> usize {
         self.center.field.generator().len() - 1
     }
+
     /// Exact closed residue field for the Laurent coefficients.
     pub(in super::super) const fn residue_field(&self) -> &NumberField {
         &self.center.field
@@ -501,10 +520,7 @@ fn normalize(
         if ramification == 0 {
             return Err(Stop::Arithmetic);
         }
-        output.push(ClosedPlace {
-            center,
-            ramification,
-        });
+        output.push(ClosedPlace { center, ramification });
         return Ok(());
     }
     // Finite slopes [1:v] are exhausted in this chart, and only the

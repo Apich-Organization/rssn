@@ -18,11 +18,13 @@
     reason = "indices describe validated polynomial degrees and integer computations use BigInt or checked bounds"
 )]
 
-pub(in super::super) use relative::{RelativeKummerOrder, relative_kummer_multiple, relative_kummer_order};
+pub(in super::super) use relative::RelativeKummerOrder;
+pub(in super::super) use relative::relative_kummer_multiple;
+pub(in super::super) use relative::relative_kummer_order;
 
-mod relative;
 mod finite;
 pub(super) mod plane;
+mod relative;
 #[cfg(test)]
 mod tests;
 
@@ -37,7 +39,10 @@ use num_traits::Zero;
 use crate::kernels::modular::Barrett;
 use crate::kernels::number_theory::is_prime_miller_rabin;
 use crate::rules::calculus::algebraic_field as rational;
-use crate::rules::poly::univariate::{self, QPoly};
+use crate::rules::poly::univariate::QPoly;
+use crate::rules::poly::univariate::{
+    self,
+};
 
 use finite::Field;
 
@@ -73,7 +78,10 @@ impl Budget {
         Self { remaining: work }
     }
 
-    fn spend(&mut self, work: u64) -> Result<(), Error> {
+    fn spend(
+        &mut self,
+        work: u64,
+    ) -> Result<(), Error> {
         checkpoint()?;
         self.remaining = self.remaining.checked_sub(work).ok_or(Error::Budget)?;
         Ok(())
@@ -120,7 +128,10 @@ impl KummerModel {
     /// Reduces the multiplicities of the given rational model modulo the
     /// cover degree. Removing nth powers preserves the curve and its
     /// Jacobian over Q, even if the input affine model was singular.
-    pub(super) fn over_rationals(raw: &[BigRational], rank: u64) -> Result<Self, Error> {
+    pub(super) fn over_rationals(
+        raw: &[BigRational],
+        rank: u64,
+    ) -> Result<Self, Error> {
         if !(3..=16).contains(&rank) || raw.len() < 2 || raw.last().is_none_or(Zero::is_zero) {
             return Err(Error::UnsupportedModel);
         }
@@ -220,7 +231,10 @@ impl KummerModel {
         Ok(model)
     }
 
-    fn new(generator: Vec<BigInt>, mut h: Vec<Vec<BigRational>>) -> Result<Self, Error> {
+    fn new(
+        generator: Vec<BigInt>,
+        mut h: Vec<Vec<BigRational>>,
+    ) -> Result<Self, Error> {
         if generator.len() < 2 || !generator.last().is_some_and(One::is_one) {
             return Err(Error::UnsupportedModel);
         }
@@ -255,15 +269,15 @@ impl KummerModel {
     /// Degree of the Jacobian's Weil polynomial is twice this genus.
     pub(crate) const fn genus(&self) -> usize {
         match &self.general {
-            Some(cover) => cover.genus,
-            None => (self.degree() - 1) / 2,
+            | Some(cover) => cover.genus,
+            | None => (self.degree() - 1) / 2,
         }
     }
 
     const fn rank(&self) -> u64 {
         match &self.general {
-            Some(cover) => cover.rank,
-            None => 2,
+            | Some(cover) => cover.rank,
+            | None => 2,
         }
     }
 }
@@ -285,7 +299,10 @@ impl PrimePlace {
 
     /// Proposes a prime above a rational prime. Coefficients of `factor`
     /// are ascending canonical residues, including the leading one.
-    pub(crate) const fn number_field(characteristic: u64, factor: Vec<u64>) -> Self {
+    pub(crate) const fn number_field(
+        characteristic: u64,
+        factor: Vec<u64>,
+    ) -> Self {
         Self {
             characteristic,
             factor,
@@ -319,7 +336,11 @@ impl JacobianOrder {
         Self::from_counts(place, size, counts)
     }
 
-    fn from_counts(place: PrimePlace, size: u64, counts: Vec<u64>) -> Result<Self, Error> {
+    fn from_counts(
+        place: PrimePlace,
+        size: u64,
+        counts: Vec<u64>,
+    ) -> Result<Self, Error> {
         let numerator = weil_numerator(size, &counts)?;
         let order = numerator
             .iter()
@@ -336,7 +357,11 @@ impl JacobianOrder {
     }
 
     /// Replays the certificate for the supplied normalized model.
-    pub(crate) fn check(&self, model: &KummerModel, budget: &mut Budget) -> Result<bool, Error> {
+    pub(crate) fn check(
+        &self,
+        model: &KummerModel,
+        budget: &mut Budget,
+    ) -> Result<bool, Error> {
         Ok(Self::prove(model, self.place.clone(), budget)? == *self)
     }
 
@@ -388,7 +413,10 @@ impl TorsionBound {
     }
 
     /// Finds two usable rational primes for an already admitted Q-model.
-    pub(super) fn over_rationals(model: &KummerModel, budget: &mut Budget) -> Result<Self, Error> {
+    pub(super) fn over_rationals(
+        model: &KummerModel,
+        budget: &mut Budget,
+    ) -> Result<Self, Error> {
         if model.generator != [BigInt::zero(), BigInt::one()] {
             return Err(Error::UnsupportedModel);
         }
@@ -448,7 +476,7 @@ impl TorsionBound {
         let mut first = None;
         for place in places {
             match JacobianOrder::prove(model, place, budget) {
-                Ok(order) => {
+                | Ok(order) => {
                     if let Some(first) = first {
                         let multiplier = torsion_multiple(&first, &order);
                         return Ok(Self {
@@ -458,16 +486,20 @@ impl TorsionBound {
                         });
                     }
                     first = Some(order);
-                }
-                Err(Error::NotGoodReduction) => {}
-                Err(error) => return Err(error),
+                },
+                | Err(Error::NotGoodReduction) => {},
+                | Err(error) => return Err(error),
             }
         }
         Err(Error::NotGoodReduction)
     }
 
     /// Checks the model and orders again before recomputing the multiplier.
-    pub(crate) fn check(&self, model: &KummerModel, budget: &mut Budget) -> Result<bool, Error> {
+    pub(crate) fn check(
+        &self,
+        model: &KummerModel,
+        budget: &mut Budget,
+    ) -> Result<bool, Error> {
         if self.first.place.characteristic == self.second.place.characteristic {
             return Ok(false);
         }
@@ -492,7 +524,11 @@ struct Reduction<'a> {
 }
 
 impl<'a> Reduction<'a> {
-    fn new(model: &KummerModel, place: &'a PrimePlace, budget: &mut Budget) -> Result<Self, Error> {
+    fn new(
+        model: &KummerModel,
+        place: &'a PrimePlace,
+        budget: &mut Budget,
+    ) -> Result<Self, Error> {
         let p = place.characteristic;
         let rank = model.rank();
         if p == 2 || rank.is_multiple_of(p) || !is_prime_miller_rabin(p) {
@@ -550,7 +586,11 @@ impl<'a> Reduction<'a> {
         })
     }
 
-    fn count(&self, extension: usize, budget: &mut Budget) -> Result<u64, Error> {
+    fn count(
+        &self,
+        extension: usize,
+        budget: &mut Budget,
+    ) -> Result<u64, Error> {
         let power = u32::try_from(extension).map_err(|_| Error::Budget)?;
         let size = self
             .residue
@@ -577,10 +617,12 @@ impl<'a> Reduction<'a> {
         let branches = self
             .branches
             .iter()
-            .map(|branch| Branch {
-                polynomial: embed(&branch.polynomial),
-                cofactor: embed(&branch.cofactor),
-                multiplicity: branch.multiplicity,
+            .map(|branch| {
+                Branch {
+                    polynomial: embed(&branch.polynomial),
+                    cofactor: embed(&branch.cofactor),
+                    multiplicity: branch.multiplicity,
+                }
             })
             .collect::<Vec<_>>();
         point_count(&field, &h, self.rank, &branches)
@@ -646,9 +688,9 @@ fn small_constant_places(
             }
             if d == degree {
                 match Field::from_irreducible(&prime, &reduced, budget) {
-                    Ok(_) => places.push((size, PrimePlace::number_field(p, reduced.clone()))),
-                    Err(Error::NotGoodReduction) => {}
-                    Err(error) => return Err(error),
+                    | Ok(_) => places.push((size, PrimePlace::number_field(p, reduced.clone()))),
+                    | Err(Error::NotGoodReduction) => {},
+                    | Err(error) => return Err(error),
                 }
                 break;
             }
@@ -665,12 +707,12 @@ fn small_constant_places(
                     continue;
                 }
                 match Field::from_irreducible(&prime, &factor, budget) {
-                    Ok(_) => {
+                    | Ok(_) => {
                         places.push((size, PrimePlace::number_field(p, factor)));
                         break 'degrees;
-                    }
-                    Err(Error::NotGoodReduction) => {}
-                    Err(error) => return Err(error),
+                    },
+                    | Err(Error::NotGoodReduction) => {},
+                    | Err(error) => return Err(error),
                 }
             }
         }
@@ -679,14 +721,20 @@ fn small_constant_places(
     Ok(places.into_iter().map(|(_, place)| place).collect())
 }
 
-fn integer_mod(value: &BigInt, p: u64) -> Result<u64, Error> {
+fn integer_mod(
+    value: &BigInt,
+    p: u64,
+) -> Result<u64, Error> {
     value
         .mod_floor(&BigInt::from(p))
         .to_u64()
         .ok_or(Error::Arithmetic)
 }
 
-fn rational_mod(value: &BigRational, arith: Barrett) -> Result<u64, Error> {
+fn rational_mod(
+    value: &BigRational,
+    arith: Barrett,
+) -> Result<u64, Error> {
     let p = arith.modulus();
     let numerator = integer_mod(value.numer(), p)?;
     let denominator = integer_mod(value.denom(), p)?;
@@ -727,7 +775,10 @@ fn point_count(
     Ok(total)
 }
 
-fn weil_numerator(size: u64, counts: &[u64]) -> Result<Vec<BigInt>, Error> {
+fn weil_numerator(
+    size: u64,
+    counts: &[u64],
+) -> Result<Vec<BigInt>, Error> {
     let genus = counts.len();
     let degree = genus.checked_mul(2).ok_or(Error::Budget)?;
     let q = BigInt::from(size);
@@ -761,7 +812,10 @@ fn weil_numerator(size: u64, counts: &[u64]) -> Result<Vec<BigInt>, Error> {
     Ok(coeffs)
 }
 
-fn torsion_multiple(first: &JacobianOrder, second: &JacobianOrder) -> BigUint {
+fn torsion_multiple(
+    first: &JacobianOrder,
+    second: &JacobianOrder,
+) -> BigUint {
     let p1 = BigUint::from(first.place.characteristic);
     let p2 = BigUint::from(second.place.characteristic);
     // At primes other than p1 and p2, torsion injects into both reductions.
@@ -774,7 +828,10 @@ fn torsion_multiple(first: &JacobianOrder, second: &JacobianOrder) -> BigUint {
     common * primary1 * primary2
 }
 
-fn strip_primary(mut order: BigUint, prime: &BigUint) -> (BigUint, BigUint) {
+fn strip_primary(
+    mut order: BigUint,
+    prime: &BigUint,
+) -> (BigUint, BigUint) {
     let mut primary = BigUint::one();
     while (&order % prime).is_zero() {
         order /= prime;

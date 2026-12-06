@@ -2,12 +2,20 @@
 
 use std::cmp::Ordering;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::polynomial::{
-    Sturm, derivative, evaluate, exact_divide, gcd, interval_evaluate, multiply, root_free,
-};
-use super::super::{AnalyticExpr, Rational};
+use super::super::AnalyticExpr;
+use super::super::Rational;
+use super::super::polynomial::Sturm;
+use super::super::polynomial::derivative;
+use super::super::polynomial::evaluate;
+use super::super::polynomial::exact_divide;
+use super::super::polynomial::gcd;
+use super::super::polynomial::interval_evaluate;
+use super::super::polynomial::multiply;
+use super::super::polynomial::root_free;
 use super::LocalExpr;
 
 const MAX_ISOLATION_STEPS: usize = 1024;
@@ -25,7 +33,11 @@ impl Isolation {
 
     /// Compares the isolated root to an exact rational, including when
     /// the rational itself is the root.
-    pub(super) fn compare(&self, sturm: &Sturm, point: &Rational) -> Option<Ordering> {
+    pub(super) fn compare(
+        &self,
+        sturm: &Sturm,
+        point: &Rational,
+    ) -> Option<Ordering> {
         if point <= &self.lower {
             return Some(Ordering::Greater);
         }
@@ -36,13 +48,16 @@ impl Isolation {
             return Some(Ordering::Equal);
         }
         match sturm.count(&self.lower, point)? {
-            0 => Some(Ordering::Greater),
-            1 => Some(Ordering::Less),
-            _ => None,
+            | 0 => Some(Ordering::Greater),
+            | 1 => Some(Ordering::Less),
+            | _ => None,
         }
     }
 
-    pub(super) fn tighten(&mut self, sturm: &Sturm) -> Option<()> {
+    pub(super) fn tighten(
+        &mut self,
+        sturm: &Sturm,
+    ) -> Option<()> {
         let cut = self.cut(sturm)?;
         if sturm.count(&self.lower, &cut)? == 1 {
             self.upper = cut;
@@ -52,7 +67,10 @@ impl Isolation {
         Some(())
     }
 
-    fn cut(&self, sturm: &Sturm) -> Option<Rational> {
+    fn cut(
+        &self,
+        sturm: &Sturm,
+    ) -> Option<Rational> {
         let mut point = (&self.lower + &self.upper) / q(2);
         for _ in 0..sturm.polynomial().len() {
             if !evaluate(sturm.polynomial(), &point).is_zero() {
@@ -87,7 +105,11 @@ impl Isolation {
         Some(factor)
     }
 
-    fn nonzero_bounds(&self, p: &[Rational], order: i32) -> Option<Factor> {
+    fn nonzero_bounds(
+        &self,
+        p: &[Rational],
+        order: i32,
+    ) -> Option<Factor> {
         let (lo, hi) = interval_evaluate(p, &self.lower, &self.upper);
         if lo.is_positive() {
             Some(Factor {
@@ -126,7 +148,10 @@ impl Factor {
         }
     }
 
-    fn multiply(&mut self, other: Self) {
+    fn multiply(
+        &mut self,
+        other: Self,
+    ) {
         self.lower *= other.lower;
         self.upper *= other.upper;
         self.sign *= other.sign;
@@ -166,9 +191,9 @@ pub(super) fn isolate(sturm: &Sturm) -> Option<Vec<Isolation>> {
     while let Some(interval) = pending.pop() {
         budget = budget.checked_sub(1)?;
         match sturm.count(&interval.lower, &interval.upper)? {
-            0 => {}
-            1 => intervals.push(interval),
-            _ => {
+            | 0 => {},
+            | 1 => intervals.push(interval),
+            | _ => {
                 let cut = interval.cut(sturm)?;
                 pending.push(Isolation {
                     lower: cut.clone(),
@@ -178,7 +203,7 @@ pub(super) fn isolate(sturm: &Sturm) -> Option<Vec<Isolation>> {
                     lower: interval.lower,
                     upper: cut,
                 });
-            }
+            },
         }
     }
     Some(intervals)

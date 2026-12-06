@@ -3,19 +3,31 @@
 //! compensation at the unique infinity. In the exponential case the
 //! additional special point over t=0 differs from infinity by torsion.
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive as _;
 
+use super::super::Layer;
+use super::super::Monomial;
 use super::super::admission::Admission;
 use super::super::arithmetic::fraction_coordinates;
-use super::super::specialization::{Place, Specialization};
-use super::super::{Layer, Monomial};
-use super::{
-    Cover, Exact, Field, FieldError, Polynomial, Q, ResidueAlgebra, Value, checkpoint, finite_unit,
-    normal, poly,
-};
-use crate::rules::calculus::risch::{elem::Coeff, solve};
+use super::super::specialization::Place;
+use super::super::specialization::Specialization;
+use super::Cover;
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Polynomial;
+use super::Q;
+use super::ResidueAlgebra;
+use super::Value;
+use super::checkpoint;
+use super::finite_unit;
+use super::normal;
+use super::poly;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::solve;
 use crate::rules::calculus::trager;
 use crate::rules::poly::univariate;
 

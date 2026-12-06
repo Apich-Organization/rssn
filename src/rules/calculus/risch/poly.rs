@@ -34,7 +34,10 @@ pub fn degree<F: Coeff>(p: &[F]) -> Option<usize> {
     trim_ref(p).len().checked_sub(1)
 }
 
-pub fn add<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
+pub fn add<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Vec<F> {
     let mut out: Vec<F> = a.to_vec();
     out.resize(a.len().max(b.len()), F::zero());
     for (slot, x) in out.iter_mut().zip(b) {
@@ -47,11 +50,17 @@ pub fn neg<F: Coeff>(a: &[F]) -> Vec<F> {
     a.iter().map(Coeff::neg).collect()
 }
 
-pub fn sub<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
+pub fn sub<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Vec<F> {
     add(a, &neg(b))
 }
 
-pub fn scale<F: Coeff>(a: &[F], c: &F) -> Vec<F> {
+pub fn scale<F: Coeff>(
+    a: &[F],
+    c: &F,
+) -> Vec<F> {
     if c.is_zero() {
         return Vec::new();
     }
@@ -61,7 +70,10 @@ pub fn scale<F: Coeff>(a: &[F], c: &F) -> Vec<F> {
     trim(a.iter().map(|x| x.mul(c)).collect())
 }
 
-pub fn mul<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
+pub fn mul<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Vec<F> {
     let a = trim_ref(a);
     let b = trim_ref(b);
     if a.is_empty() || b.is_empty() {
@@ -85,7 +97,10 @@ pub fn mul<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
     trim(out)
 }
 
-pub fn divrem<F: Coeff>(a: &[F], b: &[F]) -> Option<(Vec<F>, Vec<F>)> {
+pub fn divrem<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Option<(Vec<F>, Vec<F>)> {
     let b = trim_ref(b);
     if b.is_empty() {
         return None;
@@ -119,14 +134,24 @@ pub fn divrem<F: Coeff>(a: &[F], b: &[F]) -> Option<(Vec<F>, Vec<F>)> {
     Some((trim(quo), trim(r)))
 }
 
-pub fn exact_div<F: Coeff>(a: &[F], b: &[F]) -> Option<Vec<F>> {
+pub fn exact_div<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Option<Vec<F>> {
     let (quo, rem) = divrem(a, b)?;
-    if rem.is_empty() { Some(quo) } else { None }
+    if rem.is_empty() {
+        Some(quo)
+    } else {
+        None
+    }
 }
 
 /// Inverse of `a` in the quotient by `modulus`, certified by the extended
 /// Euclidean identity. A nonunit has no inverse in that quotient.
-pub fn inverse_mod<F: Coeff>(a: &[F], modulus: &[F]) -> Option<Vec<F>> {
+pub fn inverse_mod<F: Coeff>(
+    a: &[F],
+    modulus: &[F],
+) -> Option<Vec<F>> {
     let mut left = trim_ref(modulus).to_vec();
     let mut right = divrem(a, &left)?.1;
     let mut lcoef = Vec::new();
@@ -187,27 +212,33 @@ pub fn residue_minimal_polynomial<F: Coeff>(
 pub fn monic<F: Coeff>(p: &[F]) -> Vec<F> {
     let p = trim_ref(p);
     match p.last() {
-        Some(lead) => {
+        | Some(lead) => {
             if lead.is_one() {
                 return p.to_vec();
             }
             match lead.inv() {
-                Some(inv) => p.iter().map(|c| c.mul(&inv)).collect(),
-                None => p.to_vec(),
+                | Some(inv) => p.iter().map(|c| c.mul(&inv)).collect(),
+                | None => p.to_vec(),
             }
-        }
-        None => Vec::new(),
+        },
+        | None => Vec::new(),
     }
 }
 
 /// Monic gcd over the coefficient field.
-pub fn gcd<F: Coeff>(a: &[F], b: &[F]) -> Vec<F> {
+pub fn gcd<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Vec<F> {
     checked_gcd(a, b).unwrap_or_else(|| vec![F::one()])
 }
 
 /// A GCD suitable for reasoning about coprimeness. If polynomial division
 /// fails or reaches its limit, report failure instead of assuming coprime.
-pub(super) fn checked_gcd<F: Coeff>(a: &[F], b: &[F]) -> Option<Vec<F>> {
+pub(super) fn checked_gcd<F: Coeff>(
+    a: &[F],
+    b: &[F],
+) -> Option<Vec<F>> {
     let (mut x, mut y) = (trim_ref(a).to_vec(), trim_ref(b).to_vec());
     if x.is_empty() {
         return checked_monic(&y);

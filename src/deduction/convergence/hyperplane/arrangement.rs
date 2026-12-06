@@ -2,17 +2,33 @@
 
 mod linear;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{
-    AnalyticExpr, Arc, Context, ConvergenceClaim, ConvergenceMeasure, Part, Rational, Replay,
-    ratios, tails,
-};
-use super::{
-    AmplitudeProof, NullChart, chart, compact_axes, finite_parts, positive_power_upper, power, q,
-};
-use linear::{Separation, TransverseBasis};
-use power::{AffineForm, Event, Shape};
+use super::super::AnalyticExpr;
+use super::super::Arc;
+use super::super::Context;
+use super::super::ConvergenceClaim;
+use super::super::ConvergenceMeasure;
+use super::super::Part;
+use super::super::Rational;
+use super::super::Replay;
+use super::super::ratios;
+use super::super::tails;
+use super::AmplitudeProof;
+use super::NullChart;
+use super::chart;
+use super::compact_axes;
+use super::finite_parts;
+use super::positive_power_upper;
+use super::power;
+use super::q;
+use linear::Separation;
+use linear::TransverseBasis;
+use power::AffineForm;
+use power::Event;
+use power::Shape;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ArrangementProof {
@@ -61,9 +77,11 @@ fn comparison(claim: &ConvergenceClaim) -> Option<Comparison> {
     let (shapes, amplitude) = power::split_arrangement(&claim.expression, claim.axes.len())?;
     let forms = shapes
         .iter()
-        .map(|shape| match &shape.event {
-            Event::Affine(form) => Some(form),
-            Event::Polynomial(_) => None,
+        .map(|shape| {
+            match &shape.event {
+                | Event::Affine(form) => Some(form),
+                | Event::Polynomial(_) => None,
+            }
         })
         .collect::<Option<Vec<_>>>()?;
     let charts = forms
@@ -91,7 +109,10 @@ fn comparison(claim: &ConvergenceClaim) -> Option<Comparison> {
 }
 
 impl ArrangementProof {
-    pub(super) fn derive(context: &Context, source: &ConvergenceClaim) -> Option<Self> {
+    pub(super) fn derive(
+        context: &Context,
+        source: &ConvergenceClaim,
+    ) -> Option<Self> {
         let expected = comparison(source)?;
         let amplitude = AmplitudeProof::derive(context, source, &expected.amplitude)?;
         Some(Self {
@@ -127,15 +148,20 @@ impl ArrangementProof {
         self.cover
             .masks
             .iter()
-            .filter_map(|mask| match mask {
-                TubeMask::Feasible { rank, .. } => Some(*rank),
-                TubeMask::Excluded { .. } => None,
+            .filter_map(|mask| {
+                match mask {
+                    | TubeMask::Feasible { rank, .. } => Some(*rank),
+                    | TubeMask::Excluded { .. } => None,
+                }
             })
             .max()
             .unwrap_or(0)
     }
 
-    pub(super) fn quantitative_bound(&self, source: &ConvergenceClaim) -> Option<Rational> {
+    pub(super) fn quantitative_bound(
+        &self,
+        source: &ConvergenceClaim,
+    ) -> Option<Rational> {
         self.power_integral(source, &Rational::one())
     }
 
@@ -158,7 +184,11 @@ impl ArrangementProof {
         )
     }
 
-    fn power_integral(&self, source: &ConvergenceClaim, factor: &Rational) -> Option<Rational> {
+    fn power_integral(
+        &self,
+        source: &ConvergenceClaim,
+        factor: &Rational,
+    ) -> Option<Rational> {
         let parts = finite_parts(source)?;
         let weights = ratios(source, true)?;
         let masses = parts
@@ -185,7 +215,10 @@ impl ArrangementProof {
     }
 }
 
-fn affine_size(affine: &AffineForm, parts: &[Part]) -> Option<Rational> {
+fn affine_size(
+    affine: &AffineForm,
+    parts: &[Part],
+) -> Option<Rational> {
     let mut maximum = affine.offset.abs();
     for (part, coefficient) in parts.iter().zip(&affine.coefficients) {
         let Part::Core { lower, upper, .. } = part else {
@@ -197,7 +230,11 @@ fn affine_size(affine: &AffineForm, parts: &[Part]) -> Option<Rational> {
 }
 
 impl Cover {
-    fn derive(forms: &[(&AffineForm, Rational)], transverse: &[usize], n: usize) -> Option<Self> {
+    fn derive(
+        forms: &[(&AffineForm, Rational)],
+        transverse: &[usize],
+        n: usize,
+    ) -> Option<Self> {
         let total_order: Rational = forms.iter().map(|(_, p)| p).sum();
         let mut cutoff = Rational::one();
         let mut integrability_power = q(2);
@@ -240,18 +277,24 @@ impl Cover {
         })
     }
 
-    fn power_integral(&self, masses: &[Rational], factor: &Rational) -> Option<Rational> {
+    fn power_integral(
+        &self,
+        masses: &[Rational],
+        factor: &Rational,
+    ) -> Option<Rational> {
         // Every prefix of the greedy independent levels is a feasible
         // subset of the active mask. Its slack bounds the denominator
         // arising from the corresponding ordered-simplex integration.
         let slack = self
             .masks
             .iter()
-            .filter_map(|entry| match entry {
-                TubeMask::Feasible { order, rank, .. } if *rank > 0 => {
-                    Some(rational_usize(*rank) - factor * order)
+            .filter_map(|entry| {
+                match entry {
+                    | TubeMask::Feasible { order, rank, .. } if *rank > 0 => {
+                        Some(rational_usize(*rank) - factor * order)
+                    },
+                    | _ => None,
                 }
-                _ => None,
             })
             .min()
             .unwrap_or_else(Rational::one);
@@ -302,7 +345,10 @@ impl Cover {
     }
 }
 
-fn contains(mask: usize, index: usize) -> bool {
+fn contains(
+    mask: usize,
+    index: usize,
+) -> bool {
     mask & (1usize << index) != 0
 }
 
@@ -312,7 +358,10 @@ fn rational_usize(value: usize) -> Rational {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{BoxAxis, BoxEndpoint, Op, RealForm};
+    use super::super::super::BoxAxis;
+    use super::super::super::BoxEndpoint;
+    use super::super::super::Op;
+    use super::super::super::RealForm;
     use super::*;
 
     #[test]

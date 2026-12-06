@@ -1,4 +1,5 @@
-use super::super::{BoxEndpoint, RealForm};
+use super::super::BoxEndpoint;
+use super::super::RealForm;
 use super::*;
 
 #[test]

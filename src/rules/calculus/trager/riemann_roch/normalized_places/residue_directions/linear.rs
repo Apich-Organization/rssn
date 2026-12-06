@@ -6,12 +6,23 @@
     reason = "the indices are bounded by checked rectangular rational matrices"
 )]
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::kernels::sparse_exact::{self, Rationals, SparseMat};
+use crate::kernels::sparse_exact::Rationals;
+use crate::kernels::sparse_exact::SparseMat;
+use crate::kernels::sparse_exact::{
+    self,
+};
 
 use super::super::super::coefficients::Coefficients;
-use super::{LocalBudget, Number, NumberField, Q, QPoly, Stop, checkpoint};
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::QPoly;
+use super::Stop;
+use super::checkpoint;
 
 pub(super) fn degree(
     field: &NumberField,

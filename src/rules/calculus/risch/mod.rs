@@ -100,11 +100,15 @@ pub(super) use hyper::integrate_elementary as integrate_hyperexponential_element
 pub(super) use hyper::integrate_kummer;
 pub(super) use rational_rde::FourierInconsistency;
 pub(super) use rational_rde::RationalInconsistency;
-pub(super) use recursive_field::{
-    MonomialObstruction, NormalObstruction, RelativePrincipalObstruction, TowerAnalysis,
-    analyze_expression, check_monomial_obstruction, check_normal_obstruction,
-    check_relative_obstruction, reduce_expression,
-};
+pub(super) use recursive_field::MonomialObstruction;
+pub(super) use recursive_field::NormalObstruction;
+pub(super) use recursive_field::RelativePrincipalObstruction;
+pub(super) use recursive_field::TowerAnalysis;
+pub(super) use recursive_field::analyze_expression;
+pub(super) use recursive_field::check_monomial_obstruction;
+pub(super) use recursive_field::check_normal_obstruction;
+pub(super) use recursive_field::check_relative_obstruction;
+pub(super) use recursive_field::reduce_expression;
 pub(super) use residue_obstruction::logarithmic_integral;
 pub(super) use residue_obstruction::nonconstant_residue;
 
@@ -122,11 +126,13 @@ pub(super) fn integrate_mixed_hyperexponential(
 ) -> Option<NodeId> {
     integrate_mixed_radical(cx, functions, f, x)
         .or_else(|| analyze_algebraic_primitive(cx, functions, f, x)?.ok())
-        .or_else(|| match analyze_explicit(cx, functions, f, x, false)? {
-            | ExplicitAnalysis::Solved(primitive) => Some(primitive),
-            | ExplicitAnalysis::Obstruction(_)
-            | ExplicitAnalysis::PlaneObstruction(_)
-            | ExplicitAnalysis::Partial { .. } => None,
+        .or_else(|| {
+            match analyze_explicit(cx, functions, f, x, false)? {
+                | ExplicitAnalysis::Solved(primitive) => Some(primitive),
+                | ExplicitAnalysis::Obstruction(_)
+                | ExplicitAnalysis::PlaneObstruction(_)
+                | ExplicitAnalysis::Partial { .. } => None,
+            }
         })
 }
 

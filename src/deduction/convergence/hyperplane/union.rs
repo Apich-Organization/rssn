@@ -1,16 +1,28 @@
 //! Finite unions of certified singular supports and their tube estimates.
 
-use num_traits::{Signed, Zero};
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{
-    AnalyticExpr, Arc, Context, ConvergenceClaim, Op, Rational, Replay, ratios, tails,
-};
+use super::super::AnalyticExpr;
+use super::super::Arc;
+use super::super::Context;
+use super::super::ConvergenceClaim;
+use super::super::Op;
+use super::super::Rational;
+use super::super::Replay;
+use super::super::ratios;
+use super::super::tails;
+use super::AffineNullHyperplane;
+use super::AmplitudeProof;
+use super::HyperplaneProof;
+use super::NullChart;
 use super::arrangement::ArrangementProof;
-use super::normal_crossing::{NormalCrossingProof, PolynomialChart};
-use super::{
-    AffineNullHyperplane, AmplitudeProof, HyperplaneProof, NullChart, compact_axes, finite_parts,
-    positive_power_upper, q,
-};
+use super::compact_axes;
+use super::finite_parts;
+use super::normal_crossing::NormalCrossingProof;
+use super::normal_crossing::PolynomialChart;
+use super::positive_power_upper;
+use super::q;
 use crate::deduction::MeasureRegion;
 
 const MAX_SUMMANDS: usize = 16;
@@ -29,7 +41,10 @@ enum TermProof {
 }
 
 impl JointSingularProof {
-    pub(in super::super) fn derive(context: &Context, source: &ConvergenceClaim) -> Option<Self> {
+    pub(in super::super) fn derive(
+        context: &Context,
+        source: &ConvergenceClaim,
+    ) -> Option<Self> {
         Self::derive_on(context, source, None)
     }
 
@@ -92,32 +107,36 @@ impl JointSingularProof {
             && expected
                 .into_iter()
                 .zip(&self.terms)
-                .all(|(expression, term)| match term {
-                    TermProof::Singular(proof) => {
-                        let mut statement = source.clone();
-                        statement.expression = Arc::clone(expression);
-                        proof.check(context, &statement, replay)
+                .all(|(expression, term)| {
+                    match term {
+                        | TermProof::Singular(proof) => {
+                            let mut statement = source.clone();
+                            statement.expression = Arc::clone(expression);
+                            proof.check(context, &statement, replay)
+                        },
+                        | TermProof::Arrangement(proof) => {
+                            let mut statement = source.clone();
+                            statement.expression = Arc::clone(expression);
+                            proof.check(context, &statement, replay)
+                        },
+                        | TermProof::NormalCrossing(proof) => {
+                            let mut statement = source.clone();
+                            statement.expression = Arc::clone(expression);
+                            proof.check(context, &statement, region, replay)
+                        },
+                        | TermProof::Bounded(proof) => {
+                            proof.check(context, source, expression, replay)
+                        },
                     }
-                    TermProof::Arrangement(proof) => {
-                        let mut statement = source.clone();
-                        statement.expression = Arc::clone(expression);
-                        proof.check(context, &statement, replay)
-                    }
-                    TermProof::NormalCrossing(proof) => {
-                        let mut statement = source.clone();
-                        statement.expression = Arc::clone(expression);
-                        proof.check(context, &statement, region, replay)
-                    }
-                    TermProof::Bounded(proof) => proof.check(context, source, expression, replay),
                 })
     }
 
     pub(in super::super) fn charts(&self) -> impl Iterator<Item = &NullChart> {
         self.terms.iter().flat_map(|term| {
             let charts = match term {
-                TermProof::Singular(proof) => std::slice::from_ref(proof.chart()),
-                TermProof::Arrangement(proof) => proof.charts(),
-                TermProof::NormalCrossing(_) | TermProof::Bounded(_) => &[],
+                | TermProof::Singular(proof) => std::slice::from_ref(proof.chart()),
+                | TermProof::Arrangement(proof) => proof.charts(),
+                | TermProof::NormalCrossing(_) | TermProof::Bounded(_) => &[],
             };
             charts.iter()
         })
@@ -126,9 +145,11 @@ impl JointSingularProof {
     pub(in super::super) fn polynomial_charts(&self) -> impl Iterator<Item = &PolynomialChart> {
         self.terms
             .iter()
-            .filter_map(|term| match term {
-                TermProof::NormalCrossing(proof) => Some(proof.charts()),
-                _ => None,
+            .filter_map(|term| {
+                match term {
+                    | TermProof::NormalCrossing(proof) => Some(proof.charts()),
+                    | _ => None,
+                }
             })
             .flatten()
     }
@@ -137,20 +158,24 @@ impl JointSingularProof {
         if self.charts().count() != 1 || self.polynomial_charts().next().is_some() {
             return None;
         }
-        self.terms.iter().find_map(|term| match term {
-            TermProof::Singular(proof) => proof.hyperplane(),
-            _ => None,
+        self.terms.iter().find_map(|term| {
+            match term {
+                | TermProof::Singular(proof) => proof.hyperplane(),
+                | _ => None,
+            }
         })
     }
 
     pub(in super::super) fn max_rank(&self) -> Option<usize> {
         self.terms
             .iter()
-            .filter_map(|term| match term {
-                TermProof::Singular(_) => Some(1),
-                TermProof::Arrangement(proof) => Some(proof.max_rank()),
-                TermProof::NormalCrossing(proof) => Some(proof.max_rank()),
-                TermProof::Bounded(_) => None,
+            .filter_map(|term| {
+                match term {
+                    | TermProof::Singular(_) => Some(1),
+                    | TermProof::Arrangement(proof) => Some(proof.max_rank()),
+                    | TermProof::NormalCrossing(proof) => Some(proof.max_rank()),
+                    | TermProof::Bounded(_) => None,
+                }
             })
             .max()
     }
@@ -161,11 +186,13 @@ impl JointSingularProof {
     ) -> Option<Rational> {
         self.terms
             .iter()
-            .map(|term| match term {
-                TermProof::Singular(proof) => proof.quantitative_bound(source),
-                TermProof::Arrangement(proof) => proof.quantitative_bound(source),
-                TermProof::NormalCrossing(proof) => proof.quantitative_bound(source),
-                TermProof::Bounded(proof) => Some(proof.bound()? * mass(source, None)?),
+            .map(|term| {
+                match term {
+                    | TermProof::Singular(proof) => proof.quantitative_bound(source),
+                    | TermProof::Arrangement(proof) => proof.quantitative_bound(source),
+                    | TermProof::NormalCrossing(proof) => proof.quantitative_bound(source),
+                    | TermProof::Bounded(proof) => Some(proof.bound()? * mass(source, None)?),
+                }
             })
             .sum()
     }
@@ -206,35 +233,41 @@ impl JointSingularProof {
         let local_mass = self
             .terms
             .iter()
-            .filter_map(|term| match term {
-                TermProof::NormalCrossing(proof) => Some(proof.tube_mass(source, radius)),
-                _ => None,
+            .filter_map(|term| {
+                match term {
+                    | TermProof::NormalCrossing(proof) => Some(proof.tube_mass(source, radius)),
+                    | _ => None,
+                }
             })
             .sum::<Option<Rational>>()?;
         let chart_mass = chart_mass + local_mass;
         let cut = positive_power_upper(radius, &q(2).recip())?;
         self.terms
             .iter()
-            .map(|term| match term {
-                TermProof::Arrangement(proof) => proof.restricted_bound(source, &chart_mass),
-                TermProof::NormalCrossing(proof) => proof.restricted_bound(source, &chart_mass),
-                TermProof::Bounded(proof) => Some(proof.bound()? * &chart_mass),
-                TermProof::Singular(proof) if !proof.order.is_negative() => {
-                    let size = proof.level_magnitude(&finite_parts(source)?)?;
-                    Some(
-                        proof.numerical_multiplier()?
-                            * positive_power_upper(&size, &proof.order)?
-                            * &chart_mass,
-                    )
-                }
-                TermProof::Singular(proof) => {
-                    // The part close to this term's own chart is controlled by
-                    // its local power integral. On the remaining part, the
-                    // level is separated from zero by cut regardless of which
-                    // other chart contributed to the union.
-                    let near = proof.tube_bound(source, &cut)?;
-                    let inverse_power = positive_power_upper(&cut.recip(), &(-&proof.order))?;
-                    Some(near + proof.numerical_multiplier()? * inverse_power * &chart_mass)
+            .map(|term| {
+                match term {
+                    | TermProof::Arrangement(proof) => proof.restricted_bound(source, &chart_mass),
+                    | TermProof::NormalCrossing(proof) => {
+                        proof.restricted_bound(source, &chart_mass)
+                    },
+                    | TermProof::Bounded(proof) => Some(proof.bound()? * &chart_mass),
+                    | TermProof::Singular(proof) if !proof.order.is_negative() => {
+                        let size = proof.level_magnitude(&finite_parts(source)?)?;
+                        Some(
+                            proof.numerical_multiplier()?
+                                * positive_power_upper(&size, &proof.order)?
+                                * &chart_mass,
+                        )
+                    },
+                    | TermProof::Singular(proof) => {
+                        // The part close to this term's own chart is controlled by
+                        // its local power integral. On the remaining part, the
+                        // level is separated from zero by cut regardless of which
+                        // other chart contributed to the union.
+                        let near = proof.tube_bound(source, &cut)?;
+                        let inverse_power = positive_power_upper(&cut.recip(), &(-&proof.order))?;
+                        Some(near + proof.numerical_multiplier()? * inverse_power * &chart_mass)
+                    },
                 }
             })
             .sum()
@@ -247,19 +280,19 @@ fn summands(source: &Arc<AnalyticExpr>) -> Option<Vec<&Arc<AnalyticExpr>>> {
     while let Some(term) = pending.pop() {
         if let AnalyticExpr::Primitive(operation, arguments) = term.as_ref() {
             match (operation, arguments.as_slice()) {
-                (Op::Add, _) => {
+                | (Op::Add, _) => {
                     pending.extend(arguments.iter().rev());
                     continue;
-                }
-                (Op::Subtract, [a, b]) => {
+                },
+                | (Op::Subtract, [a, b]) => {
                     pending.extend([b, a]);
                     continue;
-                }
-                (Op::Negate, [arg]) => {
+                },
+                | (Op::Negate, [arg]) => {
                     pending.push(arg);
                     continue;
-                }
-                _ => {}
+                },
+                | _ => {},
             }
         }
         if result.len() >= MAX_SUMMANDS {
@@ -270,7 +303,10 @@ fn summands(source: &Arc<AnalyticExpr>) -> Option<Vec<&Arc<AnalyticExpr>>> {
     Some(result)
 }
 
-fn mass(source: &ConvergenceClaim, skip_axis: Option<usize>) -> Option<Rational> {
+fn mass(
+    source: &ConvergenceClaim,
+    skip_axis: Option<usize>,
+) -> Option<Rational> {
     let parts = finite_parts(source)?;
     let weights = ratios(source, true)?;
     parts

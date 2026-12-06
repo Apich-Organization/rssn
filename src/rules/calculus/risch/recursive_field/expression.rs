@@ -1,21 +1,40 @@
 //! Lowers graph branches into one recursive presentation and projects a
 //! verified reduction back onto the same branches.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use num_traits::ToPrimitive as _;
 
+use crate::graph::Cx;
+use crate::graph::Facts;
+use crate::graph::Graph;
+use crate::graph::NodeId;
+use crate::graph::Number;
 use crate::graph::op::core;
-use crate::graph::{Cx, Facts, Graph, NodeId, Number};
-use crate::rules::calculus::risch::{elem::Coeff, product, sum};
-use crate::rules::calculus::{integrate::Functions, poly_eval, trager};
+use crate::rules::calculus::integrate::Functions;
+use crate::rules::calculus::poly_eval;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::product;
+use crate::rules::calculus::risch::sum;
+use crate::rules::calculus::trager;
 
-use super::constants::{RealRoot, Seeds};
+use super::Field;
+use super::Form;
+use super::Layer;
+use super::Value;
+use super::constants::RealRoot;
+use super::constants::Seeds;
 use super::mapping::DifferentialMap;
-use super::obstruction::{
-    MonomialObstruction, NormalObstruction, PrincipalWitness, RelativePrincipalObstruction,
-};
-use super::{Field, Form, Layer, Value, normal, polar_rde, relative_residue, residues, system};
+use super::normal;
+use super::obstruction::MonomialObstruction;
+use super::obstruction::NormalObstruction;
+use super::obstruction::PrincipalWitness;
+use super::obstruction::RelativePrincipalObstruction;
+use super::polar_rde;
+use super::relative_residue;
+use super::residues;
+use super::system;
 
 pub(in crate::rules::calculus) enum TowerAnalysis {
     Reduced { primitive: NodeId, residual: NodeId },
@@ -90,13 +109,17 @@ struct LocalReduction {
 impl LocalReduction {
     fn prepare(value: &Value) -> Self {
         match value.0 {
-            | Form::Algebraic { .. } => Self {
-                normal: None,
-                relative: relative_residue::reduce(value).ok().flatten(),
+            | Form::Algebraic { .. } => {
+                Self {
+                    normal: None,
+                    relative: relative_residue::reduce(value).ok().flatten(),
+                }
             },
-            | _ => Self {
-                normal: normal::reduce(value).ok().flatten(),
-                relative: None,
+            | _ => {
+                Self {
+                    normal: normal::reduce(value).ok().flatten(),
+                    relative: None,
+                }
             },
         }
     }
@@ -150,21 +173,24 @@ fn try_relative_divisor(
         || (Value::zero(), value.clone()),
         |normal| (normal.exact.clone(), normal.remainder.clone()),
     );
-    use super::relative_residue::divisor::{ResultKind, multi};
+    use super::relative_residue::divisor::ResultKind;
+    use super::relative_residue::divisor::multi;
     if let Some(result) = super::relative_residue::divisor::analyze(&remainder)
         .ok()
         .flatten()
     {
         return match result {
-            | ResultKind::Obstruction(proof) => Some(TowerAnalysis::Relative(Box::new(
-                RelativePrincipalObstruction::new(
-                    value,
-                    exact,
-                    remainder,
-                    PrincipalWitness::Rational(proof),
-                )
-                .ok()?,
-            ))),
+            | ResultKind::Obstruction(proof) => {
+                Some(TowerAnalysis::Relative(Box::new(
+                    RelativePrincipalObstruction::new(
+                        value,
+                        exact,
+                        remainder,
+                        PrincipalWitness::Rational(proof),
+                    )
+                    .ok()?,
+                )))
+            },
             | ResultKind::Principal {
                 logarithm,
                 argument,
@@ -187,15 +213,17 @@ fn try_relative_divisor(
         };
     }
     match multi::analyze(&remainder).ok()?? {
-        | multi::Decision::Obstruction(proof) => Some(TowerAnalysis::Relative(Box::new(
-            RelativePrincipalObstruction::new(
-                value,
-                exact,
-                remainder,
-                PrincipalWitness::Extended(proof),
-            )
-            .ok()?,
-        ))),
+        | multi::Decision::Obstruction(proof) => {
+            Some(TowerAnalysis::Relative(Box::new(
+                RelativePrincipalObstruction::new(
+                    value,
+                    exact,
+                    remainder,
+                    PrincipalWitness::Extended(proof),
+                )
+                .ok()?,
+            )))
+        },
         | multi::Decision::Principal {
             constant_field,
             modulus,
@@ -216,9 +244,11 @@ fn try_relative_divisor(
             let value = embedding.apply(value).ok()?;
             let logs = logarithms
                 .into_iter()
-                .map(|term| residues::Logarithm {
-                    weight: term.coefficient,
-                    argument: term.argument,
+                .map(|term| {
+                    residues::Logarithm {
+                        weight: term.coefficient,
+                        argument: term.argument,
+                    }
                 })
                 .collect();
             let reduction = Reduction {
@@ -453,10 +483,12 @@ impl SourceDomain {
             let image = map.apply(&constants.generator().ok()?).ok()?;
             match image.0 {
                 | Form::Rational(r) => vec![r],
-                | Form::Algebraic { coefficients, .. } => coefficients
-                    .iter()
-                    .map(Value::as_q)
-                    .collect::<Option<Vec<_>>>()?,
+                | Form::Algebraic { coefficients, .. } => {
+                    coefficients
+                        .iter()
+                        .map(Value::as_q)
+                        .collect::<Option<Vec<_>>>()?
+                },
                 | _ => return None,
             }
         };
@@ -829,12 +861,16 @@ impl Lower<'_> {
                 });
         }
         match (op, args.as_slice()) {
-            | (core::ADD, _) => args.iter().try_fold(Value::zero(), |value, &term| {
-                value.sum(&self.read(term, depth)?).ok()
-            }),
-            | (core::MUL, _) => args.iter().try_fold(Value::one(), |value, &term| {
-                value.product(&self.read(term, depth)?).ok()
-            }),
+            | (core::ADD, _) => {
+                args.iter().try_fold(Value::zero(), |value, &term| {
+                    value.sum(&self.read(term, depth)?).ok()
+                })
+            },
+            | (core::MUL, _) => {
+                args.iter().try_fold(Value::one(), |value, &term| {
+                    value.product(&self.read(term, depth)?).ok()
+                })
+            },
             | (core::POW, &[base, exponent]) => {
                 let power = self.graph.number_of(exponent)?.to_i64()?;
                 if power.unsigned_abs() > 128 {
@@ -1010,7 +1046,8 @@ fn render_polynomial(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{Engine, Env};
+    use crate::graph::Engine;
+    use crate::graph::Env;
 
     #[test]
     fn graph_branch_roundtrip_preserves_a_nested_normal_pole() {

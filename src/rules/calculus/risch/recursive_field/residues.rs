@@ -3,8 +3,15 @@
 //! for an annihilating polynomial. A failed operation has no implication
 //! about the integrand's elementarity.
 
+use super::Exact;
+use super::FieldError;
+use super::Polynomial;
+use super::Q;
+use super::Value;
+use super::check_polynomial;
+use super::checkpoint;
 use super::normal::NormalPole;
-use super::{Exact, FieldError, Polynomial, Q, Value, check_polynomial, checkpoint, poly};
+use super::poly;
 use crate::rules::calculus::risch::elem::Coeff;
 use crate::rules::poly::univariate;
 
@@ -219,7 +226,9 @@ pub(super) fn split_logarithms(
     poles: &[NormalPole],
     max_degree: usize,
 ) -> Exact<Option<SplitLogarithms>> {
-    use super::{Field, Form, Layer};
+    use super::Field;
+    use super::Form;
+    use super::Layer;
     let constants = field.constant_field();
     let old_modulus = match constants.0.as_ref() {
         | Layer::Rationals => vec![Q::zero(), Q::one()],
@@ -227,11 +236,13 @@ pub(super) fn split_logarithms(
             defining,
             number_field: true,
             ..
-        } => defining
-            .iter()
-            .map(Value::as_q)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(FieldError::InvalidRelation)?,
+        } => {
+            defining
+                .iter()
+                .map(Value::as_q)
+                .collect::<Option<Vec<_>>>()
+                .ok_or(FieldError::InvalidRelation)?
+        },
         | _ => return Err(FieldError::InvalidRelation),
     };
     let mut equations = Vec::new();
@@ -243,12 +254,14 @@ pub(super) fn split_logarithms(
         let coefficients = witness
             .relation
             .iter()
-            .map(|value| match &value.0 {
-                | Form::Rational(r) => Some(vec![r.clone()]),
-                | Form::Algebraic { field, coefficients } if *field == constants => {
-                    coefficients.iter().map(Value::as_q).collect()
-                },
-                | _ => None,
+            .map(|value| {
+                match &value.0 {
+                    | Form::Rational(r) => Some(vec![r.clone()]),
+                    | Form::Algebraic { field, coefficients } if *field == constants => {
+                        coefficients.iter().map(Value::as_q).collect()
+                    },
+                    | _ => None,
+                }
             })
             .collect::<Option<Vec<_>>>();
         let Some(coefficients) = coefficients else {

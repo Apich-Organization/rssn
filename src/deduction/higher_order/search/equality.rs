@@ -3,10 +3,24 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::super::syntax::{Binary, Binder, Check, CheckError, Sort, Structure, Term};
-use super::super::terms::{compare, convertible};
+use super::super::syntax::Binary;
+use super::super::syntax::Binder;
+use super::super::syntax::Check;
+use super::super::syntax::CheckError;
+use super::super::syntax::Sort;
+use super::super::syntax::Structure;
+use super::super::syntax::Term;
+use super::super::terms::compare;
+use super::super::terms::convertible;
 use super::super::verifier::Certificate;
-use super::{Application, Attempt, Fact, MAX_FACTS, MAX_REUSABLE_FACTS, Proof, Search, attempt};
+use super::Application;
+use super::Attempt;
+use super::Fact;
+use super::MAX_FACTS;
+use super::MAX_REUSABLE_FACTS;
+use super::Proof;
+use super::Search;
+use super::attempt;
 
 const MAX_EQUALITY_TERMS: usize = 128;
 
@@ -127,7 +141,12 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn classes(&mut self, nodes: &[Term], edges: &[Edge], depth: usize) -> Check<Vec<u32>> {
+    fn classes(
+        &mut self,
+        nodes: &[Term],
+        edges: &[Edge],
+        depth: usize,
+    ) -> Check<Vec<u32>> {
         let sorts = nodes
             .iter()
             .map(|term| self.kernel.types.of(term, &mut self.kernel.work, depth))
@@ -136,7 +155,12 @@ impl Search<'_> {
         (self.hint)(nodes, &sorts, &pairs, &mut self.kernel.work.steps, depth)
     }
 
-    fn guided_path(&mut self, nodes: &[Term], edges: &mut Vec<Edge>, depth: usize) -> Attempt {
+    fn guided_path(
+        &mut self,
+        nodes: &[Term],
+        edges: &mut Vec<Edge>,
+        depth: usize,
+    ) -> Attempt {
         if edges.is_empty() {
             return Ok(None);
         }
@@ -184,20 +208,25 @@ impl Search<'_> {
         Ok(None)
     }
 
-    fn structural_equality(&mut self, left: &Term, right: &Term, depth: usize) -> Attempt {
+    fn structural_equality(
+        &mut self,
+        left: &Term,
+        right: &Term,
+        depth: usize,
+    ) -> Attempt {
         match (left.structure(), right.structure()) {
-            (Structure::Binary(head, a, b), Structure::Binary(other, c, d)) if head == other => {
+            | (Structure::Binary(head, a, b), Structure::Binary(other, c, d)) if head == other => {
                 self.binary_congruence(head, left, [(a, c), (b, d)], depth)
-            }
-            (Structure::Binder(head, sort, a), Structure::Binder(other, domain, b))
+            },
+            | (Structure::Binder(head, sort, a), Structure::Binder(other, domain, b))
                 if head == other && sort == domain =>
             {
                 if head == Binder::Lambda {
                     return self.extensional(left, right, depth);
                 }
                 self.quantifier_congruence(head, sort, left, (a, b), depth)
-            }
-            _ => Ok(None),
+            },
+            | _ => Ok(None),
         }
     }
 
@@ -288,7 +317,12 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn node(&mut self, nodes: &mut Vec<Term>, term: &Term, depth: usize) -> Check<usize> {
+    fn node(
+        &mut self,
+        nodes: &mut Vec<Term>,
+        term: &Term,
+        depth: usize,
+    ) -> Check<usize> {
         for (index, candidate) in nodes.iter().enumerate() {
             if attempt(compare(candidate, term, &mut self.kernel.work, depth))?.is_some() {
                 return Ok(index);
@@ -299,7 +333,12 @@ impl Search<'_> {
         Ok(next)
     }
 
-    fn compose_path(&mut self, edges: &[Edge], relevant: &[usize], depth: usize) -> Attempt {
+    fn compose_path(
+        &mut self,
+        edges: &[Edge],
+        relevant: &[usize],
+        depth: usize,
+    ) -> Attempt {
         let mut queue = VecDeque::from([(0, None)]);
         let mut seen = [false; MAX_EQUALITY_TERMS];
         seen[0] = true;
@@ -318,10 +357,10 @@ impl Search<'_> {
                     continue;
                 }
                 let proof = match &path {
-                    Some(previous) => {
+                    | Some(previous) => {
                         Arc::new(Certificate::Transitivity(Arc::clone(previous), step))
-                    }
-                    None => step,
+                    },
+                    | None => step,
                 };
                 if next == 1 {
                     return Ok(Some(proof));

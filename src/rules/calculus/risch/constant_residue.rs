@@ -90,7 +90,10 @@ impl AlgebraicLog {
     }
 
     /// Reconstructs Trace(z*D(G)/G) in the original differential tower.
-    pub(super) fn derivative(&self, tower: &Tower) -> Option<Elem> {
+    pub(super) fn derivative(
+        &self,
+        tower: &Tower,
+    ) -> Option<Elem> {
         let rational: Vec<Q> = self.factor.iter().cloned().map(Q::from_integer).collect();
         let monic = univariate::monic(&rational);
         let traces = power_traces(&monic)?;
@@ -296,9 +299,11 @@ impl<F: Coeff> PolynomialLog<F> {
                     let row = self
                         .argument
                         .iter()
-                        .map(|column| match column.get(degree) {
-                            Some(coefficient) => render_coeff(graph, coefficient),
-                            None => Some(graph.int(0)),
+                        .map(|column| {
+                            match column.get(degree) {
+                                | Some(coefficient) => render_coeff(graph, coefficient),
+                                | None => Some(graph.int(0)),
+                            }
                         })
                         .collect::<Option<Vec<_>>>()?;
                     Some(crate::rules::calculus::poly_eval::node(graph, root, &row))
@@ -352,7 +357,10 @@ struct Extension<'field, F = Elem> {
 }
 
 impl<'field, F: Coeff> Extension<'field, F> {
-    fn new(mut coefficients: Vec<F>, modulus: Option<&'field [F]>) -> Self {
+    fn new(
+        mut coefficients: Vec<F>,
+        modulus: Option<&'field [F]>,
+    ) -> Self {
         if let Some(p) = modulus
             && let Some((_, tail)) = p.split_last()
         {
@@ -382,7 +390,10 @@ impl<'field, F: Coeff> Extension<'field, F> {
         Self::new(vec![value], None)
     }
 
-    fn common_modulus(&self, other: &Self) -> Option<&'field [F]> {
+    fn common_modulus(
+        &self,
+        other: &Self,
+    ) -> Option<&'field [F]> {
         debug_assert!(
             self.modulus.is_none() || other.modulus.is_none() || self.modulus == other.modulus
         );
@@ -410,7 +421,10 @@ impl<F: Coeff> Coeff for Extension<'_, F> {
         matches!(self.coefficients.as_slice(), [coefficient] if coefficient.is_one())
     }
 
-    fn add(&self, other: &Self) -> Self {
+    fn add(
+        &self,
+        other: &Self,
+    ) -> Self {
         Self::new(
             poly::add(&self.coefficients, &other.coefficients),
             self.common_modulus(other),
@@ -421,7 +435,10 @@ impl<F: Coeff> Coeff for Extension<'_, F> {
         Self::new(poly::neg(&self.coefficients), self.modulus)
     }
 
-    fn mul(&self, other: &Self) -> Self {
+    fn mul(
+        &self,
+        other: &Self,
+    ) -> Self {
         Self::new(
             poly::mul(&self.coefficients, &other.coefficients),
             self.common_modulus(other),
@@ -438,7 +455,10 @@ impl<F: Coeff> Coeff for Extension<'_, F> {
         Some(Self::from_base(self.coefficients.first()?.inv()?))
     }
 
-    fn pow_i(&self, exponent: i64) -> Option<Self> {
+    fn pow_i(
+        &self,
+        exponent: i64,
+    ) -> Option<Self> {
         let mut value = if exponent < 0 {
             self.inv()?
         } else {
@@ -464,13 +484,16 @@ impl<F: Coeff> Coeff for Extension<'_, F> {
 
     fn as_q(&self) -> Option<Q> {
         match self.coefficients.as_slice() {
-            [] => Some(Q::zero()),
-            [coefficient] => coefficient.as_q(),
-            _ => None,
+            | [] => Some(Q::zero()),
+            | [coefficient] => coefficient.as_q(),
+            | _ => None,
         }
     }
 
-    fn deriv(&self, tower: &Tower) -> Self {
+    fn deriv(
+        &self,
+        tower: &Tower,
+    ) -> Self {
         Self::new(
             self.coefficients.iter().map(|c| c.deriv(tower)).collect(),
             self.modulus,

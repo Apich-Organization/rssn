@@ -1,4 +1,7 @@
-use super::super::{AnalyticOperator as Op, BoxEndpoint, PremiseOrigin, RealForm};
+use super::super::AnalyticOperator as Op;
+use super::super::BoxEndpoint;
+use super::super::PremiseOrigin;
+use super::super::RealForm;
 use super::*;
 
 fn q(n: i32) -> Rational {
@@ -13,11 +16,17 @@ fn coord(i: usize) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Coordinate(i))
 }
 
-fn op(operation: Op, args: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
+fn op(
+    operation: Op,
+    args: Vec<Arc<AnalyticExpr>>,
+) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Primitive(operation, args))
 }
 
-fn axis(lo: Option<i32>, hi: Option<i32>) -> BoxAxis {
+fn axis(
+    lo: Option<i32>,
+    hi: Option<i32>,
+) -> BoxAxis {
     let close = |value| BoxEndpoint::Closed(RealForm::constant(q(value)));
     BoxAxis {
         lower: lo.map(close),
@@ -130,9 +139,11 @@ fn finite_noninteger_atoms_and_explicit_mass_contracts_give_fubini() {
 #[test]
 fn dependent_bounds_lower_to_the_triangle_and_discharge_its_domain_condition() {
     let context = Context::default();
-    let endpoint = |expression| DependentEndpoint {
-        expression,
-        closed: true,
+    let endpoint = |expression| {
+        DependentEndpoint {
+            expression,
+            closed: true,
+        }
     };
     let triangle = MeasureRegion::from_dependent_bounds(&[
         DependentInterval {
@@ -232,10 +243,7 @@ fn a_certified_bounded_density_preserves_joint_affine_null_sets() {
         ),
     );
     let scope = context.clone().assuming_predicate_from(
-        premise(MeasureContract::LebesgueDominated {
-            name,
-            density: q(3),
-        }),
+        premise(MeasureContract::LebesgueDominated { name, density: q(3) }),
         PremiseOrigin::Lexical(12),
     );
     let proof = prove(&scope, &statement, ProductIntegralTheorem::Fubini);

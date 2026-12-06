@@ -31,7 +31,10 @@ fn polynomial(coefficients: &[i64]) -> QPoly {
     coefficients.iter().copied().map(q).collect()
 }
 
-fn radical(radicand: &[i64], rank: usize) -> (Extension, RadicalBasis) {
+fn radical(
+    radicand: &[i64],
+    rank: usize,
+) -> (Extension, RadicalBasis) {
     let mut defining = vec![Vec::new(); rank + 1];
     defining[0] = radicand.iter().copied().map(|n| q(-n)).collect();
     defining[rank] = vec![q(1)];
@@ -278,11 +281,7 @@ fn analysis_preserves_a_checked_partial_when_the_residues_are_unsupported() {
         env: &Env::symbolic(),
         engine: &engine,
     };
-    let Some(TragerDecision::Partial {
-        primitive,
-        residual,
-    }) = analyze(&mut cx, f, x)
-    else {
+    let Some(TragerDecision::Partial { primitive, residual }) = analyze(&mut cx, f, x) else {
         panic!("expected a checked Hermite reduction");
     };
     let derivative = super::super::derivative(cx.graph, primitive, x).unwrap();

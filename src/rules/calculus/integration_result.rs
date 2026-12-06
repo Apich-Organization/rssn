@@ -48,13 +48,17 @@ impl<T> IntegrationDecision<T> {
         mut f: impl FnMut(T) -> U,
     ) -> IntegrationDecision<U> {
         match self {
-            | Self::Solved { primitive, kind } => IntegrationDecision::Solved {
-                primitive: f(primitive),
-                kind,
+            | Self::Solved { primitive, kind } => {
+                IntegrationDecision::Solved {
+                    primitive: f(primitive),
+                    kind,
+                }
             },
-            | Self::Partial { primitive, residual } => IntegrationDecision::Partial {
-                primitive: f(primitive),
-                residual: f(residual),
+            | Self::Partial { primitive, residual } => {
+                IntegrationDecision::Partial {
+                    primitive: f(primitive),
+                    residual: f(residual),
+                }
             },
             | Self::ProvenObstruction { scope, certificate } => {
                 IntegrationDecision::ProvenObstruction { scope, certificate }

@@ -116,8 +116,8 @@ pub(super) fn render_polynomial<F: Coeff>(
     for index in chart.indices {
         crate::cancellation::checkpoint().ok()?;
         let root = match chart.parameter.as_slice() {
-            [offset, scale] => graph.num(Number::rat(Q::new(-offset.clone(), scale.clone()))),
-            _ => rootof::make(graph, &chart.parameter, index)?,
+            | [offset, scale] => graph.num(Number::rat(Q::new(-offset.clone(), scale.clone()))),
+            | _ => rootof::make(graph, &chart.parameter, index)?,
         };
         let u = coordinate(graph, generator, root, &[real_part.clone()], render_coeff)?;
         let w = coordinate(
@@ -181,7 +181,11 @@ fn substitute<'a, F: Coeff>(
 }
 
 /// All angular terms have the form atan(β*polynomial).
-fn rectify<F: Coeff>(a: &[F], b: &[F], w: &F) -> Option<Vec<Vec<F>>> {
+fn rectify<F: Coeff>(
+    a: &[F],
+    b: &[F],
+    w: &F,
+) -> Option<Vec<Vec<F>>> {
     let mut output = Vec::new();
     if a.is_empty() || b.is_empty() {
         return Some(output);

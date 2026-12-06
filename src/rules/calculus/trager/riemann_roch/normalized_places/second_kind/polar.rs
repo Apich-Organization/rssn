@@ -8,16 +8,33 @@
     reason = "the indices are bounded by checked Laurent and sparse matrix dimensions"
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::kernels::sparse_exact::{self, Rationals, Solution, SparseMat};
+use crate::kernels::sparse_exact::Rationals;
+use crate::kernels::sparse_exact::Solution;
+use crate::kernels::sparse_exact::SparseMat;
+use crate::kernels::sparse_exact::{
+    self,
+};
 use crate::rules::poly::univariate as poly;
 
 use super::super::super::trace_envelope::TraceEnvelope;
-use super::super::{BasePlace, Fiber, LaurentJet, LocalBudget, jets};
-use super::{Budget, Curve, Element, Q, Stop, checkpoint, rational};
+use super::super::BasePlace;
+use super::super::Fiber;
+use super::super::LaurentJet;
+use super::super::LocalBudget;
+use super::super::jets;
+use super::Budget;
+use super::Curve;
+use super::Element;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
+use super::rational;
 
 struct FiberParts {
     fiber: Fiber,

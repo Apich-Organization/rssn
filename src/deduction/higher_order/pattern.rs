@@ -15,7 +15,10 @@ pub(super) fn marker(index: usize) -> Check<Term> {
     Ok(Term::Parameter(u32::MAX.saturating_sub(index)))
 }
 
-fn metavariable(term: &Term, sorts: &[Sort]) -> Option<usize> {
+fn metavariable(
+    term: &Term,
+    sorts: &[Sort],
+) -> Option<usize> {
     let Term::Parameter(index) = term else {
         return None;
     };
@@ -37,18 +40,22 @@ pub(super) fn might_match(
         return Ok(true);
     }
     Ok(match (pattern, target) {
-        (Term::Apply(pattern, _), Term::Apply(target, _)) => {
+        | (Term::Apply(pattern, _), Term::Apply(target, _)) => {
             might_match(pattern, target, sorts, work, depth)?
-        }
-        (Term::Constant(a), Term::Constant(b)) => a == b,
-        (Term::Parameter(a), Term::Parameter(b))
+        },
+        | (Term::Constant(a), Term::Constant(b)) => a == b,
+        | (Term::Parameter(a), Term::Parameter(b))
         | (Term::Eigen(a), Term::Eigen(b))
         | (Term::Bound(a), Term::Bound(b)) => a == b,
-        (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+        | (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
     })
 }
 
-fn application_pattern(pattern: &Term, sorts: &[Sort], scope: u32) -> Option<(usize, Vec<u32>)> {
+fn application_pattern(
+    pattern: &Term,
+    sorts: &[Sort],
+    scope: u32,
+) -> Option<(usize, Vec<u32>)> {
     let mut operands = Vec::new();
     let mut head = pattern;
     while let Term::Apply(function, operand) = head {
@@ -155,7 +162,13 @@ struct Matcher<'a> {
 }
 
 impl Matcher<'_> {
-    fn matches(&mut self, pattern: &Term, target: &Term, scope: u32, depth: usize) -> Check<()> {
+    fn matches(
+        &mut self,
+        pattern: &Term,
+        target: &Term,
+        scope: u32,
+        depth: usize,
+    ) -> Check<()> {
         let depth = self.work.spend(depth)?;
         if let Some((index, operands)) = application_pattern(pattern, self.sorts, scope) {
             let witness = function_witness(
@@ -174,17 +187,17 @@ impl Matcher<'_> {
             return Ok(());
         }
         match (pattern, target) {
-            (Term::Constant(a), Term::Constant(b)) if a == b => Ok(()),
-            (Term::Parameter(a), Term::Parameter(b))
+            | (Term::Constant(a), Term::Constant(b)) if a == b => Ok(()),
+            | (Term::Parameter(a), Term::Parameter(b))
             | (Term::Bound(a), Term::Bound(b))
             | (Term::Eigen(a), Term::Eigen(b))
                 if a == b =>
             {
                 Ok(())
-            }
-            (Term::Truth, Term::Truth) | (Term::Falsehood, Term::Falsehood) => Ok(()),
-            (Term::Real(a), Term::Real(b)) if a == b => Ok(()),
-            (Term::Apply(a, b), Term::Apply(c, d))
+            },
+            | (Term::Truth, Term::Truth) | (Term::Falsehood, Term::Falsehood) => Ok(()),
+            | (Term::Real(a), Term::Real(b)) if a == b => Ok(()),
+            | (Term::Apply(a, b), Term::Apply(c, d))
             | (Term::Equal(a, b), Term::Equal(c, d))
             | (Term::Implies(a, b), Term::Implies(c, d))
             | (Term::And(a, b), Term::And(c, d))
@@ -195,14 +208,14 @@ impl Matcher<'_> {
             | (Term::LessEqual(a, b), Term::LessEqual(c, d)) => {
                 self.matches(a, c, scope, depth)?;
                 self.matches(b, d, scope, depth)
-            }
-            (Term::Lambda(a, b), Term::Lambda(c, d))
+            },
+            | (Term::Lambda(a, b), Term::Lambda(c, d))
             | (Term::Forall(a, b), Term::Forall(c, d))
             | (Term::Exists(a, b), Term::Exists(c, d)) => {
                 same_sort(a, c, self.work, depth)?;
                 self.matches(b, d, scope + 1, depth)
-            }
-            _ => Err(CheckError::Rule),
+            },
+            | _ => Err(CheckError::Rule),
         }
     }
 }

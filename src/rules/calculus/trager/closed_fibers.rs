@@ -95,7 +95,10 @@ pub(super) fn find_logarithm(
 
 /// A coprime partition of the possible residue support. Over each block
 /// every coordinate denominator either vanishes everywhere or nowhere.
-fn support_partition(basis: &RadicalBasis, coefficients: &[Frac]) -> Option<Vec<QPoly>> {
+fn support_partition(
+    basis: &RadicalBasis,
+    coefficients: &[Frac],
+) -> Option<Vec<QPoly>> {
     let mut supports = Vec::<QPoly>::new();
     for (index, coefficient) in coefficients.iter().enumerate() {
         if coefficient.is_zero() {
@@ -338,7 +341,11 @@ fn basis_jets(
         .collect()
 }
 
-fn mult_jet(algebra: &FiberAlgebra, a: &[QPoly], b: &[QPoly]) -> Option<Vec<QPoly>> {
+fn mult_jet(
+    algebra: &FiberAlgebra,
+    a: &[QPoly],
+    b: &[QPoly],
+) -> Option<Vec<QPoly>> {
     let mut result = Vec::with_capacity(a.len());
     for k in 0..a.len() {
         let mut term = QPoly::new();
@@ -352,7 +359,11 @@ fn mult_jet(algebra: &FiberAlgebra, a: &[QPoly], b: &[QPoly]) -> Option<Vec<QPol
 }
 
 /// Coefficients from the identity `H*S' = exponent*H'*S` with H(0)=1.
-fn power_jet(algebra: &FiberAlgebra, h: &[QPoly], exponent: &BigRational) -> Option<Vec<QPoly>> {
+fn power_jet(
+    algebra: &FiberAlgebra,
+    h: &[QPoly],
+    exponent: &BigRational,
+) -> Option<Vec<QPoly>> {
     let mut result = vec![vec![BigRational::one()]];
     for k in 1..h.len() {
         let mut coefficient = QPoly::new();

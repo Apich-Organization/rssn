@@ -1,4 +1,5 @@
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 
 use super::super::super::reduction::Budget;
 use super::super::Frac;

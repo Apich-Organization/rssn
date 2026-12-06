@@ -3,12 +3,21 @@
 //! the joint coefficient equations. The same constant coordinates occur
 //! in all polynomial, Laurent and ordinary residue conditions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::super::arithmetic::fraction_coordinates;
 use super::super::normal;
 use super::super::poly;
-use super::{Exact, Field, FieldError, MAX_WIDTH, Monomial, Q, System, Value, checkpoint};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::MAX_WIDTH;
+use super::Monomial;
+use super::Q;
+use super::System;
+use super::Value;
+use super::checkpoint;
 use crate::rules::calculus::risch::elem::Coeff;
 
 struct Part {

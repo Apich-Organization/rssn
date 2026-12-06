@@ -15,7 +15,10 @@ use rssn::deduction::higher_order::check;
 use rssn::deduction::higher_order::check_with_support;
 use rssn::deduction::higher_order::prove;
 
-fn proof(theory: &Theory, goal: &Goal) -> Arc<Certificate> {
+fn proof(
+    theory: &Theory,
+    goal: &Goal,
+) -> Arc<Certificate> {
     let answer = prove(theory, goal, Limits::default()).unwrap();
     let SearchResult::Proven(certificate) = answer else {
         panic!("expected a proof, got {answer:?}")
@@ -845,7 +848,11 @@ fn substitution_can_use_a_function_equality_proved_by_extensionality() {
     );
 }
 
-fn register_function_alias(theory: &mut Theory, point: &Sort, name: &str) {
+fn register_function_alias(
+    theory: &mut Theory,
+    point: &Sort,
+    name: &str,
+) {
     let function = Sort::arrow(point.clone(), point.clone());
     let witness = Term::lambda(point.clone(), Term::Eigen(0).apply(Term::Bound(0)));
     let instance = Term::exists(

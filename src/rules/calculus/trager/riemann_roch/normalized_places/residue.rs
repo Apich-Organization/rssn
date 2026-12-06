@@ -13,11 +13,23 @@ use num_integer::Integer;
 use num_traits::One;
 use num_traits::Zero;
 
-use crate::kernels::sparse_exact::{self, Rationals, Solution, SparseMat};
+use crate::kernels::sparse_exact::Rationals;
+use crate::kernels::sparse_exact::Solution;
+use crate::kernels::sparse_exact::SparseMat;
+use crate::kernels::sparse_exact::{
+    self,
+};
 use crate::rules::poly::univariate as poly;
 
-use super::super::coefficients::{Coefficients, Polynomials, trim};
-use super::{LocalBudget, Number, NumberField, Q, Stop, checkpoint};
+use super::super::coefficients::Coefficients;
+use super::super::coefficients::Polynomials;
+use super::super::coefficients::trim;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 
 pub(super) struct Embedding {
     pub(super) field: NumberField,
@@ -135,10 +147,12 @@ pub(super) fn closed_points(
             .unwrap_or_else(Q::zero);
         return Ok(roots
             .into_iter()
-            .map(|(field, root)| Embedding {
-                previous_generator: field.embed(previous_generator.clone()),
-                field,
-                root,
+            .map(|(field, root)| {
+                Embedding {
+                    previous_generator: field.embed(previous_generator.clone()),
+                    field,
+                    root,
+                }
             })
             .collect());
     }

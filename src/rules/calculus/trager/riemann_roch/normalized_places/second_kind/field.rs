@@ -9,11 +9,18 @@
     reason = "the indices are bounded by checked polynomial degrees and exact subset limits"
 )]
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use crate::rules::poly::univariate::{self as poly, QPoly};
+use crate::rules::poly::univariate::QPoly;
+use crate::rules::poly::univariate::{
+    self as poly,
+};
 
-use super::{Curve, Q, Stop, checkpoint};
+use super::Curve;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Proof {
@@ -77,14 +84,17 @@ impl FieldProof {
             return Err(Stop::Budget);
         }
         match self.0 {
-            Proof::SmoothPlane => Ok(curve.plane_model().is_some()),
-            Proof::Specialization(x) => Ok(specializes_irreducibly(defining, x)? == Some(true)),
-            Proof::Kronecker => Ok(!reducible_by_kronecker(defining, limit)?),
+            | Proof::SmoothPlane => Ok(curve.plane_model().is_some()),
+            | Proof::Specialization(x) => Ok(specializes_irreducibly(defining, x)? == Some(true)),
+            | Proof::Kronecker => Ok(!reducible_by_kronecker(defining, limit)?),
         }
     }
 }
 
-fn specializes_irreducibly(defining: &[QPoly], x: i64) -> Result<Option<bool>, Stop> {
+fn specializes_irreducibly(
+    defining: &[QPoly],
+    x: i64,
+) -> Result<Option<bool>, Stop> {
     checkpoint()?;
     let x = Q::from_integer(x.into());
     let specialized: Vec<_> = defining
@@ -97,7 +107,10 @@ fn specializes_irreducibly(defining: &[QPoly], x: i64) -> Result<Option<bool>, S
         .map(|(_, factors)| matches!(factors.as_slice(),[(only,1)] if only.len()==defining.len())))
 }
 
-fn reducible_by_kronecker(defining: &[QPoly], limit: usize) -> Result<bool, Stop> {
+fn reducible_by_kronecker(
+    defining: &[QPoly],
+    limit: usize,
+) -> Result<bool, Stop> {
     checkpoint()?;
     let degree_y = defining.len().checked_sub(1).ok_or(Stop::Unsupported)?;
     let stride = defining

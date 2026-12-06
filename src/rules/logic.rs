@@ -292,14 +292,22 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::PREDICATE)
         .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
         .doc("Whether the identified real binary function is measurable and absolutely Lebesgue integrable on the plane."))?;
-    let measure_sigma_finite = i.op(OpDescriptor::new("assumption_measure_sigma_finite", Arity::Fixed(1))
-        .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
-        .doc("Whether the identified positive Borel measure is sigma-finite."))?;
-    let measure_mass_at_most = i.op(OpDescriptor::new("assumption_measure_mass_at_most", Arity::Fixed(2))
-        .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
-        .doc("Whether a positive Borel measure has total mass bounded by an exact nonnegative number."))?;
+    let measure_sigma_finite = i.op(OpDescriptor::new(
+        "assumption_measure_sigma_finite",
+        Arity::Fixed(1),
+    )
+    .flags(OpFlags::PREDICATE)
+    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .doc("Whether the identified positive Borel measure is sigma-finite."))?;
+    let measure_mass_at_most = i.op(OpDescriptor::new(
+        "assumption_measure_mass_at_most",
+        Arity::Fixed(2),
+    )
+    .flags(OpFlags::PREDICATE)
+    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .doc(
+        "Whether a positive Borel measure has total mass bounded by an exact nonnegative number.",
+    ))?;
     let measure_lebesgue_dominated = i.op(OpDescriptor::new("assumption_measure_lebesgue_dominated", Arity::Fixed(2))
         .flags(OpFlags::PREDICATE)
         .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
@@ -318,7 +326,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         (geometric, LogicalForm::GeometricMajorant),
         (measure_sigma_finite, LogicalForm::MeasureSigmaFinite),
         (measure_mass_at_most, LogicalForm::MeasureMassAtMost),
-        (measure_lebesgue_dominated, LogicalForm::MeasureLebesgueDominated),
+        (
+            measure_lebesgue_dominated,
+            LogicalForm::MeasureLebesgueDominated,
+        ),
     ] {
         i.dim(op, DimRule::NonMetric);
         i.graph().ops_mut().set_attr(op, form);

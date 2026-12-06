@@ -6,9 +6,18 @@
 
 use num_integer::Integer as _;
 
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Monomial;
+use super::Polynomial;
+use super::Value;
 use super::arithmetic::differential_polynomial;
+use super::checkpoint;
 use super::normal;
-use super::{Exact, Field, FieldError, Form, Layer, Monomial, Polynomial, Value, checkpoint, poly};
+use super::poly;
 use crate::rules::calculus::risch::elem::Coeff;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,17 +95,19 @@ impl LayerProof {
     fn prove(field: &Field) -> Exact<Option<Self>> {
         match field.0.as_ref() {
             | Layer::Rationals => Ok(None),
-            | Layer::RationalFunction { base, rate, kind } => match kind {
-                | Monomial::Variable => Ok(is_constant_field(base).then_some(Self::Variable)),
-                | Monomial::Primitive => {
-                    Ok(normal_pole(base, rate, |order| order == 1)?.map(Self::Primitive))
-                },
-                | Monomial::Hyperexponential => {
-                    Ok(LogDerivativeExclusion::prove(base, rate)?.map(Self::Exponential))
-                },
-                | Monomial::Tangent => {
-                    Ok(LogDerivativeExclusion::prove(base, rate)?.map(Self::Tangent))
-                },
+            | Layer::RationalFunction { base, rate, kind } => {
+                match kind {
+                    | Monomial::Variable => Ok(is_constant_field(base).then_some(Self::Variable)),
+                    | Monomial::Primitive => {
+                        Ok(normal_pole(base, rate, |order| order == 1)?.map(Self::Primitive))
+                    },
+                    | Monomial::Hyperexponential => {
+                        Ok(LogDerivativeExclusion::prove(base, rate)?.map(Self::Exponential))
+                    },
+                    | Monomial::Tangent => {
+                        Ok(LogDerivativeExclusion::prove(base, rate)?.map(Self::Tangent))
+                    },
+                }
             },
             | Layer::Algebraic {
                 base,

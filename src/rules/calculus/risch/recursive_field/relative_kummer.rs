@@ -5,9 +5,16 @@
 //! [Bronstein](https://www-sop.inria.fr/cafe/Manuel.Bronstein/publications/issac98.pdf),
 //! Equation (11) and Sections 3.8–3.9.
 
-use super::arithmetic::{coordinates, fraction_coordinates};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Layer;
+use super::Q;
+use super::Value;
+use super::arithmetic::coordinates;
+use super::arithmetic::fraction_coordinates;
+use super::checkpoint;
 use super::normal;
-use super::{Exact, Field, FieldError, Layer, Q, Value, checkpoint};
 use crate::rules::calculus::risch::elem::Coeff;
 
 struct Fiber {

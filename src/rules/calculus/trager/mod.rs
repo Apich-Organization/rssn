@@ -31,8 +31,11 @@ mod syntax;
 #[cfg(test)]
 mod tests;
 
-pub(super) use jacobian::{RelativeKummerOrder, relative_kummer_multiple, relative_kummer_order};
-pub(super) use riemann_roch::normalized_places::constant_field::{constant_components, split_constant_polynomials};
+pub(super) use jacobian::RelativeKummerOrder;
+pub(super) use jacobian::relative_kummer_multiple;
+pub(super) use jacobian::relative_kummer_order;
+pub(super) use riemann_roch::normalized_places::constant_field::constant_components;
+pub(super) use riemann_roch::normalized_places::constant_field::split_constant_polynomials;
 
 pub(super) use syntax::Root;
 pub(super) use syntax::TragerDecision;
@@ -41,7 +44,9 @@ pub(super) use syntax::find_root;
 pub(super) use syntax::fractional_power;
 pub(super) use syntax::integrate;
 
-pub(super) use general::{
-    PlaneIntegration, PlaneObstruction, analyze_plane, analyze_plane_residues,
-    check_plane_obstruction, explicit_plane_obstruction,
-};
+pub(super) use general::PlaneIntegration;
+pub(super) use general::PlaneObstruction;
+pub(super) use general::analyze_plane;
+pub(super) use general::analyze_plane_residues;
+pub(super) use general::check_plane_obstruction;
+pub(super) use general::explicit_plane_obstruction;

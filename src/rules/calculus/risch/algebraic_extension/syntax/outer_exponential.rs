@@ -8,18 +8,32 @@
 //! primitive gives only simple finite poles, while absence of such
 //! divisors forces Dv/v into the lower algebraic field.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::collections::HashMap;
 
+use crate::graph::Cx;
+use crate::graph::Graph;
+use crate::graph::NodeId;
 use crate::graph::op::core;
-use crate::graph::{Cx, Graph, NodeId};
 use crate::rules::calculus::integrate::Functions;
+use crate::rules::calculus::risch::Q;
+use crate::rules::calculus::risch::collect;
 use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::exponential_phase;
+use crate::rules::calculus::risch::sum;
 use crate::rules::calculus::risch::tower::Kind;
-use crate::rules::calculus::risch::{self, Q, collect, exponential_phase, sum};
+use crate::rules::calculus::risch::{
+    self,
+};
 
-use super::super::primitive_fraction::{Algebraic, Field, Fraction};
-use super::primitive::{FractionReader, primitive_rate};
-use super::{Domain, over_rational_base, product};
+use super::super::primitive_fraction::Algebraic;
+use super::super::primitive_fraction::Field;
+use super::super::primitive_fraction::Fraction;
+use super::Domain;
+use super::over_rational_base;
+use super::primitive::FractionReader;
+use super::primitive::primitive_rate;
+use super::product;
 
 const MAX_MODES: usize = 32;
 const MAX_POWER: u64 = 32;
@@ -146,7 +160,11 @@ struct Laurent<'f, 'a, 'g> {
 }
 
 impl<'f> Laurent<'f, '_, '_> {
-    fn read(&mut self, node: NodeId, depth: usize) -> Option<Modes<'f>> {
+    fn read(
+        &mut self,
+        node: NodeId,
+        depth: usize,
+    ) -> Option<Modes<'f>> {
         if let Some(value) = self.memo.get(&node) {
             return Some(value.clone());
         }
@@ -166,7 +184,7 @@ impl<'f> Laurent<'f, '_, '_> {
         } else {
             let graph = self.fraction.graph();
             match (graph.op(node), graph.children(node)) {
-                (core::ADD, children) => {
+                | (core::ADD, children) => {
                     let mut sum = Modes::new();
                     for &child in children {
                         for (mode, coefficient) in self.read(child, next)? {
@@ -174,21 +192,21 @@ impl<'f> Laurent<'f, '_, '_> {
                         }
                     }
                     sum
-                }
-                (core::MUL, children) => {
+                },
+                | (core::MUL, children) => {
                     let mut product = Self::one();
                     for &child in children {
                         let factor = self.read(child, next)?;
                         product = self.multiply(&product, &factor)?;
                     }
                     product
-                }
-                (core::POW, &[base, power]) => {
+                },
+                | (core::POW, &[base, power]) => {
                     let power = graph.number_of(power)?.to_i64()?;
                     let base = self.read(base, next)?;
                     self.power(base, power)?
-                }
-                _ => return None,
+                },
+                | _ => return None,
             }
         };
         self.memo.insert(node, value.clone());
@@ -199,7 +217,11 @@ impl<'f> Laurent<'f, '_, '_> {
         Modes::from([(0, Fraction::constant(Algebraic::one()))])
     }
 
-    fn insert(out: &mut Modes<'f>, mode: i64, coefficient: Fraction<'f>) -> Option<()> {
+    fn insert(
+        out: &mut Modes<'f>,
+        mode: i64,
+        coefficient: Fraction<'f>,
+    ) -> Option<()> {
         if mode.unsigned_abs() > MAX_POWER {
             return None;
         }
@@ -214,7 +236,11 @@ impl<'f> Laurent<'f, '_, '_> {
         (out.len() <= MAX_MODES).then_some(())
     }
 
-    fn multiply(&mut self, left: &Modes<'f>, right: &Modes<'f>) -> Option<Modes<'f>> {
+    fn multiply(
+        &mut self,
+        left: &Modes<'f>,
+        right: &Modes<'f>,
+    ) -> Option<Modes<'f>> {
         self.fuel = self
             .fuel
             .checked_sub(left.len().checked_mul(right.len())?)?;
@@ -228,7 +254,11 @@ impl<'f> Laurent<'f, '_, '_> {
         Some(out)
     }
 
-    fn power(&mut self, mut base: Modes<'f>, power: i64) -> Option<Modes<'f>> {
+    fn power(
+        &mut self,
+        mut base: Modes<'f>,
+        power: i64,
+    ) -> Option<Modes<'f>> {
         let mut remaining = power.unsigned_abs();
         if remaining > MAX_POWER {
             return None;

@@ -11,9 +11,16 @@ use std::collections::BTreeMap;
 use num_traits::One;
 use num_traits::Zero;
 
-use super::super::coefficients::{Coefficients, Polynomials, trim};
+use super::super::coefficients::Coefficients;
+use super::super::coefficients::Polynomials;
+use super::super::coefficients::trim;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::Stop;
+use super::checkpoint;
 use super::residue::Embedding;
-use super::{LocalBudget, Number, NumberField, Q, Stop, checkpoint};
 
 type Monomial = (usize, usize);
 

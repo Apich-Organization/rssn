@@ -7,16 +7,32 @@ mod polynomial;
 mod power;
 mod union;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::{
-    AnalyticExpr, Arc, Context, ConvergenceClaim, ConvergenceMeasure, Part, Rational, Regularity,
-    RegularityCertificate, RegularityDecision, Replay, cells, compact_axes, estimate,
-    initial_radius, ratios, tails,
-};
-pub use chart::{JointNullSetCertificate, NullChart};
+use super::AnalyticExpr;
+use super::Arc;
+use super::Context;
+use super::ConvergenceClaim;
+use super::ConvergenceMeasure;
+use super::Part;
+use super::Rational;
+use super::Regularity;
+use super::RegularityCertificate;
+use super::RegularityDecision;
+use super::Replay;
+use super::cells;
+use super::compact_axes;
+use super::estimate;
+use super::initial_radius;
+use super::ratios;
+use super::tails;
+pub use chart::JointNullSetCertificate;
+pub use chart::NullChart;
 pub use normal_crossing::PolynomialChart;
-use power::{AffineForm, Event};
+use power::AffineForm;
+use power::Event;
 pub(super) use union::JointSingularProof;
 
 /// The exact equation of an exceptional hyperplane and a Lebesgue
@@ -94,17 +110,19 @@ fn comparison(claim: &ConvergenceClaim) -> Option<Comparison> {
         return None;
     }
     let level = match &shape.event {
-        Event::Affine(affine) => chart::affine_level(affine),
-        Event::Polynomial(level) => Arc::clone(level),
+        | Event::Affine(affine) => chart::affine_level(affine),
+        | Event::Polynomial(level) => Arc::clone(level),
     };
     let chart = chart::select(claim, level)?;
     let affine_hyperplane = match shape.event {
-        Event::Affine(affine) => Some(AffineNullHyperplane {
-            affine,
-            order: shape.order.clone(),
-            transverse: chart.transverse_coordinate(),
-        }),
-        Event::Polynomial(_) => None,
+        | Event::Affine(affine) => {
+            Some(AffineNullHyperplane {
+                affine,
+                order: shape.order.clone(),
+                transverse: chart.transverse_coordinate(),
+            })
+        },
+        | Event::Polynomial(_) => None,
     };
     Some(Comparison {
         chart,
@@ -116,7 +134,10 @@ fn comparison(claim: &ConvergenceClaim) -> Option<Comparison> {
 }
 
 impl HyperplaneProof {
-    pub(super) fn derive(context: &Context, claim: &ConvergenceClaim) -> Option<Self> {
+    pub(super) fn derive(
+        context: &Context,
+        claim: &ConvergenceClaim,
+    ) -> Option<Self> {
         let comparison = comparison(claim)?;
         let amplitude = AmplitudeProof::derive(context, claim, &comparison.amplitude)?;
         Some(Self {
@@ -187,7 +208,10 @@ impl HyperplaneProof {
         Some(mass * self.section_bound(claim, transverse, epsilon)?)
     }
 
-    pub(super) fn quantitative_bound(&self, claim: &ConvergenceClaim) -> Option<Rational> {
+    pub(super) fn quantitative_bound(
+        &self,
+        claim: &ConvergenceClaim,
+    ) -> Option<Rational> {
         let parts = finite_parts(claim)?;
         let transverse = self.chart.transverse_coordinate();
         let length = tails::core_measure(parts.get(transverse)?, ConvergenceMeasure::Lebesgue)?;
@@ -217,7 +241,10 @@ impl HyperplaneProof {
         Some(mass * bound * self.numerical_multiplier()?)
     }
 
-    fn level_magnitude(&self, parts: &[Part]) -> Option<Rational> {
+    fn level_magnitude(
+        &self,
+        parts: &[Part],
+    ) -> Option<Rational> {
         if let Some(hyperplane) = &self.affine_hyperplane {
             let mut max = hyperplane.offset().abs();
             for (part, coefficient) in parts.iter().zip(hyperplane.coefficients()) {
@@ -232,7 +259,11 @@ impl HyperplaneProof {
         }
     }
 
-    fn outer_mass(&self, claim: &ConvergenceClaim, transverse: usize) -> Option<Rational> {
+    fn outer_mass(
+        &self,
+        claim: &ConvergenceClaim,
+        transverse: usize,
+    ) -> Option<Rational> {
         let parts = finite_parts(claim)?;
         let weights = ratios(claim, true)?;
         parts
@@ -262,11 +293,12 @@ impl AmplitudeProof {
         if let Some(bound) = numeric_amplitude(claim, source) {
             return Some(Self::Numerical(bound));
         }
-        let verify =
-            |property| match context.decide_regularity(Arc::clone(source), &claim.axes, property) {
-                RegularityDecision::Proven(proof) => Some(proof),
-                RegularityDecision::Missing(_) => None,
-            };
+        let verify = |property| {
+            match context.decide_regularity(Arc::clone(source), &claim.axes, property) {
+                | RegularityDecision::Proven(proof) => Some(proof),
+                | RegularityDecision::Missing(_) => None,
+            }
+        };
         Some(Self::Regularity {
             measurable: verify(Regularity::Measurable)?,
             bounded: verify(Regularity::UniformlyBounded)?,
@@ -281,11 +313,8 @@ impl AmplitudeProof {
         replay: &mut Replay<'_>,
     ) -> bool {
         match self {
-            Self::Numerical(bound) => numeric_amplitude(claim, source).as_ref() == Some(bound),
-            Self::Regularity {
-                measurable,
-                bounded,
-            } => {
+            | Self::Numerical(bound) => numeric_amplitude(claim, source).as_ref() == Some(bound),
+            | Self::Regularity { measurable, bounded } => {
                 replay.regularity(
                     context,
                     source,
@@ -299,7 +328,7 @@ impl AmplitudeProof {
                     Regularity::UniformlyBounded,
                     bounded,
                 )
-            }
+            },
         }
     }
 
@@ -318,11 +347,17 @@ fn finite_parts(claim: &ConvergenceClaim) -> Option<Vec<Part>> {
     Some(parts)
 }
 
-fn numeric_amplitude(claim: &ConvergenceClaim, amplitude: &AnalyticExpr) -> Option<Rational> {
+fn numeric_amplitude(
+    claim: &ConvergenceClaim,
+    amplitude: &AnalyticExpr,
+) -> Option<Rational> {
     estimate::bounded_borel_on(amplitude, &finite_parts(claim)?)
 }
 
-fn positive_power_upper(value: &Rational, power: &Rational) -> Option<Rational> {
+fn positive_power_upper(
+    value: &Rational,
+    power: &Rational,
+) -> Option<Rational> {
     if power.is_zero() {
         return Some(Rational::one());
     }

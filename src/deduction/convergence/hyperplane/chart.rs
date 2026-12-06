@@ -1,13 +1,27 @@
 //! Checked transverse charts and finite unions of their zero sets.
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::super::{ProofSupport, support::Replay};
-use super::super::{
-    AnalyticExpr, Arc, BTreeSet, BoxAxis, BoxEndpoint, Context, ConvergenceClaim,
-    ConvergenceMeasure, Op, Rational, compact_axes, estimate, tails,
-};
-use super::{finite_parts, polynomial, power::AffineForm};
+use super::super::super::ProofSupport;
+use super::super::super::support::Replay;
+use super::super::AnalyticExpr;
+use super::super::Arc;
+use super::super::BTreeSet;
+use super::super::BoxAxis;
+use super::super::BoxEndpoint;
+use super::super::Context;
+use super::super::ConvergenceClaim;
+use super::super::ConvergenceMeasure;
+use super::super::Op;
+use super::super::Rational;
+use super::super::compact_axes;
+use super::super::estimate;
+use super::super::tails;
+use super::finite_parts;
+use super::polynomial;
+use super::power::AffineForm;
 
 /// Geometry of one checked zero set. The level is total and polynomial;
 /// the selected derivative stays uniformly bounded away from zero.
@@ -56,7 +70,10 @@ impl JointNullSetCertificate {
 
     /// Upper bound for the product measure of the union of the level tubes.
     #[must_use]
-    pub fn quantitative_tube_measure(&self, radius: &Rational) -> Option<Rational> {
+    pub fn quantitative_tube_measure(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         if radius.denom() <= &0.into() || radius.is_negative() {
             return None;
         }
@@ -163,7 +180,10 @@ fn valid_null_claim(
         && levels.iter().all(|level| bounded_syntax(level))
 }
 
-fn collect_endpoint_inputs(axes: &[BoxAxis], required: &mut BTreeSet<Arc<str>>) {
+fn collect_endpoint_inputs(
+    axes: &[BoxAxis],
+    required: &mut BTreeSet<Arc<str>>,
+) {
     for axis in axes {
         for endpoint in [axis.lower.as_ref(), axis.upper.as_ref()]
             .into_iter()
@@ -190,7 +210,10 @@ fn bounded_syntax(level: &AnalyticExpr) -> bool {
     true
 }
 
-fn claim(axes: &[BoxAxis], measures: &[ConvergenceMeasure]) -> ConvergenceClaim {
+fn claim(
+    axes: &[BoxAxis],
+    measures: &[ConvergenceMeasure],
+) -> ConvergenceClaim {
     ConvergenceClaim {
         expression: Arc::new(AnalyticExpr::Rational(Rational::zero())),
         axes: axes.to_vec(),
@@ -200,7 +223,10 @@ fn claim(axes: &[BoxAxis], measures: &[ConvergenceMeasure]) -> ConvergenceClaim 
     }
 }
 
-pub(super) fn select(claim: &ConvergenceClaim, level: Arc<AnalyticExpr>) -> Option<NullChart> {
+pub(super) fn select(
+    claim: &ConvergenceClaim,
+    level: Arc<AnalyticExpr>,
+) -> Option<NullChart> {
     if !compact_axes(&claim.axes)
         || claim.axes.len() != claim.measures.len()
         || !polynomial::total_polynomial(&level, claim.axes.len())

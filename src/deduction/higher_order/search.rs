@@ -60,9 +60,9 @@ pub(super) fn discover(
     hint: EquivalenceHints,
 ) -> Check<SearchResult> {
     let kernel = match Kernel::new(theory, goal, limits) {
-        Ok(kernel) => kernel,
-        Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
-        Err(error) => return Err(error),
+        | Ok(kernel) => kernel,
+        | Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
+        | Err(error) => return Err(error),
     };
     let mut search = Search {
         kernel,
@@ -78,26 +78,26 @@ pub(super) fn discover(
     };
     let depth = search.kernel.work.depth;
     let certificate = match search.explore(&goal.conclusion, depth) {
-        Ok(Some(certificate)) => certificate,
-        Ok(None) => {
+        | Ok(Some(certificate)) => certificate,
+        | Ok(None) => {
             let reason = if search.truncated {
                 UnknownReason::Budget
             } else {
                 UnknownReason::Unresolved
             };
             return Ok(SearchResult::Unknown(reason));
-        }
-        Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
-        Err(error) => return Err(error),
+        },
+        | Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
+        | Err(error) => return Err(error),
     };
     let replay_limit = Limits {
         steps: search.kernel.work.steps,
         depth: limits.depth,
     };
     match check(theory, goal, &certificate, replay_limit) {
-        Ok(()) => Ok(SearchResult::Proven(certificate)),
-        Err(CheckError::Budget) => Ok(SearchResult::Unknown(UnknownReason::Budget)),
-        Err(_) => Ok(SearchResult::Unknown(UnknownReason::Unresolved)),
+        | Ok(()) => Ok(SearchResult::Proven(certificate)),
+        | Err(CheckError::Budget) => Ok(SearchResult::Unknown(UnknownReason::Budget)),
+        | Err(_) => Ok(SearchResult::Unknown(UnknownReason::Unresolved)),
     }
 }
 
@@ -160,7 +160,11 @@ impl Schedule {
         self.allow_fallback
     }
 
-    fn broaden(&mut self, depth: usize, available: usize) -> bool {
+    fn broaden(
+        &mut self,
+        depth: usize,
+        available: usize,
+    ) -> bool {
         let more_work = self.postponed_work && self.branch_steps < available;
         let depth = if self.allow_fallback {
             depth
@@ -189,14 +193,18 @@ impl Schedule {
 
 fn attempt<T>(candidate: Check<T>) -> Check<Option<T>> {
     match candidate {
-        Ok(value) => Ok(Some(value)),
-        Err(CheckError::Budget) => Err(CheckError::Budget),
-        Err(_) => Ok(None),
+        | Ok(value) => Ok(Some(value)),
+        | Err(CheckError::Budget) => Err(CheckError::Budget),
+        | Err(_) => Ok(None),
     }
 }
 
 impl Search<'_> {
-    fn explore(&mut self, goal: &Term, depth: usize) -> Attempt {
+    fn explore(
+        &mut self,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         loop {
             if let Some(proof) = self.prove(goal, depth)? {
                 return Ok(Some(proof));
@@ -237,7 +245,11 @@ impl Search<'_> {
         Ok(eigen)
     }
 
-    fn prove(&mut self, goal: &Term, depth: usize) -> Attempt {
+    fn prove(
+        &mut self,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         let depth = self.kernel.work.spend(depth)?;
         let goal = normalize(goal, &mut self.kernel.work, depth)?;
         let premises = self.kernel.premises.len();
@@ -256,7 +268,11 @@ impl Search<'_> {
         result
     }
 
-    fn prove_here(&mut self, goal: &Term, depth: usize) -> Attempt {
+    fn prove_here(
+        &mut self,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         let facts = self.facts(depth)?;
         for fact in &facts {
             if attempt(compare(&fact.term, goal, &mut self.kernel.work, depth))?.is_some() {
@@ -357,7 +373,12 @@ impl Search<'_> {
         Ok(None)
     }
 
-    fn use_case_fact(&mut self, fact: &Fact, goal: &Term, depth: usize) -> Attempt {
+    fn use_case_fact(
+        &mut self,
+        fact: &Fact,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         if matches!(fact.term, Term::Falsehood) {
             return Ok(Some(Arc::new(Certificate::FalseElim(
                 goal.clone(),
@@ -378,7 +399,11 @@ impl Search<'_> {
         candidate
     }
 
-    fn already_split(&mut self, source: &Term, depth: usize) -> Check<bool> {
+    fn already_split(
+        &mut self,
+        source: &Term,
+        depth: usize,
+    ) -> Check<bool> {
         for opened in &self.split_sources {
             if attempt(compare(opened, source, &mut self.kernel.work, depth))?.is_some() {
                 return Ok(true);
@@ -387,7 +412,12 @@ impl Search<'_> {
         Ok(false)
     }
 
-    fn under_premise(&mut self, premise: Term, goal: &Term, depth: usize) -> Attempt {
+    fn under_premise(
+        &mut self,
+        premise: Term,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         let reusable = self.reusable.len();
         self.kernel.premises.push(premise);
         let result = self.prove(goal, depth);
@@ -410,9 +440,14 @@ impl Search<'_> {
         result
     }
 
-    fn eliminate_cases(&mut self, fact: &Fact, goal: &Term, depth: usize) -> Attempt {
+    fn eliminate_cases(
+        &mut self,
+        fact: &Fact,
+        goal: &Term,
+        depth: usize,
+    ) -> Attempt {
         match &fact.term {
-            Term::Exists(sort, body) => {
+            | Term::Exists(sort, body) => {
                 let eigen = self.fresh_eigen()?;
                 let premise = open(body, &Term::Eigen(eigen), &mut self.kernel.work, depth)?;
                 let result = self.under_eigen(eigen, sort.clone(), |search| {
@@ -426,8 +461,8 @@ impl Search<'_> {
                         conclusion: goal.clone(),
                     })
                 }))
-            }
-            Term::Or(a, b) => {
+            },
+            | Term::Or(a, b) => {
                 let Some(left) = self.under_premise(a.as_ref().clone(), goal, depth)? else {
                     return Ok(None);
                 };
@@ -440,12 +475,17 @@ impl Search<'_> {
                     right,
                     conclusion: goal.clone(),
                 })))
-            }
-            _ => Ok(None),
+            },
+            | _ => Ok(None),
         }
     }
 
-    fn extensional(&mut self, left: &Term, right: &Term, depth: usize) -> Attempt {
+    fn extensional(
+        &mut self,
+        left: &Term,
+        right: &Term,
+        depth: usize,
+    ) -> Attempt {
         let Sort::Arrow(domain, _) = self.kernel.types.of(left, &mut self.kernel.work, depth)?
         else {
             return Ok(None);
@@ -468,7 +508,10 @@ impl Search<'_> {
         }))
     }
 
-    fn facts(&mut self, depth: usize) -> Check<Vec<Fact>> {
+    fn facts(
+        &mut self,
+        depth: usize,
+    ) -> Check<Vec<Fact>> {
         let mut pending = VecDeque::new();
         self.truncated |= self.kernel.premises.len() > MAX_FACTS;
         let outer = self.base_premises;
@@ -514,10 +557,15 @@ impl Search<'_> {
         Ok(facts)
     }
 
-    fn introduce(&mut self, goal: &Term, facts: &[Fact], depth: usize) -> Attempt {
+    fn introduce(
+        &mut self,
+        goal: &Term,
+        facts: &[Fact],
+        depth: usize,
+    ) -> Attempt {
         match goal {
-            Term::Truth => Ok(Some(Arc::new(Certificate::Truth))),
-            Term::Forall(sort, body) => {
+            | Term::Truth => Ok(Some(Arc::new(Certificate::Truth))),
+            | Term::Forall(sort, body) => {
                 let eigen = self.fresh_eigen()?;
                 let instance = open(body, &Term::Eigen(eigen), &mut self.kernel.work, depth)?;
                 let evidence =
@@ -529,8 +577,8 @@ impl Search<'_> {
                         body,
                     })
                 }))
-            }
-            Term::Exists(sort, body) => {
+            },
+            | Term::Exists(sort, body) => {
                 let proposed = self.equational_witness(sort, body, depth)?;
                 let witnesses = proposed
                     .into_iter()
@@ -546,22 +594,22 @@ impl Search<'_> {
                     }
                 }
                 Ok(None)
-            }
-            Term::Implies(premise, consequent) => {
+            },
+            | Term::Implies(premise, consequent) => {
                 let result = self.under_premise(premise.as_ref().clone(), consequent, depth);
                 Ok(result?.map(|body| {
                     Arc::new(Certificate::ImpliesIntro(premise.as_ref().clone(), body))
                 }))
-            }
-            Term::And(left, right) => {
+            },
+            | Term::And(left, right) => {
                 let Some(left) = self.prove(left, depth)? else {
                     return Ok(None);
                 };
                 Ok(self
                     .prove(right, depth)?
                     .map(|right| Arc::new(Certificate::AndIntro(left, right))))
-            }
-            Term::Or(left, right) => {
+            },
+            | Term::Or(left, right) => {
                 if let Some(evidence) = self.prove(left, depth)? {
                     Ok(Some(Arc::new(Certificate::OrLeft(
                         evidence,
@@ -572,8 +620,8 @@ impl Search<'_> {
                         Arc::new(Certificate::OrRight(left.as_ref().clone(), evidence))
                     }))
                 }
-            }
-            Term::Equal(left, right) => {
+            },
+            | Term::Equal(left, right) => {
                 if attempt(convertible(left, right, &mut self.kernel.work, depth))?.is_some() {
                     return Ok(Some(Arc::new(Certificate::Convert(
                         Arc::new(Certificate::Reflexivity(left.as_ref().clone())),
@@ -581,8 +629,8 @@ impl Search<'_> {
                     ))));
                 }
                 Ok(None)
-            }
-            _ => Ok(None),
+            },
+            | _ => Ok(None),
         }
     }
 
@@ -598,12 +646,12 @@ impl Search<'_> {
         loop {
             self.kernel.work.spend(depth)?;
             match head {
-                Term::Forall(_, body) => {
+                | Term::Forall(_, body) => {
                     scope = scope.checked_add(1).ok_or(CheckError::Budget)?;
                     head = body;
-                }
-                Term::Implies(_, conclusion) => head = conclusion,
-                _ => break,
+                },
+                | Term::Implies(_, conclusion) => head = conclusion,
+                | _ => break,
             }
         }
         let Term::Equal(left, right) = head else {
@@ -636,7 +684,12 @@ impl Search<'_> {
         Ok(None)
     }
 
-    fn witnesses(&mut self, sort: &Sort, facts: &[Fact], depth: usize) -> Check<Vec<Term>> {
+    fn witnesses(
+        &mut self,
+        sort: &Sort,
+        facts: &[Fact],
+        depth: usize,
+    ) -> Check<Vec<Term>> {
         let depth = self.kernel.work.spend(depth)?;
         let variables = self
             .kernel
@@ -675,15 +728,15 @@ impl Search<'_> {
                 }
             } else {
                 match term {
-                    Term::Apply(a, b)
+                    | Term::Apply(a, b)
                     | Term::Equal(a, b)
                     | Term::Implies(a, b)
                     | Term::And(a, b)
                     | Term::Or(a, b) => {
                         seeds.push_back(a.as_ref().clone());
                         seeds.push_back(b.as_ref().clone());
-                    }
-                    _ => {}
+                    },
+                    | _ => {},
                 }
             }
         }

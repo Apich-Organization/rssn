@@ -14,17 +14,32 @@ mod splitting;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::BigInt;
+use num_bigint::BigUint;
 use num_integer::Integer;
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use super::super::coefficients::{Coefficients, Polynomials};
-use super::{Curve, Element, Fiber, LocalBudget, Number, NumberField, Q, QPoly, Stop, checkpoint};
+use super::super::coefficients::Coefficients;
+use super::super::coefficients::Polynomials;
+use super::Curve;
+use super::Element;
+use super::Fiber;
+use super::LocalBudget;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::QPoly;
+use super::Stop;
+use super::checkpoint;
 
 #[cfg(test)]
-use super::{Divisor, DivisorFiber};
+use super::Divisor;
+#[cfg(test)]
+use super::DivisorFiber;
 
 pub(in super::super::super) use splitting::Group;
 
@@ -182,11 +197,13 @@ impl Projection {
     pub(in super::super::super) fn strata(&self) -> impl Iterator<Item = Stratum<'_>> {
         self.points.iter().flat_map(move |point| {
             let fiber = &self.fibers[point.fiber];
-            point.groups.iter().map(move |group| Stratum {
-                field: &self.field,
-                fiber,
-                branch: point.branch,
-                group,
+            point.groups.iter().map(move |group| {
+                Stratum {
+                    field: &self.field,
+                    fiber,
+                    branch: point.branch,
+                    group,
+                }
             })
         })
     }

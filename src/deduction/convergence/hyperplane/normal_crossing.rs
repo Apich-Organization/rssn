@@ -3,18 +3,32 @@
 mod jacobian;
 mod region;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{
-    AnalyticExpr, Arc, Context, ConvergenceClaim, ConvergenceMeasure, Part, Rational, Replay,
-    ratios, tails,
-};
-use super::{
-    AmplitudeProof, chart, compact_axes, finite_parts, polynomial, positive_power_upper, power, q,
-};
+use super::super::AnalyticExpr;
+use super::super::Arc;
+use super::super::Context;
+use super::super::ConvergenceClaim;
+use super::super::ConvergenceMeasure;
+use super::super::Part;
+use super::super::Rational;
+use super::super::Replay;
+use super::super::ratios;
+use super::super::tails;
+use super::AmplitudeProof;
+use super::chart;
+use super::compact_axes;
+use super::finite_parts;
+use super::polynomial;
+use super::positive_power_upper;
+use super::power;
+use super::q;
 use crate::deduction::MeasureRegion;
 use jacobian::Jacobian;
-use power::{Event, Shape};
+use power::Event;
+use power::Shape;
 
 const MAX_COVER_NODES: usize = 512;
 const MAX_COVER_DEPTH: usize = 18;
@@ -215,9 +229,11 @@ impl Cover {
         let mut cells = Vec::new();
         while let Some(node) = pending.pop() {
             match node {
-                Self::Cell(cell) => cells.push(cell),
-                Self::Split { left, right, .. } => pending.extend([right.as_ref(), left.as_ref()]),
-                Self::Excluded => {}
+                | Self::Cell(cell) => cells.push(cell),
+                | Self::Split { left, right, .. } => {
+                    pending.extend([right.as_ref(), left.as_ref()])
+                },
+                | Self::Excluded => {},
             }
         }
         cells
@@ -233,9 +249,11 @@ impl<'a> Geometry<'a> {
     ) -> Option<Self> {
         let levels = shapes
             .iter()
-            .map(|shape| match &shape.event {
-                Event::Affine(level) => chart::affine_level(level),
-                Event::Polynomial(level) => Arc::clone(level),
+            .map(|shape| {
+                match &shape.event {
+                    | Event::Affine(level) => chart::affine_level(level),
+                    | Event::Polynomial(level) => Arc::clone(level),
+                }
             })
             .collect();
         let leb: Vec<_> = source
@@ -260,7 +278,10 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    fn cell(&self, parts: &[Part]) -> Option<CellProof> {
+    fn cell(
+        &self,
+        parts: &[Part],
+    ) -> Option<CellProof> {
         if self.first_discrete_split(parts).is_some() {
             return None;
         }
@@ -323,14 +344,20 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    fn first_discrete_split(&self, parts: &[Part]) -> Option<usize> {
+    fn first_discrete_split(
+        &self,
+        parts: &[Part],
+    ) -> Option<usize> {
         self.measures.iter().zip(parts).position(|(measure, part)| {
             *measure == ConvergenceMeasure::Counting
                 && width(part).is_some_and(|size| size.is_positive())
         })
     }
 
-    fn split_choice(&self, parts: &[Part]) -> Option<usize> {
+    fn split_choice(
+        &self,
+        parts: &[Part],
+    ) -> Option<usize> {
         self.first_discrete_split(parts).or_else(|| {
             self.leb
                 .iter()
@@ -344,7 +371,11 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    fn bisect(&self, parts: &[Part], axis: usize) -> Option<(Vec<Part>, Vec<Part>)> {
+    fn bisect(
+        &self,
+        parts: &[Part],
+        axis: usize,
+    ) -> Option<(Vec<Part>, Vec<Part>)> {
         let part = parts.get(axis)?;
         let (lo, hi) = interval(part)?;
         if lo >= hi {
@@ -365,12 +396,20 @@ impl<'a> Geometry<'a> {
         Some((left, right))
     }
 
-    fn empty(&self, parts: &[Part]) -> bool {
+    fn empty(
+        &self,
+        parts: &[Part],
+    ) -> bool {
         self.region
             .is_some_and(|region| region::excluded(region, parts))
     }
 
-    fn cover(&self, parts: &[Part], depth: usize, fuel: &mut usize) -> Option<Cover> {
+    fn cover(
+        &self,
+        parts: &[Part],
+        depth: usize,
+        fuel: &mut usize,
+    ) -> Option<Cover> {
         *fuel = fuel.checked_sub(1)?;
         if self.empty(parts) {
             return Some(Cover::Excluded);
@@ -388,15 +427,21 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    fn check(&self, proof: &Cover, parts: &[Part], depth: usize, fuel: &mut usize) -> bool {
+    fn check(
+        &self,
+        proof: &Cover,
+        parts: &[Part],
+        depth: usize,
+        fuel: &mut usize,
+    ) -> bool {
         let Some(remaining) = fuel.checked_sub(1) else {
             return false;
         };
         *fuel = remaining;
         match proof {
-            Cover::Excluded => self.empty(parts),
-            Cover::Cell(expected) => self.cell(parts).as_ref() == Some(expected),
-            Cover::Split { axis, left, right } => {
+            | Cover::Excluded => self.empty(parts),
+            | Cover::Cell(expected) => self.cell(parts).as_ref() == Some(expected),
+            | Cover::Split { axis, left, right } => {
                 let Some(next_depth) = depth.checked_sub(1) else {
                     return false;
                 };
@@ -405,13 +450,17 @@ impl<'a> Geometry<'a> {
                 };
                 self.check(left, &left_box, next_depth, fuel)
                     && self.check(right, &right_box, next_depth, fuel)
-            }
+            },
         }
     }
 }
 
 impl CellProof {
-    fn outer_mass(&self, source: &ConvergenceClaim, weights: &[Rational]) -> Option<Rational> {
+    fn outer_mass(
+        &self,
+        source: &ConvergenceClaim,
+        weights: &[Rational],
+    ) -> Option<Rational> {
         let axes = self
             .chart
             .as_ref()
@@ -540,7 +589,10 @@ fn center(part: &Part) -> Option<Rational> {
     Some((lo + hi) / q(2))
 }
 
-fn closed(lower: Rational, upper: Rational) -> Part {
+fn closed(
+    lower: Rational,
+    upper: Rational,
+) -> Part {
     Part::Core {
         lower,
         upper,
@@ -555,7 +607,11 @@ fn point(value: Rational) -> Part {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{BTreeSet, BoxAxis, BoxEndpoint, Op, RealForm};
+    use super::super::super::BTreeSet;
+    use super::super::super::BoxAxis;
+    use super::super::super::BoxEndpoint;
+    use super::super::super::Op;
+    use super::super::super::RealForm;
     use super::*;
 
     fn sphere_claim() -> ConvergenceClaim {
@@ -591,9 +647,9 @@ mod tests {
 
     fn first_chart(cover: &mut Cover) -> Option<&mut PolynomialChart> {
         match cover {
-            Cover::Cell(cell) => cell.chart.as_mut(),
-            Cover::Split { left, right, .. } => first_chart(left).or_else(|| first_chart(right)),
-            Cover::Excluded => None,
+            | Cover::Cell(cell) => cell.chart.as_mut(),
+            | Cover::Split { left, right, .. } => first_chart(left).or_else(|| first_chart(right)),
+            | Cover::Excluded => None,
         }
     }
 

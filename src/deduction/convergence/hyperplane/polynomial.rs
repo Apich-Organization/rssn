@@ -1,32 +1,49 @@
 //! Exact interval differentiation of total real polynomial chart levels.
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{AnalyticExpr, Op, Part, Rational, estimate, polynomial::products};
+use super::super::AnalyticExpr;
+use super::super::Op;
+use super::super::Part;
+use super::super::Rational;
+use super::super::estimate;
+use super::super::polynomial::products;
 
 const MAX_EXPONENT: u32 = 24;
 
-pub(super) fn total_polynomial(source: &AnalyticExpr, n: usize) -> bool {
+pub(super) fn total_polynomial(
+    source: &AnalyticExpr,
+    n: usize,
+) -> bool {
     match source {
-        AnalyticExpr::Coordinate(slot) => *slot < n,
-        AnalyticExpr::Rational(q) => q.denom() > &0.into(),
-        AnalyticExpr::Primitive(operation, arguments) => match (operation, arguments.as_slice()) {
-            (Op::Add | Op::Multiply, _) => arguments.iter().all(|arg| total_polynomial(arg, n)),
-            (Op::Subtract, [a, b]) => total_polynomial(a, n) && total_polynomial(b, n),
-            (Op::Negate, [arg]) => total_polynomial(arg, n),
-            (Op::IntegerPower(exponent), [arg]) => {
-                *exponent >= 0
-                    && exponent.unsigned_abs() <= MAX_EXPONENT
-                    && total_polynomial(arg, n)
+        | AnalyticExpr::Coordinate(slot) => *slot < n,
+        | AnalyticExpr::Rational(q) => q.denom() > &0.into(),
+        | AnalyticExpr::Primitive(operation, arguments) => {
+            match (operation, arguments.as_slice()) {
+                | (Op::Add | Op::Multiply, _) => {
+                    arguments.iter().all(|arg| total_polynomial(arg, n))
+                },
+                | (Op::Subtract, [a, b]) => total_polynomial(a, n) && total_polynomial(b, n),
+                | (Op::Negate, [arg]) => total_polynomial(arg, n),
+                | (Op::IntegerPower(exponent), [arg]) => {
+                    *exponent >= 0
+                        && exponent.unsigned_abs() <= MAX_EXPONENT
+                        && total_polynomial(arg, n)
+                },
+                | (Op::Divide, [a, b]) => total_polynomial(a, n) && denominator(b, n).is_some(),
+                | _ => false,
             }
-            (Op::Divide, [a, b]) => total_polynomial(a, n) && denominator(b, n).is_some(),
-            _ => false,
         },
-        _ => false,
+        | _ => false,
     }
 }
 
-fn denominator(source: &AnalyticExpr, n: usize) -> Option<Rational> {
+fn denominator(
+    source: &AnalyticExpr,
+    n: usize,
+) -> Option<Rational> {
     let (constant, coefficients) = estimate::total_affine(source, n)?;
     (!constant.is_zero() && coefficients.iter().all(Zero::is_zero)).then_some(constant)
 }
@@ -52,14 +69,20 @@ impl Interval {
         }
     }
 
-    pub(super) fn add(self, other: Self) -> Self {
+    pub(super) fn add(
+        self,
+        other: Self,
+    ) -> Self {
         Self {
             lower: self.lower + other.lower,
             upper: self.upper + other.upper,
         }
     }
 
-    pub(super) fn multiply(&self, other: &Self) -> Self {
+    pub(super) fn multiply(
+        &self,
+        other: &Self,
+    ) -> Self {
         let [lower, upper] = products(&self.lower, &self.upper, &other.lower, &other.upper);
         Self { lower, upper }
     }
@@ -78,7 +101,10 @@ impl Interval {
         }
     }
 
-    fn power(&self, exponent: i32) -> Self {
+    fn power(
+        &self,
+        exponent: i32,
+    ) -> Self {
         if exponent == 0 {
             return Self::point(Rational::one());
         }
@@ -118,14 +144,20 @@ impl Differential {
         }
     }
 
-    fn add(self, other: Self) -> Self {
+    fn add(
+        self,
+        other: Self,
+    ) -> Self {
         Self {
             value: self.value.add(other.value),
             slope: self.slope.add(other.slope),
         }
     }
 
-    fn multiply(self, other: Self) -> Self {
+    fn multiply(
+        self,
+        other: Self,
+    ) -> Self {
         Self {
             value: self.value.multiply(&other.value),
             slope: self
@@ -135,7 +167,10 @@ impl Differential {
         }
     }
 
-    fn power(self, exponent: i32) -> Self {
+    fn power(
+        self,
+        exponent: i32,
+    ) -> Self {
         if exponent == 0 {
             return Self::constant(Rational::one());
         }
@@ -151,11 +186,15 @@ impl Differential {
     }
 }
 
-fn evaluate(source: &AnalyticExpr, parts: &[Part], transverse: usize) -> Option<Differential> {
+fn evaluate(
+    source: &AnalyticExpr,
+    parts: &[Part],
+    transverse: usize,
+) -> Option<Differential> {
     let recurse = |child: &AnalyticExpr| evaluate(child, parts, transverse);
     match source {
-        AnalyticExpr::Rational(value) => Some(Differential::constant(value.clone())),
-        AnalyticExpr::Coordinate(slot) => {
+        | AnalyticExpr::Rational(value) => Some(Differential::constant(value.clone())),
+        | AnalyticExpr::Coordinate(slot) => {
             let Part::Core { lower, upper, .. } = parts.get(*slot)? else {
                 return None;
             };
@@ -173,31 +212,40 @@ fn evaluate(source: &AnalyticExpr, parts: &[Part], transverse: usize) -> Option<
                     Rational::zero()
                 }),
             })
-        }
-        AnalyticExpr::Primitive(operation, arguments) => match (operation, arguments.as_slice()) {
-            (Op::Add, _) => arguments
-                .iter()
-                .try_fold(Differential::constant(Rational::zero()), |acc, arg| {
-                    Some(acc.add(recurse(arg)?))
-                }),
-            (Op::Multiply, _) => arguments
-                .iter()
-                .try_fold(Differential::constant(Rational::one()), |acc, arg| {
-                    Some(acc.multiply(recurse(arg)?))
-                }),
-            (Op::Subtract, [a, b]) => Some(recurse(a)?.add(recurse(b)?.negated())),
-            (Op::Negate, [a]) => Some(recurse(a)?.negated()),
-            (Op::IntegerPower(exponent), [a])
-                if *exponent >= 0 && exponent.unsigned_abs() <= MAX_EXPONENT =>
-            {
-                Some(recurse(a)?.power(*exponent))
-            }
-            (Op::Divide, [a, b]) => Some(
-                recurse(a)?.multiply(Differential::constant(denominator(b, parts.len())?.recip())),
-            ),
-            _ => None,
         },
-        _ => None,
+        | AnalyticExpr::Primitive(operation, arguments) => {
+            match (operation, arguments.as_slice()) {
+                | (Op::Add, _) => {
+                    arguments
+                        .iter()
+                        .try_fold(Differential::constant(Rational::zero()), |acc, arg| {
+                            Some(acc.add(recurse(arg)?))
+                        })
+                },
+                | (Op::Multiply, _) => {
+                    arguments
+                        .iter()
+                        .try_fold(Differential::constant(Rational::one()), |acc, arg| {
+                            Some(acc.multiply(recurse(arg)?))
+                        })
+                },
+                | (Op::Subtract, [a, b]) => Some(recurse(a)?.add(recurse(b)?.negated())),
+                | (Op::Negate, [a]) => Some(recurse(a)?.negated()),
+                | (Op::IntegerPower(exponent), [a])
+                    if *exponent >= 0 && exponent.unsigned_abs() <= MAX_EXPONENT =>
+                {
+                    Some(recurse(a)?.power(*exponent))
+                },
+                | (Op::Divide, [a, b]) => {
+                    Some(
+                        recurse(a)?
+                            .multiply(Differential::constant(denominator(b, parts.len())?.recip())),
+                    )
+                },
+                | _ => None,
+            }
+        },
+        | _ => None,
     }
 }
 
@@ -209,14 +257,24 @@ pub(super) fn slope_interval(
     Some(evaluate(source, parts, slot)?.slope)
 }
 
-pub(super) fn value_interval(source: &AnalyticExpr, parts: &[Part]) -> Option<Interval> {
+pub(super) fn value_interval(
+    source: &AnalyticExpr,
+    parts: &[Part],
+) -> Option<Interval> {
     Some(evaluate(source, parts, usize::MAX)?.value)
 }
 
-pub(super) fn slope_lower(source: &AnalyticExpr, parts: &[Part], slot: usize) -> Option<Rational> {
+pub(super) fn slope_lower(
+    source: &AnalyticExpr,
+    parts: &[Part],
+    slot: usize,
+) -> Option<Rational> {
     slope_interval(source, parts, slot)?.zero_separation()
 }
 
-pub(super) fn magnitude_upper(source: &AnalyticExpr, parts: &[Part]) -> Option<Rational> {
+pub(super) fn magnitude_upper(
+    source: &AnalyticExpr,
+    parts: &[Part],
+) -> Option<Rational> {
     Some(value_interval(source, parts)?.magnitude_upper())
 }

@@ -6,9 +6,13 @@
     reason = "coefficient indices are bounded by the checked polynomial degree"
 )]
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
-use super::super::{AnalyticExpr, AnalyticOperator as Op, Rational};
+use super::super::AnalyticExpr;
+use super::super::AnalyticOperator as Op;
+use super::super::Rational;
 
 const MAX_POLYNOMIAL_DEGREE: usize = 48;
 const MAX_GUARDS: usize = 96;
@@ -21,7 +25,11 @@ pub(super) struct Quotient {
 }
 
 impl Quotient {
-    pub(super) fn parse(expression: &AnalyticExpr, slot: usize, reflect: bool) -> Option<Self> {
+    pub(super) fn parse(
+        expression: &AnalyticExpr,
+        slot: usize,
+        reflect: bool,
+    ) -> Option<Self> {
         let constant = |value: Rational| {
             if value.is_zero() {
                 Vec::new()
@@ -30,41 +38,49 @@ impl Quotient {
             }
         };
         match expression {
-            AnalyticExpr::Rational(value) => Some(Self::polynomial(constant(value.clone()))),
-            AnalyticExpr::Coordinate(i) if *i == slot => {
+            | AnalyticExpr::Rational(value) => Some(Self::polynomial(constant(value.clone()))),
+            | AnalyticExpr::Coordinate(i) if *i == slot => {
                 let sign = if reflect {
                     -Rational::one()
                 } else {
                     Rational::one()
                 };
                 Some(Self::polynomial(vec![Rational::zero(), sign]))
-            }
-            AnalyticExpr::Primitive(operation, arguments) => {
+            },
+            | AnalyticExpr::Primitive(operation, arguments) => {
                 match (operation, arguments.as_slice()) {
-                    (Op::Add, _) => arguments
-                        .iter()
-                        .try_fold(Self::polynomial(Vec::new()), |sum, term| {
-                            sum.add(Self::parse(term, slot, reflect)?)
-                        }),
-                    (Op::Multiply, _) => arguments
-                        .iter()
-                        .try_fold(Self::polynomial(vec![Rational::one()]), |product, term| {
-                            product.multiply(Self::parse(term, slot, reflect)?)
-                        }),
-                    (Op::Subtract, [left, right]) => Self::parse(left, slot, reflect)?
-                        .add(Self::parse(right, slot, reflect)?.negated()),
-                    (Op::Negate, [argument]) => {
+                    | (Op::Add, _) => {
+                        arguments
+                            .iter()
+                            .try_fold(Self::polynomial(Vec::new()), |sum, term| {
+                                sum.add(Self::parse(term, slot, reflect)?)
+                            })
+                    },
+                    | (Op::Multiply, _) => {
+                        arguments
+                            .iter()
+                            .try_fold(Self::polynomial(vec![Rational::one()]), |product, term| {
+                                product.multiply(Self::parse(term, slot, reflect)?)
+                            })
+                    },
+                    | (Op::Subtract, [left, right]) => {
+                        Self::parse(left, slot, reflect)?
+                            .add(Self::parse(right, slot, reflect)?.negated())
+                    },
+                    | (Op::Negate, [argument]) => {
                         Some(Self::parse(argument, slot, reflect)?.negated())
-                    }
-                    (Op::Divide, [left, right]) => Self::parse(left, slot, reflect)?
-                        .multiply(Self::parse(right, slot, reflect)?.inverse()?),
-                    (Op::IntegerPower(exponent), [argument]) => {
+                    },
+                    | (Op::Divide, [left, right]) => {
+                        Self::parse(left, slot, reflect)?
+                            .multiply(Self::parse(right, slot, reflect)?.inverse()?)
+                    },
+                    | (Op::IntegerPower(exponent), [argument]) => {
                         Self::parse(argument, slot, reflect)?.power(*exponent)
-                    }
-                    _ => None,
+                    },
+                    | _ => None,
                 }
-            }
-            _ => None,
+            },
+            | _ => None,
         }
     }
 
@@ -76,7 +92,10 @@ impl Quotient {
         }
     }
 
-    fn add(mut self, other: Self) -> Option<Self> {
+    fn add(
+        mut self,
+        other: Self,
+    ) -> Option<Self> {
         let mut numerator = multiply(&self.numerator, &other.denominator)?;
         let right = multiply(&other.numerator, &self.denominator)?;
         numerator.resize(numerator.len().max(right.len()), Rational::zero());
@@ -90,7 +109,10 @@ impl Quotient {
         (self.guards.len() <= MAX_GUARDS).then_some(self)
     }
 
-    fn multiply(mut self, other: Self) -> Option<Self> {
+    fn multiply(
+        mut self,
+        other: Self,
+    ) -> Option<Self> {
         self.numerator = multiply(&self.numerator, &other.numerator)?;
         self.denominator = multiply(&self.denominator, &other.denominator)?;
         self.guards.extend(other.guards);
@@ -113,7 +135,10 @@ impl Quotient {
         Some(self)
     }
 
-    fn power(mut self, exponent: i32) -> Option<Self> {
+    fn power(
+        mut self,
+        exponent: i32,
+    ) -> Option<Self> {
         let power = exponent.unsigned_abs();
         if power > MAX_POLYNOMIAL_DEGREE as u32 {
             return None;
@@ -146,7 +171,11 @@ impl Quotient {
     }
 
     /// Removable poles are still checked against the concrete syntax.
-    pub(super) fn regular_on(&self, lower: &Rational, upper: &Rational) -> bool {
+    pub(super) fn regular_on(
+        &self,
+        lower: &Rational,
+        upper: &Rational,
+    ) -> bool {
         root_free(&self.denominator, lower, upper)
             && self.guards.iter().all(|p| root_free(p, lower, upper))
     }
@@ -173,8 +202,8 @@ impl Quotient {
             if numerator_separated && (c.is_positive() || d.is_negative()) {
                 let [min, max] = products(&a, &b, &d.recip(), &c.recip());
                 total = Some(match total {
-                    None => (min, max),
-                    Some((lo, hi)) => (lo.min(min), hi.max(max)),
+                    | None => (min, max),
+                    | Some((lo, hi)) => (lo.min(min), hi.max(max)),
                 });
             } else {
                 if lo == hi {
@@ -188,7 +217,10 @@ impl Quotient {
         total
     }
 
-    pub(super) fn tail(&self, start: &Rational) -> Option<Leading> {
+    pub(super) fn tail(
+        &self,
+        start: &Rational,
+    ) -> Option<Leading> {
         let denominator = leading(&self.denominator, start)?;
         for guard in &self.guards {
             leading(guard, start)?;
@@ -211,15 +243,20 @@ impl Quotient {
         if self.numerator.is_empty() {
             return None;
         }
-        let ratio = |polynomial: &[Rational]| Self {
-            numerator: derivative(polynomial),
-            denominator: polynomial.to_vec(),
-            guards: Vec::new(),
+        let ratio = |polynomial: &[Rational]| {
+            Self {
+                numerator: derivative(polynomial),
+                denominator: polynomial.to_vec(),
+                guards: Vec::new(),
+            }
         };
         ratio(&self.numerator).add(ratio(&self.denominator).negated())
     }
 
-    pub(super) fn scaled(mut self, scalar: &Rational) -> Self {
+    pub(super) fn scaled(
+        mut self,
+        scalar: &Rational,
+    ) -> Self {
         for coefficient in &mut self.numerator {
             *coefficient *= scalar;
         }
@@ -227,11 +264,17 @@ impl Quotient {
         self
     }
 
-    pub(super) fn plus(self, other: Self) -> Option<Self> {
+    pub(super) fn plus(
+        self,
+        other: Self,
+    ) -> Option<Self> {
         self.add(other)
     }
 
-    pub(super) fn derivative_sign_on_tail(&self, start: &Rational) -> Option<i8> {
+    pub(super) fn derivative_sign_on_tail(
+        &self,
+        start: &Rational,
+    ) -> Option<i8> {
         let value = self.tail(start)?;
         if value.sign == 0 {
             return Some(0);
@@ -241,7 +284,10 @@ impl Quotient {
     }
 
     /// Exact affine polynomial in the oriented tail coordinate.
-    pub(super) fn affine(&self, start: &Rational) -> Option<(Rational, Rational)> {
+    pub(super) fn affine(
+        &self,
+        start: &Rational,
+    ) -> Option<(Rational, Rational)> {
         self.tail(start)?;
         // Polynomial long division detects expressions such as x²/x
         // without dropping the original syntax's nonzero guards.
@@ -274,7 +320,10 @@ impl Leading {
     }
 }
 
-fn leading(p: &[Rational], start: &Rational) -> Option<Leading> {
+fn leading(
+    p: &[Rational],
+    start: &Rational,
+) -> Option<Leading> {
     let (a, rest) = p.split_last()?;
     if a.is_zero() || start < &Rational::one() {
         return None;
@@ -294,7 +343,10 @@ fn leading(p: &[Rational], start: &Rational) -> Option<Leading> {
     })
 }
 
-pub(super) fn multiply(a: &[Rational], b: &[Rational]) -> Option<Polynomial> {
+pub(super) fn multiply(
+    a: &[Rational],
+    b: &[Rational],
+) -> Option<Polynomial> {
     if a.is_empty() || b.is_empty() {
         return Some(Vec::new());
     }
@@ -312,7 +364,10 @@ pub(super) fn multiply(a: &[Rational], b: &[Rational]) -> Option<Polynomial> {
     Some(result)
 }
 
-fn pow(p: &[Rational], mut exponent: u32) -> Option<Polynomial> {
+fn pow(
+    p: &[Rational],
+    mut exponent: u32,
+) -> Option<Polynomial> {
     let mut power = p.to_vec();
     let mut result = vec![Rational::one()];
     while exponent != 0 {
@@ -327,7 +382,10 @@ fn pow(p: &[Rational], mut exponent: u32) -> Option<Polynomial> {
     Some(result)
 }
 
-fn divide(a: &[Rational], b: &[Rational]) -> Option<(Polynomial, Polynomial)> {
+fn divide(
+    a: &[Rational],
+    b: &[Rational],
+) -> Option<(Polynomial, Polynomial)> {
     let leading = b.last().filter(|value| !value.is_zero())?;
     let mut remainder = a.to_vec();
     let mut quotient = vec![Rational::zero(); a.len().saturating_add(1).saturating_sub(b.len())];
@@ -350,7 +408,10 @@ fn trim(p: &mut Polynomial) {
     }
 }
 
-pub(super) fn evaluate(p: &[Rational], x: &Rational) -> Rational {
+pub(super) fn evaluate(
+    p: &[Rational],
+    x: &Rational,
+) -> Rational {
     p.iter()
         .rev()
         .fold(Rational::zero(), |sum, value| sum * x + value)
@@ -364,7 +425,11 @@ pub(super) fn derivative(p: &[Rational]) -> Polynomial {
         .collect()
 }
 
-pub(super) fn root_free(p: &[Rational], lower: &Rational, upper: &Rational) -> bool {
+pub(super) fn root_free(
+    p: &[Rational],
+    lower: &Rational,
+    upper: &Rational,
+) -> bool {
     if lower > upper {
         return true;
     }
@@ -401,7 +466,11 @@ impl Sturm {
         Some(Self(chain))
     }
 
-    pub(super) fn count(&self, lower: &Rational, upper: &Rational) -> Option<usize> {
+    pub(super) fn count(
+        &self,
+        lower: &Rational,
+        upper: &Rational,
+    ) -> Option<usize> {
         let variation = |coordinate| {
             if evaluate(self.0.first()?, coordinate).is_zero() {
                 return None;
@@ -424,7 +493,10 @@ impl Sturm {
     }
 }
 
-pub(super) fn gcd(left: &[Rational], right: &[Rational]) -> Option<Polynomial> {
+pub(super) fn gcd(
+    left: &[Rational],
+    right: &[Rational],
+) -> Option<Polynomial> {
     let (mut a, mut b) = (left.to_vec(), right.to_vec());
     while !b.is_empty() {
         let (_, remainder) = divide(&a, &b)?;
@@ -437,12 +509,20 @@ pub(super) fn gcd(left: &[Rational], right: &[Rational]) -> Option<Polynomial> {
     Some(a)
 }
 
-pub(super) fn exact_divide(left: &[Rational], right: &[Rational]) -> Option<Polynomial> {
+pub(super) fn exact_divide(
+    left: &[Rational],
+    right: &[Rational],
+) -> Option<Polynomial> {
     let (quotient, remainder) = divide(left, right)?;
     remainder.is_empty().then_some(quotient)
 }
 
-pub(super) fn products(a: &Rational, b: &Rational, c: &Rational, d: &Rational) -> [Rational; 2] {
+pub(super) fn products(
+    a: &Rational,
+    b: &Rational,
+    c: &Rational,
+    d: &Rational,
+) -> [Rational; 2] {
     let mut candidates = [a * c, a * d, b * c, b * d];
     candidates.sort_unstable();
     [candidates[0].clone(), candidates[3].clone()]

@@ -3,16 +3,34 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rssn::deduction::higher_order::{
-    Certificate, CheckError, Goal, Limits, SearchResult, Sort, Term, Theory, UnknownReason, check,
-    prove,
-};
-use rssn::deduction::{Comparison, Context, PremiseOrigin, RealForm, Relation};
+use rssn::deduction::Comparison;
+use rssn::deduction::Context;
+use rssn::deduction::PremiseOrigin;
+use rssn::deduction::RealForm;
+use rssn::deduction::Relation;
+use rssn::deduction::higher_order::Certificate;
+use rssn::deduction::higher_order::CheckError;
+use rssn::deduction::higher_order::Goal;
+use rssn::deduction::higher_order::Limits;
+use rssn::deduction::higher_order::SearchResult;
+use rssn::deduction::higher_order::Sort;
+use rssn::deduction::higher_order::Term;
+use rssn::deduction::higher_order::Theory;
+use rssn::deduction::higher_order::UnknownReason;
+use rssn::deduction::higher_order::check;
+use rssn::deduction::higher_order::prove;
+use rssn::graph::Arity;
+use rssn::graph::Budget;
+use rssn::graph::Engine;
+use rssn::graph::Env;
+use rssn::graph::Graph;
+use rssn::graph::NodeId;
+use rssn::graph::OpDescriptor;
+use rssn::graph::Saturate;
+use rssn::graph::TypedGraphQuery;
+use rssn::graph::TypedGraphResult;
 use rssn::graph::op::core;
-use rssn::graph::{
-    Arity, Budget, Engine, Env, Graph, NodeId, OpDescriptor, Saturate, TypedGraphQuery,
-    TypedGraphResult, prove_typed_graph_candidate,
-};
+use rssn::graph::prove_typed_graph_candidate;
 
 fn function_sort() -> Sort {
     Sort::arrow(Sort::Real, Sort::Real)
@@ -42,7 +60,12 @@ fn register_application_law() -> Theory {
     theory
 }
 
-fn comparison(graph: &Graph, left: NodeId, relation: Relation, right: NodeId) -> Comparison {
+fn comparison(
+    graph: &Graph,
+    left: NodeId,
+    relation: Relation,
+    right: NodeId,
+) -> Comparison {
     let real =
         |node| RealForm::symbol(graph.interner().symbol_name(graph.as_symbol(node).unwrap()));
     Comparison::new(real(left), relation, &real(right))
@@ -131,9 +154,11 @@ fn a_saturated_application_candidate_yields_a_reusable_typed_proof_and_actual_or
             .premises
             .uses()
             .iter()
-            .map(|used| match used.origin() {
-                PremiseOrigin::Lexical(index) => index,
-                other => panic!("expected a lexical source, got {other:?}"),
+            .map(|used| {
+                match used.origin() {
+                    | PremiseOrigin::Lexical(index) => index,
+                    | other => panic!("expected a lexical source, got {other:?}"),
+                }
             })
             .collect::<BTreeSet<_>>(),
         [12, 37].into_iter().collect()
@@ -242,10 +267,7 @@ fn the_same_graph_class_cannot_import_a_guard_from_another_branch() {
             &active,
             &theory,
             &query,
-            Limits {
-                steps: 0,
-                depth: 32
-            }
+            Limits { steps: 0, depth: 32 }
         ),
         Ok(TypedGraphResult::Unknown(UnknownReason::Budget))
     ));

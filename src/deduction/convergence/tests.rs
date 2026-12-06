@@ -1,4 +1,6 @@
-use super::super::{AnalyticPredicate, Predicate, PremiseOrigin};
+use super::super::AnalyticPredicate;
+use super::super::Predicate;
+use super::super::PremiseOrigin;
 use super::*;
 
 fn q(n: i32) -> Rational {
@@ -10,13 +12,22 @@ fn rat(n: i32) -> Arc<AnalyticExpr> {
 fn var(i: usize) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Coordinate(i))
 }
-fn op(operation: Op, children: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
+fn op(
+    operation: Op,
+    children: Vec<Arc<AnalyticExpr>>,
+) -> Arc<AnalyticExpr> {
     Arc::new(AnalyticExpr::Primitive(operation, children))
 }
-fn pow(base: Arc<AnalyticExpr>, order: i32) -> Arc<AnalyticExpr> {
+fn pow(
+    base: Arc<AnalyticExpr>,
+    order: i32,
+) -> Arc<AnalyticExpr> {
     op(Op::IntegerPower(order), vec![base])
 }
-fn div(numerator: Arc<AnalyticExpr>, denominator: Arc<AnalyticExpr>) -> Arc<AnalyticExpr> {
+fn div(
+    numerator: Arc<AnalyticExpr>,
+    denominator: Arc<AnalyticExpr>,
+) -> Arc<AnalyticExpr> {
     op(Op::Divide, vec![numerator, denominator])
 }
 fn add(terms: Vec<Arc<AnalyticExpr>>) -> Arc<AnalyticExpr> {
@@ -34,7 +45,10 @@ fn neg(argument: Arc<AnalyticExpr>) -> Arc<AnalyticExpr> {
 fn closed(n: i32) -> BoxEndpoint {
     BoxEndpoint::Closed(RealForm::constant(q(n)))
 }
-fn axis(lower: Option<i32>, upper: Option<i32>) -> BoxAxis {
+fn axis(
+    lower: Option<i32>,
+    upper: Option<i32>,
+) -> BoxAxis {
     BoxAxis {
         lower: lower.map(closed),
         upper: upper.map(closed),
@@ -53,7 +67,11 @@ fn claim(
         outer_symbols: BTreeSet::new(),
     }
 }
-fn real(expression: Arc<AnalyticExpr>, lower: Option<i32>, upper: Option<i32>) -> ConvergenceClaim {
+fn real(
+    expression: Arc<AnalyticExpr>,
+    lower: Option<i32>,
+    upper: Option<i32>,
+) -> ConvergenceClaim {
     claim(
         expression,
         vec![axis(lower, upper)],
@@ -72,10 +90,9 @@ fn counting(
         vec![ConvergenceMeasure::Counting],
     );
     if let Some(ratio) = ratio {
-        statement.geometric_factors.push(GeometricFactor {
-            coordinate: 0,
-            ratio,
-        });
+        statement
+            .geometric_factors
+            .push(GeometricFactor { coordinate: 0, ratio });
     }
     statement
 }
@@ -249,13 +266,9 @@ fn compact_opaque_functions_require_and_replay_regular_and_real_premises() {
         .check_convergence_with_support(&statement, &proof)
         .unwrap();
     assert!(support.required_real_inputs().contains("b"));
-    assert!(
-        support
-            .uses()
-            .iter()
-            .any(|evidence| evidence.origin() == PremiseOrigin::Lexical(8)
-                && evidence.premise() == &premise)
-    );
+    assert!(support.uses().iter().any(|evidence| {
+        evidence.origin() == PremiseOrigin::Lexical(8) && evidence.premise() == &premise
+    }));
     assert!(!base.check_convergence(&statement, &proof));
     assert_eq!(proof.quantitative_bound(), None);
 }
@@ -269,9 +282,11 @@ fn mismatched_domains_and_forged_numeric_bounds_fail_replay() {
     other.measures[0] = ConvergenceMeasure::Counting;
     assert!(!context.check_convergence(&other, &proof));
     if let Evidence::Cover { pieces, .. } = &mut proof.evidence {
-        let damaged = pieces.iter_mut().find_map(|piece| match piece {
-            Piece::Estimated(estimate) => estimate.upper.as_mut()?.first_mut(),
-            _ => None,
+        let damaged = pieces.iter_mut().find_map(|piece| {
+            match piece {
+                | Piece::Estimated(estimate) => estimate.upper.as_mut()?.first_mut(),
+                | _ => None,
+            }
         });
         damaged.unwrap().coefficient = Rational::zero();
     }
@@ -295,7 +310,8 @@ fn unsafe_geometric_factors_and_undefined_singletons_are_not_accepted() {
 
 #[test]
 fn mixed_counting_and_lebesgue_product_has_both_tail_bounds() {
-    use ConvergenceMeasure::{Counting, Lebesgue};
+    use ConvergenceMeasure::Counting;
+    use ConvergenceMeasure::Lebesgue;
     let context = Context::default();
     let mut statement = claim(
         mul(vec![pow(var(0), 2), exp(neg(var(1)))]),
@@ -415,7 +431,8 @@ fn endpoint_cover_handles_both_sides_and_rejects_an_interior_removable_pole() {
 
 #[test]
 fn one_open_finite_endpoint_composes_with_a_noncompact_tail_and_counting() {
-    use ConvergenceMeasure::{Counting, Lebesgue};
+    use ConvergenceMeasure::Counting;
+    use ConvergenceMeasure::Lebesgue;
     let context = Context::default();
     let mut statement = claim(
         div(exp(neg(var(0))), sqrt(var(0))),
@@ -688,7 +705,8 @@ fn a_piecewise_integer_cut_requires_its_own_defined_value() {
 
 #[test]
 fn a_separable_product_has_replayable_real_null_fibers_and_absolute_mass() {
-    use ConvergenceMeasure::{Counting, Lebesgue};
+    use ConvergenceMeasure::Counting;
+    use ConvergenceMeasure::Lebesgue;
     let context = Context::default();
     let pole = div(rat(1), sqrt(op(Op::Abs, vec![var(0)])));
     let mut statement = claim(
@@ -827,7 +845,8 @@ fn finite_unions_replay_the_null_geometry_and_the_sum_bound_independently() {
 
 #[test]
 fn chart_certification_never_discards_counting_atoms_or_a_whole_undefined_side() {
-    use ConvergenceMeasure::{Counting, Lebesgue};
+    use ConvergenceMeasure::Counting;
+    use ConvergenceMeasure::Lebesgue;
     let context = Context::default();
     let diagonal = op(Op::Subtract, vec![var(0), var(1)]);
     let mixed = claim(
@@ -869,11 +888,14 @@ fn chart_certification_never_discards_counting_atoms_or_a_whole_undefined_side()
     ));
 }
 
-fn inverse_affine_radical(level: Arc<AnalyticExpr>, denominator: i32) -> Arc<AnalyticExpr> {
+fn inverse_affine_radical(
+    level: Arc<AnalyticExpr>,
+    denominator: i32,
+) -> Arc<AnalyticExpr> {
     let radical = match denominator {
-        2 => Op::Sqrt,
-        3 => Op::Cbrt,
-        _ => unreachable!(),
+        | 2 => Op::Sqrt,
+        | 3 => Op::Cbrt,
+        | _ => unreachable!(),
     };
     div(rat(1), op(radical, vec![op(Op::Abs, vec![level])]))
 }

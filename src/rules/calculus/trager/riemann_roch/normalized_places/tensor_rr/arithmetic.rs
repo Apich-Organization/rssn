@@ -9,14 +9,25 @@
     reason = "the indices are bounded by checked polynomial and extension dimensions"
 )]
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
 use crate::rules::poly::univariate as poly;
 
-use super::super::super::super::field::{common_denominator, numerator_over};
-use super::super::super::coefficients::{Coefficients, Polynomials, trim};
+use super::super::super::super::field::common_denominator;
+use super::super::super::super::field::numerator_over;
+use super::super::super::coefficients::Coefficients;
+use super::super::super::coefficients::Polynomials;
+use super::super::super::coefficients::trim;
 use super::super::super::rational;
-use super::{Curve, Element, Number, NumberField, Q, QPoly, Stop, checkpoint};
+use super::Curve;
+use super::Element;
+use super::Number;
+use super::NumberField;
+use super::Q;
+use super::QPoly;
+use super::Stop;
+use super::checkpoint;
 
 type KPoly = Vec<Number>;
 

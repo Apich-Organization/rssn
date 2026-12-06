@@ -892,7 +892,14 @@ impl Session {
         if ctx.trace.is_some() {
             ctx.trace("compute", format!("reduced={}", answer.reduced));
         }
-        contract::guarantee(self, contract, name, args, self.value_of(answer.term)?, deduction.as_deref())
+        contract::guarantee(
+            self,
+            contract,
+            name,
+            args,
+            self.value_of(answer.term)?,
+            deduction.as_deref(),
+        )
     }
 
     /// Loads a plugin from a shared library and registers it.

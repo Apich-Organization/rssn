@@ -92,7 +92,7 @@ impl PlaneModel {
         let mut first = None;
         for place in places {
             match self.order_at_place(generator, place, budget) {
-                Ok(order) => {
+                | Ok(order) => {
                     if let Some(first) = first {
                         let multiplier = torsion_multiple(&first, &order);
                         return Ok(TorsionBound {
@@ -102,9 +102,9 @@ impl PlaneModel {
                         });
                     }
                     first = Some(order);
-                }
-                Err(Error::NotGoodReduction) => {}
-                Err(error) => return Err(error),
+                },
+                | Err(Error::NotGoodReduction) => {},
+                | Err(error) => return Err(error),
             }
         }
         Err(Error::NotGoodReduction)
@@ -144,7 +144,11 @@ impl PlaneModel {
     }
 
     #[cfg(test)]
-    fn order(&self, prime: u64, budget: &mut Budget) -> Result<JacobianOrder, Error> {
+    fn order(
+        &self,
+        prime: u64,
+        budget: &mut Budget,
+    ) -> Result<JacobianOrder, Error> {
         self.order_at_place(
             &[BigInt::zero(), BigInt::one()],
             PrimePlace::rational(prime),
@@ -216,7 +220,11 @@ impl PlaneModel {
     }
 }
 
-fn point_count(field: &Field, coefficients: &[Vec<u64>], leading: &[u64]) -> Result<u64, Error> {
+fn point_count(
+    field: &Field,
+    coefficients: &[Vec<u64>],
+    leading: &[u64],
+) -> Result<u64, Error> {
     let mut total = finite::root_count(field, leading)?;
     let mut fiber = vec![0; coefficients.len()];
     for x in 0..field.size() {

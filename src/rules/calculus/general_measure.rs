@@ -6,20 +6,45 @@ use std::sync::Arc;
 
 use num_traits::Signed;
 
-use crate::deduction::{
-    AnalyticExpr, AtomicMass, BoxAxis, BoxEndpoint, Context, DependentEndpoint, DependentInterval,
-    MeasureExpr, MeasureIntegralCertificate, MeasureIntegralClaim, MeasureIntegralDecision,
-    MeasureIntegralUnknown, MeasureRegion, Rational, RealForm, Relation,
-    bounded_measure_coordinate,
-};
-use crate::graph::{
-    Arity, Cx, DimRule, Graph, Kernel, NodeId, Number, OpDescriptor, OpFlags, OpId, Outcome,
-    RuleError, SymbolId, Tier, op::core, rule::Installer,
-};
-use crate::graph::{LogicalForm, VaryingArguments};
+use crate::deduction::AnalyticExpr;
+use crate::deduction::AtomicMass;
+use crate::deduction::BoxAxis;
+use crate::deduction::BoxEndpoint;
+use crate::deduction::Context;
+use crate::deduction::DependentEndpoint;
+use crate::deduction::DependentInterval;
+use crate::deduction::MeasureExpr;
+use crate::deduction::MeasureIntegralCertificate;
+use crate::deduction::MeasureIntegralClaim;
+use crate::deduction::MeasureIntegralDecision;
+use crate::deduction::MeasureIntegralUnknown;
+use crate::deduction::MeasureRegion;
+use crate::deduction::Rational;
+use crate::deduction::RealForm;
+use crate::deduction::Relation;
+use crate::deduction::bounded_measure_coordinate;
+use crate::graph::Arity;
+use crate::graph::Cx;
+use crate::graph::DimRule;
+use crate::graph::Graph;
+use crate::graph::Kernel;
+use crate::graph::LogicalForm;
+use crate::graph::NodeId;
+use crate::graph::Number;
+use crate::graph::OpDescriptor;
+use crate::graph::OpFlags;
+use crate::graph::OpId;
+use crate::graph::Outcome;
+use crate::graph::RuleError;
+use crate::graph::SymbolId;
+use crate::graph::Tier;
+use crate::graph::VaryingArguments;
+use crate::graph::op::core;
+use crate::graph::rule::Installer;
 use crate::kernel::signature::DynamicReason;
 
-use super::interchange::{lower_analytic, lower_analytic_from as lower_scoped};
+use super::interchange::lower_analytic;
+use super::interchange::lower_analytic_from as lower_scoped;
 
 const MAX_SLOTS: usize = 4;
 const MAX_SYNTAX: usize = 512;
@@ -48,7 +73,10 @@ struct SwapMeasure {
     joint: super::joint_measure::JointSwap,
 }
 
-pub(super) fn install(i: &mut Installer<'_>, infinity: OpId) -> Result<(), RuleError> {
+pub(super) fn install(
+    i: &mut Installer<'_>,
+    infinity: OpId,
+) -> Result<(), RuleError> {
     let tag = |i: &mut Installer<'_>, descriptor: OpDescriptor, syntax, dimension| {
         let op = i.op(descriptor.dynamic_reason(DynamicReason::Request))?;
         i.graph().ops_mut().set_attr(op, syntax);
@@ -188,11 +216,17 @@ struct MeasurePlan {
     claim: MeasureIntegralClaim,
 }
 
-fn syntax(graph: &Graph, node: NodeId) -> Option<MeasureSyntax> {
+fn syntax(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<MeasureSyntax> {
     graph.ops().attr(graph.op(node)).copied()
 }
 
-fn parts(graph: &Graph, root: NodeId) -> Option<(NodeId, Vec<RawFactor>)> {
+fn parts(
+    graph: &Graph,
+    root: NodeId,
+) -> Option<(NodeId, Vec<RawFactor>)> {
     let mut pending = root;
     let mut factors = Vec::<RawFactor>::new();
     while syntax(graph, pending) == Some(MeasureSyntax::Integral) {
@@ -219,7 +253,10 @@ fn parts(graph: &Graph, root: NodeId) -> Option<(NodeId, Vec<RawFactor>)> {
     Some((pending, factors))
 }
 
-pub(super) fn node_rational(graph: &Graph, node: NodeId) -> Option<Rational> {
+pub(super) fn node_rational(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<Rational> {
     graph
         .exact_real_form(node, |_| false)?
         .constant_value()
@@ -238,7 +275,7 @@ fn lower_measure(
     loop {
         *fuel = fuel.checked_sub(1)?;
         match (syntax(graph, base)?, graph.children(base)) {
-            (MeasureSyntax::Restrict, &[inner, predicate]) => {
+            | (MeasureSyntax::Restrict, &[inner, predicate]) => {
                 operands.regions.push(lower_region(
                     graph,
                     predicate,
@@ -252,22 +289,22 @@ fn lower_measure(
                     guard: Guard::Region(predicate),
                 });
                 base = inner;
-            }
-            (MeasureSyntax::Weighted, &[inner, density]) => {
+            },
+            | (MeasureSyntax::Weighted, &[inner, density]) => {
                 operands.densities.push(DensitySource {
                     at,
                     node: density,
                     expression: lower_scoped(graph, density, coordinates, at, fuel, MAX_DEPTH)?,
                 });
                 base = inner;
-            }
-            (MeasureSyntax::Lebesgue, []) => return Some((base, MeasureExpr::Lebesgue)),
-            (MeasureSyntax::Counting, []) => return Some((base, MeasureExpr::CountingIntegers)),
-            (MeasureSyntax::Named, &[subject]) if !coordinates[at..].contains(&subject) => {
+            },
+            | (MeasureSyntax::Lebesgue, []) => return Some((base, MeasureExpr::Lebesgue)),
+            | (MeasureSyntax::Counting, []) => return Some((base, MeasureExpr::CountingIntegers)),
+            | (MeasureSyntax::Named, &[subject]) if !coordinates[at..].contains(&subject) => {
                 let name = graph.interner().symbol_name(graph.as_symbol(subject)?);
                 return Some((base, MeasureExpr::Declared(name.into())));
-            }
-            (MeasureSyntax::FiniteAtomic, entries) => {
+            },
+            | (MeasureSyntax::FiniteAtomic, entries) => {
                 let atoms = entries
                     .iter()
                     .map(|&entry| {
@@ -284,23 +321,32 @@ fn lower_measure(
                     })
                     .collect::<Option<_>>()?;
                 return Some((base, MeasureExpr::FiniteAtomic(atoms)));
-            }
-            _ => return None,
+            },
+            | _ => return None,
         }
     }
 }
 
 /// Lower a fiber whose observation slot is declared by its own binder.
 pub(super) fn lower_fiber_measure(
-    graph: &Graph, source: NodeId, observation: NodeId, fuel: &mut usize,
+    graph: &Graph,
+    source: NodeId,
+    observation: NodeId,
+    fuel: &mut usize,
 ) -> Option<MeasureExpr> {
     let mut operands = MeasureOperands::default();
     let (_, mut measure) = lower_measure(graph, source, 0, &[observation], &mut operands, fuel)?;
     for density in operands.densities {
-        measure = MeasureExpr::Weighted { base: Box::new(measure), density: density.expression };
+        measure = MeasureExpr::Weighted {
+            base: Box::new(measure),
+            density: density.expression,
+        };
     }
     if !operands.regions.is_empty() {
-        measure = MeasureExpr::Restrict { base: Box::new(measure), region: MeasureRegion::And(operands.regions) };
+        measure = MeasureExpr::Restrict {
+            base: Box::new(measure),
+            region: MeasureRegion::And(operands.regions),
+        };
     }
     Some(measure)
 }
@@ -319,14 +365,16 @@ fn lower_region(
     let args = graph.children(node);
     let lower = |node, fuel: &mut usize| lower_region(graph, node, coordinates, first, fuel, depth);
     Some(match (form, args) {
-        (LogicalForm::Truth(true), []) => MeasureRegion::All,
-        (LogicalForm::Truth(false), []) => MeasureRegion::Empty,
-        (LogicalForm::Comparison(relation), &[left, right]) => MeasureRegion::Comparison {
-            left: lower_scoped(graph, left, coordinates, first, fuel, depth)?,
-            relation: *relation,
-            right: lower_scoped(graph, right, coordinates, first, fuel, depth)?,
+        | (LogicalForm::Truth(true), []) => MeasureRegion::All,
+        | (LogicalForm::Truth(false), []) => MeasureRegion::Empty,
+        | (LogicalForm::Comparison(relation), &[left, right]) => {
+            MeasureRegion::Comparison {
+                left: lower_scoped(graph, left, coordinates, first, fuel, depth)?,
+                relation: *relation,
+                right: lower_scoped(graph, right, coordinates, first, fuel, depth)?,
+            }
         },
-        (LogicalForm::And | LogicalForm::Or, args) => {
+        | (LogicalForm::And | LogicalForm::Or, args) => {
             let children = args
                 .iter()
                 .map(|&child| lower(child, fuel))
@@ -336,13 +384,17 @@ fn lower_region(
             } else {
                 MeasureRegion::Or(children)
             }
-        }
-        (LogicalForm::Not, &[arg]) => MeasureRegion::Not(Box::new(lower(arg, fuel)?)),
-        _ => return None,
+        },
+        | (LogicalForm::Not, &[arg]) => MeasureRegion::Not(Box::new(lower(arg, fuel)?)),
+        | _ => return None,
     })
 }
 
-fn infinity_sign(graph: &Graph, node: NodeId, infinity: OpId) -> Option<bool> {
+fn infinity_sign(
+    graph: &Graph,
+    node: NodeId,
+    infinity: OpId,
+) -> Option<bool> {
     if graph.op(node) == infinity && graph.children(node).is_empty() {
         return Some(true);
     }
@@ -416,7 +468,10 @@ impl EndpointInput<'_> {
     }
 }
 
-fn request(graph: &Graph, root: NodeId) -> Option<MeasurePlan> {
+fn request(
+    graph: &Graph,
+    root: NodeId,
+) -> Option<MeasurePlan> {
     let (body, factors) = parts(graph, root)?;
     let infinity = graph.ops().lookup("oo")?;
     let coordinates: Vec<_> = factors.iter().map(|factor| factor.variable).collect();
@@ -534,7 +589,11 @@ fn request(graph: &Graph, root: NodeId) -> Option<MeasurePlan> {
     })
 }
 
-pub(crate) fn explain(graph: &Graph, root: NodeId, context: &Context) -> MeasureIntegralDecision {
+pub(crate) fn explain(
+    graph: &Graph,
+    root: NodeId,
+    context: &Context,
+) -> MeasureIntegralDecision {
     let Some(plan) = request(graph, root) else {
         return MeasureIntegralDecision::Unknown(MeasureIntegralUnknown::UnsupportedForm);
     };
@@ -551,7 +610,11 @@ pub(crate) fn check(
 }
 
 impl SwapMeasure {
-    fn reverse(&self, graph: &mut Graph, plan: &MeasurePlan) -> Option<NodeId> {
+    fn reverse(
+        &self,
+        graph: &mut Graph,
+        plan: &MeasurePlan,
+    ) -> Option<NodeId> {
         let n = plan.factors.len();
         if n < 2 {
             return None;
@@ -568,12 +631,14 @@ impl SwapMeasure {
                 || plan.densities.iter().any(|density| {
                     slot < density.at && graph.contains_free(density.node, factor.symbol)
                 })
-                || plan.guards.iter().any(|guard| match guard.guard {
-                    Guard::Region(node) => {
-                        slot < guard.at && graph.contains_free(node, factor.symbol)
-                    }
-                    Guard::Lower(node) | Guard::Upper(node) => {
-                        slot <= guard.at && graph.contains_free(node, factor.symbol)
+                || plan.guards.iter().any(|guard| {
+                    match guard.guard {
+                        | Guard::Region(node) => {
+                            slot < guard.at && graph.contains_free(node, factor.symbol)
+                        },
+                        | Guard::Lower(node) | Guard::Upper(node) => {
+                            slot <= guard.at && graph.contains_free(node, factor.symbol)
+                        },
                     }
                 })
         };
@@ -605,28 +670,28 @@ impl SwapMeasure {
         for source in &plan.guards {
             let coordinate = *variables.get(source.at)?;
             let condition = match source.guard {
-                Guard::Region(node) => rebind(graph, node, source.at),
-                Guard::Lower(node) => {
+                | Guard::Region(node) => rebind(graph, node, source.at),
+                | Guard::Lower(node) => {
                     let node = rebind(graph, node, source.at + 1);
                     graph.try_node(le, &[node, coordinate])?
-                }
-                Guard::Upper(node) => {
+                },
+                | Guard::Upper(node) => {
                     let node = rebind(graph, node, source.at + 1);
                     graph.try_node(le, &[coordinate, node])?
-                }
+                },
             };
             guard_terms.push(condition);
         }
         let region = match guard_terms.as_slice() {
-            [] => None,
-            &[region] => Some(region),
-            _ => {
+            | [] => None,
+            | &[region] => Some(region),
+            | _ => {
                 let and = graph.ops().lookup("and")?;
                 if !matches!(graph.ops().attr::<LogicalForm>(and), Some(LogicalForm::And)) {
                     return None;
                 }
                 Some(graph.try_node(and, &guard_terms)?)
-            }
+            },
         };
         let mut body = rebind(graph, plan.body, 0);
         for (at, (&base, ends)) in plan.bases.iter().zip(&plan.ambient_ends).enumerate().rev() {
@@ -653,11 +718,16 @@ impl SwapMeasure {
         Some(body)
     }
 
-    fn ambient_node(&self, graph: &mut Graph, end: &AmbientEnd, lower: bool) -> Option<NodeId> {
+    fn ambient_node(
+        &self,
+        graph: &mut Graph,
+        end: &AmbientEnd,
+        lower: bool,
+    ) -> Option<NodeId> {
         match end {
-            AmbientEnd::Original(node) => Some(*node),
-            AmbientEnd::Exact(value) => Some(graph.num(Number::rat(value.clone()))),
-            AmbientEnd::Unbounded => {
+            | AmbientEnd::Original(node) => Some(*node),
+            | AmbientEnd::Exact(value) => Some(graph.num(Number::rat(value.clone()))),
+            | AmbientEnd::Unbounded => {
                 let infinity = graph.try_node(self.infinity, &[])?;
                 if lower {
                     let minus_one = graph.int(-1);
@@ -665,11 +735,15 @@ impl SwapMeasure {
                 } else {
                     Some(infinity)
                 }
-            }
+            },
         }
     }
 
-    fn verified(&self, graph: &mut Graph, root: NodeId) -> Option<NodeId> {
+    fn verified(
+        &self,
+        graph: &mut Graph,
+        root: NodeId,
+    ) -> Option<NodeId> {
         let &[request_node] = graph.children(root) else {
             return None;
         };
@@ -706,7 +780,11 @@ impl Kernel for SwapMeasure {
         vec![self.op]
     }
 
-    fn reduce(&self, cx: &mut Cx<'_>, root: NodeId) -> Outcome {
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        root: NodeId,
+    ) -> Outcome {
         if cx.env.numeric || !cx.graph.is_proof_source(root) {
             return Outcome::Pass;
         }

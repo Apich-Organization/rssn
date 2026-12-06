@@ -61,7 +61,10 @@ impl Coeff for Rational {
         self.as_q().is_some_and(|q| q.is_one())
     }
 
-    fn add(&self, rhs: &Self) -> Self {
+    fn add(
+        &self,
+        rhs: &Self,
+    ) -> Self {
         Self::from_result(
             self.0
                 .as_ref()
@@ -74,7 +77,10 @@ impl Coeff for Rational {
         Self(self.0.as_ref().map(Frac::neg))
     }
 
-    fn mul(&self, rhs: &Self) -> Self {
+    fn mul(
+        &self,
+        rhs: &Self,
+    ) -> Self {
         Self::from_result(
             self.0
                 .as_ref()
@@ -89,8 +95,15 @@ impl Coeff for Rational {
         inverse.0.is_some().then_some(inverse)
     }
 
-    fn pow_i(&self, power: i64) -> Option<Self> {
-        let base = if power < 0 { self.inv()? } else { self.clone() };
+    fn pow_i(
+        &self,
+        power: i64,
+    ) -> Option<Self> {
+        let base = if power < 0 {
+            self.inv()?
+        } else {
+            self.clone()
+        };
         let answer = power_coeff(&base, power.unsigned_abs());
         answer.0.is_some().then_some(answer)
     }
@@ -104,18 +117,24 @@ impl Coeff for Rational {
             self.0.as_ref()?.num.as_slice(),
             self.0.as_ref()?.den.as_slice(),
         ) {
-            ([], _) => Some(Q::zero()),
-            ([value], [_]) => Some(value.clone()),
-            _ => None,
+            | ([], _) => Some(Q::zero()),
+            | ([value], [_]) => Some(value.clone()),
+            | _ => None,
         }
     }
 
-    fn deriv(&self, _: &Tower) -> Self {
+    fn deriv(
+        &self,
+        _: &Tower,
+    ) -> Self {
         self.differential()
     }
 }
 
-fn power_coeff<F: Coeff>(base: &F, mut remaining: u64) -> F {
+fn power_coeff<F: Coeff>(
+    base: &F,
+    mut remaining: u64,
+) -> F {
     let mut result = F::one();
     let mut base = base.clone();
     while remaining != 0 {
@@ -162,14 +181,20 @@ impl Field {
         })
     }
 
-    pub(super) fn constant(&self, element: Element) -> Algebraic<'_> {
+    pub(super) fn constant(
+        &self,
+        element: Element,
+    ) -> Algebraic<'_> {
         Algebraic {
             field: Some(self),
             value: self.checked(coordinates(element)),
         }
     }
 
-    fn checked(&self, result: Option<Vec<Rational>>) -> Option<Vec<Rational>> {
+    fn checked(
+        &self,
+        result: Option<Vec<Rational>>,
+    ) -> Option<Vec<Rational>> {
         let result = result.filter(|value| valid(value));
         if result.is_none() {
             self.failed.set(true);
@@ -177,7 +202,10 @@ impl Field {
         result
     }
 
-    fn work(&self, compute: impl FnOnce() -> Option<Vec<Rational>>) -> Option<Vec<Rational>> {
+    fn work(
+        &self,
+        compute: impl FnOnce() -> Option<Vec<Rational>>,
+    ) -> Option<Vec<Rational>> {
         self.checked((|| {
             let next = self.fuel.get().checked_sub(1)?;
             self.fuel.set(next);
@@ -188,7 +216,10 @@ impl Field {
         })())
     }
 
-    fn reduce(&self, polynomial: Vec<Rational>) -> Option<Vec<Rational>> {
+    fn reduce(
+        &self,
+        polynomial: Vec<Rational>,
+    ) -> Option<Vec<Rational>> {
         if !valid(&polynomial) {
             return None;
         }
@@ -206,19 +237,28 @@ pub(super) struct Algebraic<'f> {
 }
 
 impl fmt::Debug for Algebraic<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         self.value.fmt(f)
     }
 }
 
 impl PartialEq for Algebraic<'_> {
-    fn eq(&self, other: &Self) -> bool {
+    fn eq(
+        &self,
+        other: &Self,
+    ) -> bool {
         compatible(self.field, other.field).is_some()
             && matches!((&self.value,&other.value),(Some(a),Some(b)) if a == b)
     }
 }
 
-fn compatible<'f>(a: Option<&'f Field>, b: Option<&'f Field>) -> Option<Option<&'f Field>> {
+fn compatible<'f>(
+    a: Option<&'f Field>,
+    b: Option<&'f Field>,
+) -> Option<Option<&'f Field>> {
     if let (Some(a), Some(b)) = (a, b)
         && !ptr::eq(a, b)
     {
@@ -280,7 +320,10 @@ impl Coeff for Algebraic<'_> {
         self.as_q().is_some_and(|q| q.is_one())
     }
 
-    fn add(&self, other: &Self) -> Self {
+    fn add(
+        &self,
+        other: &Self,
+    ) -> Self {
         let field = compatible(self.field, other.field);
         let value = field.and_then(|field| {
             let result = Some(poly::add(self.value.as_ref()?, other.value.as_ref()?));
@@ -303,7 +346,10 @@ impl Coeff for Algebraic<'_> {
         }
     }
 
-    fn mul(&self, other: &Self) -> Self {
+    fn mul(
+        &self,
+        other: &Self,
+    ) -> Self {
         let field = compatible(self.field, other.field);
         let value = field.and_then(|field| {
             let a = self.value.as_ref()?;
@@ -335,8 +381,15 @@ impl Coeff for Algebraic<'_> {
         })
     }
 
-    fn pow_i(&self, power: i64) -> Option<Self> {
-        let base = if power < 0 { self.inv()? } else { self.clone() };
+    fn pow_i(
+        &self,
+        power: i64,
+    ) -> Option<Self> {
+        let base = if power < 0 {
+            self.inv()?
+        } else {
+            self.clone()
+        };
         let result = power_coeff(&base, power.unsigned_abs());
         result.valid().then_some(result)
     }
@@ -350,13 +403,16 @@ impl Coeff for Algebraic<'_> {
 
     fn as_q(&self) -> Option<Q> {
         match self.value.as_ref()?.as_slice() {
-            [] => Some(Q::zero()),
-            [value] => value.as_q(),
-            _ => None,
+            | [] => Some(Q::zero()),
+            | [value] => value.as_q(),
+            | _ => None,
         }
     }
 
-    fn deriv(&self, _: &Tower) -> Self {
+    fn deriv(
+        &self,
+        _: &Tower,
+    ) -> Self {
         self.differential()
     }
 }
@@ -384,7 +440,10 @@ impl<'f> Fraction<'f> {
         }
     }
 
-    pub(super) fn new(numerator: Polynomial<'f>, denominator: Polynomial<'f>) -> Option<Self> {
+    pub(super) fn new(
+        numerator: Polynomial<'f>,
+        denominator: Polynomial<'f>,
+    ) -> Option<Self> {
         let numerator = poly::trim(numerator);
         let denominator = poly::trim(denominator);
         if numerator.len().max(denominator.len()).saturating_sub(1) > MAX_GENERATOR_DEGREE
@@ -414,7 +473,10 @@ impl<'f> Fraction<'f> {
         )
     }
 
-    fn from_coprime(numerator: Polynomial<'f>, denominator: Polynomial<'f>) -> Option<Self> {
+    fn from_coprime(
+        numerator: Polynomial<'f>,
+        denominator: Polynomial<'f>,
+    ) -> Option<Self> {
         (numerator.len().max(denominator.len()) <= MAX_GENERATOR_DEGREE + 1
             && denominator.last().is_some_and(Coeff::is_one)
             && numerator.iter().chain(&denominator).all(Algebraic::valid))
@@ -424,11 +486,17 @@ impl<'f> Fraction<'f> {
         })
     }
 
-    pub(super) fn add(&self, rhs: &Self) -> Option<Self> {
+    pub(super) fn add(
+        &self,
+        rhs: &Self,
+    ) -> Option<Self> {
         self.combine(rhs, poly::add)
     }
 
-    pub(super) fn sub(&self, rhs: &Self) -> Option<Self> {
+    pub(super) fn sub(
+        &self,
+        rhs: &Self,
+    ) -> Option<Self> {
         self.combine(rhs, poly::sub)
     }
 
@@ -462,7 +530,10 @@ impl<'f> Fraction<'f> {
         )
     }
 
-    pub(super) fn mul(&self, rhs: &Self) -> Option<Self> {
+    pub(super) fn mul(
+        &self,
+        rhs: &Self,
+    ) -> Option<Self> {
         if self.numerator.is_empty() || rhs.numerator.is_empty() {
             return Some(Self::constant(Algebraic::zero()));
         }
@@ -480,7 +551,10 @@ impl<'f> Fraction<'f> {
         )
     }
 
-    pub(super) fn power(self, power: i64) -> Option<Self> {
+    pub(super) fn power(
+        self,
+        power: i64,
+    ) -> Option<Self> {
         let mut base = if power < 0 {
             Self::new(self.denominator, self.numerator)?
         } else {
@@ -500,7 +574,10 @@ impl<'f> Fraction<'f> {
         Some(result)
     }
 
-    pub(super) fn differential(&self, rate: &Algebraic<'f>) -> Option<Self> {
+    pub(super) fn differential(
+        &self,
+        rate: &Algebraic<'f>,
+    ) -> Option<Self> {
         let n = derivative(&self.numerator, rate);
         if self.denominator.as_slice() == [Algebraic::one()] {
             return Self::new(n, self.denominator.clone());
@@ -522,7 +599,10 @@ impl<'f> Fraction<'f> {
     }
 }
 
-pub(super) fn derivative<'f>(polynomial: &[Algebraic<'f>], rate: &Algebraic<'f>) -> Polynomial<'f> {
+pub(super) fn derivative<'f>(
+    polynomial: &[Algebraic<'f>],
+    rate: &Algebraic<'f>,
+) -> Polynomial<'f> {
     let coefficients = polynomial
         .iter()
         .map(Algebraic::differential)
@@ -547,7 +627,11 @@ impl<'f> Fraction<'f> {
     /// For an independent primitive, finite places are all normal. At a
     /// factor V of maximal multiplicity m of d = U V^m, subtract the
     /// derivative of B/V^(m-1), with (1-m) U (DV) B = n modulo V.
-    fn hermite(&self, rate: &Algebraic<'f>, multiplier: Option<&Self>) -> Option<(Self, Self)> {
+    fn hermite(
+        &self,
+        rate: &Algebraic<'f>,
+        multiplier: Option<&Self>,
+    ) -> Option<(Self, Self)> {
         let mut current = Self {
             numerator: self.numerator.clone(),
             denominator: self.denominator.clone(),
@@ -592,7 +676,11 @@ impl<'f> Fraction<'f> {
         }
     }
 
-    fn connection(&self, rate: &Algebraic<'f>, multiplier: Option<&Self>) -> Option<Self> {
+    fn connection(
+        &self,
+        rate: &Algebraic<'f>,
+        multiplier: Option<&Self>,
+    ) -> Option<Self> {
         let derivative = self.differential(rate)?;
         if let Some(multiplier) = multiplier {
             derivative.add(&self.mul(multiplier)?)
@@ -800,7 +888,10 @@ impl<'f> Fraction<'f> {
         (!field.failed.get() && self.sub(&checked)?.numerator.is_empty()).then_some(Some(candidate))
     }
 
-    pub(super) fn reduce(&self, rate: &Algebraic<'f>) -> Option<Reduction<'f>> {
+    pub(super) fn reduce(
+        &self,
+        rate: &Algebraic<'f>,
+    ) -> Option<Reduction<'f>> {
         let (rational, reduced) = self.hermite(rate, None)?;
         if !self
             .sub(&rational.differential(rate)?)?

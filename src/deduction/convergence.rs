@@ -24,20 +24,36 @@ mod tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use num_traits::{One, Signed, Zero};
+use num_traits::One;
+use num_traits::Signed;
+use num_traits::Zero;
 
+use super::AnalyticExpr;
+use super::AnalyticOperator as Op;
+use super::BoxAxis;
+use super::BoxEndpoint;
+use super::Context;
+use super::MeasureRegion;
+use super::ProofSupport;
+use super::Rational;
+use super::RealForm;
+use super::Regularity;
+use super::RegularityCertificate;
+use super::RegularityDecision;
+use super::RegularityRequirement;
 use super::support::Replay;
-use super::{
-    AnalyticExpr, AnalyticOperator as Op, BoxAxis, BoxEndpoint, Context, ProofSupport, Rational,
-    MeasureRegion, RealForm, Regularity, RegularityCertificate, RegularityDecision, RegularityRequirement,
-};
-use estimate::{Estimate, Sign};
+use estimate::Estimate;
+use estimate::Sign;
 pub(super) use estimate::total_affine;
+pub use hyperplane::AffineNullHyperplane;
+pub use hyperplane::JointNullSetCertificate;
 use hyperplane::JointSingularProof;
-pub use hyperplane::{AffineNullHyperplane, JointNullSetCertificate, NullChart, PolynomialChart};
+pub use hyperplane::NullChart;
+pub use hyperplane::PolynomialChart;
 use interior::InteriorProof;
 use oscillation::OscillatoryComparison;
-pub use piecewise::{PiecewiseConvergenceCertificate, PiecewiseConvergenceClaim};
+pub use piecewise::PiecewiseConvergenceCertificate;
+pub use piecewise::PiecewiseConvergenceClaim;
 use separable::SeparableProof;
 
 const MAX_AXES: usize = 4;
@@ -172,7 +188,10 @@ impl RestrictedChartCertificate {
         self.proof.quantitative_bound(&self.claim)
     }
 
-    pub(super) fn joint_null_tube_bound(&self, radius: &Rational) -> Option<Rational> {
+    pub(super) fn joint_null_tube_bound(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         self.proof.tube_bound(&self.claim, radius)
     }
 }
@@ -188,18 +207,16 @@ impl ConvergenceCertificate {
     #[must_use]
     pub const fn conclusion(&self) -> ConvergenceConclusion {
         match &self.evidence {
-            Evidence::Compact(_)
+            | Evidence::Compact(_)
             | Evidence::Cover { .. }
             | Evidence::Separable(_)
             | Evidence::Hyperplane(_) => ConvergenceConclusion::Absolute,
-            Evidence::Endpoints { conclusion, .. } | Evidence::Interior { conclusion, .. } => {
+            | Evidence::Endpoints { conclusion, .. } | Evidence::Interior { conclusion, .. } => {
                 *conclusion
-            }
-            Evidence::Oscillatory { conclusion, .. } => *conclusion,
-            Evidence::Divergence { ordinary: true, .. } => ConvergenceConclusion::Divergent,
-            Evidence::Divergence {
-                ordinary: false, ..
-            } => ConvergenceConclusion::NotAbsolute,
+            },
+            | Evidence::Oscillatory { conclusion, .. } => *conclusion,
+            | Evidence::Divergence { ordinary: true, .. } => ConvergenceConclusion::Divergent,
+            | Evidence::Divergence { ordinary: false, .. } => ConvergenceConclusion::NotAbsolute,
         }
     }
 
@@ -220,8 +237,8 @@ impl ConvergenceCertificate {
     #[must_use]
     pub fn null_charts(&self) -> Vec<&NullChart> {
         match &self.evidence {
-            Evidence::Hyperplane(proof) => proof.charts().collect(),
-            _ => Vec::new(),
+            | Evidence::Hyperplane(proof) => proof.charts().collect(),
+            | _ => Vec::new(),
         }
     }
 
@@ -229,8 +246,8 @@ impl ConvergenceCertificate {
     #[must_use]
     pub fn polynomial_charts(&self) -> Vec<&PolynomialChart> {
         match &self.evidence {
-            Evidence::Hyperplane(proof) => proof.polynomial_charts().collect(),
-            _ => Vec::new(),
+            | Evidence::Hyperplane(proof) => proof.polynomial_charts().collect(),
+            | _ => Vec::new(),
         }
     }
 
@@ -238,7 +255,9 @@ impl ConvergenceCertificate {
     /// singular cell. Each singular summand has its own cover.
     #[must_use]
     pub fn joint_transverse_rank(&self) -> Option<usize> {
-        let Evidence::Hyperplane(proof) = &self.evidence else { return None };
+        let Evidence::Hyperplane(proof) = &self.evidence else {
+            return None;
+        };
         proof.max_rank()
     }
 
@@ -254,7 +273,10 @@ impl ConvergenceCertificate {
     /// Absolute mass bound on the union of the level tubes
     /// `|L_i(x)| <= epsilon` in their respective certified chart domains.
     #[must_use]
-    pub fn joint_null_tube_bound(&self, epsilon: &Rational) -> Option<Rational> {
+    pub fn joint_null_tube_bound(
+        &self,
+        epsilon: &Rational,
+    ) -> Option<Rational> {
         let Evidence::Hyperplane(proof) = &self.evidence else {
             return None;
         };
@@ -264,7 +286,10 @@ impl ConvergenceCertificate {
     /// Absolute mass bound on the tube around a single affinely verified
     /// exception. The radius is in units of its normalized affine form.
     #[must_use]
-    pub fn hyperplane_tube_bound(&self, epsilon: &Rational) -> Option<Rational> {
+    pub fn hyperplane_tube_bound(
+        &self,
+        epsilon: &Rational,
+    ) -> Option<Rational> {
         self.affine_null_hyperplane()?;
         self.joint_null_tube_bound(epsilon)
     }
@@ -288,13 +313,16 @@ impl ConvergenceCertificate {
     /// single algebraic root, so a product excludes a finite union of
     /// coordinate fibers through those points.
     #[must_use]
-    pub fn null_fiber_intervals(&self, coordinate: usize) -> Option<Vec<(&Rational, &Rational)>> {
+    pub fn null_fiber_intervals(
+        &self,
+        coordinate: usize,
+    ) -> Option<Vec<(&Rational, &Rational)>> {
         match &self.evidence {
-            Evidence::Separable(proof) => proof.factor(coordinate)?.null_fiber_intervals(0),
-            Evidence::Interior { .. } if coordinate == 0 && self.requires_null_extension() => {
+            | Evidence::Separable(proof) => proof.factor(coordinate)?.null_fiber_intervals(0),
+            | Evidence::Interior { .. } if coordinate == 0 && self.requires_null_extension() => {
                 self.isolated_root_intervals()
-            }
-            _ => None,
+            },
+            | _ => None,
         }
     }
 
@@ -344,7 +372,11 @@ impl ConvergenceCertificate {
     /// axis, with all other coordinates integrated or summed. The radius
     /// must lie beyond this proof's finite core. Replay the proof before use.
     #[must_use]
-    pub fn tail_bound(&self, coordinate: usize, radius: &Rational) -> Option<Rational> {
+    pub fn tail_bound(
+        &self,
+        coordinate: usize,
+        radius: &Rational,
+    ) -> Option<Rational> {
         if radius.denom() <= &0.into() || coordinate >= self.claim.axes.len() {
             return None;
         }
@@ -466,7 +498,10 @@ impl ConvergenceCertificate {
     /// for a replayed one-dimensional convergence certificate. The
     /// bound sums the estimates for both infinite tails when present.
     #[must_use]
-    pub fn signed_tail_bound(&self, radius: &Rational) -> Option<Rational> {
+    pub fn signed_tail_bound(
+        &self,
+        radius: &Rational,
+    ) -> Option<Rational> {
         if self.claim.axes.len() != 1 || radius.denom() <= &0.into() {
             return None;
         }
@@ -510,11 +545,11 @@ impl ConvergenceCertificate {
                 continue;
             }
             match piece {
-                OscillatoryPiece::Tail(OscillatoryComparison::Convergent(proof)) => {
+                | OscillatoryPiece::Tail(OscillatoryComparison::Convergent(proof)) => {
                     total += proof.remainder(radius)?;
-                }
-                OscillatoryPiece::Tail(OscillatoryComparison::Divergent) => return None,
-                OscillatoryPiece::Absolute(proof) => {
+                },
+                | OscillatoryPiece::Tail(OscillatoryComparison::Divergent) => return None,
+                | OscillatoryPiece::Absolute(proof) => {
                     total += covered_bound(
                         std::slice::from_ref(proof),
                         std::slice::from_ref(cell),
@@ -522,7 +557,7 @@ impl ConvergenceCertificate {
                         &factors,
                         Some((0, radius)),
                     )?;
-                }
+                },
             }
         }
         Some(total)
@@ -622,7 +657,10 @@ impl Part {
 impl Context {
     /// Finds exact sufficient comparisons on the given measure domain.
     #[must_use]
-    pub fn decide_convergence(&self, claim: ConvergenceClaim) -> ConvergenceDecision {
+    pub fn decide_convergence(
+        &self,
+        claim: ConvergenceClaim,
+    ) -> ConvergenceDecision {
         self.decide_convergence_using(claim, false)
     }
 
@@ -632,7 +670,10 @@ impl Context {
     /// exactly separable product may also use these real coordinate fibers
     /// after every factor has proved absolute convergence.
     #[must_use]
-    pub fn decide_improper_convergence(&self, claim: ConvergenceClaim) -> ConvergenceDecision {
+    pub fn decide_improper_convergence(
+        &self,
+        claim: ConvergenceClaim,
+    ) -> ConvergenceDecision {
         self.decide_convergence_using(claim, true)
     }
 
@@ -645,10 +686,7 @@ impl Context {
         if matches!(
             direct,
             Err(ConvergenceUnknown::TailComparison | ConvergenceUnknown::Core(_))
-                | Ok(Evidence::Divergence {
-                    ordinary: false,
-                    ..
-                })
+                | Ok(Evidence::Divergence { ordinary: false, .. })
         ) && permits_interior(&claim, improper)
             && let Some(proof) = InteriorProof::derive(self, &claim)
             && let Some(conclusion) = proof.conclusion()
@@ -684,8 +722,10 @@ impl Context {
             });
         }
         match direct {
-            Ok(evidence) => ConvergenceDecision::Proven(ConvergenceCertificate { claim, evidence }),
-            Err(reason) => ConvergenceDecision::Unknown(reason),
+            | Ok(evidence) => {
+                ConvergenceDecision::Proven(ConvergenceCertificate { claim, evidence })
+            },
+            | Err(reason) => ConvergenceDecision::Unknown(reason),
         }
     }
 
@@ -740,10 +780,7 @@ impl Context {
         if !matches!(
             direct,
             Err(ConvergenceUnknown::TailComparison | ConvergenceUnknown::Core(_))
-                | Ok(Evidence::Divergence {
-                    ordinary: false,
-                    ..
-                })
+                | Ok(Evidence::Divergence { ordinary: false, .. })
         ) {
             return direct;
         }
@@ -775,10 +812,7 @@ impl Context {
         if matches!(
             direct,
             Err(ConvergenceUnknown::TailComparison | ConvergenceUnknown::Core(_))
-                | Ok(Evidence::Divergence {
-                    ordinary: false,
-                    ..
-                })
+                | Ok(Evidence::Divergence { ordinary: false, .. })
         ) && let Some(proof) = self.find_oscillatory_convergence(claim)
         {
             return Ok(proof);
@@ -786,7 +820,10 @@ impl Context {
         direct
     }
 
-    fn find_oscillatory_convergence(&self, claim: &ConvergenceClaim) -> Option<Evidence> {
+    fn find_oscillatory_convergence(
+        &self,
+        claim: &ConvergenceClaim,
+    ) -> Option<Evidence> {
         if claim.axes.len() != 1 || compact_axes(&claim.axes) {
             return None;
         }
@@ -826,7 +863,10 @@ impl Context {
         None
     }
 
-    fn find_convergence(&self, claim: &ConvergenceClaim) -> Result<Evidence, ConvergenceUnknown> {
+    fn find_convergence(
+        &self,
+        claim: &ConvergenceClaim,
+    ) -> Result<Evidence, ConvergenceUnknown> {
         validate(self, claim)?;
         let compact = compact_axes(&claim.axes);
         let initial = initial_radius(&claim.axes);
@@ -836,7 +876,11 @@ impl Context {
         let mut radius = initial.ok_or(ConvergenceUnknown::UnsupportedBounds)?;
         let signed = ratios(claim, false).ok_or(ConvergenceUnknown::UnsupportedForm)?;
         let absolute: Vec<_> = signed.iter().map(Signed::abs).collect();
-        let iterations = if compact { 1 } else { MAX_RADIUS_STEPS };
+        let iterations = if compact {
+            1
+        } else {
+            MAX_RADIUS_STEPS
+        };
         let mut core_missing = None;
         let mut absolute_divergence = None;
         for _ in 0..iterations {
@@ -846,14 +890,14 @@ impl Context {
             let mut all_absolute = true;
             for (index, cell) in partition.iter().enumerate() {
                 let piece = match self.prove_piece(claim, cell) {
-                    Ok(piece) => piece,
-                    Err(why) => {
+                    | Ok(piece) => piece,
+                    | Err(why) => {
                         if matches!(why, ConvergenceUnknown::Core(_)) {
                             core_missing = Some(why);
                         }
                         all_absolute = false;
                         continue;
-                    }
+                    },
                 };
                 if matches!(&piece,Piece::Estimated(estimate) if !estimated_absolute(estimate,cell,claim,&absolute))
                 {
@@ -880,7 +924,11 @@ impl Context {
             }
             if let Some((cell, witness, ordinary_sign)) = divergence {
                 let ordinary = ordinary_sign && pieces.len() == partition.len();
-                let coverage = if ordinary { pieces } else { Vec::new() };
+                let coverage = if ordinary {
+                    pieces
+                } else {
+                    Vec::new()
+                };
                 let evidence = Evidence::Divergence {
                     radius: radius.clone(),
                     cell,
@@ -907,13 +955,11 @@ impl Context {
         claim: &ConvergenceClaim,
         axes: &[BoxAxis],
     ) -> Result<CoreProof, ConvergenceUnknown> {
-        let prove = |property| match self.decide_regularity(
-            Arc::clone(&claim.expression),
-            axes,
-            property,
-        ) {
-            RegularityDecision::Proven(proof) => Ok(proof),
-            RegularityDecision::Missing(reason) => Err(ConvergenceUnknown::Core(reason)),
+        let prove = |property| {
+            match self.decide_regularity(Arc::clone(&claim.expression), axes, property) {
+                | RegularityDecision::Proven(proof) => Ok(proof),
+                | RegularityDecision::Missing(reason) => Err(ConvergenceUnknown::Core(reason)),
+            }
         };
         Ok(CoreProof {
             continuous: prove(Regularity::Continuous)?,
@@ -969,15 +1015,15 @@ impl Context {
         };
         let absolute: Vec<_> = signed.iter().map(Signed::abs).collect();
         match &proof.evidence {
-            Evidence::Separable(proof) => improper && proof.check(self, claim, replay),
-            Evidence::Hyperplane(proof) => improper && proof.check(self, claim, replay),
-            Evidence::Interior { proof, conclusion } => {
+            | Evidence::Separable(proof) => improper && proof.check(self, claim, replay),
+            | Evidence::Hyperplane(proof) => improper && proof.check(self, claim, replay),
+            | Evidence::Interior { proof, conclusion } => {
                 permits_interior(claim, improper)
                     && proof.conclusion() == Some(*conclusion)
                     && proof.check(self, claim, replay)
-            }
-            Evidence::Compact(_) => false,
-            Evidence::Endpoints { pieces, conclusion } => {
+            },
+            | Evidence::Compact(_) => false,
+            | Evidence::Endpoints { pieces, conclusion } => {
                 let Some(cells) = endpoints::split(claim) else {
                     return false;
                 };
@@ -987,8 +1033,8 @@ impl Context {
                         !matches!(piece.evidence, Evidence::Endpoints { .. })
                             && self.check_convergence_using(&cell.claim, piece, replay)
                     })
-            }
-            Evidence::Oscillatory {
+            },
+            | Evidence::Oscillatory {
                 radius,
                 pieces,
                 conclusion,
@@ -1007,25 +1053,24 @@ impl Context {
                         .iter()
                         .any(|piece| matches!(piece, OscillatoryPiece::Tail(_)))
                     && *conclusion == oscillatory_conclusion(pieces)
-                    && partition
-                        .iter()
-                        .zip(pieces)
-                        .all(|(cell, piece)| match piece {
-                            OscillatoryPiece::Absolute(proof) => {
+                    && partition.iter().zip(pieces).all(|(cell, piece)| {
+                        match piece {
+                            | OscillatoryPiece::Absolute(proof) => {
                                 self.check_piece(claim, cell, proof, replay)
                                     && piece_absolute(proof, cell, claim, &absolute)
-                            }
-                            OscillatoryPiece::Tail(proof) => {
+                            },
+                            | OscillatoryPiece::Tail(proof) => {
                                 cell.first()
                                     .and_then(|part| {
                                         oscillation::compare(claim, part, signed_ratio)
                                     })
                                     .as_ref()
                                     == Some(proof)
-                            }
-                        })
-            }
-            Evidence::Cover { radius, pieces } => {
+                            },
+                        }
+                    })
+            },
+            | Evidence::Cover { radius, pieces } => {
                 let Some(partition) = cells(claim, radius) else {
                     return false;
                 };
@@ -1033,14 +1078,14 @@ impl Context {
                     && pieces.iter().zip(&partition).all(|(piece, cell)| {
                         self.check_piece(claim, cell, piece, replay)
                             && match piece {
-                                Piece::Estimated(estimate) => {
+                                | Piece::Estimated(estimate) => {
                                     estimated_absolute(estimate, cell, claim, &absolute)
-                                }
-                                _ => true,
+                                },
+                                | _ => true,
                             }
                     })
-            }
-            Evidence::Divergence {
+            },
+            | Evidence::Divergence {
                 radius,
                 cell,
                 witness,
@@ -1074,7 +1119,7 @@ impl Context {
                         .iter()
                         .zip(&partition)
                         .all(|(proof, cell)| self.check_piece(claim, cell, proof, replay))
-            }
+            },
         }
     }
 
@@ -1108,11 +1153,11 @@ impl Context {
         replay: &mut Replay<'_>,
     ) -> bool {
         match proof {
-            Piece::Empty => empty_cell(parts, &claim.measures),
-            Piece::Estimated(estimate) => {
+            | Piece::Empty => empty_cell(parts, &claim.measures),
+            | Piece::Estimated(estimate) => {
                 estimate::estimate(&claim.expression, parts).as_ref() == Some(estimate)
-            }
-            Piece::Core(core) => {
+            },
+            | Piece::Core(core) => {
                 let Some(axes) = parts
                     .iter()
                     .map(Part::finite_axis)
@@ -1121,21 +1166,27 @@ impl Context {
                     return false;
                 };
                 self.check_core(claim, &axes, core, replay)
-            }
+            },
         }
     }
 }
 
-fn permits_interior(claim: &ConvergenceClaim, improper: bool) -> bool {
+fn permits_interior(
+    claim: &ConvergenceClaim,
+    improper: bool,
+) -> bool {
     claim.axes.len() == 1
         && match claim.measures.as_slice() {
-            [ConvergenceMeasure::Lebesgue] => improper,
-            [ConvergenceMeasure::Counting] => true,
-            _ => false,
+            | [ConvergenceMeasure::Lebesgue] => improper,
+            | [ConvergenceMeasure::Counting] => true,
+            | _ => false,
         }
 }
 
-fn validate(context: &Context, claim: &ConvergenceClaim) -> Result<(), ConvergenceUnknown> {
+fn validate(
+    context: &Context,
+    claim: &ConvergenceClaim,
+) -> Result<(), ConvergenceUnknown> {
     let n = claim.axes.len();
     if n == 0 || n > MAX_AXES || claim.measures.len() != n || ratios(claim, false).is_none() {
         return Err(ConvergenceUnknown::UnsupportedForm);
@@ -1148,30 +1199,30 @@ fn validate(context: &Context, claim: &ConvergenceClaim) -> Result<(), Convergen
         }
         remaining -= 1;
         match node {
-            AnalyticExpr::Coordinate(slot) if *slot >= n => {
+            | AnalyticExpr::Coordinate(slot) if *slot >= n => {
                 return Err(ConvergenceUnknown::UnsupportedForm);
-            }
-            AnalyticExpr::Rational(r) if r.denom() <= &0.into() => {
+            },
+            | AnalyticExpr::Rational(r) if r.denom() <= &0.into() => {
                 return Err(ConvergenceUnknown::UnsupportedForm);
-            }
-            AnalyticExpr::Free(name) if !context.declares_real(name) => {
+            },
+            | AnalyticExpr::Free(name) if !context.declares_real(name) => {
                 return Err(ConvergenceUnknown::RealScalar(Arc::clone(name)));
-            }
-            AnalyticExpr::Primitive(operator, args) => {
+            },
+            | AnalyticExpr::Primitive(operator, args) => {
                 let arity = match operator {
-                    Op::Add | Op::Multiply => None,
-                    Op::Divide | Op::Subtract => Some(2),
-                    _ => Some(1),
+                    | Op::Add | Op::Multiply => None,
+                    | Op::Divide | Op::Subtract => Some(2),
+                    | _ => Some(1),
                 };
                 if arity.is_some_and(|expected| args.len() != expected) {
                     return Err(ConvergenceUnknown::UnsupportedForm);
                 }
                 pending.extend(args.iter().map(|arg| (arg.as_ref(), depth + 1)));
-            }
-            AnalyticExpr::BinaryFunction(_, args) => {
+            },
+            | AnalyticExpr::BinaryFunction(_, args) => {
                 pending.extend(args.iter().map(|arg| (arg.as_ref(), depth + 1)))
-            }
-            _ => {}
+            },
+            | _ => {},
         }
     }
     if let Some(name) = claim
@@ -1186,21 +1237,41 @@ fn validate(context: &Context, claim: &ConvergenceClaim) -> Result<(), Convergen
 
 /// A uniform exact magnitude bound on the finite coordinates used by an
 /// endpoint. Other axes do not enter the term's lexical scope.
-pub(crate) fn bounded_measure_coordinate(expression: &AnalyticExpr, axes: &[BoxAxis]) -> Option<Rational> {
+pub(crate) fn bounded_measure_coordinate(
+    expression: &AnalyticExpr,
+    axes: &[BoxAxis],
+) -> Option<Rational> {
     let mut used = BTreeSet::new();
     estimate::slots(expression, &mut used);
-    let all: Vec<_> = axes.iter().enumerate().map(|(slot, axis)| {
-        if !used.contains(&slot) {
-            return Some(Part::Core { lower: Rational::zero(), upper: Rational::zero(), lower_closed: true, upper_closed: true });
-        }
-        let (lo, lo_closed) = numeric(axis.lower.as_ref()?)?;
-        let (hi, hi_closed) = numeric(axis.upper.as_ref()?)?;
-        Some(Part::Core { lower: lo.clone(), upper: hi.clone(), lower_closed: lo_closed, upper_closed: hi_closed })
-    }).collect::<Option<_>>()?;
+    let all: Vec<_> = axes
+        .iter()
+        .enumerate()
+        .map(|(slot, axis)| {
+            if !used.contains(&slot) {
+                return Some(Part::Core {
+                    lower: Rational::zero(),
+                    upper: Rational::zero(),
+                    lower_closed: true,
+                    upper_closed: true,
+                });
+            }
+            let (lo, lo_closed) = numeric(axis.lower.as_ref()?)?;
+            let (hi, hi_closed) = numeric(axis.upper.as_ref()?)?;
+            Some(Part::Core {
+                lower: lo.clone(),
+                upper: hi.clone(),
+                lower_closed: lo_closed,
+                upper_closed: hi_closed,
+            })
+        })
+        .collect::<Option<_>>()?;
     estimate::bounded_borel_on(expression, &all)
 }
 
-fn ratios(claim: &ConvergenceClaim, absolute: bool) -> Option<Vec<Rational>> {
+fn ratios(
+    claim: &ConvergenceClaim,
+    absolute: bool,
+) -> Option<Vec<Rational>> {
     let mut seen = BTreeSet::new();
     let mut ratios = vec![Rational::one(); claim.axes.len()];
     for factor in &claim.geometric_factors {
@@ -1227,8 +1298,8 @@ fn compact_axes(axes: &[BoxAxis]) -> bool {
 
 fn numeric(endpoint: &BoxEndpoint) -> Option<(&Rational, bool)> {
     let (form, closed) = match endpoint {
-        BoxEndpoint::Closed(form) => (form, true),
-        BoxEndpoint::Open(form) => (form, false),
+        | BoxEndpoint::Closed(form) => (form, true),
+        | BoxEndpoint::Open(form) => (form, false),
     };
     let value = form.constant_value()?;
     (value.denom() > &0.into()).then_some((value, closed))
@@ -1247,7 +1318,10 @@ fn initial_radius(axes: &[BoxAxis]) -> Option<Rational> {
     Some(start)
 }
 
-fn cells(claim: &ConvergenceClaim, radius: &Rational) -> Option<Vec<Vec<Part>>> {
+fn cells(
+    claim: &ConvergenceClaim,
+    radius: &Rational,
+) -> Option<Vec<Vec<Part>>> {
     if radius < &initial_radius(&claim.axes)? {
         return None;
     }
@@ -1307,12 +1381,13 @@ fn cells(claim: &ConvergenceClaim, radius: &Rational) -> Option<Vec<Vec<Part>>> 
     Some(result)
 }
 
-fn empty_cell(parts: &[Part], measures: &[ConvergenceMeasure]) -> bool {
-    parts
-        .iter()
-        .zip(measures)
-        .any(|(part, measure)| match (part, measure) {
-            (
+fn empty_cell(
+    parts: &[Part],
+    measures: &[ConvergenceMeasure],
+) -> bool {
+    parts.iter().zip(measures).any(|(part, measure)| {
+        match (part, measure) {
+            | (
                 Part::Core {
                     lower,
                     upper,
@@ -1321,11 +1396,12 @@ fn empty_cell(parts: &[Part], measures: &[ConvergenceMeasure]) -> bool {
                 },
                 ConvergenceMeasure::Lebesgue,
             ) => lower > upper || lower == upper && (!lower_closed || !upper_closed),
-            (Part::Core { .. }, ConvergenceMeasure::Counting) => {
+            | (Part::Core { .. }, ConvergenceMeasure::Counting) => {
                 tails::core_measure(part, *measure).is_some_and(|value| value.is_zero())
-            }
-            (Part::Tail { .. }, _) => false,
-        })
+            },
+            | (Part::Tail { .. }, _) => false,
+        }
+    })
 }
 
 fn oscillatory_conclusion(pieces: &[OscillatoryPiece]) -> ConvergenceConclusion {
@@ -1346,8 +1422,8 @@ fn piece_absolute(
     geometric: &[Rational],
 ) -> bool {
     match piece {
-        Piece::Estimated(estimate) => estimated_absolute(estimate, parts, claim, geometric),
-        Piece::Core(_) | Piece::Empty => true,
+        | Piece::Estimated(estimate) => estimated_absolute(estimate, parts, claim, geometric),
+        | Piece::Core(_) | Piece::Empty => true,
     }
 }
 
@@ -1397,13 +1473,13 @@ fn covered_bound(
             continue;
         }
         match proof {
-            Piece::Empty => {}
-            Piece::Core(_) => return None,
-            Piece::Estimated(estimate) => {
+            | Piece::Empty => {},
+            | Piece::Core(_) => return None,
+            | Piece::Estimated(estimate) => {
                 for term in estimate.upper.as_deref()? {
                     total += tails::integrate(term, cell, &claim.measures, geometric, cut)?;
                 }
-            }
+            },
         }
     }
     Some(total)

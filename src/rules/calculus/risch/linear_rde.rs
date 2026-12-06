@@ -26,13 +26,17 @@ use super::Q;
 use super::elem::Coeff;
 use super::poly;
 use super::rational_rde::RdeError;
-use super::rational_rde::{self};
+use super::rational_rde::{
+    self,
+};
 use super::solve::null_vector_field;
 use super::solve::solve_field;
 use crate::rules::calculus::algebraic_field as x;
 use crate::rules::calculus::algebraic_field::Frac;
 use crate::rules::poly::univariate::QPoly;
-use crate::rules::poly::univariate::{self};
+use crate::rules::poly::univariate::{
+    self,
+};
 
 pub(super) const MAX_DIMENSION: usize = 12;
 const MAX_DEGREE: usize = 192;

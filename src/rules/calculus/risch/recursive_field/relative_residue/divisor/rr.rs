@@ -1,10 +1,18 @@
 //! The complete degree-zero Riemann--Roch section for these finite
 //! unramified fibers and the single, totally ramified infinity.
 
-use super::{
-    BigUint, Divisor, Exact, FieldError, Polynomial, Q, RiemannRoch, Value, checkpoint, normal,
-    poly, solve,
-};
+use super::BigUint;
+use super::Divisor;
+use super::Exact;
+use super::FieldError;
+use super::Polynomial;
+use super::Q;
+use super::RiemannRoch;
+use super::Value;
+use super::checkpoint;
+use super::normal;
+use super::poly;
+use super::solve;
 use crate::rules::calculus::risch::elem::Coeff;
 use num_traits::ToPrimitive as _;
 

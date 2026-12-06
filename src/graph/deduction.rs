@@ -403,13 +403,32 @@ impl Graph {
                     ))
                 },
                 | (Some(LogicalForm::MeasureSigmaFinite), &[subject]) => {
-                    let name = graph.interner().symbol_name(graph.as_symbol(subject)?).into();
-                    Predicate::Analytic(AnalyticPredicate::Measure(MeasureContract::SigmaFiniteBorel(name)))
+                    let name = graph
+                        .interner()
+                        .symbol_name(graph.as_symbol(subject)?)
+                        .into();
+                    Predicate::Analytic(AnalyticPredicate::Measure(
+                        MeasureContract::SigmaFiniteBorel(name),
+                    ))
                 },
-                | (Some(form @ (LogicalForm::MeasureMassAtMost | LogicalForm::MeasureLebesgueDominated)), &[subject, bound]) => {
-                    let name = graph.interner().symbol_name(graph.as_symbol(subject)?).into();
-                    let bound = graph.exact_real_form(bound, |_| false)?.constant_value()?.clone();
-                    if bound.is_negative() { return None }
+                | (
+                    Some(
+                        form @ (LogicalForm::MeasureMassAtMost
+                        | LogicalForm::MeasureLebesgueDominated),
+                    ),
+                    &[subject, bound],
+                ) => {
+                    let name = graph
+                        .interner()
+                        .symbol_name(graph.as_symbol(subject)?)
+                        .into();
+                    let bound = graph
+                        .exact_real_form(bound, |_| false)?
+                        .constant_value()?
+                        .clone();
+                    if bound.is_negative() {
+                        return None;
+                    }
                     let contract = if matches!(form, LogicalForm::MeasureMassAtMost) {
                         MeasureContract::MassAtMost { name, bound }
                     } else {

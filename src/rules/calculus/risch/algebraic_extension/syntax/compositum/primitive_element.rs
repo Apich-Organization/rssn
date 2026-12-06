@@ -1,8 +1,13 @@
 //! Checked cyclic power basis for a successive separable algebraic extension.
 
-use super::super::{Element, Extension, is_bounded, rational_rde, tower_rde};
+use super::super::Element;
+use super::super::Extension;
+use super::super::is_bounded;
+use super::super::rational_rde;
+use super::super::tower_rde;
 use crate::rules::calculus::risch::Q;
-use crate::rules::calculus::risch::elem::{Coeff, Elem};
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::elem::Elem;
 use crate::rules::calculus::risch::solve::solve_square_columns;
 use crate::rules::calculus::risch::tower::Tower;
 
@@ -54,7 +59,10 @@ pub(super) fn integral_relation(mut monic: Vec<Element>) -> Option<(Vec<Element>
     Some((monic, scale))
 }
 
-pub(super) fn rescale(value: &Element, scalar: &Elem) -> Element {
+pub(super) fn rescale(
+    value: &Element,
+    scalar: &Elem,
+) -> Element {
     Element(crate::rules::calculus::risch::poly::trim(
         value.0.iter().map(|term| term.mul(scalar)).collect(),
     ))
@@ -77,7 +85,10 @@ impl SquareClasses {
         Self(vec![vec![Q::one()]])
     }
 
-    pub(super) fn extend(&mut self, defining: &[Element]) -> Option<()> {
+    pub(super) fn extend(
+        &mut self,
+        defining: &[Element],
+    ) -> Option<()> {
         use crate::rules::calculus::algebraic_field::div_exact;
         use crate::rules::poly::univariate as poly;
 
@@ -220,7 +231,10 @@ pub(super) fn flatten<'a>(
     None
 }
 
-fn coordinates(value: &[Element], stride: usize) -> Vec<Elem> {
+fn coordinates(
+    value: &[Element],
+    stride: usize,
+) -> Vec<Elem> {
     let mut out = Vec::with_capacity(value.len() * stride);
     for coefficient in value {
         out.extend_from_slice(&coefficient.0);

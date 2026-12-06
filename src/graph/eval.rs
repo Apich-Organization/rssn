@@ -234,7 +234,13 @@ impl Graph {
                     } else if self.children(node).is_empty() {
                         let value = match self.payload(node) {
                             | Some(Payload::Num(number)) => number.to_f64(),
-                            | Some(Payload::Bool(truth)) => if *truth { 1.0 } else { 0.0 },
+                            | Some(Payload::Bool(truth)) => {
+                                if *truth {
+                                    1.0
+                                } else {
+                                    0.0
+                                }
+                            },
                             | Some(Payload::Sym(symbol)) => env.value(*symbol)?,
                             | _ => (self.ops().get(self.op(node)).eval?)(&[]),
                         };
@@ -258,10 +264,7 @@ impl Graph {
                     yes,
                     no,
                 } => {
-                    let truth = values
-                        .get(&condition)
-                        .copied()
-                        .filter(|v| !v.is_nan())?;
+                    let truth = values.get(&condition).copied().filter(|v| !v.is_nan())?;
                     let source = if truth == 0.0 { no } else { yes };
                     stack.push(Visit::Copy { node, source });
                     stack.push(Visit::Value(source));

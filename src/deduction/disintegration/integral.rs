@@ -2,18 +2,31 @@
 
 use std::collections::BTreeSet;
 
-use num_traits::{One, Zero};
+use num_traits::One;
+use num_traits::Zero;
 
-use super::super::{
-    AnalyticExpr, BoxEndpoint, MeasureIntegralCertificate, MeasureIntegralClaim,
-    MeasureIntegralDecision, MeasureIntegralUnknown, ProductIntegralTheorem, ProofSupport,
-    RealForm, support::Replay,
-};
-use super::{
-    Arc, AtomicMass, BoxAxis, Context, DisintegrationCertificate, DisintegrationUnknown,
-    FiniteJointMeasure, MeasureExpr, ObservationCell, Rational,
-    partition::{Table, validate_syntax},
-};
+use super::super::AnalyticExpr;
+use super::super::BoxEndpoint;
+use super::super::MeasureIntegralCertificate;
+use super::super::MeasureIntegralClaim;
+use super::super::MeasureIntegralDecision;
+use super::super::MeasureIntegralUnknown;
+use super::super::ProductIntegralTheorem;
+use super::super::ProofSupport;
+use super::super::RealForm;
+use super::super::support::Replay;
+use super::Arc;
+use super::AtomicMass;
+use super::BoxAxis;
+use super::Context;
+use super::DisintegrationCertificate;
+use super::DisintegrationUnknown;
+use super::FiniteJointMeasure;
+use super::MeasureExpr;
+use super::ObservationCell;
+use super::Rational;
+use super::partition::Table;
+use super::partition::validate_syntax;
 
 const MAX_INTEGRAND_NODES: usize = 192;
 const MAX_INTEGRAL_PIECES: usize = 512;
@@ -136,9 +149,11 @@ impl Context {
                     .map(|pieces| (theorem, pieces))
             };
             let (theorem, pieces) = match theorem {
-                Some(theorem) => prove(theorem),
-                None => prove(ProductIntegralTheorem::Fubini)
-                    .or_else(|_| prove(ProductIntegralTheorem::Tonelli)),
+                | Some(theorem) => prove(theorem),
+                | None => {
+                    prove(ProductIntegralTheorem::Fubini)
+                        .or_else(|_| prove(ProductIntegralTheorem::Tonelli))
+                },
             }?;
             Ok(DisintegratedIntegralCertificate {
                 claim,
@@ -148,8 +163,8 @@ impl Context {
             })
         };
         match derive() {
-            Ok(proof) => DisintegratedIntegralDecision::Proven(Box::new(proof)),
-            Err(reason) => DisintegratedIntegralDecision::Unknown(reason),
+            | Ok(proof) => DisintegratedIntegralDecision::Proven(Box::new(proof)),
+            | Err(reason) => DisintegratedIntegralDecision::Unknown(reason),
         }
     }
 
@@ -160,18 +175,18 @@ impl Context {
     ) -> Result<Vec<MeasureIntegralCertificate>, DisintegratedIntegralUnknown> {
         cells
             .iter()
-            .map(
-                |cell| match self.decide_measure_integral_for(cell.claim.clone(), theorem) {
-                    MeasureIntegralDecision::Proven(proof) => Ok(*proof),
-                    MeasureIntegralDecision::Unknown(requirement) => {
+            .map(|cell| {
+                match self.decide_measure_integral_for(cell.claim.clone(), theorem) {
+                    | MeasureIntegralDecision::Proven(proof) => Ok(*proof),
+                    | MeasureIntegralDecision::Unknown(requirement) => {
                         Err(DisintegratedIntegralUnknown::Cell {
                             label: cell.label.clone(),
                             cell: cell.cell.clone(),
                             requirement,
                         })
-                    }
-                },
-            )
+                    },
+                }
+            })
             .collect()
     }
 
@@ -267,23 +282,27 @@ fn integral_cells<'a>(
                 ));
             }
             let (measure, axis) = match cell {
-                ObservationCell::Point(point) => (
-                    MeasureExpr::FiniteAtomic(vec![AtomicMass {
-                        point: point.clone(),
-                        weight: Rational::one(),
-                    }]),
-                    BoxAxis {
-                        lower: Some(BoxEndpoint::Closed(RealForm::constant(point.clone()))),
-                        upper: Some(BoxEndpoint::Closed(RealForm::constant(point.clone()))),
-                    },
-                ),
-                ObservationCell::Interval { lower, upper } => (
-                    MeasureExpr::Lebesgue,
-                    BoxAxis {
-                        lower: Some(BoxEndpoint::Open(RealForm::constant(lower.clone()))),
-                        upper: Some(BoxEndpoint::Open(RealForm::constant(upper.clone()))),
-                    },
-                ),
+                | ObservationCell::Point(point) => {
+                    (
+                        MeasureExpr::FiniteAtomic(vec![AtomicMass {
+                            point: point.clone(),
+                            weight: Rational::one(),
+                        }]),
+                        BoxAxis {
+                            lower: Some(BoxEndpoint::Closed(RealForm::constant(point.clone()))),
+                            upper: Some(BoxEndpoint::Closed(RealForm::constant(point.clone()))),
+                        },
+                    )
+                },
+                | ObservationCell::Interval { lower, upper } => {
+                    (
+                        MeasureExpr::Lebesgue,
+                        BoxAxis {
+                            lower: Some(BoxEndpoint::Open(RealForm::constant(lower.clone()))),
+                            upper: Some(BoxEndpoint::Open(RealForm::constant(upper.clone()))),
+                        },
+                    )
+                },
             };
             cells.push(IntegralCell {
                 label,
@@ -300,21 +319,28 @@ fn integral_cells<'a>(
     Ok(cells)
 }
 
-fn on_label(expression: &Arc<AnalyticExpr>, label: &Rational) -> Arc<AnalyticExpr> {
+fn on_label(
+    expression: &Arc<AnalyticExpr>,
+    label: &Rational,
+) -> Arc<AnalyticExpr> {
     match expression.as_ref() {
-        AnalyticExpr::Coordinate(0) => Arc::new(AnalyticExpr::Rational(label.clone())),
-        AnalyticExpr::Coordinate(_) => Arc::new(AnalyticExpr::Coordinate(0)),
-        AnalyticExpr::Primitive(operator, children) => Arc::new(AnalyticExpr::Primitive(
-            *operator,
-            children
-                .iter()
-                .map(|child| on_label(child, label))
-                .collect(),
-        )),
-        AnalyticExpr::BinaryFunction(function, [a, b]) => Arc::new(AnalyticExpr::BinaryFunction(
-            Arc::clone(function),
-            [on_label(a, label), on_label(b, label)],
-        )),
-        AnalyticExpr::Rational(_) | AnalyticExpr::Free(_) => Arc::clone(expression),
+        | AnalyticExpr::Coordinate(0) => Arc::new(AnalyticExpr::Rational(label.clone())),
+        | AnalyticExpr::Coordinate(_) => Arc::new(AnalyticExpr::Coordinate(0)),
+        | AnalyticExpr::Primitive(operator, children) => {
+            Arc::new(AnalyticExpr::Primitive(
+                *operator,
+                children
+                    .iter()
+                    .map(|child| on_label(child, label))
+                    .collect(),
+            ))
+        },
+        | AnalyticExpr::BinaryFunction(function, [a, b]) => {
+            Arc::new(AnalyticExpr::BinaryFunction(
+                Arc::clone(function),
+                [on_label(a, label), on_label(b, label)],
+            ))
+        },
+        | AnalyticExpr::Rational(_) | AnalyticExpr::Free(_) => Arc::clone(expression),
     }
 }

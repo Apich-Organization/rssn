@@ -147,18 +147,21 @@ impl Coefficients for Rational {
     ) -> Q {
         value
     }
+
     fn admits(
         &self,
         value: &Q,
     ) -> bool {
         value.denom() > &BigInt::zero()
     }
+
     fn is_zero(
         &self,
         value: &Q,
     ) -> bool {
         value.is_zero()
     }
+
     fn add(
         &self,
         left: &Q,
@@ -166,6 +169,7 @@ impl Coefficients for Rational {
     ) -> Q {
         left + right
     }
+
     fn sub(
         &self,
         left: &Q,
@@ -173,6 +177,7 @@ impl Coefficients for Rational {
     ) -> Q {
         left - right
     }
+
     fn mul(
         &self,
         left: &Q,
@@ -180,6 +185,7 @@ impl Coefficients for Rational {
     ) -> Q {
         left * right
     }
+
     fn inverse(
         &self,
         value: &Q,
@@ -321,12 +327,14 @@ impl Coefficients for NumberField {
     ) -> bool {
         value.0.len() < self.modulus.len()
     }
+
     fn is_zero(
         &self,
         value: &Number,
     ) -> bool {
         value.0.is_empty()
     }
+
     fn add(
         &self,
         left: &Number,
@@ -334,6 +342,7 @@ impl Coefficients for NumberField {
     ) -> Number {
         Number(poly::add(&left.0, &right.0))
     }
+
     fn sub(
         &self,
         left: &Number,
@@ -341,6 +350,7 @@ impl Coefficients for NumberField {
     ) -> Number {
         Number(poly::sub(&left.0, &right.0))
     }
+
     fn mul(
         &self,
         left: &Number,
@@ -384,15 +394,18 @@ impl<F: Coefficients> Domain for Linear<'_, F> {
     fn zero(&mut self) -> Self::E {
         self.0.embed(Q::zero())
     }
+
     fn one(&mut self) -> Self::E {
         self.0.embed(Q::one())
     }
+
     fn is_zero(
         &mut self,
         value: &Self::E,
     ) -> bool {
         self.0.is_zero(value)
     }
+
     fn add(
         &mut self,
         left: &Self::E,
@@ -400,6 +413,7 @@ impl<F: Coefficients> Domain for Linear<'_, F> {
     ) -> Self::E {
         self.0.add(left, right)
     }
+
     fn sub(
         &mut self,
         left: &Self::E,
@@ -407,6 +421,7 @@ impl<F: Coefficients> Domain for Linear<'_, F> {
     ) -> Self::E {
         self.0.sub(left, right)
     }
+
     fn mul(
         &mut self,
         left: &Self::E,
@@ -414,6 +429,7 @@ impl<F: Coefficients> Domain for Linear<'_, F> {
     ) -> Self::E {
         self.0.mul(left, right)
     }
+
     fn div(
         &mut self,
         left: &Self::E,

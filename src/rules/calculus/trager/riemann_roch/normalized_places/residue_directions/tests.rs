@@ -1,6 +1,8 @@
 use super::super::super::super::reduction::Budget;
 use super::super::super::Frac;
-use super::super::{BasePlace, Principal, principal_function};
+use super::super::BasePlace;
+use super::super::Principal;
+use super::super::principal_function;
 use super::*;
 
 fn integer(value: i32) -> Q {

@@ -1,10 +1,18 @@
 //! Normal forms and differentiation in the presented tower.
 
-use super::{
-    Exact, Field, FieldError, Form, Layer, Monomial, Polynomial, Value, check_polynomial,
-    checkpoint,
-};
-use crate::rules::calculus::risch::{Q, elem::Coeff, poly};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Form;
+use super::Layer;
+use super::Monomial;
+use super::Polynomial;
+use super::Value;
+use super::check_polynomial;
+use super::checkpoint;
+use crate::rules::calculus::risch::Q;
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::poly;
 
 impl Field {
     pub(super) fn fraction(
@@ -144,10 +152,12 @@ impl Value {
             return rational_pair(self, other, |left, right| left + right);
         };
         match field.0.as_ref() {
-            | Layer::Algebraic { .. } => field.coefficients(poly::add(
-                &coordinates(self, field),
-                &coordinates(other, field),
-            )),
+            | Layer::Algebraic { .. } => {
+                field.coefficients(poly::add(
+                    &coordinates(self, field),
+                    &coordinates(other, field),
+                ))
+            },
             | Layer::RationalFunction { .. } => {
                 let (ln, ld) = fraction_coordinates(self, field);
                 let (rn, rd) = fraction_coordinates(other, field);
@@ -201,10 +211,12 @@ impl Value {
             return rational_pair(self, other, |left, right| left * right);
         };
         match field.0.as_ref() {
-            | Layer::Algebraic { .. } => field.coefficients(poly::mul(
-                &coordinates(self, field),
-                &coordinates(other, field),
-            )),
+            | Layer::Algebraic { .. } => {
+                field.coefficients(poly::mul(
+                    &coordinates(self, field),
+                    &coordinates(other, field),
+                ))
+            },
             | Layer::RationalFunction { .. } => {
                 let (ln, ld) = fraction_coordinates(self, field);
                 let (rn, rd) = fraction_coordinates(other, field);
@@ -334,9 +346,12 @@ impl Value {
                     poly::mul(denominator, &reduced_denominator),
                 )
             },
-            | Form::Algebraic { field, coefficients } => field.coefficients(
-                differential_polynomial(coefficients, &field.alpha_derivative()?)?,
-            ),
+            | Form::Algebraic { field, coefficients } => {
+                field.coefficients(differential_polynomial(
+                    coefficients,
+                    &field.alpha_derivative()?,
+                )?)
+            },
             | Form::Unfinished(error) => Err(*error),
         }
     }

@@ -43,12 +43,20 @@ pub use convergence::PiecewiseConvergenceCertificate;
 pub use convergence::PiecewiseConvergenceClaim;
 pub use convergence::PolynomialChart;
 pub(crate) use convergence::bounded_measure_coordinate;
-pub use disintegration::{
-    CellWeight, DisintegratedIntegralCertificate, DisintegratedIntegralClaim,
-    DisintegratedIntegralDecision, DisintegratedIntegralUnknown, DisintegrationCertificate,
-    DisintegrationDecision, DisintegrationUnknown, FiniteJointMeasure, KernelVersion, LabelFiber,
-    LabeledMeasure, ObservationCell, ObservationFiber,
-};
+pub use disintegration::CellWeight;
+pub use disintegration::DisintegratedIntegralCertificate;
+pub use disintegration::DisintegratedIntegralClaim;
+pub use disintegration::DisintegratedIntegralDecision;
+pub use disintegration::DisintegratedIntegralUnknown;
+pub use disintegration::DisintegrationCertificate;
+pub use disintegration::DisintegrationDecision;
+pub use disintegration::DisintegrationUnknown;
+pub use disintegration::FiniteJointMeasure;
+pub use disintegration::KernelVersion;
+pub use disintegration::LabelFiber;
+pub use disintegration::LabeledMeasure;
+pub use disintegration::ObservationCell;
+pub use disintegration::ObservationFiber;
 pub use domain::DomainCertificate;
 pub use domain::DomainClaim;
 pub use domain::DomainUse;

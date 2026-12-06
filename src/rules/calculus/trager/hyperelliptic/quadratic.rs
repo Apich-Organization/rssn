@@ -9,7 +9,10 @@
 
 use super::super::field::Element;
 use super::super::logarithms::Logarithm;
-use super::super::riemann_roch::{Number, NumberField, NumberFieldArgument, NumberFieldPrincipal};
+use super::super::riemann_roch::Number;
+use super::super::riemann_roch::NumberField;
+use super::super::riemann_roch::NumberFieldArgument;
+use super::super::riemann_roch::NumberFieldPrincipal;
 use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,7 +35,12 @@ struct Axis {
 }
 
 impl Pair {
-    fn new(even: &[Q], odd: &[Q], h: &[Q], p: &[Q]) -> Option<Self> {
+    fn new(
+        even: &[Q],
+        odd: &[Q],
+        h: &[Q],
+        p: &[Q],
+    ) -> Option<Self> {
         let midpoint = rational_value(even)?;
         if odd.iter().all(Zero::is_zero) {
             return Some(Self::uniform(midpoint));
@@ -52,13 +60,13 @@ impl Pair {
     }
 
     fn uniform(midpoint: Q) -> Self {
-        Self {
-            midpoint,
-            axis: None,
-        }
+        Self { midpoint, axis: None }
     }
 
-    fn directions(self, square: &Q) -> Option<(Direction, Direction)> {
+    fn directions(
+        self,
+        square: &Q,
+    ) -> Option<(Direction, Direction)> {
         let zero = Direction::Uniform(Q::zero());
         let Some(Axis {
             variance,
@@ -105,8 +113,8 @@ enum Direction {
 impl Direction {
     fn values(&self) -> impl Iterator<Item = &Q> + Clone {
         match self {
-            Self::Uniform(r) => [Some(r), None],
-            Self::Split {
+            | Self::Uniform(r) => [Some(r), None],
+            | Self::Split {
                 positive, negative, ..
             } => [Some(positive), Some(negative)],
         }
@@ -124,16 +132,18 @@ impl Direction {
             value.is_integer().then(|| value.to_integer())
         };
         match self {
-            Self::Uniform(r) => Some(FiberOrders::Uniform(integer(r)?)),
-            Self::Split {
+            | Self::Uniform(r) => Some(FiberOrders::Uniform(integer(r)?)),
+            | Self::Split {
                 root: p,
                 positive,
                 negative,
-            } => Some(FiberOrders::Split {
-                root: root(p)?,
-                positive: integer(positive)?,
-                negative: integer(negative)?,
-            }),
+            } => {
+                Some(FiberOrders::Split {
+                    root: root(p)?,
+                    positive: integer(positive)?,
+                    negative: integer(negative)?,
+                })
+            },
         }
     }
 }
@@ -178,7 +188,10 @@ impl Directions {
 
 /// At finite places work in the normalized affine basis 1,Y. At infinity
 /// the residue coefficient is read even if the form has higher poles.
-fn extract(h: &[Q], coefficients: &[Frac]) -> Option<(Q, Directions, Directions)> {
+fn extract(
+    h: &[Q],
+    coefficients: &[Frac],
+) -> Option<(Q, Directions, Directions)> {
     if coefficients.len() > 2 {
         return None;
     }
@@ -261,15 +274,15 @@ pub(in super::super) fn find_logarithm(
         let proven =
             || TorsionBound::over_rationals(&model, &mut jacobian::Budget::new(65_536)).ok();
         match solve_divisor(check, proven)? {
-            DivisorDecision::Principal(order, logand) => {
+            | DivisorDecision::Principal(order, logand) => {
                 let LogSearch::Found(weight, argument) =
                     render_logand(extension, denominator, unit, order, logand)?
                 else {
                     return None;
                 };
                 logarithms.push(Logarithm::Rational(weight, argument));
-            }
-            DivisorDecision::Obstruction(bound, zero_space) => {
+            },
+            | DivisorDecision::Obstruction(bound, zero_space) => {
                 let budget_ok = bound
                     .check(&model, &mut jacobian::Budget::new(65_536))
                     .ok()?;
@@ -283,7 +296,7 @@ pub(in super::super) fn find_logarithm(
                 return Some(LogSearch::NonprincipalHyperelliptic(Box::new(
                     Nonprincipal { bound, zero_space },
                 )));
-            }
+            },
         }
     }
     // Monic integral presentation: theta=b*c, theta²=a*b for d=a/b.
@@ -317,7 +330,7 @@ pub(in super::super) fn find_logarithm(
     let proven =
         || TorsionBound::over_quadratic_constants(&model, &mut jacobian::Budget::new(65_536)).ok();
     match solve_divisor(check, proven)? {
-        DivisorDecision::Principal(order, logand) => {
+        | DivisorDecision::Principal(order, logand) => {
             let [even, odd] = convert_argument(
                 extension,
                 denominator,
@@ -331,8 +344,8 @@ pub(in super::super) fn find_logarithm(
                 argument: [even, odd],
             });
             Some(LogSearch::NumberFieldFound(logarithms))
-        }
-        DivisorDecision::Obstruction(bound, zero_space) => {
+        },
+        | DivisorDecision::Obstruction(bound, zero_space) => {
             let budget_ok = bound
                 .check(&model, &mut jacobian::Budget::new(65_536))
                 .ok()?;
@@ -348,11 +361,14 @@ pub(in super::super) fn find_logarithm(
                 bound,
                 zero_space,
             })))
-        }
+        },
     }
 }
 
-fn number_model(field: &NumberField, h: &[Number]) -> Option<HyperellipticModel> {
+fn number_model(
+    field: &NumberField,
+    h: &[Number],
+) -> Option<HyperellipticModel> {
     let mut work = jacobian::Budget::new(65_536);
     let coefficients = h.iter().map(|value| value.coordinates().to_vec()).collect();
     HyperellipticModel::number_field(field.generator().to_vec(), coefficients, &mut work).ok()

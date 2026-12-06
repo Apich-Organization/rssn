@@ -293,8 +293,12 @@ pub(super) fn lower_analytic(
 /// Lower a lexical subexpression whose slots before `first` are outside
 /// the scope of the expression and therefore remain free names.
 pub(super) fn lower_analytic_from(
-    graph: &Graph, node: NodeId, coordinates: &[NodeId], first: usize,
-    fuel: &mut usize, depth: usize,
+    graph: &Graph,
+    node: NodeId,
+    coordinates: &[NodeId],
+    first: usize,
+    fuel: &mut usize,
+    depth: usize,
 ) -> Option<Arc<AnalyticExpr>> {
     *fuel = fuel.checked_sub(1)?;
     let depth = depth.checked_sub(1)?;
@@ -312,7 +316,8 @@ pub(super) fn lower_analytic_from(
     }
     let op = graph.op(node);
     let children = graph.children(node);
-    let lower = |node, fuel: &mut usize| lower_analytic_from(graph, node, coordinates, first, fuel, depth);
+    let lower =
+        |node, fuel: &mut usize| lower_analytic_from(graph, node, coordinates, first, fuel, depth);
     if op == core::APPLY {
         let &[function, left, right] = children else {
             return None;
@@ -356,7 +361,10 @@ pub(super) fn lower_analytic_from(
                 },
                 | _ => return None,
             };
-            return Some(Arc::new(AnalyticExpr::Primitive(Op::IntegerPower(power), vec![base])));
+            return Some(Arc::new(AnalyticExpr::Primitive(
+                Op::IntegerPower(power),
+                vec![base],
+            )));
         },
         | _ => (graph.ops().attr::<AnalyticPrimitive>(op)?.0, children),
     };

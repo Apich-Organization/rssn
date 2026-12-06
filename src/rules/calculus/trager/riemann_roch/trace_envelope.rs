@@ -190,7 +190,10 @@ impl<'a> TraceEnvelope<'a> {
 
     /// Reconstructs `sum_j T_j * dual_j / B` over the supplied extension.
     /// Coefficients are ordered first by `j` and then by ascending power.
-    pub(in super::super) fn reconstruct(&self, mut coordinates: &[Q]) -> Result<Element, Stop> {
+    pub(in super::super) fn reconstruct(
+        &self,
+        mut coordinates: &[Q],
+    ) -> Result<Element, Stop> {
         if coordinates.len() != self.columns || coordinates.iter().any(|q| !Rational.admits(q)) {
             return Err(Stop::Unsupported);
         }
@@ -212,7 +215,11 @@ impl<'a> TraceEnvelope<'a> {
         Ok(output)
     }
 
-    fn term(&self, index: usize, polynomial: &[Q]) -> Result<Element, Stop> {
+    fn term(
+        &self,
+        index: usize,
+        polynomial: &[Q],
+    ) -> Result<Element, Stop> {
         let coefficient = Frac::new(polynomial, &self.pole_clearer).ok_or(Stop::Arithmetic)?;
         self.extension
             .scale(&self.basis[index], &coefficient)

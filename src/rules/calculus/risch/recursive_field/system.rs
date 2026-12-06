@@ -6,14 +6,24 @@
 
 mod parametric;
 
-use super::arithmetic::{coordinates, fraction_coordinates};
+use super::Exact;
+use super::Field;
+use super::FieldError;
+use super::Layer;
+use super::Monomial;
+use super::Polynomial;
+use super::Q;
+use super::Value;
+use super::arithmetic::coordinates;
+use super::arithmetic::fraction_coordinates;
+use super::check_polynomial;
+use super::checkpoint;
 use super::mapping::DifferentialMap;
-use super::{
-    Exact, Field, FieldError, Layer, Monomial, Polynomial, Q, Value, check_polynomial, checkpoint,
-    poly,
-};
+use super::poly;
 use crate::rules::calculus::algebraic_field::Frac;
-use crate::rules::calculus::risch::{elem::Coeff, linear_rde, solve};
+use crate::rules::calculus::risch::elem::Coeff;
+use crate::rules::calculus::risch::linear_rde;
+use crate::rules::calculus::risch::solve;
 
 const MAX_WIDTH: usize = 48;
 const MAX_DEGREE: usize = 96;

@@ -45,12 +45,19 @@ impl Reciprocal {
         })
     }
 
-    pub(super) fn radicand(&self, polynomial: &[BigRational]) -> QPoly {
+    pub(super) fn radicand(
+        &self,
+        polynomial: &[BigRational],
+    ) -> QPoly {
         shift_reciprocal(polynomial, &self.point)
     }
 
     /// Pull back the one-form `f dx` along `x=point+1/z`.
-    pub(super) fn pull(&self, extension: &Extension, input: &Element) -> Option<Element> {
+    pub(super) fn pull(
+        &self,
+        extension: &Extension,
+        input: &Element,
+    ) -> Option<Element> {
         let z = [BigRational::zero(), BigRational::one()];
         let mut coefficients = Vec::new();
         for (j, coefficient) in input.coefficients().iter().enumerate() {
@@ -67,7 +74,11 @@ impl Reciprocal {
     }
 
     /// Substitute the original variable into a function on the new chart.
-    pub(super) fn push(&self, extension: &Extension, input: &Element) -> Option<Element> {
+    pub(super) fn push(
+        &self,
+        extension: &Extension,
+        input: &Element,
+    ) -> Option<Element> {
         let t = [-self.point.clone(), BigRational::one()];
         let mut coefficients = Vec::new();
         for (j, coefficient) in input.coefficients().iter().enumerate() {
@@ -84,14 +95,21 @@ impl Reciprocal {
     }
 
     /// Pushes a one-form on the reciprocal chart by multiplying by dz/dx.
-    pub(super) fn push_form(&self, extension: &Extension, input: &Element) -> Option<Element> {
+    pub(super) fn push_form(
+        &self,
+        extension: &Extension,
+        input: &Element,
+    ) -> Option<Element> {
         let shifted = [-self.point.clone(), BigRational::one()];
         let slope = Frac::new(&[-BigRational::one()], &poly::mul(&shifted, &shifted))?;
         extension.scale(&self.push(extension, input)?, &slope)
     }
 }
 
-fn index_difference(coefficient: &Frac, weight: usize) -> Option<i64> {
+fn index_difference(
+    coefficient: &Frac,
+    weight: usize,
+) -> Option<i64> {
     let numerator = i64::try_from(coefficient.num.len()).ok()?;
     let denominator = i64::try_from(coefficient.den.len()).ok()?;
     denominator
@@ -115,7 +133,10 @@ fn scale_fraction(
 }
 
 /// `z^degree * p(point+1/z)`, via homogeneous Horner evaluation.
-fn shift_reciprocal(polynomial: &[BigRational], point: &BigRational) -> QPoly {
+fn shift_reciprocal(
+    polynomial: &[BigRational],
+    point: &BigRational,
+) -> QPoly {
     let linear = [BigRational::one(), point.clone()];
     let mut output = Vec::new();
     for (power, coefficient) in polynomial.iter().rev().enumerate() {
@@ -132,7 +153,10 @@ fn shift_reciprocal(polynomial: &[BigRational], point: &BigRational) -> QPoly {
 }
 
 /// `t^degree * p(1/t)`, evaluated at `t = x - point`.
-fn inverse_reciprocal(polynomial: &[BigRational], t: &[BigRational]) -> QPoly {
+fn inverse_reciprocal(
+    polynomial: &[BigRational],
+    t: &[BigRational],
+) -> QPoly {
     polynomial.iter().fold(Vec::new(), |sum, coefficient| {
         poly::add(&poly::mul(&sum, t), std::slice::from_ref(coefficient))
     })

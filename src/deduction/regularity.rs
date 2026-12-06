@@ -176,8 +176,8 @@ impl Context {
     ) -> RegularityDecision {
         let result = check_statement(self, &expression, axes, constraints, property, None);
         let (context, goals) = match result {
-            Ok(statement) => statement,
-            Err(missing) => return RegularityDecision::Missing(missing),
+            | Ok(statement) => statement,
+            | Err(missing) => return RegularityDecision::Missing(missing),
         };
         let mut checks = Vec::with_capacity(goals.len());
         for (goal, requirement) in goals {
@@ -357,8 +357,8 @@ fn check_statement(
         for (lower, endpoint) in [(true, &axis.lower), (false, &axis.upper)] {
             let Some(endpoint) = endpoint else { continue };
             let (value, strict) = match endpoint {
-                BoxEndpoint::Closed(value) => (value, false),
-                BoxEndpoint::Open(value) => (value, true),
+                | BoxEndpoint::Closed(value) => (value, false),
+                | BoxEndpoint::Open(value) => (value, true),
             };
             let mut names = BTreeSet::new();
             value.collect_symbols(&mut names);
@@ -368,7 +368,11 @@ fn check_statement(
             if let Some(support) = &mut support {
                 support.required_reals.extend(names);
             }
-            let relation = if strict { Relation::Lt } else { Relation::Le };
+            let relation = if strict {
+                Relation::Lt
+            } else {
+                Relation::Le
+            };
             let bound = if lower {
                 Comparison::new(value.clone(), relation, &coordinate)
             } else {
@@ -408,10 +412,10 @@ fn check_statement(
         // and a disequality may cease to hold there altogether.
         let relation = if property == Regularity::UniformlyBounded {
             match relation {
-                Relation::Lt => Relation::Le,
-                Relation::Gt => Relation::Ge,
-                Relation::Ne => continue,
-                other => *other,
+                | Relation::Lt => Relation::Le,
+                | Relation::Gt => Relation::Ge,
+                | Relation::Ne => continue,
+                | other => *other,
             }
         } else {
             *relation

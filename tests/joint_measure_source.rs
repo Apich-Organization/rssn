@@ -1,10 +1,13 @@
 //! Joint laws, conditional measures and replay through the Session grammar.
 
-use rssn::api::{Config, Session};
-use rssn::deduction::{
-    DisintegratedIntegralDecision, DisintegratedIntegralUnknown, DisintegrationUnknown,
-    KernelVersion, ProductIntegralTheorem, Rational,
-};
+use rssn::api::Config;
+use rssn::api::Session;
+use rssn::deduction::DisintegratedIntegralDecision;
+use rssn::deduction::DisintegratedIntegralUnknown;
+use rssn::deduction::DisintegrationUnknown;
+use rssn::deduction::KernelVersion;
+use rssn::deduction::ProductIntegralTheorem;
+use rssn::deduction::Rational;
 
 const SOURCE: &str = concat!(
     "joint_label_integral(joint_observation_given_label(x*y,y),x,",
@@ -44,7 +47,10 @@ fn the_source_reversal_uses_the_posterior_and_replays_both_orientations() {
         .unwrap();
     let reverse = session.compute(swap, &config).unwrap().term;
     assert_eq!(reverse.op_name().as_ref(), "joint_observation_integral");
-    assert_eq!(reverse.children()[0].op_name().as_ref(), "joint_label_posterior");
+    assert_eq!(
+        reverse.children()[0].op_name().as_ref(),
+        "joint_label_posterior"
+    );
     assert!(reverse.free_symbols().is_empty());
     assert!(
         session
@@ -79,7 +85,12 @@ fn a_named_fiber_with_no_sigma_finiteness_cannot_be_reordered() {
         .parse(&format!("swap_measure_integrals({source})"))
         .unwrap();
     assert_eq!(
-        session.compute(swap, &config).unwrap().term.op_name().as_ref(),
+        session
+            .compute(swap, &config)
+            .unwrap()
+            .term
+            .op_name()
+            .as_ref(),
         "swap_measure_integrals"
     );
 }
