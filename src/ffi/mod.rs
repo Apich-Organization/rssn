@@ -149,7 +149,9 @@
 
 mod callback;
 mod compute;
+mod extend;
 mod manifest;
+mod proof;
 mod term;
 mod value;
 
@@ -162,7 +164,9 @@ use std::panic::catch_unwind;
 
 pub use callback::*;
 pub use compute::*;
+pub use extend::*;
 pub use manifest::*;
+pub use proof::*;
 pub use term::*;
 pub use value::*;
 

@@ -109,6 +109,11 @@ typedef struct Ball Ball;
 typedef struct RssnConfig RssnConfig;
 
 /**
+ * An opaque scoped deduction context (`rssn::deduction::Context`).
+ */
+typedef struct RssnContext RssnContext;
+
+/**
  * An rssn session: owns every term and every dynamic value cell made
  * through it. Opaque.
  */
@@ -1215,6 +1220,132 @@ enum RssnStatus rssn_value_with_coherent_dimension(const struct RssnSession *ses
  * The crate version, e.g. `"0.3.0"`. Static; do not free.
  */
 const char *rssn_version(void);
+
+/**
+ * Creates an empty deduction context. Free with `rssn_context_free`.
+ */
+struct RssnContext *rssn_context_new(void);
+
+/**
+ * Releases a deduction context. Null is ignored.
+ */
+void rssn_context_free(struct RssnContext *ctx);
+
+/**
+ * Clones a deduction context. Returns null if `ctx` is null.
+ */
+struct RssnContext *rssn_context_clone(const struct RssnContext *ctx);
+
+/**
+ * Declares `name` as a real scalar in `ctx`.
+ */
+enum RssnStatus rssn_context_assume_real(struct RssnContext *ctx, const char *name);
+
+/**
+ * Adds a scalar comparison `lhs <rel> rhs` to `ctx`.
+ */
+enum RssnStatus rssn_context_assume_comparison(struct RssnContext *ctx,
+                                               const char *lhs,
+                                               const char *rel,
+                                               const char *rhs);
+
+/**
+ * Adds an analytic regularity predicate (`c1`, `continuous`, `measurable`,
+ * `nonnegative`, `absolutely_integrable`) for `fn_name`.
+ */
+enum RssnStatus rssn_context_assume_analytic(struct RssnContext *ctx,
+                                             const char *kind,
+                                             const char *fn_name);
+
+/**
+ * Adds a custom predicate `pred_name(args...)` from JSON args array (or null).
+ */
+enum RssnStatus rssn_context_assume_predicate(struct RssnContext *ctx,
+                                              const char *pred_name,
+                                              const char *args_json);
+
+/**
+ * Registers a custom predicate implication `premise => conclusion` in `ctx`.
+ */
+enum RssnStatus rssn_context_add_implication(struct RssnContext *ctx,
+                                             const char *rule_name,
+                                             const char *premise_json,
+                                             const char *conclusion_json);
+
+/**
+ * Registers a custom commutativity axiom in `ctx` from a JSON `CommutativitySpec`.
+ */
+enum RssnStatus rssn_context_add_commutativity_axiom(struct RssnContext *ctx,
+                                                     const char *axiom_json);
+
+/**
+ * Attaches a deduction context to `config`.
+ */
+enum RssnStatus rssn_config_set_context(struct RssnConfig *config,
+                                        const struct RssnContext *ctx);
+
+/**
+ * Proves or refutes a sparse polynomial sign inequality (`PolySign` SOS + CAD).
+ */
+enum RssnStatus rssn_prove_poly_sign_json(const char *request_json, char **out_json);
+
+/**
+ * Decides a JSON `PredicateSpec` under `ctx`.
+ */
+enum RssnStatus rssn_prove_predicate_json(const struct RssnContext *ctx,
+                                          const char *pred_json,
+                                          char **out_json);
+
+/**
+ * Checks a JSON `PredicateSpec` as a branch condition under `ctx`.
+ */
+enum RssnStatus rssn_decide_branch_json(const struct RssnContext *ctx,
+                                        const char *pred_json,
+                                        char **out_json);
+
+/**
+ * Checks an operator commutativity / interchange certificate against `ctx`.
+ */
+enum RssnStatus rssn_check_interchange_json(const struct RssnContext *ctx,
+                                            const char *request_json,
+                                            char **out_json);
+
+/**
+ * Runs `Session::analyze_integral` on `term` with respect to `var`.
+ */
+enum RssnStatus rssn_analyze_integral_json(const struct RssnSession *session,
+                                           uint32_t term,
+                                           uint32_t var,
+                                           const struct RssnConfig *config,
+                                           char **out_json);
+
+/**
+ * Checks whether a formal calculus term's interchange is justified under `ctx`.
+ */
+enum RssnStatus rssn_explain_interchange_json(const struct RssnSession *session,
+                                              uint32_t term,
+                                              const struct RssnContext *ctx,
+                                              char **out_json);
+
+/**
+ * Registers a new operator on `session` from a JSON `OperatorSpec`.
+ */
+enum RssnStatus rssn_session_register_operator_json(const struct RssnSession *session,
+                                                    const char *spec_json,
+                                                    uint32_t callback_cell_id);
+
+/**
+ * Registers rewrite rules in `tier` (`"normalize"`, `"reduce"`, `"explore"`).
+ */
+enum RssnStatus rssn_session_register_rewrites_json(const struct RssnSession *session,
+                                                    const char *tier,
+                                                    const char *rules_json);
+
+/**
+ * Installs a TPK-certified commutativity axiom into `session`'s CERG.
+ */
+enum RssnStatus rssn_session_register_commutativity_json(const struct RssnSession *session,
+                                                         const char *axiom_json);
 
 #ifdef __cplusplus
 }  // extern "C"
