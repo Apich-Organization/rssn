@@ -209,6 +209,26 @@ typedef struct {
     void (*callback_fail)(const char *);
 
     int (*sim_run)(const char *, const char *, char **);
+
+    void *(*context_new)(void);
+    void (*context_free)(void *);
+    void *(*context_clone)(const void *);
+    int (*context_assume_real)(void *, const char *);
+    int (*context_assume_comparison)(void *, const char *, const char *, const char *);
+    int (*context_assume_analytic)(void *, const char *, const char *);
+    int (*context_assume_predicate)(void *, const char *, const char *);
+    int (*context_add_implication)(void *, const char *, const char *, const char *);
+    int (*context_add_commutativity_axiom)(void *, const char *);
+    int (*config_set_context)(void *, const void *);
+    int (*prove_poly_sign_json)(const char *, char **);
+    int (*prove_predicate_json)(const void *, const char *, char **);
+    int (*decide_branch_json)(const void *, const char *, char **);
+    int (*check_interchange_json)(const void *, const char *, char **);
+    int (*analyze_integral_json)(const void *, uint32_t, uint32_t, const void *, char **);
+    int (*explain_interchange_json)(const void *, uint32_t, const void *, char **);
+    int (*session_register_operator_json)(const void *, const char *, uint32_t);
+    int (*session_register_rewrites_json)(const void *, const char *, const char *);
+    int (*session_register_commutativity_json)(const void *, const char *);
 } rssn_api;
 
 static rssn_api api;
@@ -512,6 +532,26 @@ SEXP C_rssn_load(SEXP candidates) {
     RESOLVE(callback_fail, "rssn_callback_fail");
 
     RESOLVE(sim_run, "rssn_sim_run");
+
+    next.context_new = (void *)lib_sym(handle, "rssn_context_new");
+    next.context_free = (void *)lib_sym(handle, "rssn_context_free");
+    next.context_clone = (void *)lib_sym(handle, "rssn_context_clone");
+    next.context_assume_real = (void *)lib_sym(handle, "rssn_context_assume_real");
+    next.context_assume_comparison = (void *)lib_sym(handle, "rssn_context_assume_comparison");
+    next.context_assume_analytic = (void *)lib_sym(handle, "rssn_context_assume_analytic");
+    next.context_assume_predicate = (void *)lib_sym(handle, "rssn_context_assume_predicate");
+    next.context_add_implication = (void *)lib_sym(handle, "rssn_context_add_implication");
+    next.context_add_commutativity_axiom = (void *)lib_sym(handle, "rssn_context_add_commutativity_axiom");
+    next.config_set_context = (void *)lib_sym(handle, "rssn_config_set_context");
+    next.prove_poly_sign_json = (void *)lib_sym(handle, "rssn_prove_poly_sign_json");
+    next.prove_predicate_json = (void *)lib_sym(handle, "rssn_prove_predicate_json");
+    next.decide_branch_json = (void *)lib_sym(handle, "rssn_decide_branch_json");
+    next.check_interchange_json = (void *)lib_sym(handle, "rssn_check_interchange_json");
+    next.analyze_integral_json = (void *)lib_sym(handle, "rssn_analyze_integral_json");
+    next.explain_interchange_json = (void *)lib_sym(handle, "rssn_explain_interchange_json");
+    next.session_register_operator_json = (void *)lib_sym(handle, "rssn_session_register_operator_json");
+    next.session_register_rewrites_json = (void *)lib_sym(handle, "rssn_session_register_rewrites_json");
+    next.session_register_commutativity_json = (void *)lib_sym(handle, "rssn_session_register_commutativity_json");
 
     if (api_handle != NULL) lib_close(api_handle);
     api_handle = handle;
@@ -1323,6 +1363,150 @@ SEXP C_rssn_sim_run(SEXP name, SEXP parameters) {
 }
 
 /* ------------------------------------------------------------------------- */
+/* proof, interchange, and open extensions                                   */
+/* ------------------------------------------------------------------------- */
+
+static void finalize_context(SEXP ext) {
+    void *ptr = R_ExternalPtrAddr(ext);
+    if (ptr != NULL && api.context_free != NULL) {
+        api.context_free(ptr);
+        R_ClearExternalPtr(ext);
+    }
+}
+
+SEXP C_rssn_context_new(void) {
+    if (!api.loaded || api.context_new == NULL) Rf_error("rssn_context_new not available");
+    void *ptr = api.context_new();
+    if (ptr == NULL) Rf_error("rssn_context_new returned null");
+    SEXP ext = PROTECT(R_MakeExternalPtr(ptr, R_NilValue, R_NilValue));
+    R_RegisterCFinalizerEx(ext, finalize_context, TRUE);
+    UNPROTECT(1);
+    return ext;
+}
+
+SEXP C_rssn_context_free(SEXP ext) {
+    finalize_context(ext);
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_assume_real(SEXP ext, SEXP name) {
+    if (api.context_assume_real == NULL) Rf_error("rssn_context_assume_real not available");
+    check_status(api.context_assume_real(R_ExternalPtrAddr(ext), as_cstring(name)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_assume_comparison(SEXP ext, SEXP lhs, SEXP rel, SEXP rhs) {
+    if (api.context_assume_comparison == NULL) Rf_error("rssn_context_assume_comparison not available");
+    check_status(api.context_assume_comparison(
+        R_ExternalPtrAddr(ext), as_cstring(lhs), as_cstring(rel), as_cstring(rhs)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_assume_analytic(SEXP ext, SEXP kind, SEXP fn_name) {
+    if (api.context_assume_analytic == NULL) Rf_error("rssn_context_assume_analytic not available");
+    check_status(api.context_assume_analytic(
+        R_ExternalPtrAddr(ext), as_cstring(kind), as_cstring(fn_name)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_assume_predicate(SEXP ext, SEXP name, SEXP args_json) {
+    if (api.context_assume_predicate == NULL) Rf_error("rssn_context_assume_predicate not available");
+    check_status(api.context_assume_predicate(
+        R_ExternalPtrAddr(ext), as_cstring(name), as_cstring(args_json)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_add_implication(SEXP ext, SEXP rule_name, SEXP premise_json, SEXP conclusion_json) {
+    if (api.context_add_implication == NULL) Rf_error("rssn_context_add_implication not available");
+    check_status(api.context_add_implication(
+        R_ExternalPtrAddr(ext), as_cstring(rule_name), as_cstring(premise_json), as_cstring(conclusion_json)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_context_add_commutativity_axiom(SEXP ext, SEXP axiom_json) {
+    if (api.context_add_commutativity_axiom == NULL) Rf_error("rssn_context_add_commutativity_axiom not available");
+    check_status(api.context_add_commutativity_axiom(
+        R_ExternalPtrAddr(ext), as_cstring(axiom_json)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_config_set_context(SEXP cfg, SEXP ctx) {
+    if (api.config_set_context == NULL) Rf_error("rssn_config_set_context not available");
+    check_status(api.config_set_context(R_ExternalPtrAddr(cfg), R_ExternalPtrAddr(ctx)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_prove_poly_sign_json(SEXP req_json) {
+    if (api.prove_poly_sign_json == NULL) Rf_error("rssn_prove_poly_sign_json not available");
+    char *out = NULL;
+    check_status(api.prove_poly_sign_json(as_cstring(req_json), &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_prove_predicate_json(SEXP ctx, SEXP pred_json) {
+    if (api.prove_predicate_json == NULL) Rf_error("rssn_prove_predicate_json not available");
+    char *out = NULL;
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    check_status(api.prove_predicate_json(ctx_ptr, as_cstring(pred_json), &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_decide_branch_json(SEXP ctx, SEXP pred_json) {
+    if (api.decide_branch_json == NULL) Rf_error("rssn_decide_branch_json not available");
+    char *out = NULL;
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    check_status(api.decide_branch_json(ctx_ptr, as_cstring(pred_json), &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_check_interchange_json(SEXP ctx, SEXP req_json) {
+    if (api.check_interchange_json == NULL) Rf_error("rssn_check_interchange_json not available");
+    char *out = NULL;
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    check_status(api.check_interchange_json(ctx_ptr, as_cstring(req_json), &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_analyze_integral_json(SEXP session, SEXP term, SEXP var, SEXP cfg) {
+    if (api.analyze_integral_json == NULL) Rf_error("rssn_analyze_integral_json not available");
+    char *out = NULL;
+    void *cfg_ptr = Rf_isNull(cfg) ? NULL : R_ExternalPtrAddr(cfg);
+    check_status(api.analyze_integral_json(
+        R_ExternalPtrAddr(session), (uint32_t)Rf_asInteger(term), (uint32_t)Rf_asInteger(var), cfg_ptr, &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_explain_interchange_json(SEXP session, SEXP term, SEXP ctx) {
+    if (api.explain_interchange_json == NULL) Rf_error("rssn_explain_interchange_json not available");
+    char *out = NULL;
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    check_status(api.explain_interchange_json(
+        R_ExternalPtrAddr(session), (uint32_t)Rf_asInteger(term), ctx_ptr, &out));
+    return take_string(out);
+}
+
+SEXP C_rssn_session_register_operator_json(SEXP session, SEXP spec_json, SEXP callback_cell) {
+    if (api.session_register_operator_json == NULL) Rf_error("rssn_session_register_operator_json not available");
+    check_status(api.session_register_operator_json(
+        R_ExternalPtrAddr(session), as_cstring(spec_json), (uint32_t)Rf_asInteger(callback_cell)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_session_register_rewrites_json(SEXP session, SEXP tier, SEXP rules_json) {
+    if (api.session_register_rewrites_json == NULL) Rf_error("rssn_session_register_rewrites_json not available");
+    check_status(api.session_register_rewrites_json(
+        R_ExternalPtrAddr(session), as_cstring(tier), as_cstring(rules_json)));
+    return R_NilValue;
+}
+
+SEXP C_rssn_session_register_commutativity_json(SEXP session, SEXP axiom_json) {
+    if (api.session_register_commutativity_json == NULL) Rf_error("rssn_session_register_commutativity_json not available");
+    check_status(api.session_register_commutativity_json(
+        R_ExternalPtrAddr(session), as_cstring(axiom_json)));
+    return R_NilValue;
+}
+
+/* ------------------------------------------------------------------------- */
 /* registration                                                              */
 /* ------------------------------------------------------------------------- */
 
@@ -1412,6 +1596,25 @@ static const R_CallMethodDef call_methods[] = {
     {"C_rssn_registry_release", (DL_FUNC)&C_rssn_registry_release, 1},
 
     {"C_rssn_sim_run", (DL_FUNC)&C_rssn_sim_run, 2},
+
+    {"C_rssn_context_new", (DL_FUNC)&C_rssn_context_new, 0},
+    {"C_rssn_context_free", (DL_FUNC)&C_rssn_context_free, 1},
+    {"C_rssn_context_assume_real", (DL_FUNC)&C_rssn_context_assume_real, 2},
+    {"C_rssn_context_assume_comparison", (DL_FUNC)&C_rssn_context_assume_comparison, 4},
+    {"C_rssn_context_assume_analytic", (DL_FUNC)&C_rssn_context_assume_analytic, 3},
+    {"C_rssn_context_assume_predicate", (DL_FUNC)&C_rssn_context_assume_predicate, 3},
+    {"C_rssn_context_add_implication", (DL_FUNC)&C_rssn_context_add_implication, 4},
+    {"C_rssn_context_add_commutativity_axiom", (DL_FUNC)&C_rssn_context_add_commutativity_axiom, 2},
+    {"C_rssn_config_set_context", (DL_FUNC)&C_rssn_config_set_context, 2},
+    {"C_rssn_prove_poly_sign_json", (DL_FUNC)&C_rssn_prove_poly_sign_json, 1},
+    {"C_rssn_prove_predicate_json", (DL_FUNC)&C_rssn_prove_predicate_json, 2},
+    {"C_rssn_decide_branch_json", (DL_FUNC)&C_rssn_decide_branch_json, 2},
+    {"C_rssn_check_interchange_json", (DL_FUNC)&C_rssn_check_interchange_json, 2},
+    {"C_rssn_analyze_integral_json", (DL_FUNC)&C_rssn_analyze_integral_json, 4},
+    {"C_rssn_explain_interchange_json", (DL_FUNC)&C_rssn_explain_interchange_json, 3},
+    {"C_rssn_session_register_operator_json", (DL_FUNC)&C_rssn_session_register_operator_json, 3},
+    {"C_rssn_session_register_rewrites_json", (DL_FUNC)&C_rssn_session_register_rewrites_json, 3},
+    {"C_rssn_session_register_commutativity_json", (DL_FUNC)&C_rssn_session_register_commutativity_json, 2},
     {NULL, NULL, 0},
 };
 

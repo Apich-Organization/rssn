@@ -493,3 +493,59 @@ value_new_tensor(ptr::Ptr{Cvoid}, data::Vector{Cdouble}, shape::Vector{Csize_t},
     ccall(_sym(:rssn_value_new_tensor), Cint,
           (Ptr{Cvoid}, Ptr{Cdouble}, Csize_t, Ptr{Csize_t}, Csize_t, Ptr{UInt32}),
           ptr, data, length(data), shape, length(shape), out)
+
+context_new() = ccall(_sym(:rssn_context_new), Ptr{Cvoid}, ())
+context_free(ptr::Ptr{Cvoid}) =
+    ccall(_sym(:rssn_context_free), Cvoid, (Ptr{Cvoid},), ptr)
+context_clone(ptr::Ptr{Cvoid}) =
+    ccall(_sym(:rssn_context_clone), Ptr{Cvoid}, (Ptr{Cvoid},), ptr)
+context_assume_real(ptr::Ptr{Cvoid}, name::AbstractString) =
+    ccall(_sym(:rssn_context_assume_real), Cint, (Ptr{Cvoid}, Cstring), ptr, name)
+context_assume_comparison(ptr::Ptr{Cvoid}, lhs::AbstractString, rel::AbstractString,
+                          rhs::AbstractString) =
+    ccall(_sym(:rssn_context_assume_comparison), Cint,
+          (Ptr{Cvoid}, Cstring, Cstring, Cstring), ptr, lhs, rel, rhs)
+context_assume_analytic(ptr::Ptr{Cvoid}, kind::AbstractString, fn_name::AbstractString) =
+    ccall(_sym(:rssn_context_assume_analytic), Cint,
+          (Ptr{Cvoid}, Cstring, Cstring), ptr, kind, fn_name)
+context_assume_predicate(ptr::Ptr{Cvoid}, pred_name::AbstractString, args_json::AbstractString) =
+    ccall(_sym(:rssn_context_assume_predicate), Cint,
+          (Ptr{Cvoid}, Cstring, Cstring), ptr, pred_name, args_json)
+context_add_implication(ptr::Ptr{Cvoid}, rule_name::AbstractString,
+                        premise_json::AbstractString, conclusion_json::AbstractString) =
+    ccall(_sym(:rssn_context_add_implication), Cint,
+          (Ptr{Cvoid}, Cstring, Cstring, Cstring), ptr, rule_name, premise_json, conclusion_json)
+context_add_commutativity_axiom(ptr::Ptr{Cvoid}, axiom_json::AbstractString) =
+    ccall(_sym(:rssn_context_add_commutativity_axiom), Cint,
+          (Ptr{Cvoid}, Cstring), ptr, axiom_json)
+config_set_context(cfg::Ptr{Cvoid}, ctx::Ptr{Cvoid}) =
+    ccall(_sym(:rssn_config_set_context), Cint, (Ptr{Cvoid}, Ptr{Cvoid}), cfg, ctx)
+prove_poly_sign_json(req::AbstractString, out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_prove_poly_sign_json), Cint, (Cstring, Ptr{Ptr{UInt8}}), req, out)
+prove_predicate_json(ctx::Ptr{Cvoid}, pred::AbstractString, out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_prove_predicate_json), Cint,
+          (Ptr{Cvoid}, Cstring, Ptr{Ptr{UInt8}}), ctx, pred, out)
+decide_branch_json(ctx::Ptr{Cvoid}, pred::AbstractString, out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_decide_branch_json), Cint,
+          (Ptr{Cvoid}, Cstring, Ptr{Ptr{UInt8}}), ctx, pred, out)
+check_interchange_json(ctx::Ptr{Cvoid}, req::AbstractString, out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_check_interchange_json), Cint,
+          (Ptr{Cvoid}, Cstring, Ptr{Ptr{UInt8}}), ctx, req, out)
+analyze_integral_json(session::Ptr{Cvoid}, term::UInt32, var::UInt32, cfg::Ptr{Cvoid},
+                      out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_analyze_integral_json), Cint,
+          (Ptr{Cvoid}, UInt32, UInt32, Ptr{Cvoid}, Ptr{Ptr{UInt8}}),
+          session, term, var, cfg, out)
+explain_interchange_json(session::Ptr{Cvoid}, term::UInt32, ctx::Ptr{Cvoid},
+                         out::Base.RefValue{Ptr{UInt8}}) =
+    ccall(_sym(:rssn_explain_interchange_json), Cint,
+          (Ptr{Cvoid}, UInt32, Ptr{Cvoid}, Ptr{Ptr{UInt8}}), session, term, ctx, out)
+session_register_operator_json(session::Ptr{Cvoid}, spec::AbstractString, cb::UInt32) =
+    ccall(_sym(:rssn_session_register_operator_json), Cint,
+          (Ptr{Cvoid}, Cstring, UInt32), session, spec, cb)
+session_register_rewrites_json(session::Ptr{Cvoid}, tier::AbstractString, rules::AbstractString) =
+    ccall(_sym(:rssn_session_register_rewrites_json), Cint,
+          (Ptr{Cvoid}, Cstring, Cstring), session, tier, rules)
+session_register_commutativity_json(session::Ptr{Cvoid}, axiom::AbstractString) =
+    ccall(_sym(:rssn_session_register_commutativity_json), Cint,
+          (Ptr{Cvoid}, Cstring), session, axiom)

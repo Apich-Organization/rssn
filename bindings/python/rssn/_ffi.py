@@ -279,6 +279,28 @@ def _bind(lib: ctypes.CDLL) -> None:
     proto("rssn_bytes_free", None, ptr, size)
     proto("rssn_last_error", c_char_p)
 
+    # deduction, proving, interchange, and open extensions
+    if hasattr(lib, "rssn_context_new"):
+        proto("rssn_context_new", ptr)
+        proto("rssn_context_free", None, ptr)
+        proto("rssn_context_clone", ptr, ptr)
+        proto("rssn_context_assume_real", status, ptr, c_char_p)
+        proto("rssn_context_assume_comparison", status, ptr, c_char_p, c_char_p, c_char_p)
+        proto("rssn_context_assume_analytic", status, ptr, c_char_p, c_char_p)
+        proto("rssn_context_assume_predicate", status, ptr, c_char_p, c_char_p)
+        proto("rssn_context_add_implication", status, ptr, c_char_p, c_char_p, c_char_p)
+        proto("rssn_context_add_commutativity_axiom", status, ptr, c_char_p)
+        proto("rssn_config_set_context", status, ptr, ptr)
+        proto("rssn_prove_poly_sign_json", status, c_char_p, POINTER(ptr))
+        proto("rssn_prove_predicate_json", status, ptr, c_char_p, POINTER(ptr))
+        proto("rssn_decide_branch_json", status, ptr, c_char_p, POINTER(ptr))
+        proto("rssn_check_interchange_json", status, ptr, c_char_p, POINTER(ptr))
+        proto("rssn_analyze_integral_json", status, ptr, u32, u32, ptr, POINTER(ptr))
+        proto("rssn_explain_interchange_json", status, ptr, u32, ptr, POINTER(ptr))
+        proto("rssn_session_register_operator_json", status, ptr, c_char_p, u32)
+        proto("rssn_session_register_rewrites_json", status, ptr, c_char_p, c_char_p)
+        proto("rssn_session_register_commutativity_json", status, ptr, c_char_p)
+
 
 def load(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     """Bind to a shared-library file or directory before creating sessions."""

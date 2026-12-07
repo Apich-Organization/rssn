@@ -185,5 +185,14 @@ class Config:
         )
         return self
 
+    def with_context(self, ctx) -> "Config":
+        """Attach a :class:`~rssn.proof.ProofContext` to this configuration."""
+        check(
+            _ffi.library().rssn_config_set_context(
+                ctypes.c_void_p(self.ptr), ctypes.c_void_p(ctx.ptr)
+            )
+        )
+        return self
+
     def __repr__(self) -> str:
         return f"<Config {'closed' if not self._ptr else hex(self._ptr)}>"

@@ -291,6 +291,52 @@ class Session:
         with self.call_value("num_backend_release", backend):
             pass
 
+    def register_operator(self, spec, fn=None, signature=None) -> None:
+        """Register an open operator on this session (with optional Python callback)."""
+        from .proof import register_operator
+
+        register_operator(self, spec, fn=fn, signature=signature)
+
+    def operator(self, name: str | None = None, *, arity: int | None = None, rewrites: list[str] | None = None, flags: list[str] | None = None):
+        """Decorator registering a Python function as an open RSSN operator."""
+        from .proof import OperatorSpec, register_operator
+
+        def decorator(fn):
+            spec = OperatorSpec(
+                name=name or fn.__name__,
+                arity=arity,
+                rewrites=list(rewrites or ()),
+                flags=list(flags or ()),
+            )
+            register_operator(self, spec, fn=fn)
+            return fn
+
+        return decorator
+
+    def register_rewrites(self, rules, tier: str = "normalize") -> None:
+        """Register rewrite rules in `tier` (`"normalize"`, `"reduce"`, `"explore"`)."""
+        from .proof import register_rewrites
+
+        register_rewrites(self, rules, tier=tier)
+
+    def register_commutativity(self, name: str, outer_op: str, inner_op: str, required_predicates=()) -> None:
+        """Install a TPK-certified commutativity axiom into this session's CERG."""
+        from .proof import register_commutativity
+
+        register_commutativity(self, name, outer_op, inner_op, required_predicates)
+
+    def analyze_integral(self, term, var, config=None):
+        """Run `Session::analyze_integral` on `term` with respect to `var`."""
+        from .proof import analyze_integral
+
+        return analyze_integral(self, term, var, config=config)
+
+    def explain_interchange(self, term, ctx=None):
+        """Explain whether a formal calculus term's interchange is justified under `ctx`."""
+        from .proof import explain_interchange
+
+        return explain_interchange(self, term, ctx=ctx)
+
     def set_default_backend(self, name: str) -> str:
         """Select the process-wide backend and return its effective name.
 

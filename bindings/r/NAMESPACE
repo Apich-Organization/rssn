@@ -16,7 +16,12 @@ export(
   rssn_config, config_ptr,
   cfg_symbolic, cfg_numeric, cfg_bind, cfg_assume, cfg_budget,
   cfg_dimension_mode, cfg_bypass_dimensions, cfg_dimension,
-  cfg_define_base_dimension,
+  cfg_define_base_dimension, cfg_context,
+  rssn_context, ctx_assume_real, ctx_assume_comparison, ctx_assume_analytic,
+  ctx_assume_predicate, ctx_add_implication, ctx_add_commutativity_axiom, with_context,
+  rssn_prove_poly_sign, rssn_prove_predicate, rssn_decide_branch, rssn_check_interchange,
+  rssn_analyze_integral, rssn_explain_interchange,
+  rssn_register_operator, rssn_register_rewrites, rssn_register_commutativity,
   assumption, dimension_mode,
   sym, parse_term, term, rational, int_term, real_term,
   compute, compute_all, compute_json, compute_bincode, compute_all_bincode,
@@ -67,5 +72,7 @@ S3method(close, rssn_session)
 S3method(close, rssn_config)
 S3method(close, rssn_value)
 S3method(close, rssn_callback)
+S3method(close, rssn_context)
+S3method(print, rssn_context)
 S3method(print, rssn_callback)
 S3method(print, rssn_operator)

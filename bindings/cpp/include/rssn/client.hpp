@@ -100,6 +100,7 @@ inline const char *status_name(Status status) {
 
 class Session;
 class Config;
+class ProofContext;
 class Term;
 class Value;
 struct Answer;
@@ -425,6 +426,9 @@ public:
         rssn_config_define_base_dimension(pointer_, detail::c_string(name)));
     return *this;
   }
+
+  /// Attach a scoped `ProofContext` to this configuration (defined in `rssn/proof.hpp`).
+  Config &with_context(const ProofContext &ctx);
 
 private:
   void release() noexcept {

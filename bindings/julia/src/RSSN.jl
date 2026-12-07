@@ -41,6 +41,7 @@ include("config.jl")
 include("session.jl")
 include("value.jl")
 include("callback.jl")
+include("proof.jl")
 include("backend.jl")
 include("npy.jl")
 include("sim.jl")
@@ -71,6 +72,12 @@ export
     encode_npy, decode_npy,
     # host callbacks (operators that take a function)
     Callback, callback_signatures, parse_signature,
+    # deduction, automated proving, interchange, and open extensions
+    ProofContext, assuming, assume_real!, assume_comparison!, assume_analytic!,
+    assume_predicate!, add_implication!, add_commutativity_axiom!, with_context!,
+    prove_poly_sign, prove_predicate, decide_branch, check_interchange,
+    analyze_integral, explain_interchange,
+    register_operator!, register_rewrites!, register_commutativity!,
     # sessions and metadata
     default_session, with_session, libpath, set_library!, version,
     manifest_json_string, manifest_hash,
