@@ -247,6 +247,43 @@ impl ImproperLeibnizCertificate {
     }
 }
 
+/// A user- or binding-registered implication rule `premise => conclusion`
+/// evaluated by bounded forward-chaining in [`Context::decide_predicate`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CustomPredicateImplication {
+    /// Human-readable rule identifier.
+    pub rule_name: Arc<str>,
+    /// Antecedent proposition.
+    pub premise: Predicate,
+    /// Consequent proposition (may be a [`Predicate::Custom`] or built-in [`Predicate`]).
+    pub conclusion: Predicate,
+}
+
+/// A user- or binding-registered operator commutativity / interchange axiom
+/// `outer_op(inner_op(...)) = inner_op(outer_op(...))` guarded by
+/// `required_predicates`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CustomCommutativityAxiom {
+    /// Unique axiom name.
+    pub name: Arc<str>,
+    /// Outer operator name.
+    pub outer_op: Arc<str>,
+    /// Inner operator name.
+    pub inner_op: Arc<str>,
+    /// Predicates that must hold in the [`Context`] for the interchange to apply.
+    pub required_predicates: Vec<Predicate>,
+}
+
+/// Registry of custom predicate implications and operator commutativity axioms
+/// attached to a [`Context`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CustomAxiomRegistry {
+    /// Registered implication rules `premise => conclusion`.
+    pub implications: Vec<CustomPredicateImplication>,
+    /// Registered commutativity / interchange axioms.
+    pub commutativity: Vec<CustomCommutativityAxiom>,
+}
+
 /// Unified operator commutativity / interchange certificate carried by [`Judgment`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperatorCommutativityCertificate {
@@ -264,6 +301,17 @@ pub enum OperatorCommutativityCertificate {
         operator: String,
         /// Scalar expression or constant symbol.
         scalar: String,
+    },
+    /// User- or binding-registered custom commutativity / interchange axiom.
+    Custom {
+        /// Registered axiom name.
+        axiom: Arc<str>,
+        /// Outer operator name.
+        outer_op: Arc<str>,
+        /// Inner operator name.
+        inner_op: Arc<str>,
+        /// Verified premises that justified the interchange.
+        satisfied_premises: Vec<Predicate>,
     },
 }
 
@@ -304,7 +352,56 @@ impl OperatorCommutativityCertificate {
             | Self::Linearity { operator, scalar } => {
                 format!("Linearity: {operator}({scalar} * f) = {scalar} * {operator}(f)")
             },
+            | Self::Custom {
+                axiom,
+                outer_op,
+                inner_op,
+                ..
+            } => {
+                format!("Custom[{axiom}]: {outer_op}({inner_op}(..)) = {inner_op}({outer_op}(..))")
+            },
         }
+    }
+
+    /// Verifies a registered [`CustomCommutativityAxiom`] by name against `context`.
+    ///
+    /// # Errors
+    /// Returns a [`ProofDiagnostic`] listing the missing premises or unknown axiom.
+    pub fn check_custom(
+        context: &Context,
+        axiom_name: &str,
+    ) -> Result<Self, ProofDiagnostic> {
+        let goal = format!("commutativity_axiom({axiom_name})");
+        let Some(axiom) = context
+            .axioms()
+            .commutativity
+            .iter()
+            .find(|a| a.name.as_ref() == axiom_name)
+        else {
+            return Err(ProofDiagnostic::new(goal)
+                .with_attempted("OperatorCommutativityCertificate::check_custom")
+                .with_counterexample(format!("unregistered commutativity axiom `{axiom_name}`")));
+        };
+        let mut missing = Vec::new();
+        for pred in &axiom.required_predicates {
+            if !matches!(context.decide_predicate(pred), Decision::Proven(_)) {
+                missing.push(pred.clone());
+            }
+        }
+        if !missing.is_empty() {
+            let mut diag = ProofDiagnostic::new(goal)
+                .with_attempted("OperatorCommutativityCertificate::check_custom");
+            for m in missing {
+                diag = diag.with_missing_premise(m);
+            }
+            return Err(diag);
+        }
+        Ok(Self::Custom {
+            axiom: Arc::clone(&axiom.name),
+            outer_op: Arc::clone(&axiom.outer_op),
+            inner_op: Arc::clone(&axiom.inner_op),
+            satisfied_premises: axiom.required_predicates.clone(),
+        })
     }
 
     /// Re-verifies the structural preconditions of this certificate against `context`.
@@ -352,6 +449,24 @@ impl OperatorCommutativityCertificate {
                 Ok(())
             },
             | Self::Linearity { .. } => Ok(()),
+            | Self::Custom {
+                axiom,
+                satisfied_premises,
+                ..
+            } => {
+                let checked = Self::check_custom(context, axiom)?;
+                for pred in satisfied_premises {
+                    if !matches!(context.decide_predicate(pred), Decision::Proven(_)) {
+                        return Err(
+                            ProofDiagnostic::new(format!("commutativity_axiom({axiom})"))
+                                .with_attempted("OperatorCommutativityCertificate::check")
+                                .with_missing_premise(pred.clone()),
+                        );
+                    }
+                }
+                let _ = checked;
+                Ok(())
+            },
         }
     }
 }

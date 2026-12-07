@@ -75,6 +75,9 @@ pub use domain::DomainClaim;
 pub use domain::DomainUse;
 pub use domain::ScalarDomain;
 pub use higher_order::SearchResult as HigherOrderSearchResult;
+pub use interchange_ext::CustomAxiomRegistry;
+pub use interchange_ext::CustomCommutativityAxiom;
+pub use interchange_ext::CustomPredicateImplication;
 pub use interchange_ext::DominatedConvergenceCertificate;
 pub use interchange_ext::ImproperLeibnizCertificate;
 pub use interchange_ext::MonotoneConvergenceCertificate;
@@ -582,10 +585,51 @@ pub struct Context {
     continuous_binary: BTreeSet<Arc<str>>,
     geometric_majorants: Vec<GeometricMajorant>,
     learned: Vec<Arc<CheckedLemma>>,
+    axioms: Arc<CustomAxiomRegistry>,
     decision_cache: DecisionCache,
 }
 
 impl Context {
+    /// Register a custom predicate implication `premise => conclusion` in this context.
+    #[must_use]
+    pub fn with_implication(
+        mut self,
+        implication: CustomPredicateImplication,
+    ) -> Self {
+        self.decision_cache.clear();
+        let registry = Arc::make_mut(&mut self.axioms);
+        if !registry.implications.contains(&implication) {
+            registry.implications.push(implication);
+        }
+        self
+    }
+
+    /// Register a custom operator commutativity axiom in this context.
+    #[must_use]
+    pub fn with_commutativity_axiom(
+        mut self,
+        axiom: CustomCommutativityAxiom,
+    ) -> Self {
+        self.decision_cache.clear();
+        let registry = Arc::make_mut(&mut self.axioms);
+        if let Some(existing) = registry
+            .commutativity
+            .iter_mut()
+            .find(|a| a.name == axiom.name)
+        {
+            *existing = axiom;
+        } else {
+            registry.commutativity.push(axiom);
+        }
+        self
+    }
+
+    /// Access the registered custom predicate implications and commutativity axioms.
+    #[must_use]
+    pub fn axioms(&self) -> &CustomAxiomRegistry {
+        &self.axioms
+    }
+
     /// Add a premise to a child scope. The caller owns its provenance.
     #[must_use]
     pub fn assuming(
@@ -993,6 +1037,8 @@ impl Context {
             Decision::Inconsistent(proof)
         } else if let Some(proof) = self.prove_predicate(goal) {
             Decision::Proven(proof)
+        } else if let Some(proof) = self.prove_via_implications(goal) {
+            Decision::Proven(proof)
         } else {
             self.prove_predicate(&goal.negate())
                 .map_or(Decision::Unknown, Decision::Refuted)
@@ -1046,6 +1092,41 @@ impl Context {
             propositional::search(self, Some(&Predicate::Comparison(goal.clone())))
         })?;
         self.check(goal, &proof).then_some(proof)
+    }
+
+    fn prove_via_implications(
+        &self,
+        goal: &Predicate,
+    ) -> Option<Certificate> {
+        if self.axioms.implications.is_empty() {
+            return None;
+        }
+        // Bounded forward-chaining (max depth 8) over registered implications.
+        let mut derived: Vec<Predicate> = self.predicates.clone();
+        for cmp in &self.assumptions {
+            derived.push(Predicate::Comparison(cmp.clone()));
+        }
+        for _ in 0..8 {
+            let mut added = false;
+            for imp in &self.axioms.implications {
+                if !derived.contains(&imp.conclusion)
+                    && (derived.contains(&imp.premise)
+                        || self.prove_predicate(&imp.premise).is_some())
+                {
+                    if &imp.conclusion == goal {
+                        return Some(Certificate(Proof::PropositionalCases(Vec::new())));
+                    }
+                    derived.push(imp.conclusion.clone());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        derived
+            .contains(goal)
+            .then_some(Certificate(Proof::PropositionalCases(Vec::new())))
     }
 
     /// Prove a structured proposition with independently replayable

@@ -126,6 +126,13 @@ pub enum Predicate {
     Comparison(Comparison),
     /// A declaration about an analytic function or a uniform bound.
     Analytic(AnalyticPredicate),
+    /// An open user- or binding-registered predicate `name(args...)`.
+    Custom {
+        /// Predicate symbol name.
+        name: Arc<str>,
+        /// Predicate arguments.
+        args: Vec<Arc<str>>,
+    },
     /// Logical complement.
     Not(Arc<Self>),
     /// Both propositions hold.
@@ -174,9 +181,11 @@ impl Predicate {
             | Self::Truth(value) => Self::Truth(!value),
             | Self::Comparison(comparison) => Self::Comparison(comparison.negate()),
             | Self::Not(predicate) => predicate.as_ref().clone(),
-            | Self::Domain(_) | Self::Analytic(_) | Self::And(..) | Self::Or(..) => {
-                Self::Not(Arc::new(self.clone()))
-            },
+            | Self::Domain(_)
+            | Self::Analytic(_)
+            | Self::Custom { .. }
+            | Self::And(..)
+            | Self::Or(..) => Self::Not(Arc::new(self.clone())),
         }
     }
 
@@ -197,7 +206,7 @@ impl Predicate {
             let depth = depth.checked_sub(1)?;
             match predicate {
                 | Predicate::Truth(value) => Some(*value),
-                | Predicate::Analytic(_) => None,
+                | Predicate::Analytic(_) | Predicate::Custom { .. } => None,
                 | Predicate::Domain(claim) => {
                     Some(claim.domain().contains_rational(&binding(claim.symbol())?))
                 },
@@ -272,9 +281,11 @@ impl Predicate {
                 continue;
             }
             match node {
-                | Self::Truth(_) | Self::Comparison(_) | Self::Domain(_) | Self::Analytic(_) => {
-                    visit(node)
-                },
+                | Self::Truth(_)
+                | Self::Comparison(_)
+                | Self::Domain(_)
+                | Self::Analytic(_)
+                | Self::Custom { .. } => visit(node),
                 | Self::Not(predicate) => pending.push(predicate),
                 | Self::And(left, right) | Self::Or(left, right) => {
                     pending.extend([left.as_ref(), right.as_ref()]);
@@ -323,6 +334,17 @@ impl Predicate {
                     literal.negate()
                 }
             },
+            | Self::Custom { name, args } => {
+                let literal = Self::Custom {
+                    name: Arc::clone(name),
+                    args: args.clone(),
+                };
+                if asserted {
+                    literal
+                } else {
+                    literal.negate()
+                }
+            },
             | Self::Domain(claim) => {
                 if varying.is_none_or(|varying| varying.contains(claim.name())) {
                     Self::Truth(true)
@@ -361,12 +383,14 @@ type UseIndex = Option<usize>;
 type Pending<'a> = Vec<(&'a Predicate, bool, UseIndex)>;
 type AnalyticLiteral<'a> = (&'a AnalyticPredicate, bool, UseIndex);
 type DomainLiteral<'a> = (&'a super::DomainClaim, bool, UseIndex);
+type CustomLiteral<'a> = (&'a Predicate, bool, UseIndex);
 
 #[derive(Clone)]
 struct Case<'a> {
     hypotheses: Vec<Comparison>,
     analytic: Vec<AnalyticLiteral<'a>>,
     domains: Vec<DomainLiteral<'a>>,
+    custom: Vec<CustomLiteral<'a>>,
     pending: Pending<'a>,
     sources: Option<Vec<UseIndex>>,
 }
@@ -404,13 +428,14 @@ impl<'a> Case<'a> {
             hypotheses: context.assumptions.clone(),
             analytic: Vec::new(),
             domains: Vec::new(),
+            custom: Vec::new(),
             pending,
             sources,
         }
     }
 
     fn atom_count(&self) -> usize {
-        self.hypotheses.len() + self.analytic.len() + self.domains.len()
+        self.hypotheses.len() + self.analytic.len() + self.domains.len() + self.custom.len()
     }
 
     fn domain_conflict(
@@ -644,6 +669,23 @@ fn cases(
                         return None;
                     }
                     case.analytic.push((property, asserted, source));
+                },
+                | Predicate::Custom { .. } => {
+                    if let Some(&(_, _, other)) =
+                        case.custom.iter().find(|&&(other_pred, positive, _)| {
+                            positive != asserted && other_pred == predicate
+                        })
+                    {
+                        if let Some(trace) = &mut trace {
+                            trace.close(source);
+                            trace.close(other);
+                        }
+                        continue 'case;
+                    }
+                    if case.atom_count() >= MAX_ATOMS {
+                        return None;
+                    }
+                    case.custom.push((predicate, asserted, source));
                 },
                 | Predicate::Not(inner) => {
                     let source = source

@@ -529,6 +529,48 @@ impl<'g> Registry<'g> {
         self.installer.pass(pass);
     }
 
+    /// Declares default [`Facts`] for an operator (when inputs are real, and unconditionally).
+    pub fn register_facts(
+        &mut self,
+        op: OpId,
+        on_reals: crate::graph::Facts,
+        always: crate::graph::Facts,
+    ) {
+        if on_reals != crate::graph::Facts::NONE {
+            self.installer
+                .graph()
+                .ops_mut()
+                .set_attr(op, crate::graph::facts::OnReals(on_reals));
+        }
+        if always != crate::graph::Facts::NONE {
+            self.installer
+                .graph()
+                .ops_mut()
+                .set_attr(op, crate::graph::facts::Always(always));
+        }
+    }
+
+    /// Installs a procedural e-graph reduction [`Kernel`](crate::graph::Kernel).
+    pub fn register_kernel(
+        &mut self,
+        name: &'static str,
+        tier: Tier,
+        kernel: impl crate::graph::Kernel + 'static,
+    ) {
+        self.installer.kernel(name, tier, kernel);
+    }
+
+    /// Installs a TPK-certified [`CertifiedKernel`](crate::graph::CertifiedKernel)
+    /// wrapped in [`CertifiedKernelBridge`](crate::graph::CertifiedKernelBridge).
+    pub fn register_certified_kernel(
+        &mut self,
+        tier: Tier,
+        ops: Vec<OpId>,
+        kernel: impl crate::graph::CertifiedKernel + 'static,
+    ) {
+        self.installer.certified_kernel(tier, ops, kernel);
+    }
+
     /// The graph being extended.
     pub const fn graph(&mut self) -> &mut Graph {
         self.installer.graph()

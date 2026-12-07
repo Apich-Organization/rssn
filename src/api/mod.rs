@@ -179,7 +179,12 @@ use crate::rules;
 pub use crate::kernel::call::Target;
 
 mod cache;
+mod extension;
 mod value;
+
+pub use extension::CommutativitySpec;
+pub use extension::OperatorSpec;
+pub use extension::PredicateSpec;
 
 pub use crate::deduction::Judgment;
 pub use crate::deduction::JudgmentClaim;
