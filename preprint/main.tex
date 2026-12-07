@@ -1,0 +1,347 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,noabbrev]{cleveref}
+
+\setlist{nosep,leftmargin=1.6em}
+\emergencystretch=3em
+
+\definecolor{accentblue}{RGB}{24,78,136}
+\definecolor{softgray}{RGB}{244,246,249}
+\definecolor{bordergray}{RGB}{180,190,204}
+\definecolor{tealbox}{RGB}{228,242,240}
+\definecolor{amberbox}{RGB}{252,243,225}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{invariant}{Invariant}[section]
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[section]
+\newtheorem{theorem}{Theorem}[section]
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\FF}{\mathcal{C}_{11}}
+\newcommand{\EGraph}{\mathcal{G}}
+\newcommand{\TPK}{\mathsf{TPK}}
+\newcommand{\CERG}{\mathsf{CERG}}
+\newcommand{\LIR}{\mathsf{LIR}}
+\newcommand{\llbracket}{[\![}
+\newcommand{\rrbracket}{]\!]}
+
+\title{\textbf{Operator-Reified Rewriting, Two-Tier Dimensional Algebra, and Certified Execution Boundaries in Scientific Computing}}
+
+\author{
+  Xinyu Yang\\
+  \small ORCID: \href{https://orcid.org/0009-0007-2600-0948}{0009-0007-2600-0948} \quad $\cdot$ \quad \texttt{Pana.Yang@hotmail.com}
+}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Scientific computing software has historically fractured along two axes: internally, between symbolic rewriting engines, numerical solvers, and time-stepping simulators; and externally, between untyped computer algebra systems (CAS) and statically typed compiled languages. This paper formalizes the architecture of the co-designed \textbf{RSSN} symbolic--numerical engine and \textbf{Aevia} language, isolating five formal mechanisms that resolve soundness-versus-performance tensions across these seams while explicitly separating them from adopted classical algorithms and supporting systems engineering:
+(1) an \emph{open-operator rewriting model} with partial-cost phase extraction and \emph{partitioned rewriting} (destructive local tree windows embedded inside a non-destructive e-graph);
+(2) a \emph{conditional e-graph fused with a trusted proof kernel} that enforces strict \emph{approximate-witness quarantine} while admitting quarantine-preserving interval-to-fact feedback;
+(3) \emph{causally sliced escaping refinements} that enforce temporal ordering on congruence justifications and discharge local assumptions into three-valued fallback guards;
+(4) a \emph{two-tier dimensional algebra} uniting static $\Q$-group typing and basis-verified natural-unit reduction over $\Q^7$ with symbolic rational-function exponents $\Q(\mathcal{A})$ decided by cross-multiplication; and
+(5) \emph{cycle-cut translation validation} over an 11-atom IEEE~754 \code{binary64} domain with fail-closed compilation, paired with independently replayable certificate packaging for classical non-integrability obstructions.
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+%======================================================================
+
+Computational science routinely traverses representations that mainstream software tools keep siloed: physical models are formulated with dimensions, differentiated or integrated symbolically under domain assumptions, specialized to natural units, and compiled to native or accelerator kernels. Conventional environments—whether dynamic CASs such as SymPy~\cite{meurer2017sympy}, Mathematica, and Maple~\cite{weibel1991assume}, or modern Julia ecosystems~\cite{gowda2022symbolics,cheli2021metatheory}—struggle at both internal and cross-language boundaries. Internally, closed expression ASTs and imperative commands (\code{diff}, \code{integrate}, \code{nsolve}) induce phase-ordering lock-in and duplicate numerical routines across symbolic and simulation modules; pure e-graphs~\cite{willsey2021egg}, conversely, suffer node blowup under associative-commutative (AC) normalization. Across the language boundary, local assumptions leak or vanish~\cite{weibel1991assume}, floating-point approximations corrupt exact algebra, units bloat type signatures~\cite{kennedy2009units}, and JIT compilers trade domain safety for throughput.
+
+This paper analyzes the co-designed \textbf{RSSN} engine~\cite{yang2026rssn} and \textbf{Aevia} language~\cite{yang2026aevia} (\Cref{fig:topology}). We draw a strict boundary between \emph{adopted foundations}, \emph{supporting systems engineering}, and \emph{formal contributions}. Classical algorithms—equality saturation~\cite{willsey2021egg}, proof-producing congruence closure~\cite{nieuwenhuis2005proof,flatt2022small}, Hindley--Milner dimension types~\cite{kennedy1994dimension,kennedy2009units}, Risch--Trager--Bronstein integration~\cite{bronstein2005symbolic,trager1984integration,chen2026weierstrass}, algorithmic differentiation~\cite{griewank2008evaluating,pearlmutter1994fast,fike2011hyperdual}, translation validation~\cite{pnueli1998translation}, and superaccumulators~\cite{kulisch2008computer,neal2015superaccumulators}—are credited to prior literature, and implementation-level engineering choices (manifests, serialization, caching, diagnostics) are separated in \Cref{sec:related} rather than claimed as innovations.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={draw=bordergray, rounded corners=3pt, fill=softgray, align=center, font=\small, inner sep=6pt, minimum width=4.4cm, minimum height=1.4cm},
+  tbox/.style={draw=accentblue, rounded corners=3pt, fill=tealbox, align=center, font=\small, inner sep=6pt, minimum width=4.4cm, minimum height=1.4cm},
+  abox/.style={draw=orange!70!black, rounded corners=3pt, fill=amberbox, align=center, font=\small, inner sep=6pt, minimum width=4.4cm, minimum height=1.4cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=accentblue}
+]
+  \node[box] (src) at (0,0) {\textbf{Aevia Frontend}\\ Physical Types \& Dimensions\\ \code{assuming} $\cdot$ \code{@contract}};
+  \node[box] (ir) at (8.0,0) {\textbf{Non-Reassociating IR}\\ ANF + Closure Conversion\\ Conservative Boolean Facts};
+  \node[tbox] (tv) at (16.0,0) {\textbf{Cycle-Cut LIR Verifier}\\ 11-Atom $\FF$ Abstract Domain\\ Fail-Closed JIT Fallback};
+
+  \node[abox] (tpk) at (0,-3.4) {\textbf{Trusted Proof Kernel}\\ Proof-Trace Causal Replay\\ Obstruction \& SOS Certificates};
+  \node[tbox] (cerg) at (8.0,-3.4) {\textbf{Open-Op CERG Engine}\\ 8-Primitive Core + \code{TreeWindow}\\ Witness Quarantine};
+  \node[abox] (exec) at (16.0,-3.4) {\textbf{Polymorphic Tape \& Sim}\\ AD $\cdot$ JIT/GPU $\cdot$ Interval\\ Stateful Evolution (\code{sim})};
+
+  \draw[arr] (src.east) -- (ir.west);
+  \draw[arr] (ir.east) -- node[above, font=\scriptsize] {elision hints} (tv.west);
+
+  \draw[arr] (src.south) -- node[left, font=\scriptsize, align=right] {scoped\\ premises} (tpk.north);
+  \draw[arr] (ir.south) -- node[right, font=\scriptsize, align=left] {verified\\ boundary} (cerg.north);
+  \draw[arr] (tv.south) -- node[right, font=\scriptsize, align=left] {certified\\ native} (exec.north);
+
+  \draw[arr, transform canvas={yshift=5pt}] (cerg.west) -- node[above, font=\scriptsize] {kernel tactic} (tpk.east);
+  \draw[arr, transform canvas={yshift=-5pt}] (tpk.east) -- node[below, font=\scriptsize] {verified union} (cerg.west);
+
+  \draw[arr, transform canvas={yshift=5pt}] (cerg.east) -- node[above, font=\scriptsize] {lower} (exec.west);
+  \draw[arr, transform canvas={yshift=-5pt}] (exec.west) -- node[below, font=\scriptsize] {interval $\to$ facts} (cerg.east);
+\end{tikzpicture}
+}
+\caption{System architecture coupling Aevia's static physical types and non-reassociating IR (top) with RSSN's open-operator e-graph, proof kernel, and polymorphic execution substrate (bottom).}
+\label{fig:topology}
+\end{figure}
+
+%======================================================================
+\section{Operator-Reified Rewriting and Partitioned Tree Windows}
+\label{sec:op-engine}
+%======================================================================
+
+Conventional CASs hardcode a closed expression AST and expose distinct imperative commands (\code{diff}, \code{integrate}, \code{solve}). RSSN replaces this with an \emph{open-signature operator model} in which computation itself is reified as a term in the graph.
+
+\subsection{Open Operator Registry and Phase-Directed Extraction}
+
+Only eight structural primitives are fixed by the kernel: literals, symbols, addition, multiplication, exponentiation, function application, lists, and equality ($\Sigma_0$). All mathematical operators—differentiation, integration, equation solving, special functions, and domain predicates—are registered dynamically with algebraic metadata (commutativity, associativity, heaviness, transparency, branch deferral) and open attribute maps. Both declarative rewrites and procedural solvers implement the same reduction interface over an operator node, returning \code{Equal}, \code{Pinned}, \code{Approx}, or \code{Pass}. Symbolic and numeric algorithms thus compete inside the same equivalence class.
+
+Target semantics are expressed without separate entry points via \emph{phase-directed extraction} using partial cost functions $c : N \to \mathbb{N} \cup \{\infty\}$:
+\begin{itemize}
+  \item \textbf{Closed-Form Phase}: assigns $\infty$ to unevaluated heavy operators (except opaque applications such as derivatives of undetermined functions), ensuring extraction succeeds only once computation operators are eliminated.
+  \item \textbf{Symbolic Residual Phase}: assigns finite cost to all nodes while scaling arguments of heavy operators by a constant factor, pushing unreduced requests toward leaves (preferring $f + x\,\partial_x f$ over $\partial_x(xf)$).
+  \item \textbf{Execution-Cost Phase}: prices equivalence classes by lowered SSA tape instruction weights and supports DAG-aware common-subexpression extraction.
+\end{itemize}
+
+Equational rewriting is strictly confined to \emph{identity transformations}; non-identity state evolution (time-stepping PDEs, finite-element assemblies, particle pushers) is isolated in a separate simulation layer that consumes compiled closed forms and produces numerical data rather than terms, while sharing a graph-independent numerical kernel substrate.
+
+\subsection{Partitioned Rewriting: Destructive Windows in an E-Graph}
+
+Pure e-graphs allocate a permanent e-node for every intermediate term, causing severe memory growth during AC normalization; conversely, destructive term rewriters lose equivalence sharing and suffer phase-ordering lock-in. RSSN reconciles both via \emph{partitioned rewriting}: (1) \textbf{Carve} copies only the \emph{unshared} tree region beneath a node $r$ (single-parent classes or transparent AC operators) into a mutable cell slab, leaving shared subterms as opaque boundary atoms; (2) \textbf{Destructive Search} performs $O(1)$ AC flattening, greedy normalization, and bounded beam search (deduplicated by commutative fingerprints) without touching the e-graph arena; and (3) \textbf{Commit} interns only the winning term $w$ and unions it with $r$.
+
+\begin{proposition}[Zero-Bloat Intermediate Isolation]
+\label{prop:treewindow}
+If $k$ intermediate destructive rewrites occur inside a carved window over root $r$ yielding winner $w$, the permanent e-graph arena grows by at most $|w|$ nodes rather than $O(k|w|)$, while global e-class sharing at all opaque boundary atoms is preserved.
+\end{proposition}
+
+%======================================================================
+\section{Conditional E-Graphs, Proof Kernels, and Witness Quarantine}
+\label{sec:cerg-tpk}
+%======================================================================
+
+RSSN fuses a Conditional E-Graph ($\CERG$) with a Trusted Proof Kernel ($\TPK$) inside its main saturation loop.
+
+\begin{definition}[CERG State]
+\label{def:egraph-state}
+An e-graph state is a 6-tuple $\EGraph = (N, E, \Pi, \Phi, W, \tau)$ where $N$ is a hash-consed e-node arena; $E : N \to \mathcal{C}$ partitions $N$ into equivalence classes; $\Pi = (c_\top, c_\bot) \subseteq \mathcal{C}$ is an embedded \emph{proposition co-graph} unifying truth values with e-classes; $\Phi : \mathcal{C} \to \mathcal{P}(\mathrm{Fact})$ is a revision-cached sign/integrality lattice ($\mathsf{REAL}, \mathsf{NONZERO}, \mathsf{NONNEG}, \mathsf{NONPOS}, \mathsf{INT}$); $W : \mathcal{C} \to \mathrm{Option}(\mathrm{Ball})$ attaches approximate interval witnesses; and $\tau \in \mathbb{N}$ is a monotonic mutation epoch.
+\end{definition}
+
+Unlike \code{egglog}~\cite{zhang2023egglog}, which maintains external Datalog relations, $\Pi$ resides directly inside $E$: asserting $\mathrm{eq}(a,b) \in c_\top$ triggers $\mathrm{union}(a,b)$, while deriving $\mathsf{POS}(x) \in \Phi$ lifts $\mathrm{gt}(x,0)$ into $c_\top$. Crucially, approximate floating-point results cannot corrupt exact algebra:
+
+\begin{invariant}[Approximate-Witness Quarantine]
+\label{inv:quarantine}
+(1) No approximate witness $W(c)$ ever creates an e-node in $N$ or an equivalence edge in $E$; (2) the sign lattice $\Phi(c)$ is populated solely from exact literals, structural rules, explicit premises, verified polynomial positivity checks, or outward-rounded interval enclosures; and (3) symbolic-phase evaluation skips witness propagation entirely, materializing floating-point values only at the numeric API boundary.
+\end{invariant}
+
+Within this loop, the \emph{Operator $\equiv$ Tactic} bridge closes the $\CERG$--$\TPK$ cycle: certified kernels (such as mixed-partial Schwarz symmetry and limit--integral interchange) verify a formal judgment against the active deduction context \emph{before} unioning the resulting equality into $E$, while lightweight syntactic positivity checks unlock conditional rewrites for $\mathrm{abs}$, $\sqrt{\cdot}$, $\mathrm{atan}$, and $\ln$ after witness verification.
+
+%======================================================================
+\section{Causally Sliced Escaping Refinements}
+\label{sec:escaping}
+%======================================================================
+
+In Maple's \code{assume}~\cite{weibel1991assume}, SymPy's \code{Q.*}~\cite{meurer2017sympy}, and Mathematica's \code{Assuming}, local assumptions either mutate global state or rely on manual \code{ConditionalExpression} wrapping. When a simplified term escapes its assumption block without its justifying guard, evaluating it outside that domain causes silent unsoundness (e.g., $\sqrt{x^2} \mapsto x$ evaluated at $x = -2$).
+
+RSSN distinguishes numeric \code{binary64} selectors (\code{ite}), exact-real selectors that trigger isolated case-splitting (\code{exact\_ite}), and three-valued refinement guards (\code{guarded}) that select a candidate $e_{\mathrm{cand}}$ when the guard holds in exact arithmetic and fall back to the original term $e_{\mathrm{orig}}$ when the guard is false or \emph{unknown}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={draw=bordergray, rounded corners=3pt, fill=softgray, align=center, font=\small, inner sep=6pt, minimum width=4.2cm, minimum height=1.25cm},
+  tbox/.style={draw=accentblue, rounded corners=3pt, fill=tealbox, align=center, font=\small, inner sep=6pt, minimum width=4.2cm, minimum height=1.25cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=accentblue}
+]
+  \node[box] (in) at (0,0) {\code{assuming x > 0 \{ sqrt(x\^{}2) \}}};
+  \node[tbox] (fork) at (6.2,0) {Fork Isolated Graph\\ Tag Local Premise $\pi_0$};
+  \node[tbox] (cerg) at (12.4,0) {CERG + Proof-Trace DAG\\ Log Certified Edges};
+
+  \node[box] (out) at (0,-2.4) {Escaping Term:\\ \code{guarded(x > 0, x, sqrt(x\^{}2))}};
+  \node[tbox] (disch) at (6.2,-2.4) {Discharge $\pi_0$ \&\\ Project Minimal Guard $g$};
+  \node[box] (replay) at (12.4,-2.4) {Causal Dijkstra Replay\\ Enforce $t_{\text{edge}} < t_{\text{before}}$};
+
+  \draw[arr] (in.east) -- (fork.west);
+  \draw[arr] (fork.east) -- (cerg.west);
+  \draw[arr] (cerg.south) -- (replay.north);
+  \draw[arr] (replay.west) -- (disch.east);
+  \draw[arr] (disch.west) -- (out.east);
+\end{tikzpicture}
+}
+\caption{Causal proof slicing and provenance-preserving escaping refinement pipeline.}
+\label{fig:escaping}
+\end{figure}
+
+As shown in \Cref{fig:escaping}, entering a scoped block forks an isolated child graph tagged with a lexical premise origin and strips pointwise equalities on binder-bound coordinates. On exit, a shortest-support Dijkstra search replays the justification DAG. To prevent cyclic e-graphs from generating circular justifications, congruence edges enforce \emph{temporal causality}: a congruence step recorded at timestamp $t_{\text{before}}$ may slice child equalities only from edges with $t_{\text{edge}} < t_{\text{before}}$. Incomplete traces conservatively retain the full request scope.
+
+\begin{theorem}[Soundness of Escaping Refinements with Three-Valued Fallback]
+\label{thm:escaping}
+Let $e$ simplify to $e_{\mathrm{cand}}$ in a forked scope $\Gamma \cup \{\pi_0 : p\}$, with causal replay yielding minimal support $(S, V_{\mathrm{real}})$ and discharged premise $S' = S \setminus \{\pi_0\}$. Wrapping the escaping term as $\hat{e} = \mathsf{guarded}(g, e_{\mathrm{cand}}, e)$ with $g = \bigwedge_{\pi \in S \cap \{\pi_0\}} \pi \wedge \bigwedge_{v \in V_{\mathrm{real}}} \mathrm{is\_real}(v)$ ensures $\llbracket \hat{e} \rrbracket_\sigma = \llbracket e \rrbracket_\sigma$ for every valuation $\sigma \models \Gamma$.
+\end{theorem}
+\begin{proof}[Proof Sketch]
+By proof-trace replay soundness, $e = e_{\mathrm{cand}}$ holds whenever $\Gamma \models S'$ and $\sigma \models g$. Under exact-real evaluation, if $g$ evaluates to $\top$, $\llbracket \hat{e} \rrbracket_\sigma = \llbracket e_{\mathrm{cand}} \rrbracket_\sigma = \llbracket e \rrbracket_\sigma$; if $g$ evaluates to $\bot$ or \emph{unknown}, $\mathsf{guarded}$ selects the fallback $e$, yielding $\llbracket \hat{e} \rrbracket_\sigma = \llbracket e \rrbracket_\sigma$.
+\end{proof}
+
+%======================================================================
+\section{Two-Tier Dimensional Algebra and Natural-Unit Reduction}
+\label{sec:dimensions}
+%======================================================================
+
+Building on Kennedy's dimension types~\cite{kennedy1994dimension,kennedy2009units} and R\'emy's row polymorphism~\cite{remy1993type}, Aevia adopts a pragmatic static type system that avoids dependent types, runtime multiple dispatch, and per-dimension monomorphisation. Dimensions form a free abelian group over $\Q$, whereas units are compile-time exact $(\Q \times \Z_\pi)$ scales folded to coherent SI; affine temperatures inhabit $\mathsf{Point}[d]$ separated from linear $\mathsf{Scalar}[\rho, d]$; exact $\mathsf{Real}$ dominates $\mathsf{Float}$ in concrete joins while bare \code{0} remains dimensionless; and linear-$\mathbb{N}$ shapes and recursive state-derivative types ($\mathsf{RateOf}$, $\mathsf{DiffusionOf}$) preserve decidable inference.
+
+Within this type system, two cross-layer mechanisms address scientific dimensional reasoning:
+
+\subsection{Basis-Verified Natural-Unit Reduction}
+
+To support natural, Planck, atomic, and geometrized unit systems ($\hbar = c = 1$), Aevia validates each unit system $U = (\{q_i\}, \{g_j\})$ via exact rational Gaussian elimination over $\Q^7$ to confirm that $\{\dim(q_i)\} \cup \{\dim(g_j)\}$ forms a $\Q$-basis of the seven SI base dimensions.
+
+\begin{proposition}[Basis-Verified Natural-Unit Reduction]
+\label{prop:natural-units}
+For any validated unit system $U = (\{q_i\}, \{g_j\})$ and SI dimension $d \in \Q^7$, unique rational decomposition $d = \prod_i \dim(q_i)^{\lambda_i} \prod_j \dim(g_j)^{\mu_j}$ rewrites the representative dimension to $d' = \prod_j \dim(g_j)^{\mu_j}$ (leaving non-SI atoms untouched) and scales the quantity by $\prod_i \mathrm{val}(q_i)^{-\lambda_i}$. Because values remain honest SI quantities of dimension $d'$, natural-unit and SI modules compose without tag reinterpretation.
+\end{proposition}
+
+\subsection{Coupling Static $\Q$-Typing with Symbolic $\Q(\mathcal{A})$ E-Graph Dimensions}
+
+In RSSN's symbolic engine, exponents can depend on symbolic parameters ($x^{a+b}$, $\prod_{k=a}^b f(k)$). Exponents therefore live in the rational function field $\Q(\mathcal{A})$ over interned symbolic atoms. To avoid expensive multivariate polynomial GCDs during saturation, exponent equality is decided by exact cross-multiplication ($p_1 q_2 = p_2 q_1$). Additionally, a container supertype accommodates matrix decompositions without unification conflicts, and zero-polymorphic e-classes still derive dimensions for all sibling members so internal inconsistencies such as `(m + s) * 0` are diagnosed.
+
+%======================================================================
+\section{Cycle-Cut Translation Validation for Domain-Check Elimination}
+\label{sec:jit-tv}
+%======================================================================
+
+Scientific JIT compilers face a trade-off between emitting pervasive NaN/domain guards around elementary calls ($\sqrt{\cdot}$, $\ln$, $\arcsin$, $\mathrm{atanh}$) and enabling unsound fast-math flags. Aevia lowers pure functions through a non-reassociating ANF IR to RSSN's typed register $\LIR$, using path-sensitive abstract interpretation~\cite{cousot1977abstract} over an 11-atom IEEE~754 \code{binary64} partition
+\[
+  \FF = \{ \mathsf{NaN}, -\infty, (-\infty,-1), -1, (-1,0), -0, +0, (0,1), +1, (1,+\infty), +\infty \},
+\]
+which separates closed domains ($[-1,1]$) from open domains ($(-1,1)$) and signed zeros. When path facts or contract guards confine an argument to a safe subset, lowering elides the runtime bail check and annotates the $\LIR$ instruction.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={draw=bordergray, rounded corners=3pt, fill=softgray, align=center, font=\small, inner sep=6pt, minimum width=4.2cm, minimum height=1.25cm},
+  tbox/.style={draw=accentblue, rounded corners=3pt, fill=tealbox, align=center, font=\small, inner sep=6pt, minimum width=4.2cm, minimum height=1.25cm},
+  fbox/.style={draw=red!60!black, rounded corners=3pt, fill=red!6, align=center, font=\small, inner sep=6pt, minimum width=4.2cm, minimum height=1.25cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=accentblue}
+]
+  \node[box] (ir) at (0,0) {Core IR + Contracts};
+  \node[tbox] (lower1) at (6.2,0) {Optimistic Lowering\\ Elide Checks + Annotate $\LIR$};
+  \node[tbox] (tv) at (12.4,0) {Independent $\LIR$ Verifier\\ Value-ID + DFS Cycle Cuts};
+
+  \node[fbox] (lower0) at (6.2,-2.5) {Fail-Closed Recompilation\\ Restore All Runtime Bail Checks};
+  \node[tbox] (jit) at (12.4,-2.5) {Native Machine Code\\ Bit-Exact with $\LIR$ Interpreter};
+
+  \draw[arr] (ir.east) -- (lower1.west);
+  \draw[arr] (lower1.east) -- (tv.west);
+  \draw[arr] (tv.south) -- node[right, font=\scriptsize] {Ok} (jit.north);
+  \draw[arr] (tv.south west) -- node[above left, font=\scriptsize] {Err / budget} (lower0.north east);
+  \draw[arr] (lower0.east) -- (jit.west);
+\end{tikzpicture}
+}
+\caption{Fail-closed cycle-cut translation validation for IEEE~754 \code{binary64} domain-check elimination.}
+\label{fig:jit-tv}
+\end{figure}
+
+Rather than trusting frontend analysis, an independent verifier performs translation validation~\cite{pnueli1998translation} directly on the $\LIR$ control-flow graph (\Cref{fig:jit-tv}) via: (1) \textbf{value-identity tracking} (every register write mints a fresh value ID so overwritten registers never inherit stale boolean predicates); (2) \textbf{exact IEEE predicates} ($x == x \implies \neg\mathsf{NaN}$, $|x| < +\infty \implies \mathsf{FINITE}$); and (3) \textbf{DFS cycle cuts} (terminating paths at back-edges $E_{\mathrm{cut}}$ and re-seeding cut targets with $\top$).
+
+\begin{theorem}[Soundness of Cycle-Cut Translation Validation]
+\label{thm:lir-tv}
+If the independent $\LIR$ verifier accepts a module under bounded work, then every non-bailing execution trace satisfies all elided domain-check requirements and inductive interprocedural return summaries; otherwise, the compiler fails closed and restores all runtime bail checks.
+\end{theorem}
+
+%======================================================================
+\section{Interval-to-Symbolic Feedback and Replayable Certificates}
+\label{sec:certificates}
+%======================================================================
+
+RSSN lowers closed forms to a unified straight-line SSA tape reused across primal evaluation, algorithmic differentiation~\cite{griewank2008evaluating,pearlmutter1994fast,fike2011hyperdual}, JIT/GPU compilation, and outward-rounded interval enclosures. When a 1-ULP outward-rounded enclosure of a constant e-class strictly excludes zero, the engine feeds that sign fact back into $\Phi$ to unlock conditional rewrites while preserving \Cref{inv:quarantine}.
+
+For symbolic integration, RSSN implements classical Risch--Trager--Bronstein and autonomous Abelian algorithms~\cite{bronstein2005symbolic,trager1984integration,lazard1990integration,chen2026weierstrass} alongside measure-theoretic interchanges~\cite{tao2011measure}. Rather than claiming algorithmic novelty in these integration procedures, the architectural contribution lies in packaging non-integrability outcomes into \emph{independently replayable certificates} inside $\TPK$: Farkas dual functionals ($w^\top b \ne 0$, $w^\top C_d = 0$) over $\Q/\Q(i)$, tame-reduction Jacobian torsion multipliers paired with modular rank witnesses for $L(-M\cdot D)=0$ on smooth hyperelliptic and plane curves (degrees $3\text{--}8$), and exact rational remainders for autonomous Abelian reduction.
+
+%======================================================================
+\section{Comparative Analysis, Novelty Audit, and Engineering Scope}
+\label{sec:related}
+%======================================================================
+
+\Cref{tab:comparison} compares the stack against representative ecosystems, and \Cref{tab:novelty} audits only the five formal/architectural contributions against prior art.
+
+\begin{table}[htbp]
+\centering
+\caption{Architectural comparison across symbolic, language, and verification ecosystems.}
+\label{tab:comparison}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+\textbf{System} & \textbf{Open-Op / Window} & \textbf{E-Graph + TPK} & \textbf{Escaping Guard} & \textbf{Dim Algebra} & \textbf{JIT Domain TV} & \textbf{Obstruction Certs} \\
+\midrule
+SymPy~\cite{meurer2017sympy} & Closed AST & No & Manual \code{refine} & Runtime wrapper & No & No \\
+Mathematica / Maple~\cite{weibel1991assume} & Closed / Mixed & No & \code{ConditionalExpr} & Runtime units & No & Partial (Risch) \\
+Symbolics.jl / Metatheory.jl~\cite{gowda2022symbolics,cheli2021metatheory} & E-graph only & E-graph only & No & External (\code{Unitful}) & No & No \\
+\code{egg} / \code{egglog}~\cite{willsey2021egg,zhang2023egglog,flatt2022small} & Pure E-graph & Proof trace & No & No & No & No \\
+F\# Units of Measure~\cite{kennedy2009units} & N/A & No & No & Static $\Z^k$ & No & No \\
+Lean / Coq~\cite{gordon1979lcf} & Term / Tactics & External tactics & Dependent types & Library & No & Manual proofs \\
+\textbf{RSSN + Aevia} & \textbf{8-Op + Window} & \textbf{Fused CERG--TPK} & \textbf{Causal \code{guarded}} & \textbf{$\Q^k$ + $\Q(\mathcal{A})$ + Nat.} & \textbf{Cycle-cut LIR} & \textbf{Replayable scopes} \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Strict novelty audit isolating the five formal/architectural contributions.}
+\label{tab:novelty}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{2.8cm} p{3.3cm} p{4.6cm} p{2.9cm}@{}}
+\toprule
+\textbf{Mechanism} & \textbf{Inherited Foundation} & \textbf{Specific Formal / Architectural Delta} & \textbf{Scope / Limitation} \\
+\midrule
+Open-Op \& Partitioned Windows & \code{egg}~\cite{willsey2021egg} & 8-primitive core + partial-cost phase extraction + destructive local windows (\Cref{prop:treewindow}) & Window stops at shared subterms \\
+CERG--TPK \& Quarantine & Proof-producing CC~\cite{nieuwenhuis2005proof,flatt2022small} & Embedded $\Pi$; witness quarantine (\Cref{inv:quarantine}); quarantine-preserving interval-to-fact feedback & Bounded enclosure size \\
+Causal Escaping Refinements & Maple \code{assume}~\cite{weibel1991assume} & Temporal congruence ordering ($t_{\text{edge}} < t_{\text{before}}$) + premise discharge + 3-valued \code{guarded} & Incomplete trace keeps full scope \\
+Two-Tier Dimensional Algebra & Kennedy~\cite{kennedy1994dimension,kennedy2009units} & Basis-verified natural-unit reduction (\Cref{prop:natural-units}) coupled with symbolic $\Q(\mathcal{A})$ cross-mul & No dependent lengths; literal power cap \\
+Cycle-Cut LIR TV \& Certs & Translation validation~\cite{pnueli1998translation}, Bronstein~\cite{bronstein2005symbolic}, Trager~\cite{trager1984integration} & 11-atom $\FF$ + value-ID tracking + DFS cycle cuts + fail-closed fallback; replayable obstruction cert packaging & Bounded CFG work; smooth plane deg 3--8 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Supporting Systems and Numerical Infrastructure}
+\label{sec:engineering}
+Beyond the five formal mechanisms audited in \Cref{tab:novelty}, the practical reliability of the toolchain depends on supporting systems engineering and faithful implementations of established numerical methods, which we distinguish from our theoretical contributions.
+
+At the boundary and compilation layers, operator discovery and overload pinning rely on content-addressed manifests, perturbation-probed signature inference (filtering out accidental integer specializations such as $\sin(0)=0$), capability-minted nominal boundary witnesses, dimension-checked callbacks, and serialized plugin ABIs. Within the engine and compiler, pure-DAG session cloning isolates concurrent requests; epoch-frontier skipping and deterministic parallel-search/serial-commit scheduling keep saturation reproducible; replay-based diagnostics avoid hot-path formatting overhead; non-reassociating IR passes preserve IEEE semantics; and early-cutoff dependency caching alongside shared-nothing closure migration support incremental builds and parallel execution.
+
+At the numerical substrate level, the stack implements stateless decimal arbitrary precision via Ziv's strategy~\cite{ziv1991fast}, Kulisch--Neal fixed-point superaccumulation~\cite{kulisch2008computer,neal2015superaccumulators} for order-independent summation, uniform-zero bitcast barriers that prevent shader compilers from reassociating Dekker~\cite{dekker1971floating} double-single arithmetic on \code{f32}-only GPUs, and differentially tested Montgomery~\cite{montgomery1985modular} and Barrett~\cite{barrett1987implementing} modular arithmetic. By design, the stack omits dependent types, runtime multiple dispatch, per-dimension monomorphisation, and full Coq/Lean mechanization of the language semantics, relying instead on small replayable checkers and fail-closed fallbacks.
+
+%======================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+%======================================================================
+
+The RSSN--Aevia architecture demonstrates that symbolic rigor, static physical dimensional safety, and native numerical throughput can coexist across a single verified toolchain through five focused mechanisms: open-operator partitioned rewriting, witness-quarantined CERG--TPK deduction with interval feedback, causally sliced escaping refinements, two-tier dimensional algebra with basis-verified natural-unit reduction, and cycle-cut LIR translation validation with replayable algebraic certificates.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

@@ -316,3 +316,9 @@ build-bindings/
 /.bazelrc.local
 /bazel-*
 .workbuddy-ai/memory/2026-11-30.md
+preprint/main.aux
+preprint/main.bbl
+preprint/main.blg
+preprint/main.out
+preprint/main.pdf
+preprint/main.toc
