@@ -127,7 +127,7 @@ rand = { version = "0.10", features = ["std_rng"] }
 num-complex = { version = "0.4", features = ["serde"] }
 # `num-rational` 0.4 is the newest release and pins `num-bigint` 0.4, so the
 # pair moves together; `BigRational` is `Ratio<BigInt>` and the two must agree.
-num-bigint = { version = "0.4", features = ["serde"] }
+num-bigint = { version = "0.5", features = ["serde"] }
 num-rational = { version = "0.4", features = ["serde"] }
 num-traits = "0.2"
 num-integer = "0.1"
