@@ -93,7 +93,7 @@ abs(x); rssn.sin(x); rssn.sqrt(x); rssn.exp(x); rssn.ln(x); rssn.log(2, x)
 ```python
 cfg = rssn.Config().numeric(1e-12).bind("x", 0.5)
 answer = s.compute(rssn.diff(rssn.sin(x), x), cfg)
-answer.value          # 0.877582561890373
+answer.value          # 0.8775825618903728
 answer.error          # the estimated absolute error
 
 s.eval("sin(x) + 1", {"x": 0.0})     # evaluation without running any rule
@@ -238,7 +238,7 @@ declared signature. The result is a session-owned `Value`.
 
 ```python
 with rssn.num_special_ext_lerch(-1234.0, 2.0, 1.0, session=s, checked=True) as value:
-    print(value.float())  # 0.0218615893044645
+    print(value.float())  # 0.021861589304464506
 ```
 
 ## Workflow: finding an operator
