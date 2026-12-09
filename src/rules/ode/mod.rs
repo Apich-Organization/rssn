@@ -2105,6 +2105,9 @@ impl Kernel for Dsolve {
         let (equation, unknown, conditions) = match *args.as_slice() {
             | [e, u] => (e, u, None),
             | [e, u, c] => (e, u, Some(c)),
+            | [e, u, ref rest @ ..] if !rest.is_empty() => {
+                (e, u, Some(cx.graph.node(core::LIST, rest)))
+            },
             | _ => return Outcome::Pass,
         };
         if cx.graph.op(unknown) == core::LIST {

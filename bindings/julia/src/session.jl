@@ -518,6 +518,12 @@ eval_term(parse_term(session, "sin(x) + 1"); x = 0.0)            # 1.0
 ```
 """
 function eval_term(term::Term; bindings...)
+    has_complex = any(v -> v isa Complex, values(bindings))
+    if has_complex
+        table = Dict{String, ComplexF64}(string(key) => ComplexF64(value)
+                                         for (key, value) in pairs(bindings))
+        return eval_term(term, table)
+    end
     table = Dict{String, Float64}(string(key) => Float64(value)
                                   for (key, value) in pairs(bindings))
     return eval_term(term, table)
@@ -531,6 +537,57 @@ function eval_term(term::Term,
     _check(term_eval(term.session.ptr, term.handle, names, values, out))
     return out[]
 end
+
+function eval_term(term::Term,
+                   bindings::AbstractDict{<:AbstractString, <:Number})
+    names = String[String(name) for name in keys(bindings)]
+    re_values = Float64[Float64(real(bindings[name])) for name in keys(bindings)]
+    im_values = Float64[Float64(imag(bindings[name])) for name in keys(bindings)]
+    out_re = Ref{Cdouble}(0.0)
+    out_im = Ref{Cdouble}(0.0)
+    _check(term_eval_complex(term.session.ptr, term.handle, names, re_values, im_values, out_re, out_im))
+    return ComplexF64(out_re[], out_im[])
+end
+
+"""Simultaneously substitute `from => to` pairs in `term` in one DAG-memoized pass."""
+function substitute(term::Term, pairs::Pair{Term, Term}...)
+    from_handles = UInt32[p.first.handle for p in pairs]
+    to_handles = UInt32[p.second.handle for p in pairs]
+    h = term_substitute(term.session.ptr, term.handle, from_handles, to_handles)
+    h == 0 && error(last_error())
+    return Term(term.session, h)
+end
+
+mutable struct CompiledTerm
+    ptr::Ptr{Cvoid}
+    n_vars::Int
+    function CompiledTerm(ptr::Ptr{Cvoid}, n_vars::Int)
+        c = new(ptr, n_vars)
+        finalizer(x -> x.ptr != C_NULL && compiled_free(x.ptr), c)
+        return c
+    end
+end
+
+function compile_term(term::Term, vars::AbstractVector{<:AbstractString})
+    var_names = String[String(v) for v in vars]
+    ptr = term_compile(term.session.ptr, term.handle, var_names)
+    ptr == C_NULL && error(last_error())
+    return CompiledTerm(ptr, length(var_names))
+end
+
+function eval_batch!(out::Vector{Float64}, prog::CompiledTerm, columns::Vector{Vector{Float64}})
+    length(columns) == prog.n_vars || error("expected $(prog.n_vars) columns")
+    n_rows = length(out)
+    _check(compiled_eval_batch(prog.ptr, columns, n_rows, out))
+    return out
+end
+
+cfactor(expr; session = nothing) = _apply("cfactor", (expr,), session)
+trigsimp(expr; session = nothing) = _apply("trigsimp", (expr,), session)
+elliptic_f(phi, m; session = nothing) = _apply("elliptic_f", (phi, m), session)
+elliptic_e(phi, m; session = nothing) = _apply("elliptic_e", (phi, m), session)
+gamma_inc(a, z; session = nothing) = _apply("gamma_inc", (a, z), session)
+rur(polys, vars; session = nothing) = _apply("rur", (polys, vars), session)
 
 """The inferred dimension of a term as text (`""` when none)."""
 function dimension(term::Term, config::Union{Config, Nothing} = nothing)

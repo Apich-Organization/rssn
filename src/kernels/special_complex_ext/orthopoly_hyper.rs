@@ -384,8 +384,12 @@ pub fn hyp0f1_complex(
     b: Complex64,
     z: Complex64,
 ) -> Complex64 {
-    if b.im == 0.0 && b.re <= 0.0 && (b.re - b.re.round()).abs() == 0.0 {
-        return Complex64::new(f64::NAN, f64::NAN);
+    if b.im.abs() < 1e-12 && b.re <= 0.0 && (b.re - b.re.round()).abs() < 1e-12 {
+        return if z == ZERO {
+            ONE
+        } else {
+            Complex64::new(f64::INFINITY, 0.0)
+        };
     }
     if z.norm() > 25.0 && b.im == 0.0 {
         // 0F1(; b; z) = Gamma(b) * (sqrt(z))^(1-b) * I_{b-1}(2*sqrt(z))

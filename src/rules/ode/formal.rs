@@ -1650,7 +1650,6 @@ mod tests {
         // extension of Q(sqrt 2).
         let operator = vec![qs(&[0, 4]), qs(&[]), qs(&[1, -4]), qs(&[]), qs(&[0, 1])];
         let solutions = formal_solutions(&operator, &Point::Infinity, 4);
-        eprintln!("{solutions:?}");
         assert!(
             solutions
                 .iter()

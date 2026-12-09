@@ -831,9 +831,92 @@ fn ecm_after_qs(n: &BigInt) -> Option<BigInt> {
 
 /// Cofactors at least this many decimal digits go to the quadratic sieve
 /// before the elliptic curves: at that size the curves rarely find a factor
-/// within their budget, while the sieve is built for balanced 40-65 digit
-/// semiprimes. Smaller cofactors still try the curves first.
-const QS_FIRST_DIGITS: u32 = 40;
+/// within their budget, while the sieve is built for balanced 30-65 digit
+/// semiprimes. Smaller cofactors still try `u128` Pollard-Brent / curves first.
+const QS_FIRST_DIGITS: u32 = 30;
+
+#[inline]
+fn mul_mod_u128(
+    mut a: u128,
+    mut b: u128,
+    m: u128,
+) -> u128 {
+    a %= m;
+    b %= m;
+    if let Some(p) = a.checked_mul(b) {
+        return p % m;
+    }
+    let mut res = 0_u128;
+    while b > 0 {
+        if b & 1 == 1 {
+            res = if res >= m - a {
+                res - (m - a)
+            } else {
+                res + a
+            };
+        }
+        a = if a >= m - a {
+            a - (m - a)
+        } else {
+            a + a
+        };
+        b >>= 1;
+    }
+    res
+}
+
+/// Fast `u128` Pollard-Brent rho for 20-38 digit composites.
+fn pollard_brent_u128(n: u128) -> Option<u128> {
+    if n <= 1 {
+        return None;
+    }
+    if n.is_multiple_of(2) {
+        return Some(2);
+    }
+    for c in [1_u128, 3, 5, 7, 11] {
+        let mut y = 2_u128;
+        let mut r = 1_u128;
+        let mut q = 1_u128;
+        let mut g = 1_u128;
+        let mut ys = 0_u128;
+        let mut x = 0_u128;
+        let m = 128_u128;
+        let mut total = 0_usize;
+        while g == 1 && total < 100_000 {
+            x = y;
+            for _ in 0..r {
+                y = (mul_mod_u128(y, y, n) + c) % n;
+            }
+            let mut k = 0_u128;
+            while k < r && g == 1 {
+                ys = y;
+                let lim = m.min(r - k);
+                for _ in 0..lim {
+                    y = (mul_mod_u128(y, y, n) + c) % n;
+                    let diff = x.abs_diff(y);
+                    q = mul_mod_u128(q, diff, n);
+                    total += 1;
+                }
+                g = crate::kernels::number_theory::gcd_u128(q, n);
+                k += m;
+            }
+            r <<= 1;
+        }
+        if g == n {
+            loop {
+                ys = (mul_mod_u128(ys, ys, n) + c) % n;
+                g = crate::kernels::number_theory::gcd_u128(x.abs_diff(ys), n);
+                if g > 1 {
+                    break;
+                }
+            }
+        }
+        if g > 1 && g < n {
+            return Some(g);
+        }
+    }
+    None
+}
 
 /// Decimal digit count of a positive integer.
 fn decimal_digits(n: &BigInt) -> u32 {
@@ -938,7 +1021,11 @@ pub(crate) fn factor_big(n: &BigInt) -> Option<Vec<(BigInt, u32)>> {
             continue;
         }
         let digits = decimal_digits(&m);
-        let divisor = if digits >= QS_FIRST_DIGITS {
+        let divisor = if let Some(u) = m.to_u128()
+            && let Some(d) = pollard_brent_u128(u)
+        {
+            Some(BigInt::from(d))
+        } else if digits >= QS_FIRST_DIGITS {
             qs_stage(&m).or_else(|| ecm_after_qs(&m))
         } else {
             ecm(&m).or_else(|| qs_stage(&m))

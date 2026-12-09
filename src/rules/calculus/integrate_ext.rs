@@ -45,6 +45,7 @@ use crate::rules::poly::ratio;
 use crate::rules::poly::repr::Gens;
 use crate::rules::poly::repr::Limits;
 use crate::rules::poly::repr::Poly;
+use crate::rules::poly::repr::from_term;
 use crate::rules::poly::repr::to_term;
 use crate::rules::poly::univariate;
 use crate::rules::poly::univariate::QPoly;
@@ -149,7 +150,7 @@ impl Integrator<'_, '_> {
     /// The single node of `f` with operator in `ops` that depends on `x`,
     /// if every dependence on `x` goes through such nodes with one common
     /// argument.
-    fn single_argument(
+    pub(super) fn single_argument(
         &self,
         f: NodeId,
         ops: &[crate::graph::OpId],
@@ -437,13 +438,16 @@ impl Integrator<'_, '_> {
         let fs = self.f;
         let graph = &*self.cx.graph;
         let (sec, csc) = (graph.ops().lookup("sec"), graph.ops().lookup("csc"));
-        let &[mut base, e] = graph.children(f) else {
+        let (mut base, mut k) = if graph.op(f) == core::POW {
+            let &[b, e] = graph.children(f) else {
+                return None;
+            };
+            (b, graph.number_of(e)?.to_i64()?)
+        } else if Some(graph.op(f)) == sec || Some(graph.op(f)) == csc {
+            (f, 1)
+        } else {
             return None;
         };
-        if graph.op(f) != core::POW {
-            return None;
-        }
-        let mut k = graph.number_of(e)?.to_i64()?;
         // (cos u^m)^(-1)
         if let (true, &[inner, m]) = (graph.op(base) == core::POW && k == -1, graph.children(base))
         {
@@ -451,10 +455,10 @@ impl Integrator<'_, '_> {
             base = inner;
         }
         let (is_cos, n) = match graph.op(base) {
-            | op if op == fs.cos && k <= -2 => (true, -k),
-            | op if op == fs.sin && k <= -2 => (false, -k),
-            | op if Some(op) == sec && k >= 2 => (true, k),
-            | op if Some(op) == csc && k >= 2 => (false, k),
+            | op if op == fs.cos && k <= -1 => (true, -k),
+            | op if op == fs.sin && k <= -1 => (false, -k),
+            | op if Some(op) == sec && k >= 1 => (true, k),
+            | op if Some(op) == csc && k >= 1 => (false, k),
             | _ => return None,
         };
         let &[u] = graph.children(base) else {
@@ -462,6 +466,24 @@ impl Integrator<'_, '_> {
         };
         let a = self.linear(u)?;
         let (c, s) = (self.call(fs.cos, u), self.call(fs.sin, u));
+        if n == 1 {
+            // ∫ 1/cos(u) dx = ln((1 + sin u)/cos u) / a; ∫ 1/sin(u) dx = -ln((1 + cos u)/sin u) / a
+            let one = self.int(1);
+            let (num_add, den_trig, sign) = if is_cos {
+                (s, c, 1)
+            } else {
+                (c, s, -1)
+            };
+            let top = self.add(&[one, num_add]);
+            let frac = self.div(top, den_trig);
+            let log = self.call(fs.ln, frac);
+            let signed = if sign < 0 {
+                self.neg(log)
+            } else {
+                log
+            };
+            return Some(self.div(signed, a));
+        }
         // sec^(n-2) tan = sin / cos^(n-1);  -csc^(n-2) cot = -cos / sin^(n-1)
         let (num, den) = if is_cos { (s, c) } else { (c, s) };
         let e = self.int(1 - n);
@@ -585,6 +607,481 @@ impl Integrator<'_, '_> {
         let body = self.add(&pieces);
         constants.push(body);
         Some(self.mul(&constants))
+    }
+
+    /// Rational functions of `sin u`, `cos u`, `tan u`, `u = a x + b`, that are
+    /// even under `(sin u, cos u) -> (-sin u, -cos u)`, via `t = tan(u)`.
+    pub(super) fn even_trig_tangent(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        let fs = self.f;
+        let u = self.single_argument(f, &[fs.sin, fs.cos, fs.tan])?;
+        let a = self.linear(u)?;
+        let sin_u = self.call(fs.sin, u);
+        let cos_u = self.call(fs.cos, u);
+        let tan_u = self.call(fs.tan, u);
+
+        let t_sym = self.cx.graph.interner_mut().fresh_symbol("t");
+        let t = self.cx.graph.symbol_node(t_sym);
+        let c_sym = self.cx.graph.interner_mut().fresh_symbol("c_trig");
+        let c = self.cx.graph.symbol_node(c_sym);
+        let tc = self.mul(&[t, c]);
+        let mut g = self.cx.graph.replace_subterm(f, sin_u, tc);
+        g = self.cx.graph.replace_subterm(g, cos_u, c);
+        g = self.cx.graph.replace_subterm(g, tan_u, t);
+        if self.depends(g) {
+            return None;
+        }
+        // Expand and replace c^2 -> 1 / (1 + t^2).
+        let one = self.int(1);
+        let two = self.int(2);
+        let t2 = self.pow(t, two);
+        let one_plus_t2 = self.add(&[one, t2]);
+        let _c2 = self.pow(c, two);
+        let minus_one = self.int(-1);
+        let inv_1_t2 = self.pow(one_plus_t2, minus_one);
+
+        // Use ratio(g) to express g in terms of c^2, replacing c -> c^2^(1/2) won't be needed if all powers of c are even.
+        let mut gens = Gens::default();
+        let gc = gens.index(self.cx.graph, c);
+        let r = ratio(self.cx.graph, &mut gens, g, Limits::default())?;
+        let mut replace_c2 = |p: &Poly| -> Option<NodeId> {
+            let coeffs = p.coefficients_in(gc);
+            let mut sum_terms = Vec::new();
+            for (deg, cp) in coeffs.iter().enumerate() {
+                if cp.is_zero() {
+                    continue;
+                }
+                if deg % 2 != 0 {
+                    return None;
+                }
+                let cp_term = to_term(self.cx.graph, &gens, cp);
+                let term = if deg == 0 {
+                    cp_term
+                } else {
+                    let half_deg = self.int(i64::try_from(deg / 2).ok()?);
+                    let pow_node = self.pow(inv_1_t2, half_deg);
+                    self.mul(&[cp_term, pow_node])
+                };
+                sum_terms.push(term);
+            }
+            Some(self.add(&sum_terms))
+        };
+        let num = replace_c2(&r.numer)?;
+        let den = replace_c2(&r.denom)?;
+        let integrand_g = self.div(num, den);
+        let a_1_t2 = self.mul(&[a, one_plus_t2]);
+        let integrand = self.div(integrand_g, a_1_t2);
+        let integrand = self.cx.simplify(integrand);
+        let prim = super::antiderivative(self.cx, self.f, integrand, t)?;
+        Some(self.cx.graph.substitute(prim, t, tan_u))
+    }
+
+    /// Parametric quadratic radicals `∫ P(x) * (A x^2 + B x + C)^(m/2) dx` and
+    /// `∫ ((a x + b)/(c x + d))^(1/2) dx`.
+    pub(super) fn parametric_quadratic_radical(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        let x = self.x;
+        let fs = self.f;
+        // Rewrite ((a*x + b)/(c*x + d))^(1/2) -> (a*x + b) / sqrt((a*x + b)*(c*x + d)).
+        let mut stack = vec![f];
+        while let Some(n) = stack.pop() {
+            let op = self.cx.graph.op(n);
+            let is_half = (op == fs.sqrt)
+                || (op == core::POW
+                    && self
+                        .cx
+                        .graph
+                        .children(n)
+                        .get(1)
+                        .and_then(|&e| self.number(e))
+                        .and_then(|v| v.to_rational())
+                        .is_some_and(|r| r == BigRational::new(BigInt::from(1), BigInt::from(2))));
+            if is_half && let Some(&arg) = self.cx.graph.children(n).first() {
+                let mut gens = Gens::default();
+                let gx = gens.index(self.cx.graph, x);
+                if let Some(r) = ratio(self.cx.graph, &mut gens, arg, Limits::default())
+                    && r.numer.degree_in(gx) == 1
+                    && r.denom.degree_in(gx) == 1
+                    && r.numer
+                        .support()
+                        .into_iter()
+                        .all(|g| g == gx || !self.depends(gens.node(g).unwrap_or(x)))
+                {
+                    let num_t = to_term(self.cx.graph, &gens, &r.numer);
+                    let den_t = to_term(self.cx.graph, &gens, &r.denom);
+                    let prod = self.mul(&[num_t, den_t]);
+                    let sq = self.call(fs.sqrt, prod);
+                    let rep = self.div(num_t, sq);
+                    let rewritten = self.cx.graph.replace_subterm(f, n, rep);
+                    let rewritten = self.cx.simplify(rewritten);
+                    return self.parametric_quadratic_radical_inner(rewritten);
+                }
+            }
+            stack.extend_from_slice(self.cx.graph.children(n));
+        }
+        self.parametric_quadratic_radical_inner(f)
+    }
+
+    fn parametric_quadratic_radical_inner(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        let x = self.x;
+        let fs = self.f;
+        // Find a quadratic radicand Q(x) = A x^2 + B x + C.
+        let mut radicand = None;
+        let mut stack = vec![f];
+        while let Some(n) = stack.pop() {
+            let op = self.cx.graph.op(n);
+            let children = self.cx.graph.children(n).to_vec();
+            let candidate = match children.as_slice() {
+                | &[q] if op == fs.sqrt => Some(q),
+                | &[q, e]
+                    if op == core::POW
+                        && self
+                            .number(e)
+                            .and_then(|v| v.to_rational())
+                            .is_some_and(|r| *r.denom() == BigInt::from(2)) =>
+                {
+                    Some(q)
+                },
+                | _ => None,
+            };
+            if let Some(q) = candidate
+                && self.depends(q)
+            {
+                radicand = Some(q);
+                break;
+            }
+            stack.extend_from_slice(&children);
+        }
+        let q_node = radicand?;
+
+        // Express q_node as A*x^2 + B*x + C
+        let mut q_gens = Gens::default();
+        let q_gx = q_gens.index(self.cx.graph, x);
+        let q_poly = from_term(self.cx.graph, &mut q_gens, q_node, Limits::default())?;
+        if q_poly.degree_in(q_gx) != 2 {
+            return None;
+        }
+        let q_coeffs = q_poly.coefficients_in(q_gx);
+        let big_c = to_term(self.cx.graph, &q_gens, &q_coeffs[0]);
+        let big_b = to_term(self.cx.graph, &q_gens, &q_coeffs[1]);
+        let big_a = to_term(self.cx.graph, &q_gens, &q_coeffs[2]);
+        if self.depends(big_a) || self.depends(big_b) || self.depends(big_c) {
+            return None;
+        }
+
+        // Express f as sum of P_k(x) * Q^(m_k / 2) by substituting sqrt(Q) -> s, Q^(1/2) -> s.
+        let s_sym = self.cx.graph.interner_mut().fresh_symbol("s_rad");
+        let s = self.cx.graph.symbol_node(s_sym);
+        let sq_q = self.call(fs.sqrt, q_node);
+        let half = self.frac(1, 2);
+        let pow_q_half = self.pow(q_node, half);
+        let mut g = self.cx.graph.replace_subterm(f, sq_q, s);
+        g = self.cx.graph.replace_subterm(g, pow_q_half, s);
+        // Also replace Q^(m/2) for small odd m in [-5..=7]
+        for m in [-5_i64, -3, -1, 3, 5, 7] {
+            let exp_m = self.frac(m, 2);
+            let q_m = self.pow(q_node, exp_m);
+            let m_node = self.int(m);
+            let s_m = self.pow(s, m_node);
+            g = self.cx.graph.replace_subterm(g, q_m, s_m);
+        }
+
+        let mut gens = Gens::default();
+        let gx = gens.index(self.cx.graph, x);
+        let gs = gens.index(self.cx.graph, s);
+        let r = ratio(self.cx.graph, &mut gens, g, Limits::default())?;
+        // Only handle polynomial numerator in x and monomial s^k in denominator.
+        if r.denom.degree_in(gx) > 0 {
+            return None;
+        }
+        let denom_s_deg = r.denom.degree_in(gs);
+        let denom_coeff = r
+            .denom
+            .coefficients_in(gs)
+            .get(denom_s_deg as usize)?
+            .clone();
+        // Check denom has only that s^k term.
+        if r.denom.len() != 1 {
+            return None;
+        }
+        let denom_c_node = to_term(self.cx.graph, &gens, &denom_coeff);
+        if self.depends(denom_c_node) {
+            return None;
+        }
+
+        // Complete the square: u = x + B/(2A), D = C - B^2/(4A), Q = A*u^2 + D.
+        let two = self.int(2);
+        let four = self.int(4);
+        let two_a = self.mul(&[two, big_a]);
+        let shift = self.div(big_b, two_a);
+        let b2 = self.pow(big_b, two);
+        let four_a = self.mul(&[four, big_a]);
+        let b2_4a = self.div(b2, four_a);
+        let neg_b2_4a = self.neg(b2_4a);
+        let big_d = self.add(&[big_c, neg_b2_4a]);
+        let big_d = self.cx.simplify(big_d);
+
+        // Rewrite numerator P(x, s) in u = x + shift (x = u - shift) and reduce s^2 = A*u^2 + D.
+        let u_sym = self.cx.graph.interner_mut().fresh_symbol("u_rad");
+        let u = self.cx.graph.symbol_node(u_sym);
+        let neg_shift = self.neg(shift);
+        let x_in_u = self.add(&[u, neg_shift]);
+
+        let mut total = self.int(0);
+        for (deg_s_raw, poly_x) in r.numer.coefficients_in(gs).iter().enumerate() {
+            if poly_x.is_zero() {
+                continue;
+            }
+            let m = i64::try_from(deg_s_raw).ok()? - i64::from(denom_s_deg);
+            let px_term = to_term(self.cx.graph, &gens, poly_x);
+            let pu_term = self.cx.graph.substitute(px_term, x, x_in_u);
+            let mut pu_gens = Gens::default();
+            let pu_gu = pu_gens.index(self.cx.graph, u);
+            let pu_poly = from_term(self.cx.graph, &mut pu_gens, pu_term, Limits::default())?;
+            for (j, cj_poly) in pu_poly.coefficients_in(pu_gu).iter().enumerate() {
+                if cj_poly.is_zero() {
+                    continue;
+                }
+                let cj = to_term(self.cx.graph, &pu_gens, cj_poly);
+                let term_int = self.integrate_u_pow_q_half(u, big_a, big_d, q_node, j, m)?;
+                let scaled = self.mul(&[cj, term_int]);
+                total = self.add(&[total, scaled]);
+            }
+        }
+        let u_sub = self.add(&[x, shift]);
+        let total = self.cx.graph.substitute(total, u, u_sub);
+        Some(self.div(total, denom_c_node))
+    }
+
+    /// Integrates `u^j * (A u^2 + D)^(m/2) du` where `q_node = A u^2 + D`.
+    fn integrate_u_pow_q_half(
+        &mut self,
+        u: NodeId,
+        big_a: NodeId,
+        big_d: NodeId,
+        q_node: NodeId,
+        j: usize,
+        m: i64,
+    ) -> Option<NodeId> {
+        // Reduce even m (rational) directly, or odd j via w = A*u^2 + D.
+        if j % 2 == 1 {
+            // u^(2k+1) * Q^(m/2) du = (1/(2A)) * ((w - D)/A)^k * w^(m/2) dw
+            let k = (j - 1) / 2;
+            let w_sym = self.cx.graph.interner_mut().fresh_symbol("w_rad");
+            let w = self.cx.graph.symbol_node(w_sym);
+            let neg_d = self.neg(big_d);
+            let w_minus_d = self.add(&[w, neg_d]);
+            let u2 = self.div(w_minus_d, big_a);
+            let u2k = if k == 0 {
+                self.int(1)
+            } else {
+                let k_node = self.int(i64::try_from(k).ok()?);
+                self.pow(u2, k_node)
+            };
+            let half_m = self.frac(m, 2);
+            let w_half = self.pow(w, half_m);
+            let two_node = self.int(2);
+            let two_a = self.mul(&[two_node, big_a]);
+            let integrand = self.mul(&[u2k, w_half]);
+            let integrand = self.div(integrand, two_a);
+            let integrand = self.cx.simplify(integrand);
+            let prim = super::antiderivative(self.cx, self.f, integrand, w)?;
+            return Some(self.cx.graph.substitute(prim, w, q_node));
+        }
+        if j >= 2 {
+            // u^j * Q^(m/2) = u^(j-2) * ((Q - D)/A) * Q^(m/2) = (1/A) u^(j-2) Q^((m+2)/2) - (D/A) u^(j-2) Q^(m/2)
+            let t1 = self.integrate_u_pow_q_half(u, big_a, big_d, q_node, j - 2, m + 2)?;
+            let t2 = self.integrate_u_pow_q_half(u, big_a, big_d, q_node, j - 2, m)?;
+            let part1 = self.div(t1, big_a);
+            let d_over_a = self.div(big_d, big_a);
+            let neg_d_over_a = self.neg(d_over_a);
+            let part2 = self.mul(&[neg_d_over_a, t2]);
+            return Some(self.add(&[part1, part2]));
+        }
+        // Now j == 0: ∫ (A u^2 + D)^(m/2) du
+        if m % 2 == 0 {
+            let p = m / 2;
+            let two = self.int(2);
+            let u2 = self.pow(u, two);
+            let au2 = self.mul(&[big_a, u2]);
+            let base = self.add(&[au2, big_d]);
+            let p_node = self.int(p);
+            let integrand = self.pow(base, p_node);
+            return super::antiderivative(self.cx, self.f, integrand, u);
+        }
+        if m > -1 {
+            // ∫ Q^(m/2) du = u * Q^(m/2) / (m + 1) + m*D/(m + 1) * ∫ Q^((m-2)/2) du
+            let half_m = self.frac(m, 2);
+            let q_m = self.pow(q_node, half_m);
+            let u_qm = self.mul(&[u, q_m]);
+            let m_plus_1 = self.int(m + 1);
+            let head = self.div(u_qm, m_plus_1);
+            let sub = self.integrate_u_pow_q_half(u, big_a, big_d, q_node, 0, m - 2)?;
+            let coeff = self.frac(m, m + 1);
+            let tail = self.mul(&[coeff, big_d, sub]);
+            return Some(self.add(&[head, tail]));
+        }
+        if m < -1 {
+            // ∫ Q^(m/2) du via inversion of the reduction formula:
+            // ∫ Q^(m/2) du = -u * Q^((m+2)/2) / ((m + 2) * D) + (m + 3) / ((m + 2) * D) * ∫ Q^((m+2)/2) du
+            let half_mp2 = self.frac(m + 2, 2);
+            let q_mp2 = self.pow(q_node, half_mp2);
+            let u_q = self.mul(&[u, q_mp2]);
+            let mp2_node = self.int(m + 2);
+            let denom = self.mul(&[mp2_node, big_d]);
+            let raw_head = self.div(u_q, denom);
+            let head = self.neg(raw_head);
+            let sub = self.integrate_u_pow_q_half(u, big_a, big_d, q_node, 0, m + 2)?;
+            let mp3_node = self.int(m + 3);
+            let coeff = self.div(mp3_node, denom);
+            let tail = self.mul(&[coeff, sub]);
+            return Some(self.add(&[head, tail]));
+        }
+        // Base case m == -1: ∫ 1 / sqrt(A u^2 + D) du
+        let a_sign = self.sign_of(big_a);
+        if a_sign == Some(-1) {
+            let neg_a = self.neg(big_a);
+            let sqrt_neg_a = self.call(self.f.sqrt, neg_a);
+            let neg_a_over_d = self.div(neg_a, big_d);
+            let sqrt_ratio = self.call(self.f.sqrt, neg_a_over_d);
+            let arg = self.mul(&[u, sqrt_ratio]);
+            let asin_node = self.call(self.f.asin, arg);
+            return Some(self.div(asin_node, sqrt_neg_a));
+        }
+        let sqrt_a = self.call(self.f.sqrt, big_a);
+        let u_sqrt_a = self.mul(&[u, sqrt_a]);
+        let sqrt_q = self.call(self.f.sqrt, q_node);
+        let sum = self.add(&[u_sqrt_a, sqrt_q]);
+        let ln_node = self.call(self.f.ln, sum);
+        Some(self.div(ln_node, sqrt_a))
+    }
+
+    /// Genus-1 Legendre elliptic reduction for `1 / sqrt(x^3 + c)` and `x^3 / sqrt(x^3 + c)`.
+    pub(super) fn cubic_elliptic_integral(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        let x = self.x;
+        let elliptic_f_op = self.cx.graph.ops().lookup("elliptic_f")?;
+        let mut gens = Gens::default();
+        let gx = gens.index(self.cx.graph, x);
+        // Look for sqrt(x^3 + c) or (x^3 + c)^(±1/2).
+        let mut q_node = None;
+        let mut stack = vec![f];
+        while let Some(n) = stack.pop() {
+            let op = self.cx.graph.op(n);
+            let children = self.cx.graph.children(n).to_vec();
+            let candidate = match children.as_slice() {
+                | &[q] if op == self.f.sqrt => Some(q),
+                | &[q, e]
+                    if op == core::POW
+                        && self
+                            .number(e)
+                            .and_then(|v| v.to_rational())
+                            .is_some_and(|r| *r.denom() == BigInt::from(2)) =>
+                {
+                    Some(q)
+                },
+                | _ => None,
+            };
+            if let Some(q) = candidate
+                && self.depends(q)
+            {
+                q_node = Some(q);
+                break;
+            }
+            stack.extend_from_slice(&children);
+        }
+        let q_node = q_node?;
+        let q_poly = from_term(self.cx.graph, &mut gens, q_node, Limits::default())?;
+        if q_poly.degree_in(gx) != 3 {
+            return None;
+        }
+        let qc = q_poly.coefficients_in(gx);
+        if !qc[1].is_zero() || !qc[2].is_zero() {
+            return None;
+        }
+        let c_lead = to_term(self.cx.graph, &gens, &qc[3]);
+        if !self.number(c_lead).is_some_and(|n| n == Number::from(1)) {
+            return None;
+        }
+        let c_node = to_term(self.cx.graph, &gens, &qc[0]);
+        if self.depends(c_node) || self.cx.is_zero(c_node) {
+            return None;
+        }
+        let c_sign = self.sign_of(c_node)?;
+        if c_sign <= 0 {
+            return None;
+        }
+
+        // Check if f is k * (x^3 + c)^(-1/2) or k * x^3 * (x^3 + c)^(-1/2).
+        let half = self.frac(1, 2);
+        let q_half = self.pow(q_node, half);
+        let prod_q = self.mul(&[f, q_half]);
+        let prod_q = self.cx.simplify(prod_q);
+        let mut p_gens = Gens::default();
+        let p_gx = p_gens.index(self.cx.graph, x);
+        let p_poly = from_term(self.cx.graph, &mut p_gens, prod_q, Limits::default())?;
+        if p_poly.degree_in(p_gx) > 3 {
+            return None;
+        }
+        let pc = p_poly.coefficients_in(p_gx);
+        if pc.get(1).is_some_and(|p| !p.is_zero()) || pc.get(2).is_some_and(|p| !p.is_zero()) {
+            return None;
+        }
+        let k0 = to_term(self.cx.graph, &p_gens, &pc[0]);
+        let k3 = match pc.get(3) {
+            | Some(p) => to_term(self.cx.graph, &p_gens, p),
+            | None => self.int(0),
+        };
+        if self.depends(k0) || self.depends(k3) {
+            return None;
+        }
+
+        // Compute ∫ 1 / sqrt(x^3 + c) dx:
+        // r = c^(1/3), s3 = sqrt(3), m = (2 + s3)/4
+        // phi = acos((r*(s3 - 1) - x) / (r*(s3 + 1) + x))
+        // I0 = elliptic_f(phi, m) / sqrt(r * s3)
+        let third = self.frac(1, 3);
+        let r = self.pow(c_node, third);
+        let three = self.int(3);
+        let s3 = self.call(self.f.sqrt, three);
+        let one = self.int(1);
+        let two = self.int(2);
+        let four = self.int(4);
+        let minus_one = self.int(-1);
+        let s3_minus_1 = self.add(&[s3, minus_one]);
+        let s3_plus_1 = self.add(&[s3, one]);
+        let r_sm1 = self.mul(&[r, s3_minus_1]);
+        let r_sp1 = self.mul(&[r, s3_plus_1]);
+        let neg_x = self.neg(x);
+        let phi_num = self.add(&[r_sm1, neg_x]);
+        let phi_den = self.add(&[r_sp1, x]);
+        let phi_arg = self.div(phi_num, phi_den);
+        let phi = self.call(self.f.acos, phi_arg);
+        let two_plus_s3 = self.add(&[two, s3]);
+        let m = self.div(two_plus_s3, four);
+        let ef = self.cx.graph.node(elliptic_f_op, &[phi, m]);
+        let r_s3 = self.mul(&[r, s3]);
+        let sqrt_r_s3 = self.call(self.f.sqrt, r_s3);
+        let i0 = self.div(ef, sqrt_r_s3);
+
+        // ∫ (k0 + k3*x^3) / sqrt(x^3 + c) dx = (2/5)*k3*x*sqrt(x^3+c) + (k0 - 2*c*k3/5)*I0
+        let two_fifths = self.frac(2, 5);
+        let sqrt_q = self.call(self.f.sqrt, q_node);
+        let term3 = self.mul(&[two_fifths, k3, x, sqrt_q]);
+        let neg_two_fifths = self.frac(-2, 5);
+        let shift_k = self.mul(&[neg_two_fifths, c_node, k3]);
+        let net_k0 = self.add(&[k0, shift_k]);
+        let term0 = self.mul(&[net_k0, i0]);
+        Some(self.add(&[term3, term0]))
     }
 
     /// Rational functions of `sin u`, `cos u`, `tan u`, `u = a x + b`, by
@@ -1401,7 +1898,9 @@ pub(super) fn classical_definite(
     let integrand = super::best(graph, integrand)?;
     let upper = super::best(graph, upper)?;
     if graph.ops().lookup("oo") == Some(graph.op(upper)) {
-        return beta_mellin(graph, integrand, x).or_else(|| bose_mellin(graph, integrand, x));
+        return beta_mellin(graph, integrand, x)
+            .or_else(|| bose_mellin(graph, integrand, x))
+            .or_else(|| laplace_trig_definite(graph, integrand, x));
     }
 
     let ln = graph.ops().lookup("ln")?;
@@ -1428,6 +1927,122 @@ pub(super) fn classical_definite(
         }
     }
     logarithm_dilogarithm(graph, integrand, x, upper, ln)
+}
+
+/// `∫_0^∞ x^n * exp(-a*x) * sin(b*x) dx` and `cos(b*x)` for `n >= 0`, `a > 0`.
+fn laplace_trig_definite(
+    graph: &mut Graph,
+    integrand: NodeId,
+    x: NodeId,
+) -> Option<NodeId> {
+    let exp_op = graph.ops().lookup("exp")?;
+    let sin_op = graph.ops().lookup("sin")?;
+    let cos_op = graph.ops().lookup("cos")?;
+    let factors = if graph.op(integrand) == core::MUL {
+        graph.children(integrand).to_vec()
+    } else {
+        vec![integrand]
+    };
+    let mut scale = num_rational::BigRational::from_integer(num_bigint::BigInt::from(1));
+    let mut n_pow: u32 = 0;
+    let mut decay_a: Option<num_rational::BigRational> = None;
+    let mut trig: Option<(bool, num_rational::BigRational)> = None; // (is_sin, b)
+
+    let linear_coeff = |graph: &Graph, expr: NodeId| -> Option<num_rational::BigRational> {
+        if graph.same(expr, x) {
+            return Some(num_rational::BigRational::from_integer(
+                num_bigint::BigInt::from(1),
+            ));
+        }
+        if graph.op(expr) == core::MUL {
+            let cs = graph.children(expr);
+            if cs.len() == 2 {
+                if graph.same(cs[0], x) {
+                    return graph.number_of(cs[1]).and_then(Number::to_rational);
+                }
+                if graph.same(cs[1], x) {
+                    return graph.number_of(cs[0]).and_then(Number::to_rational);
+                }
+            }
+        }
+        None
+    };
+
+    for factor in factors {
+        if let Some(r) = graph.number_of(factor).and_then(Number::to_rational) {
+            scale *= r;
+        } else if graph.same(factor, x) {
+            n_pow += 1;
+        } else if graph.op(factor) == core::POW
+            && let &[base, e] = graph.children(factor)
+        {
+            if graph.same(base, x)
+                && let Some(ei) = graph.number_of(e).and_then(|num| num.to_i64())
+                && ei >= 0
+            {
+                n_pow += u32::try_from(ei).ok()?;
+            } else if graph.op(base) == exp_op
+                && let &[arg] = graph.children(base)
+                && let Some(er) = graph.number_of(e).and_then(Number::to_rational)
+                && let Some(c) = linear_coeff(graph, arg)
+            {
+                let a = -(c * er);
+                if a <= num_rational::BigRational::from_integer(num_bigint::BigInt::from(0))
+                    || decay_a.is_some()
+                {
+                    return None;
+                }
+                decay_a = Some(a);
+            } else {
+                return None;
+            }
+        } else if graph.op(factor) == exp_op
+            && let &[arg] = graph.children(factor)
+        {
+            let c = linear_coeff(graph, arg)?;
+            let a = -c;
+            if a <= num_rational::BigRational::from_integer(num_bigint::BigInt::from(0))
+                || decay_a.is_some()
+            {
+                return None;
+            }
+            decay_a = Some(a);
+        } else if (graph.op(factor) == sin_op || graph.op(factor) == cos_op)
+            && let &[arg] = graph.children(factor)
+        {
+            if trig.is_some() {
+                return None;
+            }
+            let b = linear_coeff(graph, arg)?;
+            trig = Some((graph.op(factor) == sin_op, b));
+        } else {
+            return None;
+        }
+    }
+
+    let a = decay_a?;
+    let (is_sin, b) = trig?;
+    // Compute (a + i b)^(n+1)
+    let mut re = num_rational::BigRational::from_integer(num_bigint::BigInt::from(1));
+    let mut im = num_rational::BigRational::from_integer(num_bigint::BigInt::from(0));
+    for _ in 0..=n_pow {
+        let next_re = &re * &a - &im * &b;
+        let next_im = &re * &b + &im * &a;
+        re = next_re;
+        im = next_im;
+    }
+    let a2_b2 = &a * &a + &b * &b;
+    let mut denom = num_rational::BigRational::from_integer(num_bigint::BigInt::from(1));
+    for _ in 0..=n_pow {
+        denom *= &a2_b2;
+    }
+    let mut fact = num_bigint::BigInt::from(1);
+    for k in 2..=n_pow {
+        fact *= k;
+    }
+    let num_part = if is_sin { im } else { re };
+    let val = scale * num_rational::BigRational::from_integer(fact) * num_part / denom;
+    Some(graph.num(Number::rat(val)))
 }
 
 /// Mellin integral of c*x^(m-1)/(a + b*x^n), with 0 < m < n and a/b > 0.

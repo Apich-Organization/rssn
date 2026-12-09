@@ -42,8 +42,8 @@ pub(super) struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            columns: 384,
-            entries: 65_536,
+            columns: 768,
+            entries: 131_072,
         }
     }
 }

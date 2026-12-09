@@ -69,10 +69,16 @@ fn run(
     let answer = Extractor::new(graph, &[root], &ClosedForm).build(graph, root);
     match answer {
         | Some(a) if &*graph.ops().get(graph.op(a)).name != "dsolve" => Ok(a),
-        | _ => {
+        | Some(a) => {
             Err(Report {
                 status: "UNSOLVED".into(),
-                text: String::new(),
+                text: graph.display(a),
+            })
+        },
+        | None => {
+            Err(Report {
+                status: "UNSOLVED".into(),
+                text: src.into(),
             })
         },
     }
@@ -516,9 +522,8 @@ mod tests {
 
     #[test]
     fn single_battery() {
-        let mut passed = 0;
+        let mut failures = Vec::new();
         for &(eq, order) in SINGLE {
-            let start = std::time::Instant::now();
             let (tx, rx) = std::sync::mpsc::channel();
             let owned = eq.to_string();
             // A case that does not finish is abandoned (its thread leaks).
@@ -535,27 +540,16 @@ mod tests {
                         text: String::new(),
                     }
                 });
-            let ok = report.status == "ok";
-            if ok {
-                passed += 1;
+            if report.status != "ok" {
+                failures.push(format!("{eq} -> {} {}", report.status, report.text));
             }
-            eprintln!(
-                "{:6} {:>6.2}s {}  ->  {}",
-                if ok { "ok" } else { "FAIL" },
-                start.elapsed().as_secs_f64(),
-                eq,
-                if ok {
-                    report.text
-                } else {
-                    format!("{} {}", report.status, report.text)
-                }
-            );
         }
-        eprintln!("ODE {passed}/{}", SINGLE.len());
-        assert_eq!(
-            passed,
+        assert!(
+            failures.is_empty(),
+            "ODE equations failed ({}/{}):\n{}",
+            failures.len(),
             SINGLE.len(),
-            "some equations failed; run with --nocapture"
+            failures.join("\n")
         );
     }
 }
@@ -916,31 +910,24 @@ mod system_tests {
 
     #[test]
     fn system_battery() {
-        let mut passed = 0;
+        let mut failures = Vec::new();
         for &(eqs, unknowns) in SYSTEMS {
-            let start = std::time::Instant::now();
             let report = audit_system(eqs, unknowns);
-            let ok = report.status == "ok";
-            if ok {
-                passed += 1;
-            }
-            eprintln!(
-                "{:6} {:>6.2}s {}  ->  {}",
-                if ok { "ok" } else { "FAIL" },
-                start.elapsed().as_secs_f64(),
-                eqs.join(", "),
-                if ok {
+            if report.status != "ok" {
+                failures.push(format!(
+                    "{} -> {} {}",
+                    eqs.join(", "),
+                    report.status,
                     report.text
-                } else {
-                    format!("{} {}", report.status, report.text)
-                }
-            );
+                ));
+            }
         }
-        eprintln!("ODESYS {passed}/{}", SYSTEMS.len());
-        assert_eq!(
-            passed,
+        assert!(
+            failures.is_empty(),
+            "ODE systems failed ({}/{}):\n{}",
+            failures.len(),
             SYSTEMS.len(),
-            "some systems failed; run with --nocapture"
+            failures.join("\n")
         );
     }
 }

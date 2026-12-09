@@ -308,6 +308,49 @@ function term_eval(ptr::Ptr{Cvoid}, term::UInt32, names::Vector{String},
                      isempty(values) ? C_NULL : Base.pointer(values), length(labels), out)
     end
 end
+function term_eval_complex(ptr::Ptr{Cvoid}, term::UInt32, names::Vector{String},
+                           re_values::Vector{Float64}, im_values::Vector{Float64},
+                           out_re::Base.RefValue{Cdouble}, out_im::Base.RefValue{Cdouble})
+    GC.@preserve names begin
+        labels = cstring_vector(names)
+        return ccall(_sym(:rssn_term_eval_complex), Cint,
+                     (Ptr{Cvoid}, UInt32, Ptr{Cstring}, Ptr{Cdouble}, Ptr{Cdouble}, Csize_t,
+                      Ptr{Cdouble}, Ptr{Cdouble}),
+                     ptr, term, isempty(labels) ? C_NULL : Base.pointer(labels),
+                     isempty(re_values) ? C_NULL : Base.pointer(re_values),
+                     isempty(im_values) ? C_NULL : Base.pointer(im_values),
+                     length(labels), out_re, out_im)
+    end
+end
+term_substitute(ptr::Ptr{Cvoid}, term::UInt32, from_terms::Vector{UInt32},
+                to_terms::Vector{UInt32}) =
+    ccall(_sym(:rssn_term_substitute), UInt32,
+          (Ptr{Cvoid}, UInt32, Ptr{UInt32}, Ptr{UInt32}, Csize_t),
+          ptr, term,
+          isempty(from_terms) ? C_NULL : Base.pointer(from_terms),
+          isempty(to_terms) ? C_NULL : Base.pointer(to_terms),
+          length(from_terms))
+function term_compile(ptr::Ptr{Cvoid}, term::UInt32, var_names::Vector{String})
+    GC.@preserve var_names begin
+        labels = cstring_vector(var_names)
+        return ccall(_sym(:rssn_term_compile), Ptr{Cvoid},
+                     (Ptr{Cvoid}, UInt32, Ptr{Cstring}, Csize_t),
+                     ptr, term, isempty(labels) ? C_NULL : Base.pointer(labels), length(labels))
+    end
+end
+function compiled_eval_batch(prog::Ptr{Cvoid}, columns::Vector{Vector{Float64}},
+                             n_rows::Integer, out::Vector{Float64})
+    GC.@preserve columns begin
+        ptrs = Ptr{Cdouble}[Base.pointer(col) for col in columns]
+        return ccall(_sym(:rssn_compiled_eval_batch), Cint,
+                     (Ptr{Cvoid}, Ptr{Ptr{Cdouble}}, Csize_t, Csize_t, Ptr{Cdouble}),
+                     prog, isempty(ptrs) ? C_NULL : Base.pointer(ptrs),
+                     length(ptrs), Csize_t(n_rows),
+                     isempty(out) ? C_NULL : Base.pointer(out))
+    end
+end
+compiled_free(prog::Ptr{Cvoid}) =
+    ccall(_sym(:rssn_compiled_free), Cvoid, (Ptr{Cvoid},), prog)
 term_to_f64(ptr::Ptr{Cvoid}, term::UInt32, out::Base.RefValue{Cdouble}) =
     ccall(_sym(:rssn_term_to_f64), Cint, (Ptr{Cvoid}, UInt32, Ptr{Cdouble}),
           ptr, term, out)

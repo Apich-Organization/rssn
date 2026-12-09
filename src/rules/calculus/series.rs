@@ -1232,6 +1232,87 @@ fn sum(
     super::indefinite::definite_sum(cx, body, k, lower, upper)
 }
 
+fn telescoping_rational_product_oo(
+    cx: &mut Cx<'_>,
+    body: NodeId,
+    k: NodeId,
+    lower: NodeId,
+) -> Option<NodeId> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    use num_traits::One;
+    use num_traits::ToPrimitive;
+    use num_traits::Zero;
+
+    let lo_int = cx.graph.number_of(lower)?.to_i64()?;
+    let (numer_q, denom_q) = crate::rules::poly::rational_function_in(cx.graph, body, k)?;
+    let (mut num_lead, num_facs) = crate::rules::poly::univariate::factor(&numer_q);
+    let (mut den_lead, den_facs) = crate::rules::poly::univariate::factor(&denom_q);
+
+    let mut a_shifts: Vec<BigRational> = Vec::new();
+    let mut b_shifts: Vec<BigRational> = Vec::new();
+    for (z, m) in num_facs {
+        if z.len() != 2 {
+            return None;
+        }
+        let c0 = BigRational::from_integer(z[0].clone());
+        let c1 = BigRational::from_integer(z[1].clone());
+        let shift = c0 / &c1;
+        for _ in 0..m {
+            num_lead *= &c1;
+            a_shifts.push(shift.clone());
+        }
+    }
+    for (z, m) in den_facs {
+        if z.len() != 2 {
+            return None;
+        }
+        let c0 = BigRational::from_integer(z[0].clone());
+        let c1 = BigRational::from_integer(z[1].clone());
+        let shift = c0 / &c1;
+        for _ in 0..m {
+            den_lead *= &c1;
+            b_shifts.push(shift.clone());
+        }
+    }
+    if a_shifts.len() != b_shifts.len() || num_lead != den_lead {
+        return None;
+    }
+    let sum_a: BigRational = a_shifts.iter().sum();
+    let sum_b: BigRational = b_shifts.iter().sum();
+    if sum_a != sum_b {
+        return None;
+    }
+    // Check all lo + shift > 0 and are integers for exact factorial evaluation
+    let lo_rat = BigRational::from_integer(BigInt::from(lo_int));
+    let mut result = BigRational::one();
+    let factorial_rat = |n: i64| -> Option<BigRational> {
+        if n <= 0 {
+            return None;
+        }
+        let mut acc = BigInt::one();
+        for i in 2..n {
+            acc *= i;
+        }
+        Some(BigRational::from_integer(acc))
+    };
+    for b in &b_shifts {
+        let arg = &lo_rat + b;
+        if !arg.is_integer() || arg <= BigRational::zero() {
+            return None;
+        }
+        result *= factorial_rat(arg.to_integer().to_i64()?)?;
+    }
+    for a in &a_shifts {
+        let arg = &lo_rat + a;
+        if !arg.is_integer() || arg <= BigRational::zero() {
+            return None;
+        }
+        result /= factorial_rat(arg.to_integer().to_i64()?)?;
+    }
+    Some(cx.graph.num(Number::rat(result)))
+}
+
 fn product(
     cx: &mut Cx<'_>,
     args: &[NodeId],
@@ -1271,7 +1352,19 @@ fn product(
     }
     let infinity = graph.ops().lookup("oo");
     if infinity.is_some_and(|oo| graph.op(upper) == oo) {
-        return None;
+        if let Some(exact) = telescoping_rational_product_oo(cx, body, k, lower) {
+            return Some(exact);
+        }
+        let n_sym = cx.graph.interner_mut().fresh_symbol("N");
+        cx.graph.assume(
+            n_sym,
+            crate::graph::Facts::POSITIVE | crate::graph::Facts::INTEGER,
+        );
+        let n_node = cx.graph.symbol_node(n_sym);
+        let finite_prod = super::indefinite::definite_product(cx, body, k, lower, n_node)?;
+        let limit_op = cx.graph.ops().lookup("limit")?;
+        let lim_req = cx.graph.node(limit_op, &[finite_prod, n_node, upper]);
+        return Some(cx.simplify(lim_req));
     }
     super::indefinite::definite_product(cx, body, k, lower, upper)
 }

@@ -735,7 +735,11 @@ impl Pat {
         let children = graph.children(root);
         if flags.has(OpFlags::COMMUTATIVE) {
             let allow_rest = flags.has(OpFlags::ASSOCIATIVE);
-            if pats.len() == children.len() || (allow_rest && pats.len() < children.len()) {
+            // Cap O(N^2) pairwise AC matching on huge flat sums/products; the
+            // linear-time Collect pass handles like-term combination instead.
+            if (pats.len() == children.len() || (allow_rest && pats.len() < children.len()))
+                && (!allow_rest || children.len() <= 128)
+            {
                 matcher.root_children = children;
                 matcher.assign(pats, children, goals, subst, Mode::Root, &[]);
             }

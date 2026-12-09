@@ -246,6 +246,31 @@ pub fn exp_integral_en_complex(
     val
 }
 
+/// Complex generalized exponential integral `E_n(z)` for any integer order `n` (including `n <= 0`).
+#[must_use]
+pub fn exp_integral_en_signed_complex(
+    n: i32,
+    z: Complex64,
+) -> Complex64 {
+    if n >= 0 {
+        return exp_integral_en_complex(n as u32, z);
+    }
+    if z == ZERO {
+        return Complex64::new(f64::INFINITY, 0.0);
+    }
+    let k = (-n) as u32;
+    let mut fact = 1.0_f64;
+    let mut sum = ONE;
+    let mut term = ONE;
+    for j in 1..=k {
+        let jf = f64::from(j);
+        fact *= jf;
+        term *= z / jf;
+        sum += term;
+    }
+    fact * (-z).exp() * z.powi(-(k as i32) - 1) * sum
+}
+
 /// Complex exponential integral `Ei(z) = -E_1(-z) + i * pi * sign` (principal branch).
 #[must_use]
 pub fn exp_integral_ei_complex(z: Complex64) -> Complex64 {

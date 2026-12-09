@@ -10,8 +10,8 @@
 
 pub mod algebra;
 pub mod apart;
-mod f4;
-mod f5;
+pub mod f4;
+pub mod f5;
 pub mod field;
 pub mod galois;
 pub mod galois_high;
@@ -19,12 +19,14 @@ pub mod groebner;
 pub mod multifactor;
 pub mod repr;
 pub mod rootof;
+pub mod rur;
 pub mod transitive;
 pub mod univariate;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::One;
+use num_traits::Signed;
 
 use crate::graph::Arity;
 use crate::graph::Cx;
@@ -73,6 +75,8 @@ enum Request {
     Expand,
     Collect,
     Factor,
+    CFactor,
+    TrigSimp,
     Degree,
     Coeff,
     Quo,
@@ -82,6 +86,7 @@ enum Request {
     Cancel,
     Apart,
     Groebner,
+    Rur,
 }
 
 /// A count-like request (`degree`, `count_real_roots`) returns a pure number.
@@ -123,6 +128,20 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             Request::Factor,
             true,
             "`factor(expr)`: factors a polynomial or rational expression into irreducible factors over the rationals.",
+        ),
+        (
+            "cfactor",
+            1,
+            Request::CFactor,
+            true,
+            "`cfactor(expr)`: factors a polynomial over the complex numbers / Gaussian rationals.",
+        ),
+        (
+            "trigsimp",
+            1,
+            Request::TrigSimp,
+            true,
+            "`trigsimp(expr)`: simplifies trigonometric expressions using Pythagorean and rational identities.",
         ),
         (
             "together",
@@ -203,12 +222,15 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             | Request::Expand
             | Request::Collect
             | Request::Factor
+            | Request::CFactor
+            | Request::TrigSimp
             | Request::Together
             | Request::Cancel
             | Request::Apart
             | Request::Rem
             | Request::Gcd
-            | Request::Groebner => DimRule::Same(0),
+            | Request::Groebner
+            | Request::Rur => DimRule::Same(0),
             | Request::Degree => DimRule::Custom(dimensionless_value),
             | Request::Coeff => DimRule::DiffN { f: 0, x: 1, n: 2 },
             | Request::Quo => DimRule::Quotient,
@@ -236,6 +258,19 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         PolyKernel {
             op,
             request: Request::Groebner,
+        },
+    );
+    let rur_op = i.op(OpDescriptor::new("rur", Arity::Fixed(2))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .doc("`rur(polys, vars)`: computes Rouillier's Rational Univariate Representation `list(f(t), df(t), list(g1(t), ..., gn(t)), t_form)` for a 0-dimensional polynomial ideal."))?;
+    i.dim(rur_op, DimRule::Same(0));
+    i.kernel(
+        "poly/rur",
+        Tier::Reduce,
+        PolyKernel {
+            op: rur_op,
+            request: Request::Rur,
         },
     );
     i.kernel("poly/collapse", Tier::Normalize, Collapse);
@@ -285,7 +320,7 @@ impl Kernel for Collapse {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Outcome {
-        const CAP: usize = 240;
+        const CAP: usize = 512;
         if cx.graph.op(node) == core::MUL {
             return Self::quotient(cx, node);
         }
@@ -344,7 +379,7 @@ impl Collapse {
         candidate: NodeId,
         before: usize,
     ) -> Outcome {
-        const CAP: usize = 240;
+        const CAP: usize = 512;
         if tree_size(cx.graph, candidate, CAP) < before {
             return Outcome::Equal(candidate);
         }
@@ -428,7 +463,7 @@ impl Collapse {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Outcome {
-        const CAP: usize = 160;
+        const CAP: usize = 384;
         let graph = &mut *cx.graph;
         let Some(term) = best(graph, node) else {
             return Outcome::Pass;
@@ -480,7 +515,15 @@ struct GroebnerWork {
 
 impl PreparedWork for GroebnerWork {
     fn run(self: Box<Self>) -> Box<dyn std::any::Any + Send> {
-        let basis = groebner::groebner_via(&self.generators, self.order, GroebnerLimits::default());
+        let basis = f4::f4_via_in(
+            &field::Domain::Rational,
+            &self.generators,
+            self.order,
+            f4::F4Limits::default(),
+        )
+        .or_else(|| {
+            groebner::groebner_via(&self.generators, self.order, GroebnerLimits::default())
+        });
         Box::new((basis, self.gens))
     }
 }
@@ -581,6 +624,8 @@ impl Kernel for PolyKernel {
                     | (Request::Expand, &[]) => expand(graph, e),
                     | (Request::Collect, &[x]) => collect(graph, e, x),
                     | (Request::Factor, &[]) => factor(graph, e),
+                    | (Request::CFactor, &[]) => cfactor(graph, e),
+                    | (Request::TrigSimp, &[]) => trigsimp(graph, e),
                     | (Request::Together, &[]) => together(graph, e, false),
                     | (Request::Cancel, &[]) => together(graph, e, true),
                     | (Request::Apart, &[x]) => apart_term(graph, e, x),
@@ -592,6 +637,8 @@ impl Kernel for PolyKernel {
                 Request::Expand
                     | Request::Collect
                     | Request::Factor
+                    | Request::CFactor
+                    | Request::TrigSimp
                     | Request::Together
                     | Request::Cancel
                     | Request::Apart
@@ -622,6 +669,7 @@ impl Kernel for PolyKernel {
             | (Request::Groebner, &[polys, vars]) => {
                 groebner_basis(graph, polys, vars, Order::Lex).map(Outcome::Pinned)
             },
+            | (Request::Rur, &[polys, vars]) => rur_basis(graph, polys, vars).map(Outcome::Pinned),
             | (Request::Groebner, &[polys, vars, order]) => {
                 graph
                     .symbol_of(order)
@@ -780,7 +828,15 @@ fn expand(
 ) -> Option<NodeId> {
     let term = best(graph, e)?;
     let mut gens = Gens::default();
-    let poly = from_term(graph, &mut gens, term, Limits::default())?;
+    let poly = from_term(
+        graph,
+        &mut gens,
+        term,
+        Limits {
+            terms: 200_000,
+            exponent: 256,
+        },
+    )?;
     Some(to_term(graph, &gens, &poly))
 }
 
@@ -1072,6 +1128,425 @@ fn factor(
     })
 }
 
+/// Complex factorization of `e` (splits over Q, Q(i) via Trager's algorithm,
+/// and quadratic radicals with `I`).
+fn cfactor(
+    graph: &mut Graph,
+    e: NodeId,
+) -> Option<NodeId> {
+    let term = best(graph, e)?;
+    let mut gens = Gens::default();
+    let poly = from_term(graph, &mut gens, term, Limits::default())?;
+    if !poly.is_exact() {
+        return None;
+    }
+    let support = poly.support();
+    if let &[only] = support.as_slice() {
+        let coefficients: QPoly = poly
+            .univariate_in(only)?
+            .iter()
+            .map(Number::to_rational)
+            .collect::<Option<_>>()?;
+        let x = gens.node(only)?;
+        return Some(cfactor_univariate(graph, &coefficients, x));
+    }
+    // Multivariate: factor over Q first, then split simple sum-of-squares quadratics.
+    let q_factored = factor(graph, e)?;
+    let Some(i_op) = graph.ops().lookup("I") else {
+        return Some(q_factored);
+    };
+    let i_node = graph.node(i_op, &[]);
+    if graph.op(q_factored) == core::MUL {
+        let parts: Vec<NodeId> = graph.children(q_factored).to_vec();
+        let mut out = Vec::with_capacity(parts.len());
+        for part in parts {
+            out.push(split_quadratic_complex_mv(graph, part, i_node).unwrap_or(part));
+        }
+        return Some(graph.node(core::MUL, &out));
+    }
+    Some(split_quadratic_complex_mv(graph, q_factored, i_node).unwrap_or(q_factored))
+}
+
+fn split_quadratic_complex_mv(
+    graph: &mut Graph,
+    node: NodeId,
+    i_node: NodeId,
+) -> Option<NodeId> {
+    let mut gens = Gens::default();
+    let poly = from_term(graph, &mut gens, node, Limits::default())?;
+    let supp = poly.support();
+    if supp.len() != 2 {
+        return None;
+    }
+    let (v0, v1) = (supp[0], supp[1]);
+    // Handle c0 * v0^2 + c1 * v1^2 where c0, c1 > 0 and sqrt(c1/c0) is rational.
+    if poly.len() == 2 && poly.degree_in(v0) == 2 && poly.degree_in(v1) == 2 {
+        let c0 = poly
+            .coefficients_in(v0)
+            .get(2)?
+            .as_constant()?
+            .to_rational()?;
+        let c1 = poly
+            .coefficients_in(v1)
+            .get(2)?
+            .as_constant()?
+            .to_rational()?;
+        if c0.is_positive() && c1.is_positive() {
+            let ratio = c1 / c0.clone();
+            let num_sqrt = integer_sqrt_exact(ratio.numer())?;
+            let den_sqrt = integer_sqrt_exact(ratio.denom())?;
+            let k = BigRational::new(num_sqrt, den_sqrt);
+            let x = gens.node(v0)?;
+            let y = gens.node(v1)?;
+            let k_node = graph.num(Number::rat(k));
+            let ky_i = graph.node(core::MUL, &[k_node, i_node, y]);
+            let minus_one = graph.int(-1);
+            let neg_ky_i = graph.node(core::MUL, &[minus_one, ky_i]);
+            let f1 = graph.node(core::ADD, &[x, neg_ky_i]);
+            let f2 = graph.node(core::ADD, &[x, ky_i]);
+            let c0_node = graph.num(Number::rat(c0.clone()));
+            return Some(if c0.is_one() {
+                graph.node(core::MUL, &[f1, f2])
+            } else {
+                graph.node(core::MUL, &[c0_node, f1, f2])
+            });
+        }
+    }
+    None
+}
+
+fn integer_sqrt_exact(n: &BigInt) -> Option<BigInt> {
+    if n.sign() == num_bigint::Sign::Minus {
+        return None;
+    }
+    let s = n.sqrt();
+    (&s * &s == *n).then_some(s)
+}
+
+fn cfactor_univariate(
+    graph: &mut Graph,
+    coefficients: &QPoly,
+    x: NodeId,
+) -> NodeId {
+    let (unit, factors) = univariate::factor(coefficients);
+    let mut parts: Vec<NodeId> = Vec::new();
+    let unit_node = graph.num(Number::rat(unit.clone()));
+    if !unit.is_one() {
+        parts.push(unit_node);
+    }
+    for (zpoly, mult) in factors {
+        let qpoly: QPoly = zpoly.into_iter().map(BigRational::from_integer).collect();
+        let split_factors = split_factor_over_c(graph, &qpoly, x);
+        for f in split_factors {
+            parts.push(power(graph, f, mult as usize).unwrap_or(f));
+        }
+    }
+    match parts.as_slice() {
+        | [] => graph.int(1),
+        | [only] => *only,
+        | _ => graph.node(core::MUL, &parts),
+    }
+}
+
+fn split_factor_over_c(
+    graph: &mut Graph,
+    qpoly: &QPoly,
+    x: NodeId,
+) -> Vec<NodeId> {
+    let deg = qpoly.len().saturating_sub(1);
+    if deg == 1 {
+        let numbers: Vec<Number> = qpoly.iter().cloned().map(Number::rat).collect();
+        let p = Poly::from_univariate(0, &numbers);
+        let mut gens = Gens::default();
+        gens.index(graph, x);
+        return vec![to_term(graph, &gens, &p)];
+    }
+    if deg == 2
+        && let Some(linear_pair) = split_quadratic_over_c(graph, qpoly, x)
+    {
+        return linear_pair;
+    }
+    // For deg >= 3, try Trager's algorithm over Q(i) via resultant(t^2 + 1, qpoly(x - s*t))
+    if deg >= 3
+        && let Some(qi_factors) = trager_split_qi(graph, qpoly, x)
+    {
+        return qi_factors;
+    }
+    let numbers: Vec<Number> = qpoly.iter().cloned().map(Number::rat).collect();
+    let p = Poly::from_univariate(0, &numbers);
+    let mut gens = Gens::default();
+    gens.index(graph, x);
+    vec![to_term(graph, &gens, &p)]
+}
+
+fn split_quadratic_over_c(
+    graph: &mut Graph,
+    qpoly: &QPoly,
+    x: NodeId,
+) -> Option<Vec<NodeId>> {
+    use num_traits::Signed;
+    use num_traits::Zero;
+    let c = &qpoly[0];
+    let b = &qpoly[1];
+    let a = &qpoly[2];
+    let two_a = a * BigRational::from_integer(BigInt::from(2));
+    let disc = b * b - BigRational::from_integer(BigInt::from(4)) * a * c;
+    let centre = -b / &two_a;
+    let i_op = graph.ops().lookup("I")?;
+    let i_node = graph.node(i_op, &[]);
+
+    let sqrt_abs_disc = if let (Some(ns), Some(ds)) = (
+        integer_sqrt_exact(&disc.abs().numer()),
+        integer_sqrt_exact(&disc.abs().denom()),
+    ) {
+        let val = BigRational::new(ns, ds) / two_a.abs();
+        graph.num(Number::rat(val))
+    } else {
+        let half = graph.num(Number::fraction(1, 2)?);
+        let disc_abs_node = graph.num(Number::rat(disc.abs()));
+        let rad = graph.node(core::POW, &[disc_abs_node, half]);
+        let inv_2a = graph.num(Number::rat(two_a.abs().recip()));
+        graph.node(core::MUL, &[inv_2a, rad])
+    };
+
+    let offset = if disc.is_negative() {
+        graph.node(core::MUL, &[sqrt_abs_disc, i_node])
+    } else {
+        sqrt_abs_disc
+    };
+
+    let minus_one = graph.int(-1);
+    let mut linear = Vec::with_capacity(2);
+    if !a.is_one() {
+        linear.push(graph.num(Number::rat(a.clone())));
+    }
+    for sign in [-1_i64, 1] {
+        let signed_off = if sign < 0 {
+            graph.node(core::MUL, &[minus_one, offset])
+        } else {
+            offset
+        };
+        let root = if centre.is_zero() {
+            signed_off
+        } else {
+            let c_node = graph.num(Number::rat(centre.clone()));
+            graph.node(core::ADD, &[c_node, signed_off])
+        };
+        let neg_root = graph.node(core::MUL, &[minus_one, root]);
+        linear.push(graph.node(core::ADD, &[x, neg_root]));
+    }
+    Some(linear)
+}
+
+/// Complex polynomial in Q(i)[x], represented as `(re, im)` pairs per degree.
+type QiPoly = Vec<(BigRational, BigRational)>;
+
+fn qi_trim(p: &mut QiPoly) {
+    use num_traits::Zero;
+    while p.last().is_some_and(|(r, i)| r.is_zero() && i.is_zero()) {
+        p.pop();
+    }
+}
+
+fn qi_mul_scalar(
+    (ar, ai): &(BigRational, BigRational),
+    (br, bi): &(BigRational, BigRational),
+) -> (BigRational, BigRational) {
+    (ar * br - ai * bi, ar * bi + ai * br)
+}
+
+fn qi_inv((r, i): &(BigRational, BigRational)) -> Option<(BigRational, BigRational)> {
+    use num_traits::Zero;
+    let norm = r * r + i * i;
+    if norm.is_zero() {
+        return None;
+    }
+    Some((r / &norm, -i / &norm))
+}
+
+fn qi_gcd(
+    mut a: QiPoly,
+    mut b: QiPoly,
+) -> Option<QiPoly> {
+    qi_trim(&mut a);
+    qi_trim(&mut b);
+    while !b.is_empty() {
+        // Compute a mod b
+        let mut rem = a;
+        let b_deg = b.len() - 1;
+        let b_lc_inv = qi_inv(b.last()?)?;
+        while rem.len() >= b.len() {
+            let shift = rem.len() - b.len();
+            let factor = qi_mul_scalar(rem.last()?, &b_lc_inv);
+            for j in 0..=b_deg {
+                let prod = qi_mul_scalar(&factor, &b[j]);
+                rem[shift + j].0 -= prod.0;
+                rem[shift + j].1 -= prod.1;
+            }
+            qi_trim(&mut rem);
+        }
+        a = b;
+        b = rem;
+    }
+    if let Some(lc) = a.last().cloned()
+        && let Some(inv) = qi_inv(&lc)
+    {
+        for c in &mut a {
+            *c = qi_mul_scalar(c, &inv);
+        }
+    }
+    Some(a)
+}
+
+fn trager_split_qi(
+    graph: &mut Graph,
+    qpoly: &QPoly,
+    x: NodeId,
+) -> Option<Vec<NodeId>> {
+    use num_traits::Zero;
+    let i_op = graph.ops().lookup("I")?;
+    let i_node = graph.node(i_op, &[]);
+    // Try s = 0, 1, 2: Norm(qpoly(x - s*I)) = qpoly(x - s*I) * qpoly(x + s*I)
+    for s in 0_i64..=2 {
+        // Evaluate qpoly(x - s*I) as QiPoly
+        let s_rat = BigRational::from_integer(BigInt::from(s));
+        let mut f_re = vec![BigRational::zero(); qpoly.len()];
+        let mut f_im = vec![BigRational::zero(); qpoly.len()];
+        // Binomial expansion of (x - s*I)^k
+        let mut binom_re = vec![BigRational::one()];
+        let mut binom_im = vec![BigRational::zero()];
+        for (k, ck) in qpoly.iter().enumerate() {
+            for j in 0..=k {
+                f_re[j] += ck * &binom_re[j];
+                f_im[j] += ck * &binom_im[j];
+            }
+            // Multiply (binom_re + I*binom_im) by (x - s*I)
+            let mut next_re = vec![BigRational::zero(); k + 2];
+            let mut next_im = vec![BigRational::zero(); k + 2];
+            for j in 0..=k {
+                next_re[j + 1] += &binom_re[j];
+                next_im[j + 1] += &binom_im[j];
+                // * (-s*I)
+                next_re[j] += &binom_im[j] * &s_rat;
+                next_im[j] -= &binom_re[j] * &s_rat;
+            }
+            binom_re = next_re;
+            binom_im = next_im;
+        }
+        // Norm N(x) = f_re(x)^2 + f_im(x)^2
+        let mut norm = vec![BigRational::zero(); 2 * qpoly.len() - 1];
+        for (i, ri) in f_re.iter().enumerate() {
+            for (j, rj) in f_re.iter().enumerate() {
+                norm[i + j] += ri * rj;
+            }
+        }
+        for (i, ii) in f_im.iter().enumerate() {
+            for (j, ij) in f_im.iter().enumerate() {
+                norm[i + j] += ii * ij;
+            }
+        }
+        while norm.last().is_some_and(BigRational::is_zero) {
+            norm.pop();
+        }
+        let (_, norm_factors) = univariate::factor(&norm);
+        if norm_factors.len() <= 1 && norm_factors.first().is_none_or(|(_, m)| *m == 1) {
+            // Irreducible over Q(i)
+            if norm_factors.len() == 1 {
+                return None;
+            }
+        }
+        // Check square-free (all multiplicities == 1)
+        if norm_factors.iter().any(|(_, m)| *m > 1) {
+            continue;
+        }
+        if norm_factors.len() <= 1 {
+            return None;
+        }
+        let orig_qi: QiPoly = qpoly
+            .iter()
+            .map(|c| (c.clone(), BigRational::zero()))
+            .collect();
+        let mut out = Vec::new();
+        for (zf, _) in norm_factors {
+            // Shift zf(x + s*I)
+            let mut shifted: QiPoly = vec![(BigRational::zero(), BigRational::zero()); zf.len()];
+            let mut b_re = vec![BigRational::one()];
+            let mut b_im = vec![BigRational::zero()];
+            for (k, ck_z) in zf.iter().enumerate() {
+                let ck = BigRational::from_integer(ck_z.clone());
+                for j in 0..=k {
+                    shifted[j].0 += &ck * &b_re[j];
+                    shifted[j].1 += &ck * &b_im[j];
+                }
+                let mut next_re = vec![BigRational::zero(); k + 2];
+                let mut next_im = vec![BigRational::zero(); k + 2];
+                for j in 0..=k {
+                    next_re[j + 1] += &b_re[j];
+                    next_im[j + 1] += &b_im[j];
+                    // * (+s*I)
+                    next_re[j] -= &b_im[j] * &s_rat;
+                    next_im[j] += &b_re[j] * &s_rat;
+                }
+                b_re = next_re;
+                b_im = next_im;
+            }
+            let g = qi_gcd(orig_qi.clone(), shifted)?;
+            if g.len() > 1 {
+                out.push(qi_poly_to_term(graph, &g, x, i_node));
+            }
+        }
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+    None
+}
+
+fn qi_poly_to_term(
+    graph: &mut Graph,
+    p: &QiPoly,
+    x: NodeId,
+    i_node: NodeId,
+) -> NodeId {
+    use num_traits::Zero;
+    let mut sum_terms = Vec::new();
+    for (deg, (re, im)) in p.iter().enumerate() {
+        if re.is_zero() && im.is_zero() {
+            continue;
+        }
+        let coeff_node = match (re.is_zero(), im.is_zero()) {
+            | (false, true) => graph.num(Number::rat(re.clone())),
+            | (true, false) => {
+                let im_n = graph.num(Number::rat(im.clone()));
+                graph.node(core::MUL, &[im_n, i_node])
+            },
+            | (false, false) => {
+                let re_n = graph.num(Number::rat(re.clone()));
+                let im_n = graph.num(Number::rat(im.clone()));
+                let im_term = graph.node(core::MUL, &[im_n, i_node]);
+                graph.node(core::ADD, &[re_n, im_term])
+            },
+            | (true, true) => continue,
+        };
+        let term = if deg == 0 {
+            coeff_node
+        } else {
+            let x_pow = power(graph, x, deg).unwrap_or(x);
+            if re == &BigRational::one() && im.is_zero() {
+                x_pow
+            } else {
+                graph.node(core::MUL, &[coeff_node, x_pow])
+            }
+        };
+        sum_terms.push(term);
+    }
+    match sum_terms.as_slice() {
+        | [] => graph.int(0),
+        | [only] => *only,
+        | _ => graph.node(core::ADD, &sum_terms),
+    }
+}
+
 /// Converts the polynomials of `list(p1, ...)` to the Gröbner
 /// representation over the variables of `list(x1, ...)`. `None` when a
 /// polynomial involves anything but those variables, or inexact numbers.
@@ -1148,12 +1623,60 @@ fn groebner_basis(
     order: Order,
 ) -> Option<NodeId> {
     let (generators, gens) = to_groebner(graph, polys, vars, order)?;
-    let basis = groebner::groebner_via(&generators, order, GroebnerLimits::default())?;
+    let basis = f4::f4_via_in(
+        &field::Domain::Rational,
+        &generators,
+        order,
+        f4::F4Limits::default(),
+    )
+    .or_else(|| groebner::groebner_via(&generators, order, GroebnerLimits::default()))?;
     let terms: Vec<NodeId> = basis
         .iter()
         .map(|g| from_groebner(graph, &gens, g))
         .collect();
     Some(graph.node(core::LIST, &terms))
+}
+
+fn rur_basis(
+    graph: &mut Graph,
+    polys: NodeId,
+    vars: NodeId,
+) -> Option<NodeId> {
+    let (generators, gens) = to_groebner(graph, polys, vars, Order::GradedRevLex)?;
+    let n_vars = gens.len();
+    let res = rur::compute_rur(&generators, n_vars)?;
+    let t_sym = graph.interner_mut().fresh_symbol("t");
+    let t_node = graph.symbol_node(t_sym);
+    let qpoly_to_term = |graph: &mut Graph, qp: &[BigRational]| -> NodeId {
+        let numbers: Vec<Number> = qp.iter().cloned().map(Number::rat).collect();
+        let p = Poly::from_univariate(0, &numbers);
+        let mut t_gens = Gens::default();
+        t_gens.index(graph, t_node);
+        to_term(graph, &t_gens, &p)
+    };
+    let f_term = qpoly_to_term(graph, &res.f);
+    let df_term = qpoly_to_term(graph, &res.df);
+    let g_terms: Vec<NodeId> = res.g.iter().map(|gp| qpoly_to_term(graph, gp)).collect();
+    let g_list = graph.node(core::LIST, &g_terms);
+    let mut sep_terms = Vec::new();
+    for (idx, &c) in res.sep.iter().enumerate() {
+        if c == 0 {
+            continue;
+        }
+        let var_node = gens.node(u32::try_from(idx).ok()?)?;
+        if c == 1 {
+            sep_terms.push(var_node);
+        } else {
+            let c_node = graph.int(c);
+            sep_terms.push(graph.node(core::MUL, &[c_node, var_node]));
+        }
+    }
+    let sep_node = match sep_terms.as_slice() {
+        | [] => graph.int(0),
+        | [only] => *only,
+        | _ => graph.node(core::ADD, &sep_terms),
+    };
+    Some(graph.node(core::LIST, &[f_term, df_term, g_list, sep_node]))
 }
 
 /// Greatest common divisor of two rationals: the largest rational dividing
@@ -1321,6 +1844,185 @@ fn together(
         {
             r = PolyRatio { numer: nq, denom: dq };
         }
+        // If algebraic generators (radicals a^(p/q) or I) are present, rationalize
+        // the denominator modulo alpha^d = c and cancel common Q[vars] factors.
+        cancel_algebraic_generators(graph, &gens, &mut r);
+    }
+    let numer = to_term(graph, &gens, &r.numer);
+    if let Some(c) = r.denom.as_constant() {
+        let inverse = graph.num(c.recip()?);
+        return Some(if c.is_one() {
+            numer
+        } else {
+            graph.node(core::MUL, &[inverse, numer])
+        });
+    }
+    let denom = to_term(graph, &gens, &r.denom);
+    let minus_one = graph.int(-1);
+    let inverse = graph.node(core::POW, &[denom, minus_one]);
+    let (numer, _denom) = (numer, denom);
+    Some(if graph.number_of(numer).is_some_and(Number::is_one) {
+        inverse
+    } else {
+        graph.node(core::MUL, &[numer, inverse])
+    })
+}
+
+/// Simplifies trigonometric expressions by rewriting `tan`/`cot`/`sec`/`csc`
+/// to `sin`/`cos`, cancelling rational factors, and reducing modulo
+/// `sin(u)^2 + cos(u)^2 = 1`.
+fn trigsimp(
+    graph: &mut Graph,
+    e: NodeId,
+) -> Option<NodeId> {
+    let term = best(graph, e)?;
+    let sin_op = graph.ops().lookup("sin");
+    let cos_op = graph.ops().lookup("cos");
+    let tan_op = graph.ops().lookup("tan");
+    let cot_op = graph.ops().lookup("cot");
+    let sec_op = graph.ops().lookup("sec");
+    let csc_op = graph.ops().lookup("csc");
+
+    fn expand_trig_ratios(
+        graph: &mut Graph,
+        node: NodeId,
+        sin_op: Option<OpId>,
+        cos_op: Option<OpId>,
+        tan_op: Option<OpId>,
+        cot_op: Option<OpId>,
+        sec_op: Option<OpId>,
+        csc_op: Option<OpId>,
+    ) -> NodeId {
+        let op = graph.op(node);
+        let raw_children = graph.children(node);
+        if raw_children.is_empty() {
+            return node;
+        }
+        let children: Vec<NodeId> = raw_children
+            .to_vec()
+            .into_iter()
+            .map(|c| expand_trig_ratios(graph, c, sin_op, cos_op, tan_op, cot_op, sec_op, csc_op))
+            .collect();
+        if let &[u] = children.as_slice()
+            && let (Some(s), Some(c)) = (sin_op, cos_op)
+        {
+            let minus_one = graph.int(-1);
+            if Some(op) == tan_op {
+                let su = graph.node(s, &[u]);
+                let cu = graph.node(c, &[u]);
+                let inv = graph.node(core::POW, &[cu, minus_one]);
+                return graph.node(core::MUL, &[su, inv]);
+            }
+            if Some(op) == cot_op {
+                let su = graph.node(s, &[u]);
+                let cu = graph.node(c, &[u]);
+                let inv = graph.node(core::POW, &[su, minus_one]);
+                return graph.node(core::MUL, &[cu, inv]);
+            }
+            if Some(op) == sec_op {
+                let cu = graph.node(c, &[u]);
+                return graph.node(core::POW, &[cu, minus_one]);
+            }
+            if Some(op) == csc_op {
+                let su = graph.node(s, &[u]);
+                return graph.node(core::POW, &[su, minus_one]);
+            }
+        }
+        graph.node(op, &children)
+    }
+
+    let expanded = expand_trig_ratios(graph, term, sin_op, cos_op, tan_op, cot_op, sec_op, csc_op);
+    let mut gens = Gens::default();
+    let mut r = ratio(graph, &mut gens, expanded, Limits::default())?;
+    let cancel_ratio = |mut ratio: PolyRatio| -> PolyRatio {
+        if !ratio.denom.is_zero()
+            && ratio.numer.is_exact()
+            && ratio.denom.is_exact()
+            && let Some(g) = multifactor::poly_gcd(&ratio.numer, &ratio.denom)
+            && g.as_constant().is_none()
+            && let (Some(nq), Some(dq)) = (
+                ratio.numer.div_exact(&g, Limits::default().terms),
+                ratio.denom.div_exact(&g, Limits::default().terms),
+            )
+        {
+            ratio = PolyRatio { numer: nq, denom: dq };
+        }
+        ratio
+    };
+    let reduce_pyth = |p: &Poly, eliminate: u32, keep: u32| -> Poly {
+        let coeffs = p.coefficients_in(eliminate);
+        if coeffs.len() <= 2 {
+            return p.clone();
+        }
+        let one_minus_k2 =
+            Poly::constant(Number::from(1)).sub(&Poly::monomial(vec![(keep, 2)], Number::from(1)));
+        let mut acc = Poly::zero();
+        let mut pow_e2 = Poly::constant(Number::from(1));
+        for (deg, cp) in coeffs.iter().enumerate() {
+            if !cp.is_zero() {
+                let mut term = cp.clone();
+                if deg % 2 == 1 {
+                    term = term
+                        .mul(&Poly::generator(eliminate), Limits::default().terms)
+                        .unwrap_or(term);
+                }
+                if let Some(prod) = term.mul(&pow_e2, Limits::default().terms) {
+                    acc = acc.add(&prod);
+                }
+            }
+            if deg % 2 == 1 {
+                pow_e2 = pow_e2
+                    .mul(&one_minus_k2, Limits::default().terms)
+                    .unwrap_or(pow_e2);
+            }
+        }
+        acc
+    };
+    // Reduce sin(u)^2 -> 1 - cos(u)^2 and cos(u)^2 -> 1 - sin(u)^2, keeping the simpler form.
+    if let (Some(s_op), Some(c_op)) = (sin_op, cos_op) {
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        for g in 0..u32::try_from(gens.len()).unwrap_or(0) {
+            if let Some(node) = gens.node(g)
+                && graph.op(node) == s_op
+                && let &[arg] = graph.children(node)
+            {
+                let c_node = graph.node(c_op, &[arg]);
+                let cg = gens.index(graph, c_node);
+                pairs.push((g, cg));
+            }
+        }
+        let mut r_cos = PolyRatio {
+            numer: r.numer.clone(),
+            denom: r.denom.clone(),
+        };
+        for &(sg, cg) in &pairs {
+            r_cos.numer = reduce_pyth(&r_cos.numer, sg, cg);
+            r_cos.denom = reduce_pyth(&r_cos.denom, sg, cg);
+        }
+        r_cos = cancel_ratio(r_cos);
+
+        let mut r_sin = r;
+        for &(sg, cg) in &pairs {
+            r_sin.numer = reduce_pyth(&r_sin.numer, cg, sg);
+            r_sin.denom = reduce_pyth(&r_sin.denom, cg, sg);
+        }
+        r_sin = cancel_ratio(r_sin);
+
+        let cost = |pr: &PolyRatio| -> (usize, u32) {
+            (
+                pr.numer.len() + pr.denom.len(),
+                pr.numer
+                    .total_degree()
+                    .saturating_add(pr.denom.total_degree()),
+            )
+        };
+        r = if cost(&r_sin) < cost(&r_cos) {
+            r_sin
+        } else {
+            r_cos
+        };
+    } else {
+        r = cancel_ratio(r);
     }
     let numer = to_term(graph, &gens, &r.numer);
     if let Some(c) = r.denom.as_constant() {
@@ -1339,6 +2041,148 @@ fn together(
     } else {
         graph.node(core::MUL, &[numer, inverse])
     })
+}
+
+/// Detects an algebraic generator `alpha` with `alpha^2 = c` (such as `sqrt(2)`
+/// or `I`), rationalizes `r.denom` via its conjugate, reduces `r.numer` modulo
+/// `alpha^2 - c`, and cancels any common polynomial GCD in the remaining variables.
+fn cancel_algebraic_generators(
+    graph: &Graph,
+    gens: &Gens,
+    r: &mut PolyRatio,
+) {
+    if !r.numer.is_exact() || !r.denom.is_exact() {
+        return;
+    }
+    let i_op = graph.ops().lookup("I");
+    let sqrt_op = graph.ops().lookup("sqrt");
+    let mut alg_gens: Vec<(u32, BigRational)> = Vec::new();
+    for g in 0..u32::try_from(gens.len()).unwrap_or(0) {
+        let Some(node) = gens.node(g) else {
+            continue;
+        };
+        if Some(graph.op(node)) == i_op {
+            alg_gens.push((g, BigRational::from_integer(BigInt::from(-1))));
+            continue;
+        }
+        if Some(graph.op(node)) == sqrt_op
+            && let &[base] = graph.children(node)
+            && let Some(base_r) = graph.number_of(base).and_then(Number::to_rational)
+        {
+            alg_gens.push((g, base_r));
+            continue;
+        }
+        if graph.op(node) == core::POW
+            && let &[base, exp] = graph.children(node)
+            && let (Some(base_r), Some(exp_r)) = (
+                graph.number_of(base).and_then(Number::to_rational),
+                graph.number_of(exp).and_then(Number::to_rational),
+            )
+            && *exp_r.denom() == BigInt::from(2)
+            && *exp_r.numer() == BigInt::from(1)
+        {
+            alg_gens.push((g, base_r));
+        }
+    }
+    for (alpha, c_val) in alg_gens {
+        if r.denom.degree_in(alpha) == 0 && r.numer.degree_in(alpha) < 2 {
+            continue;
+        }
+        let reduce_mod2 = |p: &Poly| -> Poly {
+            let mut out = Poly::zero();
+            let c_num = Number::rat(c_val.clone());
+            for (m, coeff) in p.terms() {
+                let mut e_alpha = 0_u32;
+                let mut rest = Vec::with_capacity(m.len());
+                for &(g, e) in m {
+                    if g == alpha {
+                        e_alpha = e;
+                    } else {
+                        rest.push((g, e));
+                    }
+                }
+                let q = e_alpha / 2;
+                let rem = e_alpha % 2;
+                if rem == 1 {
+                    rest.push((alpha, 1));
+                    rest.sort_unstable();
+                }
+                let mut scale = Number::from(1);
+                for _ in 0..q {
+                    scale = scale.mul(&c_num);
+                }
+                out = out.add(&Poly::monomial(rest, coeff.mul(&scale)));
+            }
+            out
+        };
+        let numer_red = reduce_mod2(&r.numer);
+        let denom_red = reduce_mod2(&r.denom);
+        let d_coeffs = denom_red.coefficients_in(alpha);
+        let d0 = d_coeffs.first().cloned().unwrap_or_else(Poly::zero);
+        let d1 = d_coeffs.get(1).cloned().unwrap_or_else(Poly::zero);
+        if d1.is_zero() {
+            // Denominator is already free of alpha; cancel common factor in other vars.
+            let n_coeffs = numer_red.coefficients_in(alpha);
+            let mut g = d0.clone();
+            for nc in &n_coeffs {
+                if !nc.is_zero() {
+                    let Some(next_g) = multifactor::poly_gcd(&g, nc) else {
+                        return;
+                    };
+                    g = next_g;
+                }
+            }
+            if g.as_constant().is_none()
+                && let (Some(nq), Some(dq)) = (
+                    numer_red.div_exact(&g, Limits::default().terms),
+                    d0.div_exact(&g, Limits::default().terms),
+                )
+            {
+                r.numer = nq;
+                r.denom = dq;
+            }
+            continue;
+        }
+        // Conjugate of d0 + d1 * alpha is d0 - d1 * alpha.
+        let conj = d0.sub(
+            &d1.mul(&Poly::generator(alpha), Limits::default().terms)
+                .unwrap_or_else(Poly::zero),
+        );
+        let Some(num_prod) = numer_red.mul(&conj, Limits::default().terms) else {
+            continue;
+        };
+        let new_numer = reduce_mod2(&num_prod);
+        let c_num = Number::rat(c_val.clone());
+        let Some(d0_sq) = d0.mul(&d0, Limits::default().terms) else {
+            continue;
+        };
+        let Some(d1_sq) = d1.mul(&d1, Limits::default().terms) else {
+            continue;
+        };
+        let new_denom = d0_sq.sub(&d1_sq.scale(&c_num));
+        if new_denom.is_zero() {
+            continue;
+        }
+        let n_coeffs = new_numer.coefficients_in(alpha);
+        let mut g = new_denom.clone();
+        for nc in &n_coeffs {
+            if !nc.is_zero() {
+                let Some(next_g) = multifactor::poly_gcd(&g, nc) else {
+                    return;
+                };
+                g = next_g;
+            }
+        }
+        if g.as_constant().is_none()
+            && let (Some(nq), Some(dq)) = (
+                new_numer.div_exact(&g, Limits::default().terms),
+                new_denom.div_exact(&g, Limits::default().terms),
+            )
+        {
+            r.numer = nq;
+            r.denom = dq;
+        }
+    }
 }
 
 #[cfg(test)]

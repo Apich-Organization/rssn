@@ -300,7 +300,13 @@ pub fn spherical_jn_complex(
     z: Complex64,
 ) -> Complex64 {
     if z == ZERO {
-        return if n == 0 { ONE } else { ZERO };
+        return if n == 0 {
+            ONE
+        } else if n < 0 {
+            Complex64::new(f64::INFINITY, 0.0)
+        } else {
+            ZERO
+        };
     }
     (0.5 * PI / z).sqrt() * bessel_j_complex(f64::from(n) + 0.5, z)
 }
@@ -321,7 +327,13 @@ pub fn spherical_in_complex(
     z: Complex64,
 ) -> Complex64 {
     if z == ZERO {
-        return if n == 0 { ONE } else { ZERO };
+        return if n == 0 {
+            ONE
+        } else if n < 0 {
+            Complex64::new(f64::INFINITY, 0.0)
+        } else {
+            ZERO
+        };
     }
     (0.5 * PI / z).sqrt() * bessel_i_complex(f64::from(n) + 0.5, z)
 }

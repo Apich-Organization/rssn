@@ -365,6 +365,9 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::DEFER_BRANCHES)
         .cost(8)
         .doc("Use a verified replacement when its condition holds, otherwise evaluate the original expression."))?;
+    i.dim(ite, DimRule::NonMetric);
+    i.dim(exact_ite, DimRule::NonMetric);
+    i.dim(guarded, DimRule::NonMetric);
     i.graph().ops_mut().set_attr(ite, BranchMode::Piecewise);
     i.graph()
         .ops_mut()

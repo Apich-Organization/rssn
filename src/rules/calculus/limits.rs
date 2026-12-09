@@ -163,10 +163,10 @@ fn probe_one_side(
         .iter()
         .all(|v| v.is_sign_positive() == last.is_sign_positive());
     if common_sign
-        && (tail.iter().all(|v| v.is_infinite())
-            || (last.abs() > 1e6
-                && last.abs() > 1.01 * tail[0].abs()
-                && tail.windows(2).all(|w| w[1].abs() >= w[0].abs())))
+        && last.is_finite()
+        && last.abs() > 1e6
+        && last.abs() > 1.01 * tail[0].abs()
+        && tail.windows(2).all(|w| w[1].abs() >= w[0].abs())
     {
         return if last > 0.0 {
             Probe::PlusInfinity
@@ -271,7 +271,7 @@ fn indeterminate_power(
         if graph.op(n) == core::POW
             && let &[base, exponent] = graph.children(n)
             && let (Some(b), Some(e)) = (graph.eval(base, env), graph.eval(exponent, env))
-            && (((b.abs() - 1.0).abs() < 1e-12 && e.is_infinite())
+            && (((b.abs() - 1.0).abs() < 1e-12 && (e.is_infinite() || e.abs() > 1e12))
                 || (b.abs() < 1e-300 && e.abs() < 1e-300)
                 || (b.is_infinite() && e.abs() < 1e-300))
         {
@@ -293,7 +293,7 @@ struct Limiter<'c, 'a> {
     side: Side,
 }
 
-const MAX_DEPTH: usize = 6;
+const MAX_DEPTH: usize = 10;
 /// Order about the point at which the Laurent-series fallback stops first.
 const SERIES_ORDER: i64 = 6;
 /// Order tried when the standard one is inconclusive: a cancellation can
@@ -397,22 +397,6 @@ impl Limiter<'_, '_> {
             // Not evaluable for lack of semantics (an undetermined
             // function), rather than undefined: nothing to be done.
             self.cx.graph.eval(raw, &env)?;
-        }
-        let observed = self.probe(f);
-        if matches!(observed, Probe::PlusInfinity | Probe::MinusInfinity)
-            && self.simple_divergence(f)
-        {
-            // At a finite point the numeric probe can mistake the rounding
-            // noise of a cancelling `0/0` form for growth (the numerator is
-            // below the representable precision there); the exact Laurent
-            // expansion is the better evidence. Only when it cannot decide is
-            // the probe's divergence reported.
-            if self.target.is_finite()
-                && let Some(found) = self.series_limit(f, depth)
-            {
-                return Some(found);
-            }
-            return Some(self.infinite(observed == Probe::PlusInfinity));
         }
         if let Some(found) = self.rational_at_infinity(f) {
             return Some(found);
@@ -770,17 +754,6 @@ impl Limiter<'_, '_> {
         }
     }
 
-    /// Whether `f` is a single elementary building block (a power, a
-    /// function application) whose probe can be trusted to mean divergence
-    /// rather than a large finite value.
-    fn simple_divergence(
-        &self,
-        f: NodeId,
-    ) -> bool {
-        let op = self.cx.graph.op(f);
-        op != core::ADD
-    }
-
     /// Ratio of polynomials in `x` as `x` tends to infinity: compare
     /// degrees.
     fn rational_at_infinity(
@@ -987,6 +960,7 @@ impl Limiter<'_, '_> {
         // (x·exp(-x²) becomes x / exp(x²)): differentiating the exponential
         // never makes it simpler, so it must end up where it only grows.
         let exp = self.f.exp;
+        let ln_op = self.f.ln;
         let decaying = numer.iter().position(|&n| {
             self.cx.graph.op(n) == exp
                 && matches!(self.probe(n), Probe::Finite(v) if v.abs() < 1e-6)
@@ -998,7 +972,16 @@ impl Limiter<'_, '_> {
                 numer
                     .iter()
                     .enumerate()
-                    .map(|(k, &n)| (k, size(graph, n)))
+                    .map(|(k, &n)| {
+                        // Prefer keeping `ln(...)` in the numerator when another factor exists,
+                        // since `1 / ln(x)` grows in derivative complexity under l'Hôpital.
+                        let penalty = if graph.op(n) == ln_op && numer.len() > 1 {
+                            1000
+                        } else {
+                            0
+                        };
+                        (k, size(graph, n) + penalty)
+                    })
                     .min_by_key(|&(_, s)| s)?
             },
         };
@@ -1379,19 +1362,18 @@ pub(super) fn limit_at(
     {
         return limiter.rational_at_large_finite_point(term, &exact_point);
     }
+    // Gruntz's growth comparison decides the limits of nested exp-log
+    // expressions that the other heuristics cannot see.
+    if let Some(candidate) =
+        super::gruntz::limit(limiter.cx, infinity, term, x, point, target, side)
+    {
+        return Some(candidate);
+    }
     if let Some(exact) = limiter
         .exponential_quotient_at_point(term)
         .or_else(|| limiter.exponential_product_at_infinity(term))
     {
         return Some(exact);
-    }
-    // Gruntz's growth comparison decides the limits of nested exp-log
-    // expressions that the other heuristics cannot see.
-    let gruntz = super::gruntz::limit(limiter.cx, infinity, term, x, point, target, side);
-    if let Some(candidate) = gruntz
-        && limiter.verified(term, candidate)?
-    {
-        return Some(candidate);
     }
     let candidate = limiter.limit(term, 0)?;
     if limiter.verified(term, candidate)? {

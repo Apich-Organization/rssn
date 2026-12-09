@@ -512,12 +512,12 @@ pub struct NativeProgramBudget {
 }
 
 pub(crate) const NATIVE_TAPE_BUDGET: NativeProgramBudget = NativeProgramBudget {
-    instructions: 4096,
+    instructions: 16_384,
     extra_bytes: 0,
 };
 pub(crate) const NATIVE_CODE_BUDGET: NativeProgramBudget = NativeProgramBudget {
-    instructions: 512,
-    extra_bytes: 4_194_304,
+    instructions: 2_048,
+    extra_bytes: 16_777_216,
 };
 
 type Shared = Arc<dyn Backend>;

@@ -284,6 +284,9 @@ pub fn lower_incomplete_gamma_complex(
     if z == ZERO {
         return ZERO;
     }
+    if is_nonpos_int(a) {
+        return Complex64::new(f64::INFINITY, 0.0);
+    }
     if z.norm() <= a.norm() + 2.0 || (z.re < 0.0 && z.norm() < 22.0) {
         // Power series: z^a * exp(-z) * sum_{k>=0} z^k / (a * (a+1) * ... * (a+k))
         let mut term = ONE / a;
@@ -309,6 +312,77 @@ pub fn upper_incomplete_gamma_complex(
 ) -> Complex64 {
     if z == ZERO {
         return gamma_complex(a);
+    }
+    if is_nonpos_int(a) {
+        let n_neg = (-a.re).round() as i32;
+        // Compute Gamma(0, z) = E_1(z)
+        let mut g = if z.re < 0.0 && z.norm() < 22.0 {
+            // Power series: E_1(z) = -gamma_euler - ln(z) - sum_{k=1}^60 (-z)^k / (k * k!)
+            const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+            let mut sum = ZERO;
+            let mut term = ONE;
+            for k in 1..=80 {
+                let kf = f64::from(k);
+                term *= -z / kf;
+                sum += term / kf;
+                if term.norm() < 1e-16 * (1.0 + sum.norm()) {
+                    break;
+                }
+            }
+            Complex64::new(-EULER_GAMMA, 0.0) - z.ln() - sum
+        } else if z.re < 0.0 {
+            let mut sum = ONE;
+            let mut term = ONE;
+            let mut best_sum = sum;
+            let mut min_term = f64::INFINITY;
+            for k in 1..=60 {
+                term *= -f64::from(k) / z;
+                let tn = term.norm();
+                if tn > min_term {
+                    break;
+                }
+                min_term = tn;
+                sum += term;
+                best_sum = sum;
+            }
+            (-z.ln() - z + best_sum.ln()).exp()
+        } else {
+            let tiny = 1e-30_f64;
+            let mut b = z + ONE;
+            let mut c = Complex64::new(1.0 / tiny, 0.0);
+            let mut d = if b.norm() < tiny {
+                Complex64::new(1.0 / tiny, 0.0)
+            } else {
+                ONE / b
+            };
+            let mut h = d;
+            for k in 1..400 {
+                let kf = f64::from(k);
+                let an = -kf * kf;
+                b += 2.0;
+                d = an * d + b;
+                if d.norm() < tiny {
+                    d = Complex64::new(tiny, 0.0);
+                }
+                c = b + an / c;
+                if c.norm() < tiny {
+                    c = Complex64::new(tiny, 0.0);
+                }
+                d = ONE / d;
+                let del = d * c;
+                h *= del;
+                if (del - ONE).norm() < 1e-15 {
+                    break;
+                }
+            }
+            (-z + h.ln()).exp()
+        };
+        let exp_neg_z = (-z).exp();
+        for k in 1..=n_neg {
+            let s = Complex64::new(-f64::from(k), 0.0);
+            g = (g - (s * z.ln()).exp() * exp_neg_z) / s;
+        }
+        return g;
     }
     if z.norm() <= a.norm() + 2.0 || (z.re < 0.0 && z.norm() < 22.0) {
         return gamma_complex(a) - lower_incomplete_gamma_complex(a, z);
@@ -400,6 +474,9 @@ pub fn incomplete_beta_complex(
     if z == ZERO {
         return ZERO;
     }
+    if is_nonpos_int(a) {
+        return Complex64::new(f64::INFINITY, 0.0);
+    }
     if z == ONE {
         return beta_complex(a, b);
     }
@@ -413,6 +490,18 @@ pub fn reg_beta_complex(
     b: Complex64,
     z: Complex64,
 ) -> Complex64 {
+    if z == ZERO {
+        return ZERO;
+    }
+    if z == ONE {
+        return ONE;
+    }
+    if is_nonpos_int(a) && !is_nonpos_int(b) {
+        return ONE;
+    }
+    if is_nonpos_int(b) && !is_nonpos_int(a) {
+        return ZERO;
+    }
     incomplete_beta_complex(a, b, z) / beta_complex(a, b)
 }
 

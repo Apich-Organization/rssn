@@ -73,12 +73,12 @@ pub(in super::super) struct LocalBudget {
 impl Default for LocalBudget {
     fn default() -> Self {
         Self {
-            residue_degree: 32,
-            chart_degree: 64,
-            chart_terms: 2048,
-            chart_nodes: 128,
-            jet_terms: 96,
-            matrix_entries: 65_536,
+            residue_degree: 64,
+            chart_degree: 96,
+            chart_terms: 4_096,
+            chart_nodes: 256,
+            jet_terms: 160,
+            matrix_entries: 131_072,
         }
     }
 }

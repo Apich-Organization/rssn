@@ -93,6 +93,16 @@ fn mono_mul(
     right: &Mono,
 ) -> Option<Mono> {
     let mut out = Vec::with_capacity(left.len().saturating_add(right.len()));
+    mono_mul_into(left, right, &mut out)?;
+    Some(out)
+}
+
+fn mono_mul_into(
+    left: &Mono,
+    right: &Mono,
+    out: &mut Mono,
+) -> Option<()> {
+    out.clear();
     let (mut i, mut j) = (0, 0);
     loop {
         match (left.get(i), right.get(j)) {
@@ -121,7 +131,7 @@ fn mono_mul(
                 out.push(y);
                 j += 1;
             },
-            | (None, None) => return Some(out),
+            | (None, None) => return Some(()),
         }
     }
 }
@@ -266,6 +276,26 @@ impl Poly {
         }
     }
 
+    fn sub_term(
+        &mut self,
+        mono: &Mono,
+        coeff: &Number,
+    ) {
+        if coeff.is_zero() {
+            return;
+        }
+        if let Some(slot) = self.terms.get_mut(mono) {
+            let diff = slot.add(&coeff.neg());
+            if diff.is_zero() {
+                self.terms.remove(mono);
+            } else {
+                *slot = diff;
+            }
+        } else {
+            self.terms.insert(mono.clone(), coeff.neg());
+        }
+    }
+
     /// Sum.
     #[must_use]
     pub fn add(
@@ -323,25 +353,101 @@ impl Poly {
         other: &Self,
         cap: usize,
     ) -> Option<Self> {
-        let mut out = Self::zero();
-        for (ma, ca) in &self.terms {
-            for (mb, cb) in &other.terms {
-                out.add_term(mono_mul(ma, mb)?, Cow::Owned(ca.mul(cb)));
-            }
-            if out.terms.len() > cap {
+        if self.terms.is_empty() || other.terms.is_empty() {
+            return Some(Self::zero());
+        }
+        if self.terms.len() == 1
+            && let Some((ma, ca)) = self.terms.iter().next()
+        {
+            if other.terms.len() > cap {
                 return None;
             }
+            let mut terms = BTreeMap::new();
+            for (mb, cb) in &other.terms {
+                let prod = ca.mul(cb);
+                if !prod.is_zero() {
+                    terms.insert(mono_mul(ma, mb)?, prod);
+                }
+            }
+            return Some(Self { terms });
         }
-        Some(out)
+        if other.terms.len() == 1 {
+            return other.mul(self, cap);
+        }
+        let mut map: HashMap<Mono, Number> =
+            HashMap::with_capacity((self.terms.len() + other.terms.len()).min(cap));
+        let mut scratch = Vec::new();
+        for (ma, ca) in &self.terms {
+            for (mb, cb) in &other.terms {
+                mono_mul_into(ma, mb, &mut scratch)?;
+                let prod = ca.mul(cb);
+                if prod.is_zero() {
+                    continue;
+                }
+                if let Some(slot) = map.get_mut(&scratch) {
+                    let sum = slot.add(&prod);
+                    if sum.is_zero() {
+                        map.remove(&scratch);
+                    } else {
+                        *slot = sum;
+                    }
+                } else {
+                    map.insert(scratch.clone(), prod);
+                    if map.len() > cap {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(Self {
+            terms: map.into_iter().collect(),
+        })
     }
 
-    /// Power by repeated squaring. `None` when a product exceeds `cap`.
+    /// Power using direct multinomial expansion for small-term bases or
+    /// repeated squaring. `None` when a product exceeds `cap`.
     #[must_use]
     pub fn pow(
         &self,
         mut exponent: u32,
         cap: usize,
     ) -> Option<Self> {
+        if exponent == 0 {
+            return Some(Self::constant(Number::from(1)));
+        }
+        if exponent == 1 {
+            return Some(self.clone());
+        }
+        if self.terms.is_empty() {
+            return Some(Self::zero());
+        }
+        if self.terms.len() == 1
+            && let Some((m, c)) = self.terms.iter().next()
+        {
+            let mut mono = Vec::with_capacity(m.len());
+            for &(g, e) in m {
+                mono.push((g, e.checked_mul(exponent)?));
+            }
+            let mut coeff = Number::from(1);
+            let mut base_c = c.clone();
+            let mut exp = exponent;
+            while exp > 0 {
+                if exp & 1 == 1 {
+                    coeff = coeff.mul(&base_c);
+                }
+                exp >>= 1;
+                if exp > 0 {
+                    base_c = base_c.mul(&base_c);
+                }
+            }
+            return Some(Self::monomial(mono, coeff));
+        }
+        if self.terms.len() <= 16
+            && exponent >= 3
+            && let Some(expanded) = self.pow_multinomial(exponent, cap)
+        {
+            return Some(expanded);
+        }
         let mut result = Self::constant(Number::from(1));
         let mut base = self.clone();
         while exponent > 0 {
@@ -354,6 +460,135 @@ impl Poly {
             }
         }
         Some(result)
+    }
+
+    fn pow_multinomial(
+        &self,
+        exponent: u32,
+        cap: usize,
+    ) -> Option<Self> {
+        let items: Vec<(&Mono, &Number)> = self.terms.iter().collect();
+        let k = items.len();
+        // Estimate binomial(exponent + k - 1, k - 1) to avoid fruitless work if > cap * 2.
+        let mut est: u128 = 1;
+        let n_u128 = u128::from(exponent);
+        let k_minus_1 = (k - 1) as u128;
+        let limit = (cap as u128).saturating_mul(2);
+        for i in 1..=k_minus_1 {
+            est = est.saturating_mul(n_u128 + i) / i;
+            if est > limit {
+                return None;
+            }
+        }
+
+        let mut map: HashMap<Mono, Number> = HashMap::with_capacity((est as usize).min(cap));
+        let mut scratch = Vec::new();
+        let mut tmp_mono = Vec::new();
+
+        #[allow(clippy::too_many_arguments)]
+        fn expand_rec(
+            idx: usize,
+            rem: u32,
+            items: &[(&Mono, &Number)],
+            cur_mono: &Mono,
+            cur_coeff: &Number,
+            mult_num: &num_bigint::BigInt,
+            map: &mut HashMap<Mono, Number>,
+            scratch: &mut Mono,
+            tmp_mono: &mut Mono,
+            cap: usize,
+        ) -> Option<()> {
+            if idx + 1 == items.len() {
+                let (m, c) = items[idx];
+                // Raise m^rem and c^rem
+                tmp_mono.clear();
+                if rem > 0 {
+                    for &(g, e) in m.iter() {
+                        tmp_mono.push((g, e.checked_mul(rem)?));
+                    }
+                }
+                mono_mul_into(cur_mono, tmp_mono, scratch)?;
+                let mut cp = Number::from(1);
+                if rem > 0 {
+                    let mut bc = (*c).clone();
+                    let mut e = rem;
+                    while e > 0 {
+                        if e & 1 == 1 {
+                            cp = cp.mul(&bc);
+                        }
+                        e >>= 1;
+                        if e > 0 {
+                            bc = bc.mul(&bc);
+                        }
+                    }
+                }
+                let multinom =
+                    Number::rat(num_rational::BigRational::from_integer(mult_num.clone()));
+                let term_c = cur_coeff.mul(&cp).mul(&multinom);
+                if term_c.is_zero() {
+                    return Some(());
+                }
+                if let Some(slot) = map.get_mut(scratch) {
+                    let sum = slot.add(&term_c);
+                    if sum.is_zero() {
+                        map.remove(scratch);
+                    } else {
+                        *slot = sum;
+                    }
+                } else {
+                    map.insert(scratch.clone(), term_c);
+                    if map.len() > cap {
+                        return None;
+                    }
+                }
+                return Some(());
+            }
+            let (m, c) = items[idx];
+            let mut next_mult = mult_num.clone();
+            let mut next_cp = Number::from(1);
+            let mut next_mono = cur_mono.clone();
+            for e_i in 0..=rem {
+                if e_i > 0 {
+                    // next_mult = next_mult * (rem - e_i + 1) / e_i
+                    next_mult = (next_mult * u64::from(rem - e_i + 1)) / u64::from(e_i);
+                    next_cp = next_cp.mul(c);
+                    mono_mul_into(&next_mono, m, scratch)?;
+                    std::mem::swap(&mut next_mono, scratch);
+                }
+                let next_coeff = cur_coeff.mul(&next_cp);
+                expand_rec(
+                    idx + 1,
+                    rem - e_i,
+                    items,
+                    &next_mono,
+                    &next_coeff,
+                    &next_mult,
+                    map,
+                    scratch,
+                    tmp_mono,
+                    cap,
+                )?;
+            }
+            Some(())
+        }
+
+        let one = num_bigint::BigInt::from(1);
+        let empty = Vec::new();
+        expand_rec(
+            0,
+            exponent,
+            &items,
+            &empty,
+            &Number::from(1),
+            &one,
+            &mut map,
+            &mut scratch,
+            &mut tmp_mono,
+            cap,
+        )?;
+        Some(Self {
+            terms: map.into_iter().collect(),
+        })
     }
 
     /// The leading term in the lexicographic order of the generators.
@@ -412,15 +647,19 @@ impl Poly {
         let (lead_mono, inverse) = (lead_mono.clone(), lead_coeff.recip()?);
         let mut quotient = Self::zero();
         let mut rest = self.clone();
+        let mut scratch = Vec::new();
         for _ in 0..cap {
             let Some((mono, coeff)) = rest.leading() else {
                 return Some(quotient);
             };
             let factor = mono_div(mono, &lead_mono)?;
             let c = coeff.mul(&inverse);
-            let term = Self::monomial(factor, c);
-            rest = rest.sub(&term.mul(d, cap.saturating_mul(4))?);
-            quotient = quotient.add(&term);
+            for (dm, dc) in &d.terms {
+                mono_mul_into(&factor, dm, &mut scratch)?;
+                let prod = c.mul(dc);
+                rest.sub_term(&scratch, &prod);
+            }
+            quotient.add_term(factor, Cow::Owned(c));
         }
         rest.is_zero().then_some(quotient)
     }
@@ -582,8 +821,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            terms: 20_000,
-            exponent: 256,
+            terms: 50_000,
+            exponent: 512,
         }
     }
 }

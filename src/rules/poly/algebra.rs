@@ -857,7 +857,7 @@ fn sturm_term(
 // ---------------------------------------------------------------------------
 // Resultants
 
-const CAP: usize = 200_000;
+const CAP: usize = 400_000;
 
 fn bareiss_row(
     row: &mut [Poly],

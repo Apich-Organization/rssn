@@ -59,6 +59,10 @@ pub trait Coeff: Clone + PartialEq + std::fmt::Debug {
         &self,
         tower: &super::tower::Tower,
     ) -> Self;
+    /// Whether the coefficient has grown beyond safe exact-arithmetic bounds.
+    fn exceeds_size_limit(&self) -> bool {
+        false
+    }
 }
 
 impl Coeff for Q {
@@ -550,6 +554,20 @@ impl Coeff for Elem {
 
     fn from_q(value: &Q) -> Self {
         Self::Const(value.clone())
+    }
+
+    fn exceeds_size_limit(&self) -> bool {
+        const MAX_BITS: u64 = 4_096;
+        const MAX_POLY_LEN: usize = 256;
+        match self {
+            | Self::Const(q) => q.numer().bits() > MAX_BITS || q.denom().bits() > MAX_BITS,
+            | Self::Ext(e) => {
+                e.num.len() > MAX_POLY_LEN
+                    || e.den.len() > MAX_POLY_LEN
+                    || e.num.iter().any(Coeff::exceeds_size_limit)
+                    || e.den.iter().any(Coeff::exceeds_size_limit)
+            },
+        }
     }
 
     fn as_q(&self) -> Option<Q> {

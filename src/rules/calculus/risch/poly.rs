@@ -124,7 +124,7 @@ pub fn divrem<F: Coeff>(
         }
         // Exact division must cancel its leading term. In particular,
         // bounded coefficient fields may signal unfinished arithmetic.
-        if r.len() >= d + b.len() {
+        if r.len() >= d + b.len() || r.iter().any(Coeff::exceeds_size_limit) {
             return None;
         }
         if d == 0 {
@@ -157,6 +157,12 @@ pub fn inverse_mod<F: Coeff>(
     let mut lcoef = Vec::new();
     let mut rcoef = vec![F::one()];
     while !right.is_empty() {
+        crate::cancellation::checkpoint().ok()?;
+        if right.iter().any(Coeff::exceeds_size_limit)
+            || rcoef.iter().any(Coeff::exceeds_size_limit)
+        {
+            return None;
+        }
         if let [unit] = right.as_slice() {
             let inverse = scale(&rcoef, &unit.inv()?);
             return Some(divrem(&inverse, modulus)?.1);
@@ -251,6 +257,9 @@ pub(super) fn checked_gcd<F: Coeff>(
     }
     let mut guard = 0;
     while !y.is_empty() {
+        if x.iter().any(Coeff::exceeds_size_limit) || y.iter().any(Coeff::exceeds_size_limit) {
+            return None;
+        }
         guard += 1;
         if guard > 2048 {
             return None;

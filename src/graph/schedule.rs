@@ -96,17 +96,17 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            max_iterations: 24,
-            max_nodes: 20_000,
-            match_limit: 1_000,
+            max_iterations: 48,
+            max_nodes: 64_000,
+            match_limit: 4_000,
             ban_length: 2,
-            reduce_rounds: 32,
-            window_cells: 256,
-            window_steps: 512,
+            reduce_rounds: 64,
+            window_cells: 512,
+            window_steps: 1_024,
             beam_width: 0,
-            beam_depth: 3,
-            match_fuel: 200_000,
-            patience: 3,
+            beam_depth: 4,
+            match_fuel: 500_000,
+            patience: 4,
             time_limit: None,
         }
     }
@@ -698,6 +698,12 @@ struct TierIndex {
     by_op: [super::id::FastMap<OpId, Vec<u32>>; 3],
     /// Operators of the kernel at each rule index (empty for rewrites).
     kernel_ops: Vec<KernelOps>,
+    /// Pre-grouped normalizing rewrite indices by trigger operator.
+    normalizing_by_op: Vec<(OpId, Vec<usize>)>,
+    /// Stable index id for normalizing rewrites.
+    normalizing_id: u64,
+    /// Indices of exploring rewrites in `program.rules`.
+    exploring_indices: Vec<usize>,
 }
 
 impl TierIndex {
@@ -771,12 +777,34 @@ impl TierIndex {
                 }
             }
         }
+        let mut norm_map: super::id::FastMap<OpId, Vec<usize>> = super::id::FastMap::default();
+        let mut exploring_indices = Vec::new();
+        for (idx, rule) in rules.iter().enumerate() {
+            if let Action::Rewrite(rw) = &rule.action {
+                match rule.tier {
+                    | Tier::Normalize => {
+                        norm_map.entry(rw.trigger()).or_default().push(idx);
+                    },
+                    | Tier::Explore => {
+                        exploring_indices.push(idx);
+                    },
+                    | Tier::Reduce => {},
+                }
+            }
+        }
+        let normalizing_by_op: Vec<(OpId, Vec<usize>)> = norm_map.into_iter().collect();
+        static NEXT_NORM_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1_000_000);
+        let normalizing_id = NEXT_NORM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             rules: rules.len(),
             tiers,
             always,
             by_op,
             kernel_ops,
+            normalizing_by_op,
+            normalizing_id,
+            exploring_indices,
         }
     }
 
@@ -1003,12 +1031,34 @@ impl Engine {
         let mut seen: super::id::FastMap<NodeId, u64> = super::id::FastMap::default();
         let mut reachability = RunReachability::default();
         let mut tier_ws = TierWorkspace::default();
-        let normalizing: Vec<&Rewrite> = self.rewrites_of(Tier::Normalize);
+        let tier_idx = self.tier_index();
         let passes: Vec<&dyn WindowPass> = self.program.passes.iter().map(|p| &**p).collect();
-        let normalizing_index = (!normalizing.is_empty() || !passes.is_empty())
-            .then(|| RewriteIndex::new(&normalizing));
+        let normalizing: Vec<&Rewrite> = self.rewrites_of(Tier::Normalize);
+        let normalizing_index = (!tier_idx.normalizing_by_op.is_empty() || !passes.is_empty())
+            .then(|| {
+                RewriteIndex::from_precomputed(
+                    &self.program.rules,
+                    &tier_idx.normalizing_by_op,
+                    tier_idx.normalizing_id,
+                    |r| {
+                        match &r.action {
+                            | Action::Rewrite(rw) => Some(rw),
+                            | _ => None,
+                        }
+                    },
+                )
+            });
         let exploring: Vec<&Rewrite> = if budget.beam_width > 0 && normalizing_index.is_some() {
-            self.rewrites_of(Tier::Explore)
+            tier_idx
+                .exploring_indices
+                .iter()
+                .filter_map(|&idx| {
+                    match &self.program.rules.get(idx)?.action {
+                        | Action::Rewrite(rw) => Some(rw),
+                        | _ => None,
+                    }
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -1060,6 +1110,13 @@ impl Engine {
                 if !changed {
                     break;
                 }
+            }
+            if !env.numeric
+                && !roots.is_empty()
+                && roots.iter().all(|&r| graph.pinned(graph.find(r)).is_some())
+            {
+                stop = Stop::Saturated;
+                break 'run;
             }
 
             if crate::cancellation::is_cancelled() {
@@ -1787,6 +1844,7 @@ fn propagate_props(
     let mut to_true = Vec::new();
     let mut to_false = Vec::new();
     let mut to_union = Vec::new();
+    let mut to_assume: Vec<(super::id::SymbolId, super::facts::Facts)> = Vec::new();
 
     for &class in classes {
         let Some(rep) = graph.enodes(class).next() else {
@@ -1816,6 +1874,26 @@ fn propagate_props(
                 } else if is_false_class && !graph.is_true(kids[0]) {
                     to_true.push(kids[0]);
                 }
+            } else if is_true_class && kids.len() == 2 {
+                let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
+                if rhs_zero && let Some(sym) = graph.symbol_of(kids[0]) {
+                    let fact = if Some(op) == gt_op {
+                        Some(super::facts::Facts::POSITIVE)
+                    } else if Some(op) == lt_op {
+                        Some(super::facts::Facts::NEGATIVE)
+                    } else if Some(op) == ge_op {
+                        Some(super::facts::Facts::NONNEGATIVE)
+                    } else if Some(op) == ne_op {
+                        Some(super::facts::Facts::NONZERO)
+                    } else {
+                        None
+                    };
+                    if let Some(f) = fact
+                        && !graph.facts(kids[0]).has(f)
+                    {
+                        to_assume.push((sym, f));
+                    }
+                }
             } else if !is_true_class && kids.len() == 2 {
                 let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
                 if rhs_zero {
@@ -1840,6 +1918,10 @@ fn propagate_props(
     }
     for n in to_false {
         changed |= graph.assert_prop_false(n);
+    }
+    for (sym, fact) in to_assume {
+        graph.assume(sym, fact);
+        changed = true;
     }
     changed
 }

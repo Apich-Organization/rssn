@@ -1140,12 +1140,67 @@ impl Session {
         let mut inner = self.inner.borrow_mut();
         let unknown = || ComputeError::UnknownOperator(op.to_owned());
         let id = inner.graph.ops().lookup(op).ok_or_else(unknown)?;
-        let nodes: Vec<NodeId> = args.iter().map(|t| t.node).collect();
-        inner
-            .graph
-            .try_node(id, &nodes)
-            .map(|n| self.term(n))
-            .ok_or_else(unknown)
+        let mut stack = [NodeId::NONE; 8];
+        if args.len() <= 8 {
+            for (slot, t) in stack[..args.len()].iter_mut().zip(args) {
+                *slot = t.node;
+            }
+            inner
+                .graph
+                .try_node(id, &stack[..args.len()])
+                .map(|n| self.term(n))
+                .ok_or_else(unknown)
+        } else {
+            let nodes: Vec<NodeId> = args.iter().map(|t| t.node).collect();
+            inner
+                .graph
+                .try_node(id, &nodes)
+                .map(|n| self.term(n))
+                .ok_or_else(unknown)
+        }
+    }
+
+    /// Applies the operator named `op` to raw term handles, avoiding
+    /// intermediate `Vec` allocations on normal arities (`<= 8`).
+    pub(crate) fn call_ids(
+        &self,
+        op: &str,
+        ids: &[u32],
+    ) -> Result<u32, ComputeError> {
+        let mut inner = self.inner.borrow_mut();
+        let unknown = || ComputeError::UnknownOperator(op.to_owned());
+        let id = inner.graph.ops().lookup(op).ok_or_else(unknown)?;
+        let mut stack = [NodeId::NONE; 8];
+        if ids.len() <= 8 {
+            let graph_len = inner.graph.len();
+            for (slot, &raw) in stack[..ids.len()].iter_mut().zip(ids) {
+                let node = NodeId::from_raw(raw);
+                if node.index() >= graph_len {
+                    return Err(ComputeError::UnknownOperator("invalid term".to_owned()));
+                }
+                *slot = node;
+            }
+            inner
+                .graph
+                .try_node(id, &stack[..ids.len()])
+                .map(|n| self.term(n).id())
+                .ok_or_else(unknown)
+        } else {
+            let graph_len = inner.graph.len();
+            let mut nodes = Vec::with_capacity(ids.len());
+            for &raw in ids {
+                let node = NodeId::from_raw(raw);
+                if node.index() >= graph_len {
+                    return Err(ComputeError::UnknownOperator("invalid term".to_owned()));
+                }
+                nodes.push(node);
+            }
+            inner
+                .graph
+                .try_node(id, &nodes)
+                .map(|n| self.term(n).id())
+                .ok_or_else(unknown)
+        }
     }
 
     /// Interpret a concrete term in the exact-real theory. A typed caller
@@ -2440,6 +2495,21 @@ impl<'s> Term<'s> {
             env.bind(inner.graph.interner_mut().symbol(name), *value);
         }
         inner.graph.eval(self.node, &env)
+    }
+
+    /// Evaluates the term numerically at complex bindings, without running rules.
+    #[must_use]
+    pub fn eval_complex(
+        self,
+        bindings: &[(&str, num_complex::Complex64)],
+    ) -> Option<num_complex::Complex64> {
+        let mut inner = self.session.inner.borrow_mut();
+        let mut map = std::collections::HashMap::with_capacity(bindings.len());
+        for (name, value) in bindings {
+            let sym = inner.graph.interner_mut().symbol(name);
+            map.insert(sym, *value);
+        }
+        inner.graph.eval_complex(self.node, &map)
     }
 
     /// Interprets an exact predicate at finite binary64 bindings without

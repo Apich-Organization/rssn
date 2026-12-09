@@ -1767,39 +1767,17 @@ fn collect_links(
     if let Some((heap_addr, btree_addr)) = dense {
         let mut records = Vec::new();
         walk_v2_btree(reader, btree_addr, &mut records)?;
-        let debug = std::env::var_os("RSSN_H5_DEBUG").is_some();
-        if debug {
-            eprintln!(
-                "dense group: {} records, heap {heap_addr:#x}",
-                records.len()
-            );
-        }
         for id in records {
             let bytes = fractal_heap_object(reader, heap_addr, &id)?;
             match parse_link_message(reader, &bytes)? {
                 | Some(link) => links.push(link),
                 | None => {
-                    if debug {
-                        eprintln!(
-                            "dropped link id {} bytes {}",
-                            hex_encode(&id),
-                            hex_encode(&bytes)
-                        );
-                    }
+                    let _ = (&id, &bytes);
                 },
             }
         }
     }
     Ok(links)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut hex = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
 }
 
 /// A fractal heap header (`FRHP`).
@@ -3106,16 +3084,11 @@ fn walk_object(
     if let Some((heap_addr, btree_addr)) = dense_attributes {
         let mut records = Vec::new();
         walk_v2_btree(reader, btree_addr, &mut records)?;
-        let debug = std::env::var_os("RSSN_H5_DEBUG").is_some();
         for id in records {
             let bytes = fractal_heap_object(reader, heap_addr, &id)?;
             match parse_attribute(reader, &bytes) {
                 | Ok(attribute) => attributes.push(attribute),
-                | Err(error) => {
-                    if debug {
-                        eprintln!("dropped attribute at {path}: {error}");
-                    }
-                },
+                | Err(_) => {},
             }
         }
     }

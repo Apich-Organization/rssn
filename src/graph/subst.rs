@@ -80,6 +80,107 @@ impl Graph {
         Some(self.substitute(body, parameter, point))
     }
 
+    /// Replace free occurrences of multiple symbols simultaneously in one
+    /// DAG-memoized pass (`O(V + E)`).
+    pub fn substitute_many(
+        &mut self,
+        term: NodeId,
+        pairs: &[(NodeId, NodeId)],
+    ) -> NodeId {
+        if pairs.is_empty() {
+            return term;
+        }
+        if pairs.len() == 1 {
+            return self.substitute(term, pairs[0].0, pairs[0].1);
+        }
+        let mut sym_map: FastMap<SymbolId, NodeId> = FastMap::default();
+        let mut node_map: FastMap<NodeId, NodeId> = FastMap::default();
+        for &(from, to) in pairs {
+            if from == to || to.is_none() {
+                continue;
+            }
+            if let Some(sym) = self.as_symbol(from) {
+                sym_map.insert(sym, to);
+            } else {
+                node_map.insert(from, to);
+            }
+        }
+        if sym_map.is_empty() && node_map.is_empty() {
+            return term;
+        }
+        let mut done: FastMap<NodeId, NodeId> = FastMap::default();
+        let mut stack = vec![Visit::Descend(term)];
+        while let Some(visit) = stack.pop() {
+            match visit {
+                | Visit::Build {
+                    node,
+                    children,
+                    protected,
+                } => {
+                    let rewritten = children
+                        .iter()
+                        .zip(protected)
+                        .map(|(&child, prot)| {
+                            if prot {
+                                child
+                            } else {
+                                done.get(&child).copied().unwrap_or(child)
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let next = if rewritten == self.children(node) {
+                        node
+                    } else {
+                        self.try_node(self.op(node), &rewritten).unwrap_or(node)
+                    };
+                    done.insert(node, next);
+                },
+                | Visit::Descend(node) => {
+                    if done.contains_key(&node) {
+                        continue;
+                    }
+                    if let Some(&to) = node_map.get(&node) {
+                        done.insert(node, to);
+                        continue;
+                    }
+                    if let Some(sym) = self.as_symbol(node)
+                        && let Some(&to) = sym_map.get(&sym)
+                    {
+                        done.insert(node, to);
+                        continue;
+                    }
+                    let children = self.children(node).to_vec();
+                    if children.is_empty() {
+                        done.insert(node, node);
+                        continue;
+                    }
+                    let mut protected = vec![false; children.len()];
+                    if let Some(binder) = self.ops().get(self.op(node)).binder
+                        && let Some(&declaration) = children.get(usize::from(binder.var))
+                        && let Some(bound) = self.as_symbol(declaration)
+                        && sym_map.contains_key(&bound)
+                    {
+                        let slot = usize::from(binder.var);
+                        for (index, protect) in protected.iter_mut().enumerate() {
+                            *protect = index == slot || in_scope(index, binder.scope);
+                        }
+                    }
+                    stack.push(Visit::Build {
+                        node,
+                        children: children.clone(),
+                        protected: protected.clone(),
+                    });
+                    for (child, prot) in children.into_iter().zip(protected) {
+                        if !prot && !done.contains_key(&child) {
+                            stack.push(Visit::Descend(child));
+                        }
+                    }
+                },
+            }
+        }
+        done.get(&term).copied().unwrap_or(term)
+    }
+
     /// Replace free occurrences of a symbol, renaming binders that would
     /// capture a free variable of the replacement.
     pub fn substitute(

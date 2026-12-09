@@ -459,7 +459,7 @@ fn rational(
     graph.num(Number::rat(value))
 }
 
-const MAX_DEPTH: usize = 8;
+const MAX_DEPTH: usize = 12;
 
 thread_local! {
     static GENERAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

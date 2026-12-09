@@ -278,6 +278,38 @@ impl Expander<'_, '_> {
         self.one()
     }
 
+    fn fractional_power(
+        &mut self,
+        s: &Series,
+        e: &Number,
+    ) -> Option<Series> {
+        let s = self.normalise(s.clone());
+        let v_times_e = Number::from(s.valuation).mul(e);
+        let shift = v_times_e.to_i64()?;
+        let lead = *s.coefficients.first()?;
+        let inv_lead = self.reciprocal(lead)?;
+        let ratio = Series {
+            valuation: 0,
+            coefficients: s
+                .coefficients
+                .iter()
+                .map(|&c| self.mul(c, inv_lead))
+                .collect(),
+        };
+        let (_, u) = self.split_constant(&ratio)?;
+        let mut body = self.compose(&Weights::Binomial(e.clone()), &u);
+        let e_node = self.num(e.clone());
+        let lead_power = self.cx.graph.node(core::POW, &[lead, e_node]);
+        body.coefficients = body
+            .coefficients
+            .iter()
+            .map(|&c| self.mul(lead_power, c))
+            .collect();
+        body.valuation += shift;
+        body.coefficients.truncate(self.length(body.valuation));
+        Some(body)
+    }
+
     /// Evaluates an elementary series in an argument of positive valuation.
     fn compose(
         &mut self,
@@ -557,38 +589,14 @@ impl Expander<'_, '_> {
             if let Some(n) = e.to_i64() {
                 return self.integer_power(&s, n);
             }
-            // Non-integer exponent: c0^e t^(v e) (1 + u)^e.
-            let s = self.normalise(s);
-            let v_times_e = Number::from(s.valuation).mul(&e);
-            let shift = v_times_e.to_i64()?;
-            let lead = *s.coefficients.first()?;
-            let inv_lead = self.reciprocal(lead)?;
-            let ratio = Series {
-                valuation: 0,
-                coefficients: s
-                    .coefficients
-                    .iter()
-                    .map(|&c| self.mul(c, inv_lead))
-                    .collect(),
-            };
-            let (_, u) = self.split_constant(&ratio)?;
-            let mut body = self.compose(&Weights::Binomial(e.clone()), &u);
-            let e_node = self.num(e);
-            let lead_power = self.cx.graph.node(core::POW, &[lead, e_node]);
-            body.coefficients = body
-                .coefficients
-                .iter()
-                .map(|&c| self.mul(lead_power, c))
-                .collect();
-            body.valuation += shift;
-            body.coefficients.truncate(self.length(body.valuation));
-            return Some(body);
+            return self.fractional_power(&s, &e);
         }
         let &[arg] = children.as_slice() else {
             return None;
         };
         let name = self.cx.graph.ops().get(op).name.to_string();
-        let s = self.expand(arg)?;
+        let expanded_arg = self.expand(arg)?;
+        let s = self.normalise(expanded_arg);
         match name.as_str() {
             | "exp" => {
                 let (c0, u) = self.split_constant(&s)?;
@@ -597,7 +605,6 @@ impl Expander<'_, '_> {
                 Some(self.scaled(&body, factor))
             },
             | "ln" => {
-                let s = self.normalise(s);
                 if s.valuation != 0 {
                     return None;
                 }
@@ -614,8 +621,12 @@ impl Expander<'_, '_> {
                 let (_, u) = self.split_constant(&ratio)?;
                 let body = self.compose(&Weights::Log1p, &u);
                 let log_lead = self.function_of("ln", lead)?;
-                let constant = Series::constant(log_lead);
-                Some(self.sum(&constant, &body))
+                if self.is_zero(log_lead) {
+                    Some(body)
+                } else {
+                    let constant = Series::constant(log_lead);
+                    Some(self.sum(&constant, &body))
+                }
             },
             | "sin" | "cos" | "sinh" | "cosh" => {
                 let hyperbolic = name.ends_with('h');
@@ -661,18 +672,72 @@ impl Expander<'_, '_> {
                 let inverse = self.inverse(&bottom)?;
                 Some(self.product(&top, &inverse))
             },
-            | "atan" | "asin" | "atanh" | "asinh" => {
+            | "sec" | "csc" | "cot" => {
+                let base_name = match name.as_str() {
+                    | "sec" => "cos",
+                    | "csc" => "sin",
+                    | _ => "tan",
+                };
+                let base_term = self.function_of(base_name, arg)?;
+                let base_series = self.expand(base_term)?;
+                self.inverse(&base_series)
+            },
+            | "atan" | "asin" | "acos" | "atanh" | "asinh" => {
                 let (c0, u) = self.split_constant(&s)?;
-                if !self.is_zero(c0) {
+                if self.is_zero(c0) && name != "acos" {
+                    let kind = match name.as_str() {
+                        | "atan" => Weights::Atan,
+                        | "asin" => Weights::Asin,
+                        | "atanh" => Weights::Atanh,
+                        | _ => Weights::Asinh,
+                    };
+                    return Some(self.compose(&kind, &u));
+                }
+                // General case: integrate f'(s) = s' * d/ds f(s)
+                if s.valuation < 0 {
                     return None;
                 }
-                let kind = match name.as_str() {
-                    | "atan" => Weights::Atan,
-                    | "asin" => Weights::Asin,
-                    | "atanh" => Weights::Atanh,
-                    | _ => Weights::Asinh,
+                let ds = self.deriv_series(&s);
+                let s2 = self.product(&s, &s);
+                let one = Series::constant(self.num(Number::from(1)));
+                let deriv = match name.as_str() {
+                    | "atan" => {
+                        let denom = self.sum(&one, &s2);
+                        let inv = self.inverse(&denom)?;
+                        self.product(&ds, &inv)
+                    },
+                    | "atanh" => {
+                        let neg_one = self.num(Number::from(-1));
+                        let neg_s2 = self.scaled(&s2, neg_one);
+                        let denom = self.sum(&one, &neg_s2);
+                        let inv = self.inverse(&denom)?;
+                        self.product(&ds, &inv)
+                    },
+                    | "asin" | "acos" => {
+                        let neg_one = self.num(Number::from(-1));
+                        let neg_s2 = self.scaled(&s2, neg_one);
+                        let inner = self.sum(&one, &neg_s2);
+                        let half = Number::fraction(1, 2)?;
+                        let sq = self.fractional_power(&inner, &half)?;
+                        let inv = self.inverse(&sq)?;
+                        let p = self.product(&ds, &inv);
+                        if name == "acos" {
+                            self.scaled(&p, neg_one)
+                        } else {
+                            p
+                        }
+                    },
+                    | "asinh" => {
+                        let inner = self.sum(&one, &s2);
+                        let half = Number::fraction(1, 2)?;
+                        let sq = self.fractional_power(&inner, &half)?;
+                        let inv = self.inverse(&sq)?;
+                        self.product(&ds, &inv)
+                    },
+                    | _ => return None,
                 };
-                Some(self.compose(&kind, &u))
+                let f0 = self.function_of(name.as_str(), c0)?;
+                self.integrate_series(&deriv, f0)
             },
             | "sqrt" => {
                 let half = self.num(Number::fraction(1, 2)?);
@@ -681,6 +746,58 @@ impl Expander<'_, '_> {
             },
             | _ => None,
         }
+    }
+
+    fn deriv_series(
+        &mut self,
+        s: &Series,
+    ) -> Series {
+        let s = self.normalise(s.clone());
+        let mut out = Vec::new();
+        let mut val = s.valuation;
+        for (i, &c) in s.coefficients.iter().enumerate() {
+            let p = val + i64::try_from(i).unwrap_or(0);
+            if p == 0 {
+                if i == 0 {
+                    val += 1;
+                    continue;
+                }
+                out.push(self.zero());
+            } else {
+                out.push(self.scale(c, &Number::from(p)));
+            }
+        }
+        Series {
+            valuation: val - 1,
+            coefficients: out,
+        }
+    }
+
+    fn integrate_series(
+        &mut self,
+        s: &Series,
+        constant: NodeId,
+    ) -> Option<Series> {
+        let s = self.normalise(s.clone());
+        if s.valuation < 0 {
+            return None;
+        }
+        let shift = usize::try_from(s.valuation).ok()?;
+        let length = self.length(0);
+        let mut out = vec![self.zero(); length];
+        out[0] = constant;
+        for (i, &c) in s.coefficients.iter().enumerate() {
+            let deg = shift + i + 1;
+            if deg >= length {
+                break;
+            }
+            let inv = Number::fraction(1, i64::try_from(deg).ok()?)?;
+            out[deg] = self.scale(c, &inv);
+        }
+        Some(Series {
+            valuation: 0,
+            coefficients: out,
+        })
     }
 
     fn scaled(

@@ -343,7 +343,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     use crate::kernels::special_complex_ext;
 
     // name, arity, semantics, what is known of the value for real arguments
-    let functions: [(&str, u8, EvalFn, Facts); 56] = [
+    let functions: [(&str, u8, EvalFn, Facts); 59] = [
         (
             "gamma",
             1,
@@ -669,6 +669,69 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             |a| {
                 match a {
                     | [z, s, order] => ext::lerch(*z, *s, *order),
+                    | _ => f64::NAN,
+                }
+            },
+            Facts::NONE,
+        ),
+        (
+            "elliptic_f",
+            2,
+            |a| {
+                match a {
+                    | [phi, m] => {
+                        let res = special_complex_ext::elliptic_modular::elliptic_f_complex(
+                            num_complex::Complex64::new(*phi, 0.0),
+                            num_complex::Complex64::new(*m, 0.0),
+                        );
+                        if res.im.abs() < 1e-12 {
+                            res.re
+                        } else {
+                            f64::NAN
+                        }
+                    },
+                    | _ => f64::NAN,
+                }
+            },
+            Facts::NONE,
+        ),
+        (
+            "elliptic_e",
+            2,
+            |a| {
+                match a {
+                    | [phi, m] => {
+                        let res = special_complex_ext::elliptic_modular::elliptic_e_inc_complex(
+                            num_complex::Complex64::new(*phi, 0.0),
+                            num_complex::Complex64::new(*m, 0.0),
+                        );
+                        if res.im.abs() < 1e-12 {
+                            res.re
+                        } else {
+                            f64::NAN
+                        }
+                    },
+                    | _ => f64::NAN,
+                }
+            },
+            Facts::NONE,
+        ),
+        (
+            "gamma_inc",
+            2,
+            |a| {
+                match a {
+                    | [s, z] => {
+                        let res = special_complex_ext::gamma_beta::upper_incomplete_gamma_complex(
+                            num_complex::Complex64::new(*s, 0.0),
+                            num_complex::Complex64::new(*z, 0.0),
+                        );
+                        if res.im.abs() < 1e-12 {
+                            res.re
+                        } else {
+                            f64::NAN
+                        }
+                    },
                     | _ => f64::NAN,
                 }
             },
@@ -1185,6 +1248,37 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
                 ))
             }),
         ),
+        (
+            "elliptic_f",
+            crate::graph::ComplexEval(|a| {
+                Some(special_complex_ext::elliptic_modular::elliptic_f_complex(
+                    *a.first()?,
+                    *a.get(1)?,
+                ))
+            }),
+        ),
+        (
+            "elliptic_e",
+            crate::graph::ComplexEval(|a| {
+                Some(
+                    special_complex_ext::elliptic_modular::elliptic_e_inc_complex(
+                        *a.first()?,
+                        *a.get(1)?,
+                    ),
+                )
+            }),
+        ),
+        (
+            "gamma_inc",
+            crate::graph::ComplexEval(|a| {
+                Some(
+                    special_complex_ext::gamma_beta::upper_incomplete_gamma_complex(
+                        *a.first()?,
+                        *a.get(1)?,
+                    ),
+                )
+            }),
+        ),
     ] {
         if let Some(op) = op_named(name) {
             i.graph().ops_mut().set_attr(op, eval);
@@ -1286,10 +1380,16 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     partials(i, "ci", &["cos(?a)/?a"])?;
     partials(i, "shi", &["sinh(?a)/?a"])?;
     partials(i, "chi", &["cosh(?a)/?a"])?;
+    partials(i, "polylog", &["", "polylog(?a - 1, ?b) / ?b"])?;
+    partials(i, "elliptic_f", &["1 / sqrt(1 - ?b * sin(?a)^2)", ""])?;
+    partials(i, "elliptic_e", &["sqrt(1 - ?b * sin(?a)^2)", ""])?;
+    partials(i, "gamma_inc", &["", "-?b^(?a - 1) * exp(-?b)"])?;
     at_infinity(i, "si", Some("pi/2"), Some("-pi/2"))?;
     at_infinity(i, "ci", Some("0"), None)?;
     integral_rule(i, exponential_integral_family);
     integral_rule(i, power_over_log);
+    integral_rule(i, dilog_integral);
+    integral_rule(i, log_power_gamma_inc);
 
     let families = [
         ("legendre", Family::Legendre),
@@ -2392,11 +2492,24 @@ fn gaussian_integral(
         graph.ops().lookup("erf")?,
         graph.ops().lookup("pi")?,
     );
-    let factors = if graph.op(f) == core::MUL {
+    let raw_factors = if graph.op(f) == core::MUL {
         graph.children(f).to_vec()
     } else {
         vec![f]
     };
+    let mut factors = Vec::with_capacity(raw_factors.len());
+    for rf in raw_factors {
+        if graph.op(rf) == core::POW
+            && let &[inner, exp] = graph.children(rf)
+            && graph.op(inner) == core::MUL
+        {
+            for &sub in &graph.children(inner).to_vec() {
+                factors.push(graph.node(core::POW, &[sub, exp]));
+            }
+        } else {
+            factors.push(rf);
+        }
+    }
     let mut n: u32 = 0;
     let mut exponent = None;
     for factor in factors {
@@ -2534,9 +2647,32 @@ fn proportional(
     Some(to_term(graph, &gens, coefficients.get(1)?))
 }
 
-/// `∫ K(a x) / x^n dx` for `K` in exp, sin, cos, sinh, cosh and `n >= 1`:
-/// `Ei`, `Si`, `Ci`, `Shi`, `Chi` for `n = 1`, and
-/// `∫ K(ax)/x^n = -K(ax)/((n-1) x^(n-1)) + a/(n-1) ∫ K'(ax)/x^(n-1)` above.
+/// Extracts `(a, b)` such that `expr = a*x + b` with `a, b` independent of `x`.
+fn linear_in(
+    cx: &mut KernelCx<'_>,
+    expr: NodeId,
+    x: NodeId,
+) -> Option<(NodeId, NodeId)> {
+    let symbol = cx.graph.symbol_of(x)?;
+    let diff_op = cx.graph.ops().lookup("diff")?;
+    let diff_node = cx.graph.node(diff_op, &[expr, x]);
+    let a = cx.simplify(diff_node);
+    if depends(cx.graph, a, symbol) || cx.is_zero(a) {
+        return None;
+    }
+    let ax = cx.graph.node(core::MUL, &[a, x]);
+    let minus_one = cx.graph.int(-1);
+    let neg_ax = cx.graph.node(core::MUL, &[minus_one, ax]);
+    let b_raw = cx.graph.node(core::ADD, &[expr, neg_ax]);
+    let b = cx.simplify(b_raw);
+    if depends(cx.graph, b, symbol) {
+        return None;
+    }
+    Some((a, b))
+}
+
+/// `∫ K(c x + d) / (p x + q)^n dx` for `K` in exp, sin, cos, sinh, cosh and `n >= 1`:
+/// `Ei`, `Si`, `Ci`, `Shi`, `Chi` for `n = 1`, and reduction above.
 fn exponential_integral_family(
     cx: &mut KernelCx<'_>,
     f: NodeId,
@@ -2549,23 +2685,48 @@ fn exponential_integral_family(
         .iter()
         .map(|n| graph.ops().lookup(n))
         .collect::<Option<_>>()?;
-    let factors = if graph.op(f) == core::MUL {
+    let raw_factors = if graph.op(f) == core::MUL {
         graph.children(f).to_vec()
     } else {
         vec![f]
     };
+    let mut factors = Vec::with_capacity(raw_factors.len());
+    for rf in raw_factors {
+        if graph.op(rf) == core::POW
+            && let &[inner, exp] = graph.children(rf)
+            && graph.op(inner) == core::MUL
+        {
+            for &sub in &graph.children(inner).to_vec() {
+                factors.push(graph.node(core::POW, &[sub, exp]));
+            }
+        } else {
+            factors.push(rf);
+        }
+    }
     let mut constants = Vec::new();
     let mut n: Option<u32> = None;
+    let mut denom_base: Option<NodeId> = None;
     let mut kernel = None;
     for factor in factors {
         if !depends(graph, factor, symbol) {
             constants.push(factor);
         } else if let (true, &[base, e]) = (graph.op(factor) == core::POW, graph.children(factor)) {
-            if graph.symbol_of(base) != Some(symbol) || n.is_some() {
+            if graph.op(base) == kinds[0]
+                && let &[u] = graph.children(base)
+            {
+                if kernel.is_some() {
+                    return None;
+                }
+                let scaled = graph.node(core::MUL, &[e, u]);
+                kernel = Some((0, scaled));
+                continue;
+            }
+            if n.is_some() {
                 return None;
             }
             let e = integer(graph, e)?;
             n = Some((-e).to_u32().filter(|&k| k >= 1)?);
+            denom_base = Some(base);
         } else {
             let k = kinds.iter().position(|&op| op == graph.op(factor))?;
             if kernel.is_some() {
@@ -2577,37 +2738,202 @@ fn exponential_integral_family(
             kernel = Some((k, u));
         }
     }
-    let (n, (k, u)) = (n?, kernel?);
-    let a = proportional(graph, u, x)?;
-    // (kind, sign) of K' for exp, sin, cos, sinh, cosh.
-    let derivative = [(0, 1), (2, 1), (1, -1), (4, 1), (3, 1)];
-    let primitive = ["ei", "si", "ci", "shi", "chi"];
-    let build = |graph: &mut Graph, n: u32, k: usize| -> Option<NodeId> {
+    let (n, denom_base, (k, u)) = (n?, denom_base?, kernel?);
+    // Fast path: unshifted x^n and u = a*x
+    if graph.symbol_of(denom_base) == Some(symbol)
+        && let Some(a) = proportional(graph, u, x)
+    {
+        let derivative = [(0, 1), (2, 1), (1, -1), (4, 1), (3, 1)];
+        let primitive = ["ei", "si", "ci", "shi", "chi"];
         let mut terms: Vec<NodeId> = Vec::new();
         let mut weight = graph.int(1);
-        let (mut n, mut k) = (n, k);
-        while n > 1 {
-            let kernel_node = graph.node(kinds[k], &[u]);
-            let e = graph.int(1 - i64::from(n));
+        let (mut n_cur, mut k_cur) = (n, k);
+        while n_cur > 1 {
+            let kernel_node = graph.node(kinds[k_cur], &[u]);
+            let e = graph.int(1 - i64::from(n_cur));
             let power = graph.node(core::POW, &[x, e]);
-            let scale = graph.num(Number::fraction(-1, i64::from(n - 1))?);
+            let scale = graph.num(Number::fraction(-1, i64::from(n_cur - 1))?);
             terms.push(graph.node(core::MUL, &[weight, scale, kernel_node, power]));
             let step = graph.num(Number::fraction(
-                i64::from(derivative[k].1),
-                i64::from(n - 1),
+                i64::from(derivative[k_cur].1),
+                i64::from(n_cur - 1),
             )?);
             weight = graph.node(core::MUL, &[weight, step, a]);
-            k = derivative[k].0;
-            n -= 1;
+            k_cur = derivative[k_cur].0;
+            n_cur -= 1;
         }
-        let op = graph.ops().lookup(primitive[k])?;
+        let op = graph.ops().lookup(primitive[k_cur])?;
         let last = graph.node(op, &[u]);
         terms.push(graph.node(core::MUL, &[weight, last]));
-        Some(graph.node(core::ADD, &terms))
-    };
-    let body = build(graph, n, k)?;
+        let body = graph.node(core::ADD, &terms);
+        constants.push(body);
+        return Some(graph.node(core::MUL, &constants));
+    }
+
+    // Shifted path for exp(c*x + d) / (p*x + q)^n
+    if k != 0 {
+        return None;
+    }
+    let (p, q) = linear_in(cx, denom_base, x)?;
+    let (c, d) = linear_in(cx, u, x)?;
+    let graph = &mut *cx.graph;
+    let minus_one = graph.int(-1);
+    let inv_p = graph.node(core::POW, &[p, minus_one]);
+    let c_over_p = graph.node(core::MUL, &[c, inv_p]);
+    let cq_over_p = graph.node(core::MUL, &[c, q, inv_p]);
+    let neg_cq = graph.node(core::MUL, &[minus_one, cq_over_p]);
+    let shift_arg = graph.node(core::ADD, &[d, neg_cq]);
+    let exp_shift = graph.node(kinds[0], &[shift_arg]);
+    let scaled_u = graph.node(core::MUL, &[c_over_p, denom_base]);
+
+    let mut terms: Vec<NodeId> = Vec::new();
+    let mut weight = graph.int(1);
+    let mut n_cur = n;
+    while n_cur > 1 {
+        let kernel_node = graph.node(kinds[0], &[scaled_u]);
+        let e = graph.int(1 - i64::from(n_cur));
+        let power = graph.node(core::POW, &[denom_base, e]);
+        let scale = graph.num(Number::fraction(-1, i64::from(n_cur - 1))?);
+        terms.push(graph.node(core::MUL, &[weight, scale, kernel_node, power]));
+        let step = graph.num(Number::fraction(1, i64::from(n_cur - 1))?);
+        weight = graph.node(core::MUL, &[weight, step, c_over_p]);
+        n_cur -= 1;
+    }
+    let ei_op = graph.ops().lookup("ei")?;
+    let last = graph.node(ei_op, &[scaled_u]);
+    terms.push(graph.node(core::MUL, &[weight, last]));
+    let sum = graph.node(core::ADD, &terms);
+    let body = graph.node(core::MUL, &[exp_shift, inv_p, sum]);
     constants.push(body);
     Some(graph.node(core::MUL, &constants))
+}
+
+/// `∫ ln(a*x + b) / (p*x + q) dx` using `polylog(2, ...)`.
+fn dilog_integral(
+    cx: &mut KernelCx<'_>,
+    f: NodeId,
+    x: NodeId,
+) -> Option<NodeId> {
+    let symbol = cx.graph.symbol_of(x)?;
+    let ln_op = cx.graph.ops().lookup("ln")?;
+    let polylog_op = cx.graph.ops().lookup("polylog")?;
+    let factors = if cx.graph.op(f) == core::MUL {
+        cx.graph.children(f).to_vec()
+    } else {
+        vec![f]
+    };
+    let mut constants = Vec::new();
+    let mut log_arg: Option<NodeId> = None;
+    let mut denom_base: Option<NodeId> = None;
+    for factor in factors {
+        if !depends(cx.graph, factor, symbol) {
+            constants.push(factor);
+        } else if cx.graph.op(factor) == ln_op && log_arg.is_none() {
+            let &[arg] = cx.graph.children(factor) else {
+                return None;
+            };
+            log_arg = Some(arg);
+        } else if cx.graph.op(factor) == core::POW
+            && let &[base, e] = cx.graph.children(factor)
+            && integer(cx.graph, e) == Some(BigInt::from(-1))
+            && denom_base.is_none()
+        {
+            denom_base = Some(base);
+        } else {
+            return None;
+        }
+    }
+    let (log_arg, denom_base) = (log_arg?, denom_base?);
+    let (a, b) = linear_in(cx, log_arg, x)?;
+    let (p, q) = linear_in(cx, denom_base, x)?;
+    let minus_one = cx.graph.int(-1);
+    let inv_a = cx.graph.node(core::POW, &[a, minus_one]);
+    let big_a = cx.graph.node(core::MUL, &[p, inv_a]);
+    let pb_over_a = cx.graph.node(core::MUL, &[p, b, inv_a]);
+    let neg_pb = cx.graph.node(core::MUL, &[minus_one, pb_over_a]);
+    let big_b_raw = cx.graph.node(core::ADD, &[q, neg_pb]);
+    let big_b = cx.simplify(big_b_raw);
+
+    let inv_p = cx.graph.node(core::POW, &[p, minus_one]);
+    let ln_u = cx.graph.node(ln_op, &[log_arg]);
+    if cx.is_zero(big_b) {
+        let two = cx.graph.int(2);
+        let ln_sq = cx.graph.node(core::POW, &[ln_u, two]);
+        let half = cx.graph.num(Number::fraction(1, 2)?);
+        let body = cx.graph.node(core::MUL, &[half, inv_p, ln_sq]);
+        constants.push(body);
+        return Some(cx.graph.node(core::MUL, &constants));
+    }
+    let inv_b = cx.graph.node(core::POW, &[big_b, minus_one]);
+    let ratio = cx.graph.node(core::MUL, &[big_a, log_arg, inv_b]);
+    let one = cx.graph.int(1);
+    let one_plus_ratio = cx.graph.node(core::ADD, &[one, ratio]);
+    let ln_1p = cx.graph.node(ln_op, &[one_plus_ratio]);
+    let prod = cx.graph.node(core::MUL, &[ln_u, ln_1p]);
+    let neg_ratio = cx.graph.node(core::MUL, &[minus_one, ratio]);
+    let two = cx.graph.int(2);
+    let li2 = cx.graph.node(polylog_op, &[two, neg_ratio]);
+    let sum = cx.graph.node(core::ADD, &[prod, li2]);
+    let body = cx.graph.node(core::MUL, &[inv_p, sum]);
+    constants.push(body);
+    Some(cx.graph.node(core::MUL, &constants))
+}
+
+/// `∫ ln(a*x + b)^p dx` for symbolic or non-`-1` exponent `p` using `gamma_inc`.
+fn log_power_gamma_inc(
+    cx: &mut KernelCx<'_>,
+    f: NodeId,
+    x: NodeId,
+) -> Option<NodeId> {
+    let symbol = cx.graph.symbol_of(x)?;
+    let ln_op = cx.graph.ops().lookup("ln")?;
+    let gamma_inc_op = cx.graph.ops().lookup("gamma_inc")?;
+    let factors = if cx.graph.op(f) == core::MUL {
+        cx.graph.children(f).to_vec()
+    } else {
+        vec![f]
+    };
+    let mut constants = Vec::new();
+    let mut log_arg: Option<NodeId> = None;
+    let mut exponent: Option<NodeId> = None;
+    for factor in factors {
+        if !depends(cx.graph, factor, symbol) {
+            constants.push(factor);
+        } else if cx.graph.op(factor) == core::POW
+            && let &[base, e] = cx.graph.children(factor)
+            && cx.graph.op(base) == ln_op
+            && !depends(cx.graph, e, symbol)
+            && log_arg.is_none()
+        {
+            let &[arg] = cx.graph.children(base) else {
+                return None;
+            };
+            log_arg = Some(arg);
+            exponent = Some(e);
+        } else {
+            return None;
+        }
+    }
+    let (log_arg, p) = (log_arg?, exponent?);
+    let one = cx.graph.int(1);
+    let p_plus_1 = cx.graph.node(core::ADD, &[p, one]);
+    if cx.is_zero(p_plus_1) {
+        return None;
+    }
+    let (a, _b) = linear_in(cx, log_arg, x)?;
+    let minus_one = cx.graph.int(-1);
+    let inv_a = cx.graph.node(core::POW, &[a, minus_one]);
+    let ln_u = cx.graph.node(ln_op, &[log_arg]);
+    let neg_ln_u = cx.graph.node(core::MUL, &[minus_one, ln_u]);
+    let ln_p = cx.graph.node(core::POW, &[ln_u, p]);
+    let neg_p = cx.graph.node(core::MUL, &[minus_one, p]);
+    let neg_ln_neg_p = cx.graph.node(core::POW, &[neg_ln_u, neg_p]);
+    let g_inc = cx.graph.node(gamma_inc_op, &[p_plus_1, neg_ln_u]);
+    let body = cx
+        .graph
+        .node(core::MUL, &[inv_a, ln_p, neg_ln_neg_p, g_inc]);
+    constants.push(body);
+    Some(cx.graph.node(core::MUL, &constants))
 }
 
 /// `∫ x^m / ln(x) dx = Ei((m + 1) ln x)` (`li(x)` for `m = 0`).
@@ -2619,11 +2945,24 @@ fn power_over_log(
     let graph = &mut *cx.graph;
     let symbol = graph.symbol_of(x)?;
     let ln = graph.ops().lookup("ln")?;
-    let factors = if graph.op(f) == core::MUL {
+    let raw_factors = if graph.op(f) == core::MUL {
         graph.children(f).to_vec()
     } else {
         vec![f]
     };
+    let mut factors = Vec::with_capacity(raw_factors.len());
+    for rf in raw_factors {
+        if graph.op(rf) == core::POW
+            && let &[inner, exp] = graph.children(rf)
+            && graph.op(inner) == core::MUL
+        {
+            for &sub in &graph.children(inner).to_vec() {
+                factors.push(graph.node(core::POW, &[sub, exp]));
+            }
+        } else {
+            factors.push(rf);
+        }
+    }
     let mut constants = Vec::new();
     let mut m: Option<NodeId> = None;
     let mut log = false;
@@ -2750,11 +3089,24 @@ fn fresnel_integral(
         graph.ops().lookup("cos")?,
         graph.ops().lookup("pi")?,
     );
-    let factors = if graph.op(f) == core::MUL {
+    let raw_factors = if graph.op(f) == core::MUL {
         graph.children(f).to_vec()
     } else {
         vec![f]
     };
+    let mut factors = Vec::with_capacity(raw_factors.len());
+    for rf in raw_factors {
+        if graph.op(rf) == core::POW
+            && let &[inner, exp] = graph.children(rf)
+            && graph.op(inner) == core::MUL
+        {
+            for &sub in &graph.children(inner).to_vec() {
+                factors.push(graph.node(core::POW, &[sub, exp]));
+            }
+        } else {
+            factors.push(rf);
+        }
+    }
     let mut constants = Vec::new();
     let mut moment = false;
     let mut kernel = None;
@@ -2876,11 +3228,24 @@ fn trig_quadratic_integral(
         graph.ops().lookup("fresnelc")?,
         graph.ops().lookup("pi")?,
     );
-    let factors = if graph.op(f) == core::MUL {
+    let raw_factors = if graph.op(f) == core::MUL {
         graph.children(f).to_vec()
     } else {
         vec![f]
     };
+    let mut factors = Vec::with_capacity(raw_factors.len());
+    for rf in raw_factors {
+        if graph.op(rf) == core::POW
+            && let &[inner, exp] = graph.children(rf)
+            && graph.op(inner) == core::MUL
+        {
+            for &sub in &graph.children(inner).to_vec() {
+                factors.push(graph.node(core::POW, &[sub, exp]));
+            }
+        } else {
+            factors.push(rf);
+        }
+    }
     let mut constants = Vec::new();
     let mut n: u32 = 0;
     let mut kernel = None;

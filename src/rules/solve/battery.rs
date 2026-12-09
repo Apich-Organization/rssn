@@ -102,11 +102,14 @@ pub(super) fn audit(
     let general = mode == 1;
     let rules = crate::rules::standard();
     let mut g = Graph::new();
-    let Ok(engine) = Engine::install(&mut g, &rules) else {
-        return Report {
-            status: "install".into(),
-            text: String::new(),
-        };
+    let engine = match Engine::install(&mut g, &rules) {
+        | Ok(engine) => engine,
+        | Err(e) => {
+            return Report {
+                status: "install".into(),
+                text: e.to_string(),
+            };
+        },
     };
     let name = if general {
         "solve_general"
@@ -132,7 +135,7 @@ pub(super) fn audit(
     let Some(answer) = Extractor::new(&g, &[root], &ClosedForm).build(&mut g, root) else {
         return Report {
             status: "UNSOLVED".into(),
-            text: String::new(),
+            text: src,
         };
     };
     let text = g.display(answer);
@@ -565,11 +568,14 @@ pub(super) fn audit_system(case: &SystemCase) -> Report {
     let (eqs, unknowns, params, expected) = *case;
     let rules = crate::rules::standard();
     let mut g = Graph::new();
-    let Ok(engine) = Engine::install(&mut g, &rules) else {
-        return Report {
-            status: "install".into(),
-            text: String::new(),
-        };
+    let engine = match Engine::install(&mut g, &rules) {
+        | Ok(engine) => engine,
+        | Err(e) => {
+            return Report {
+                status: "install".into(),
+                text: e.to_string(),
+            };
+        },
     };
     let src = format!(
         "solve(list({}), list({}))",
@@ -592,7 +598,7 @@ pub(super) fn audit_system(case: &SystemCase) -> Report {
     let Some(answer) = Extractor::new(&g, &[root], &ClosedForm).build(&mut g, root) else {
         return Report {
             status: "UNSOLVED".into(),
-            text: String::new(),
+            text: src,
         };
     };
     let text = g.display(answer);
@@ -677,66 +683,50 @@ mod tests {
 
     #[test]
     fn system_battery() {
-        let mut passed = 0;
+        let mut failures = Vec::new();
         for case in SYSTEMS {
-            let start = std::time::Instant::now();
             let report = audit_system(case);
-            let ok = report.status == "ok";
-            if ok {
-                passed += 1;
-            }
-            eprintln!(
-                "{:6} {:>6.2}s {}  ->  {}",
-                if ok { "ok" } else { "FAIL" },
-                start.elapsed().as_secs_f64(),
-                case.0.join(", "),
-                if ok {
+            if report.status != "ok" {
+                failures.push(format!(
+                    "{} -> {} {}",
+                    case.0.join(", "),
+                    report.status,
                     report.text
-                } else {
-                    format!("{} {}", report.status, report.text)
-                }
-            );
+                ));
+            }
         }
-        eprintln!("SYSTEMS {passed}/{}", SYSTEMS.len());
-        assert_eq!(
-            passed,
+        assert!(
+            failures.is_empty(),
+            "probe systems failed ({}/{}):\n{}",
+            failures.len(),
             SYSTEMS.len(),
-            "some probe systems failed; run with --nocapture"
+            failures.join("\n")
         );
     }
 
     #[test]
     fn algebraic_battery() {
-        let mut passed = 0;
+        let mut failures = Vec::new();
         for case in ALGEBRAIC {
-            let start = std::time::Instant::now();
             let report = audit(case, "solve");
-            let ok = report.status == "ok";
-            if ok {
-                passed += 1;
-            }
-            eprintln!(
-                "{:6} {:>6.2}s {}{}  ->  {}",
-                if ok { "ok" } else { "FAIL" },
-                start.elapsed().as_secs_f64(),
-                if case.2 == 1 {
+            if report.status != "ok" {
+                let prefix = if case.2 == 1 {
                     "[general] "
                 } else {
                     ""
-                },
-                case.0,
-                if ok {
-                    report.text
-                } else {
-                    format!("{} {}", report.status, report.text)
-                }
-            );
+                };
+                failures.push(format!(
+                    "{prefix}{} -> {} {}",
+                    case.0, report.status, report.text
+                ));
+            }
         }
-        eprintln!("ALGEBRAIC {passed}/{}", ALGEBRAIC.len());
-        assert_eq!(
-            passed,
+        assert!(
+            failures.is_empty(),
+            "probe equations failed ({}/{}):\n{}",
+            failures.len(),
             ALGEBRAIC.len(),
-            "some probe equations failed; run with --nocapture"
+            failures.join("\n")
         );
     }
 }

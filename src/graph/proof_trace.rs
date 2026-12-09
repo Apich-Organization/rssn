@@ -101,7 +101,7 @@ struct Edge {
 pub(super) struct ProofTrace {
     justifications: Vec<Justification>,
     congruence_dedup: FastMap<(u8, Vec<(NodeId, NodeId)>), JustificationId>,
-    judgment_dedup: FastMap<JudgmentId, JustificationId>,
+    judgment_dedup: FastMap<(u8, JudgmentId), JustificationId>,
     edge_dedup: FastSet<(NodeId, NodeId, JustificationId)>,
     edges: Vec<Edge>,
     adjacent: FastMap<NodeId, Vec<usize>>,
@@ -115,13 +115,16 @@ impl ProofTrace {
     ) -> JustificationId {
         match &reason {
             | Justification::Checked(Proposed {
-                judgment: Some(jid), ..
+                level,
+                judgment: Some(jid),
+                ..
             }) => {
-                if let Some(&existing) = self.judgment_dedup.get(jid) {
+                let key = (*level as u8, *jid);
+                if let Some(&existing) = self.judgment_dedup.get(&key) {
                     return existing;
                 }
                 let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
-                self.judgment_dedup.insert(*jid, id);
+                self.judgment_dedup.insert(key, id);
                 self.justifications.push(reason);
                 id
             },

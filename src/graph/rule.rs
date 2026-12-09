@@ -567,7 +567,7 @@ pub struct Cx<'a> {
 }
 
 /// Deepest nesting of engine runs started from kernels.
-const MAX_NESTING: u8 = 3;
+const MAX_NESTING: u8 = 4;
 
 impl Cx<'_> {
     /// Specialize both arms of a symbolic conditional under the appropriate
@@ -672,9 +672,9 @@ impl Cx<'_> {
         // No exploring rules (`max_nodes: 0`): a nested run is asked for a
         // normal form, quickly, not for a search.
         let budget = Budget {
-            max_iterations: 6,
+            max_iterations: 10,
             max_nodes: 0,
-            patience: 2,
+            patience: 3,
             ..Budget::default()
         };
         let started = super::profile::start();

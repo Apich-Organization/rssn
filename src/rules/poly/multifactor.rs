@@ -40,7 +40,7 @@ use crate::graph::Number;
 use crate::kernels::par;
 use crate::kernels::reuse::global_pool;
 
-const CAP: usize = 200_000;
+const CAP: usize = 400_000;
 /// The largest univariate image degree attempted in Kronecker reduction.
 const MAX_IMAGE_DEGREE: u64 = 3000;
 /// The largest number of univariate factors recombined.
@@ -51,6 +51,36 @@ const MAX_SUBSETS: usize = 100_000;
 const HGCD_THRESHOLD: usize = 24;
 /// Parallel batch size for Kronecker subset trial division.
 const FACTOR_BATCH_SIZE: usize = 64;
+
+/// Verified 61-bit primes `< 2^61` for collision-free `u128` accumulation and CRT.
+pub(crate) fn nth_big_prime(index: usize) -> u64 {
+    static CACHE: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    let base = CACHE.get_or_init(|| {
+        let mut primes = Vec::with_capacity(64);
+        let mut candidate = 2_305_843_009_213_693_951_u64; // 2^61 - 1
+        while primes.len() < 64 {
+            if is_prime_u64(candidate) {
+                primes.push(candidate);
+            }
+            candidate = candidate.saturating_sub(2);
+        }
+        primes
+    });
+    if let Some(&p) = base.get(index) {
+        return p;
+    }
+    let mut candidate = base.last().copied().unwrap_or(2_305_843_009_213_693_951) - 2;
+    let mut extra = index - base.len();
+    loop {
+        if is_prime_u64(candidate) {
+            if extra == 0 {
+                return candidate;
+            }
+            extra -= 1;
+        }
+        candidate = candidate.saturating_sub(2);
+    }
+}
 
 /// Large 31-bit primes `< 2^31` for collision-free `u128` accumulation.
 pub(crate) const WORD_PRIMES: &[u64] = &[
@@ -653,6 +683,9 @@ fn hgcd_fp(
 
     let deg_a1 = a1.len() - 1;
     let k = (2 * m).saturating_sub(deg_a1);
+    if k == 0 && deg_a1 >= deg_a {
+        return r_mat;
+    }
     let a1_hi = if a1.len() > k {
         &a1[k..]
     } else {
@@ -1203,6 +1236,346 @@ pub(crate) fn poly_primitive_z(poly: &Poly) -> Option<(BigRational, Poly)> {
     Some((BigRational::new(gcd_num, lcm_den), out))
 }
 
+/// Compact polynomial reduced modulo `p` with fixed `main_var` and `aux_vars`.
+struct FpPoly {
+    k: usize,
+    main_deg: usize,
+    max_aux_degs: Vec<usize>,
+    terms_coeff: Vec<u64>,
+    terms_main: Vec<u32>,
+    terms_aux: Vec<u32>,
+}
+
+impl FpPoly {
+    fn from_poly(
+        poly: &Poly,
+        main_var: Option<u32>,
+        aux_vars: &[u32],
+        p: u64,
+    ) -> Option<Self> {
+        let k = aux_vars.len();
+        let mut terms_coeff = Vec::with_capacity(poly.len());
+        let mut terms_main = Vec::with_capacity(poly.len());
+        let mut terms_aux = vec![0_u32; poly.len() * k];
+        let mut main_deg = 0_usize;
+        let mut max_aux_degs = vec![0_usize; k];
+        let modulus = BigInt::from(p);
+
+        for (idx, (mono, coeff)) in poly.terms().enumerate() {
+            let r = coeff.to_rational()?;
+            if !r.is_integer() {
+                return None;
+            }
+            let n = r.numer();
+            let c = n.to_i64().map_or_else(
+                || n.mod_floor(&modulus).to_u64().unwrap_or(0),
+                |v| v.rem_euclid(p as i64) as u64,
+            );
+            if c == 0 {
+                continue;
+            }
+            let mut m_exp = 0_u32;
+            let row = terms_coeff.len();
+            if terms_aux.len() < (row + 1) * k {
+                terms_aux.resize((row + 1) * k, 0);
+            }
+            let _ = idx;
+            for &(g, e) in mono {
+                if Some(g) == main_var {
+                    m_exp = e;
+                    main_deg = main_deg.max(e as usize);
+                } else if let Some(pos) = aux_vars.iter().position(|&v| v == g) {
+                    terms_aux[row * k + pos] = e;
+                    max_aux_degs[pos] = max_aux_degs[pos].max(e as usize);
+                }
+            }
+            terms_coeff.push(c);
+            terms_main.push(m_exp);
+        }
+        terms_aux.truncate(terms_coeff.len() * k);
+        Some(Self {
+            k,
+            main_deg,
+            max_aux_degs,
+            terms_coeff,
+            terms_main,
+            terms_aux,
+        })
+    }
+
+    fn eval_full(
+        &self,
+        pow_tables: &[Vec<u64>],
+        p: u64,
+    ) -> u64 {
+        let mut total = 0_u64;
+        for (row, &c) in self.terms_coeff.iter().enumerate() {
+            let mut term = c;
+            let aux = &self.terms_aux[row * self.k..(row + 1) * self.k];
+            for (j, &e) in aux.iter().enumerate() {
+                if e > 0 {
+                    term = fp_mul(term, pow_tables[j][e as usize], p);
+                }
+            }
+            total = fp_add(total, term, p);
+        }
+        total
+    }
+
+    fn eval_non_main(
+        &self,
+        pow_tables: &[Vec<u64>],
+        p: u64,
+    ) -> Vec<u64> {
+        let mut dense = vec![0_u64; self.main_deg + 1];
+        for (row, (&c, &me)) in self
+            .terms_coeff
+            .iter()
+            .zip(self.terms_main.iter())
+            .enumerate()
+        {
+            let mut term = c;
+            let aux = &self.terms_aux[row * self.k..(row + 1) * self.k];
+            for (j, &e) in aux.iter().enumerate() {
+                if e > 0 {
+                    term = fp_mul(term, pow_tables[j][e as usize], p);
+                }
+            }
+            let slot = &mut dense[me as usize];
+            *slot = fp_add(*slot, term, p);
+        }
+        trim_fp(&mut dense);
+        dense
+    }
+}
+
+fn build_pow_tables(
+    vals: &[u64],
+    max_degs: &[usize],
+    p: u64,
+) -> Vec<Vec<u64>> {
+    vals.iter()
+        .zip(max_degs.iter())
+        .map(|(&v, &d)| {
+            let mut row = Vec::with_capacity(d + 1);
+            row.push(1);
+            let mut cur = 1_u64;
+            for _ in 0..d {
+                cur = fp_mul(cur, v, p);
+                row.push(cur);
+            }
+            row
+        })
+        .collect()
+}
+
+/// Solves the `t x t` transposed Vandermonde system
+/// `sum_{j=0..t} c_j * v_j^i = y_{i-1}` for `i = 1..=t` in `O(t^2)` over `F_p`.
+fn solve_transposed_vandermonde_fp(
+    vs: &[u64],
+    ys: &[u64],
+    p: u64,
+) -> Option<Vec<u64>> {
+    let t = vs.len();
+    if t == 0 {
+        return Some(Vec::new());
+    }
+    if ys.len() < t {
+        return None;
+    }
+    // Master polynomial P(z) = prod_{j=0..t} (z - v_j) = sum_{k=0..=t} master[k] z^k.
+    let mut master = vec![0_u64; t + 1];
+    master[0] = 1;
+    for (idx, &v) in vs.iter().enumerate() {
+        for k in (1..=idx + 1).rev() {
+            master[k] = fp_sub(master[k - 1], fp_mul(master[k], v, p), p);
+        }
+        master[0] = fp_sub(0, fp_mul(master[0], v, p), p);
+    }
+
+    let mut coeffs = Vec::with_capacity(t);
+    let mut q = vec![0_u64; t];
+    for &v in vs {
+        if v == 0 {
+            return None;
+        }
+        // Synthetic division of P(z) by (z - v): q[t-1] = master[t], q[k-1] = master[k] + v * q[k]
+        q[t - 1] = master[t];
+        for k in (1..t).rev() {
+            q[k - 1] = fp_add(master[k], fp_mul(v, q[k], p), p);
+        }
+        let mut num = 0_u64;
+        let mut q_at_v = 0_u64;
+        let mut v_pow = 1_u64;
+        for k in 0..t {
+            num = fp_add(num, fp_mul(q[k], ys[k], p), p);
+            q_at_v = fp_add(q_at_v, fp_mul(q[k], v_pow, p), p);
+            v_pow = fp_mul(v_pow, v, p);
+        }
+        let denom = fp_mul(v, q_at_v, p);
+        if denom == 0 {
+            return None;
+        }
+        coeffs.push(fp_mul(num, fp_inv(denom, p), p));
+    }
+    Some(coeffs)
+}
+
+/// Zippel sparse interpolation for a prime `p` given a known monomial skeleton
+/// `(main_deg, aux_exps)` from a previous prime.
+#[allow(clippy::too_many_arguments)]
+fn gcd_zippel_sparse_fp(
+    a_fp: &FpPoly,
+    b_fp: &FpPoly,
+    lc_a_fp: &FpPoly,
+    lc_b_fp: &FpPoly,
+    gamma_fp: &FpPoly,
+    main_var: u32,
+    aux_vars: &[u32],
+    skeleton: &[Mono],
+    best_main_deg: u32,
+    p: u64,
+    seed: u64,
+) -> Option<ModularGcdFp> {
+    let k = aux_vars.len();
+    let mut max_degs = vec![0_usize; k];
+    for j in 0..k {
+        max_degs[j] = a_fp.max_aux_degs[j]
+            .max(b_fp.max_aux_degs[j])
+            .max(lc_a_fp.max_aux_degs[j])
+            .max(lc_b_fp.max_aux_degs[j])
+            .max(gamma_fp.max_aux_degs[j]);
+    }
+
+    // Group skeleton monomials by main_var exponent.
+    let mut by_deg: Vec<Vec<(usize, Vec<u32>)>> = vec![Vec::new(); best_main_deg as usize + 1];
+    for (skel_idx, m) in skeleton.iter().enumerate() {
+        let mut me = 0_usize;
+        let mut aux_e = vec![0_u32; k];
+        for &(g, e) in m {
+            if g == main_var {
+                me = e as usize;
+            } else if let Some(pos) = aux_vars.iter().position(|&v| v == g) {
+                aux_e[pos] = e;
+            }
+        }
+        if me <= best_main_deg as usize {
+            by_deg[me].push((skel_idx, aux_e));
+        }
+    }
+    let max_t = by_deg.iter().map(Vec::len).max().unwrap_or(0);
+    if max_t == 0 {
+        return Some(ModularGcdFp::ZeroDeg);
+    }
+
+    for retry in 0_u64..4 {
+        crate::cancellation::checkpoint().ok()?;
+        let base_pt: Vec<u64> = (0..k)
+            .map(|j| {
+                (seed
+                    .wrapping_mul(1315423911)
+                    .wrapping_add(retry * 97 + (j as u64) * 193 + 7))
+                    % (p - 3)
+                    + 2
+            })
+            .collect();
+
+        // Check that all Vandermonde nodes v_m = prod r_j^{e_j} are distinct within each degree.
+        let mut deg_nodes: Vec<Vec<u64>> = Vec::with_capacity(by_deg.len());
+        let mut collision = false;
+        for group in &by_deg {
+            let mut vs = Vec::with_capacity(group.len());
+            for (_, aux_e) in group {
+                let mut v = 1_u64;
+                for (j, &e) in aux_e.iter().enumerate() {
+                    if e > 0 {
+                        v = fp_mul(v, fp_pow(base_pt[j], u64::from(e), p), p);
+                    }
+                }
+                if vs.contains(&v) {
+                    collision = true;
+                    break;
+                }
+                vs.push(v);
+            }
+            if collision {
+                break;
+            }
+            deg_nodes.push(vs);
+        }
+        if collision {
+            continue;
+        }
+
+        // Evaluate at base_pt^i for i = 1..=max_t (actually we just multiply cur_pt *= base_pt each step).
+        let mut cur_pt = vec![1_u64; k];
+        let mut evals: Vec<Vec<u64>> = Vec::with_capacity(max_t);
+        let mut failed = false;
+        let mut extra_tries = 0_usize;
+        while evals.len() < max_t {
+            for j in 0..k {
+                cur_pt[j] = fp_mul(cur_pt[j], base_pt[j], p);
+            }
+            let pow_tables = build_pow_tables(&cur_pt, &max_degs, p);
+            if lc_a_fp.eval_full(&pow_tables, p) == 0 || lc_b_fp.eval_full(&pow_tables, p) == 0 {
+                extra_tries += 1;
+                if extra_tries > 8 {
+                    failed = true;
+                    break;
+                }
+                // Note: skipping a power breaks consecutive powers r^1..r^T, so abort and pick new base_pt.
+                failed = true;
+                break;
+            }
+            let gamma_val = gamma_fp.eval_full(&pow_tables, p);
+            if gamma_val == 0 {
+                failed = true;
+                break;
+            }
+            let ap = a_fp.eval_non_main(&pow_tables, p);
+            let bp = b_fp.eval_non_main(&pow_tables, p);
+            let gp = gcd_fp(&ap, &bp, p);
+            if gp.len() <= 1 {
+                return Some(ModularGcdFp::ZeroDeg);
+            }
+            if gp.len() - 1 != best_main_deg as usize {
+                // Either unlucky point or skeleton had inflated degree.
+                failed = true;
+                break;
+            }
+            let scaled: Vec<u64> = gp.into_iter().map(|c| fp_mul(c, gamma_val, p)).collect();
+            evals.push(scaled);
+        }
+        if failed {
+            continue;
+        }
+
+        let mut terms = Vec::with_capacity(skeleton.len());
+        let mut ok = true;
+        for (deg, (group, vs)) in by_deg.iter().zip(deg_nodes.iter()).enumerate() {
+            if group.is_empty() {
+                continue;
+            }
+            let ys: Vec<u64> = (0..group.len())
+                .map(|i| evals[i].get(deg).copied().unwrap_or(0))
+                .collect();
+            let Some(cs) = solve_transposed_vandermonde_fp(vs, &ys, p) else {
+                ok = false;
+                break;
+            };
+            for ((skel_idx, _), c) in group.iter().zip(cs.into_iter()) {
+                if c != 0 {
+                    terms.push((skeleton[*skel_idx].clone(), c));
+                }
+            }
+        }
+        if ok {
+            return Some(ModularGcdFp::Terms(terms));
+        }
+    }
+    None
+}
+
 /// Evaluates all variables except `main_var` at the given $\mathbb{F}_p$ values,
 /// returning a dense univariate polynomial in `main_var` over $\mathbb{F}_p$.
 fn eval_non_main_fp(
@@ -1328,11 +1701,11 @@ enum ModularGcdFp {
     reason = "solver/kernel signature matches mathematical parameterization"
 )]
 fn gcd_multivariate_fp(
-    a: &Poly,
-    b: &Poly,
-    lc_a: &Poly,
-    lc_b: &Poly,
-    gamma: &Poly,
+    a_fp: &FpPoly,
+    b_fp: &FpPoly,
+    lc_a_fp: &FpPoly,
+    lc_b_fp: &FpPoly,
+    gamma_fp: &FpPoly,
     main_var: u32,
     aux_vars: &[u32],
     deg_bounds: &[u32],
@@ -1340,13 +1713,13 @@ fn gcd_multivariate_fp(
     seed: u64,
 ) -> Option<ModularGcdFp> {
     if aux_vars.is_empty() {
-        let ap = eval_non_main_fp(a, main_var, &[], p)?;
-        let bp = eval_non_main_fp(b, main_var, &[], p)?;
+        let ap = a_fp.eval_non_main(&[], p);
+        let bp = b_fp.eval_non_main(&[], p);
         let gp = gcd_fp(&ap, &bp, p);
         if gp.len() <= 1 {
             return Some(ModularGcdFp::ZeroDeg);
         }
-        let gamma_p = eval_full_fp(gamma, &[], p)?;
+        let gamma_p = gamma_fp.eval_full(&[], p);
         if gamma_p == 0 {
             return None;
         }
@@ -1365,18 +1738,18 @@ fn gcd_multivariate_fp(
         return Some(ModularGcdFp::Terms(terms));
     }
 
+    let mut max_degs = vec![0_usize; aux_vars.len()];
+    for j in 0..aux_vars.len() {
+        max_degs[j] = a_fp.max_aux_degs[j]
+            .max(b_fp.max_aux_degs[j])
+            .max(lc_a_fp.max_aux_degs[j])
+            .max(lc_b_fp.max_aux_degs[j])
+            .max(gamma_fp.max_aux_degs[j]);
+    }
+    let mut fixed = Vec::with_capacity(aux_vars.len());
     gcd_interp_rec_fp(
-        a,
-        b,
-        lc_a,
-        lc_b,
-        gamma,
-        main_var,
-        aux_vars,
-        deg_bounds,
-        &[],
-        p,
-        seed,
+        a_fp, b_fp, lc_a_fp, lc_b_fp, gamma_fp, main_var, aux_vars, deg_bounds, &max_degs,
+        &mut fixed, p, seed,
     )
 }
 
@@ -1385,28 +1758,32 @@ fn gcd_multivariate_fp(
     reason = "solver/kernel signature matches mathematical parameterization"
 )]
 fn gcd_interp_rec_fp(
-    a: &Poly,
-    b: &Poly,
-    lc_a: &Poly,
-    lc_b: &Poly,
-    gamma: &Poly,
+    a_fp: &FpPoly,
+    b_fp: &FpPoly,
+    lc_a_fp: &FpPoly,
+    lc_b_fp: &FpPoly,
+    gamma_fp: &FpPoly,
     main_var: u32,
     rem_vars: &[u32],
     rem_bounds: &[u32],
-    fixed: &[(u32, u64)],
+    max_degs: &[usize],
+    fixed: &mut Vec<u64>,
     p: u64,
     seed: u64,
 ) -> Option<ModularGcdFp> {
+    crate::cancellation::checkpoint().ok()?;
+    let depth = fixed.len();
     let Some((&var, tail_vars)) = rem_vars.split_first() else {
-        if eval_full_fp(lc_a, fixed, p)? == 0 || eval_full_fp(lc_b, fixed, p)? == 0 {
+        let pow_tables = build_pow_tables(fixed, max_degs, p);
+        if lc_a_fp.eval_full(&pow_tables, p) == 0 || lc_b_fp.eval_full(&pow_tables, p) == 0 {
             return None;
         }
-        let gamma_val = eval_full_fp(gamma, fixed, p)?;
+        let gamma_val = gamma_fp.eval_full(&pow_tables, p);
         if gamma_val == 0 {
             return None;
         }
-        let ap = eval_non_main_fp(a, main_var, fixed, p)?;
-        let bp = eval_non_main_fp(b, main_var, fixed, p)?;
+        let ap = a_fp.eval_non_main(&pow_tables, p);
+        let bp = b_fp.eval_non_main(&pow_tables, p);
         let gp = gcd_fp(&ap, &bp, p);
         if gp.len() <= 1 {
             return Some(ModularGcdFp::ZeroDeg);
@@ -1447,21 +1824,23 @@ fn gcd_interp_rec_fp(
         if xs.contains(&x_val) {
             continue;
         }
-        let mut next_fixed = fixed.to_vec();
-        next_fixed.push((var, x_val));
-        let Some(fibre_res) = gcd_interp_rec_fp(
-            a,
-            b,
-            lc_a,
-            lc_b,
-            gamma,
+        fixed.push(x_val);
+        let fibre_res = gcd_interp_rec_fp(
+            a_fp,
+            b_fp,
+            lc_a_fp,
+            lc_b_fp,
+            gamma_fp,
             main_var,
             tail_vars,
             tail_bounds,
-            &next_fixed,
+            max_degs,
+            fixed,
             p,
-            seed.wrapping_add(attempts as u64),
-        ) else {
+            seed.wrapping_add(attempts as u64 + depth as u64),
+        );
+        fixed.pop();
+        let Some(fibre_res) = fibre_res else {
             continue;
         };
         let fibre = match fibre_res {
@@ -1497,24 +1876,19 @@ fn gcd_interp_rec_fp(
         }
     }
 
-    // Collect the union of all monomials present in the fibres.
-    let mut all_monos: Vec<Mono> = fibres
-        .iter()
-        .flat_map(|f| f.iter().map(|(m, _)| m.clone()))
-        .collect();
-    all_monos.sort_unstable();
-    all_monos.dedup();
+    // Collect the union of all monomials present in the fibres using a fast map.
+    let mut mono_map: std::collections::HashMap<Mono, Vec<u64>> = std::collections::HashMap::new();
+    for (f_idx, f) in fibres.iter().enumerate() {
+        for (m, c) in f {
+            let ys = mono_map
+                .entry(m.clone())
+                .or_insert_with(|| vec![0_u64; needed]);
+            ys[f_idx] = *c;
+        }
+    }
 
     let mut result = Vec::new();
-    for base_mono in all_monos {
-        let ys: Vec<u64> = fibres
-            .iter()
-            .map(|f| {
-                f.iter()
-                    .find(|(m, _)| *m == base_mono)
-                    .map_or(0, |&(_, c)| c)
-            })
-            .collect();
+    for (base_mono, ys) in mono_map {
         if ys.iter().all(|&y| y == 0) {
             continue;
         }
@@ -1881,19 +2255,38 @@ pub fn poly_gcd(
         return Some(finish(Poly::from_univariate(only, &nums)));
     }
 
-    // Choose main_var as the variable of highest maximum degree, and extract
-    // multivariate contents in the remaining variables.
-    let main_var = shared_vars
-        .iter()
-        .copied()
-        .max_by_key(|&v| za.degree_in(v).max(zb.degree_in(v)))?;
+    // Choose main_var preferring variables with constant/smallest-degree leading
+    // coefficient (minimizing gamma degree and grid blowup), breaking ties by
+    // highest max degree.
+    let main_var = shared_vars.iter().copied().min_by_key(|&v| {
+        let lc_a_deg = za
+            .coefficients_in(v)
+            .pop()
+            .map_or(u32::MAX, |c| c.total_degree());
+        let lc_b_deg = zb
+            .coefficients_in(v)
+            .pop()
+            .map_or(u32::MAX, |c| c.total_degree());
+        (
+            lc_a_deg.min(lc_b_deg),
+            lc_a_deg.max(lc_b_deg),
+            std::cmp::Reverse(za.degree_in(v).max(zb.degree_in(v))),
+        )
+    })?;
     let (cont_a, prim_a) = primitive_in_main_var(&za, main_var)?;
     let (cont_b, prim_b) = primitive_in_main_var(&zb, main_var)?;
     let content_gcd = poly_gcd(&cont_a, &cont_b)?;
 
     let lc_a = prim_a.coefficients_in(main_var).pop()?;
     let lc_b = prim_b.coefficients_in(main_var).pop()?;
-    let gamma = poly_gcd(&lc_a, &lc_b)?;
+    let (ca, lc_a_prim) = poly_primitive_z(&lc_a)?;
+    let (cb, lc_b_prim) = poly_primitive_z(&lc_b)?;
+    let int_gamma = ca.to_integer().gcd(&cb.to_integer());
+    let gamma_poly = poly_gcd(&lc_a_prim, &lc_b_prim)?;
+    let gamma = gamma_poly.mul(
+        &Poly::constant(Number::rat(BigRational::from_integer(int_gamma))),
+        CAP,
+    )?;
 
     let aux_vars: Vec<u32> = shared_vars
         .iter()
@@ -1927,7 +2320,7 @@ pub fn poly_gcd(
         .iter()
         .try_fold(1_usize, |acc, &d| acc.checked_mul(d as usize + 1))
         .unwrap_or(usize::MAX);
-    if grid_points > 4096 {
+    if grid_points > 65_536 {
         return fallback_prs();
     }
 
@@ -1935,21 +2328,62 @@ pub fn poly_gcd(
     let mut crt_monos: Vec<Mono> = Vec::new();
     let mut crt_residues: Vec<BigInt> = Vec::new();
     let mut crt_modulus = BigInt::zero();
+    let mut skeleton: Option<Vec<Mono>> = None;
 
     for prime_idx in 0..32 {
-        let p = nth_word_prime(prime_idx);
-        let Some(res_fp) = gcd_multivariate_fp(
-            &prim_a,
-            &prim_b,
-            &lc_a,
-            &lc_b,
-            &gamma,
-            main_var,
-            &aux_vars,
-            &deg_bounds,
-            p,
-            (prime_idx as u64) + 1,
-        ) else {
+        crate::cancellation::checkpoint().ok()?;
+        let p = nth_big_prime(prime_idx);
+        let a_fp = FpPoly::from_poly(&prim_a, Some(main_var), &aux_vars, p)?;
+        let b_fp = FpPoly::from_poly(&prim_b, Some(main_var), &aux_vars, p)?;
+        let lc_a_fp = FpPoly::from_poly(&lc_a, None, &aux_vars, p)?;
+        let lc_b_fp = FpPoly::from_poly(&lc_b, None, &aux_vars, p)?;
+        let gamma_fp = FpPoly::from_poly(&gamma, None, &aux_vars, p)?;
+
+        let res_fp = if let Some(skel) = &skeleton
+            && !aux_vars.is_empty()
+        {
+            gcd_zippel_sparse_fp(
+                &a_fp,
+                &b_fp,
+                &lc_a_fp,
+                &lc_b_fp,
+                &gamma_fp,
+                main_var,
+                &aux_vars,
+                skel,
+                best_main_deg,
+                p,
+                (prime_idx as u64) + 1,
+            )
+            .or_else(|| {
+                gcd_multivariate_fp(
+                    &a_fp,
+                    &b_fp,
+                    &lc_a_fp,
+                    &lc_b_fp,
+                    &gamma_fp,
+                    main_var,
+                    &aux_vars,
+                    &deg_bounds,
+                    p,
+                    (prime_idx as u64) + 1,
+                )
+            })
+        } else {
+            gcd_multivariate_fp(
+                &a_fp,
+                &b_fp,
+                &lc_a_fp,
+                &lc_b_fp,
+                &gamma_fp,
+                main_var,
+                &aux_vars,
+                &deg_bounds,
+                p,
+                (prime_idx as u64) + 1,
+            )
+        };
+        let Some(res_fp) = res_fp else {
             continue;
         };
         let terms_fp = match res_fp {
@@ -1972,6 +2406,7 @@ pub fn poly_gcd(
             crt_monos.clear();
             crt_residues.clear();
             crt_modulus = BigInt::zero();
+            skeleton = None;
         }
 
         // Align monomials between CRT accumulator and new modular image.
@@ -1997,8 +2432,11 @@ pub fn poly_gcd(
         crt_monos = all_monos;
         crt_residues = aligned_acc;
         let changed = crt_step_poly(&mut crt_residues, &mut crt_modulus, &aligned_new, p);
+        if skeleton.is_none() {
+            skeleton = Some(crt_monos.clone());
+        }
 
-        if !changed || prime_idx % 4 == 3 {
+        if !changed {
             let half = &crt_modulus >> 1;
             let candidate = poly_from_terms(crt_monos.iter().zip(crt_residues.iter()).filter_map(
                 |(m, r)| {
@@ -2377,27 +2815,88 @@ fn split_off(
     None
 }
 
-/// `f = unit * prod g_i^m_i` with irreducible `g_i` of positive leading
-/// coefficient, for a polynomial with exact coefficients in the
-/// generators `vars`.
-///
-/// `None` when the polynomial is too large for the
-/// reduction (the caller keeps it unfactored).
-#[must_use]
-pub fn factor(
+/// Multivariate square-free decomposition in characteristic 0 via Musser's algorithm.
+/// Returns `Some(vec![(sqf_i, mult_i), ...])` where each `sqf_i` is square-free
+/// with positive leading coefficient.
+fn squarefree_factors_mv(
     f: &Poly,
     vars: &[u32],
-) -> Option<(Number, Vec<(Poly, u32)>)> {
-    let mut work = f.clone();
-    let mut out: Vec<(Poly, u32)> = Vec::new();
-    for _ in 0..64 {
-        if let Some(c) = work.as_constant() {
-            out.sort_by_key(|(g, _)| (g.total_degree(), g.len()));
-            return Some((c, out));
+) -> Option<Vec<(Poly, u32)>> {
+    if f.as_constant().is_some() {
+        return Some(Vec::new());
+    }
+    let Some((&v, rest_vars)) = vars
+        .iter()
+        .position(|&v| f.degree_in(v) > 0)
+        .map(|idx| (&vars[idx], &vars[idx + 1..]))
+    else {
+        return Some(vec![(normalise(f.clone()), 1)]);
+    };
+    let df = f.derivative(v);
+    let g0 = poly_gcd(f, &df)?;
+    if g0.as_constant().is_some() {
+        return Some(vec![(normalise(f.clone()), 1)]);
+    }
+    let mut out = Vec::new();
+    let mut g = g0;
+    let mut w = f.div_exact(&g, CAP)?;
+    let mut mult = 1_u32;
+    loop {
+        let y = poly_gcd(&w, &g)?;
+        let z = w.div_exact(&y, CAP)?;
+        if z.as_constant().is_none() {
+            let (_, z_prim) = poly_primitive_z(&z)?;
+            out.push((normalise(z_prim), mult));
         }
-        weights(&work, vars)?;
-        let g = split_off(&work, vars).unwrap_or_else(|| normalise(work.clone()));
-        let mut m = 0;
+        if y.as_constant().is_some() {
+            break;
+        }
+        w = y;
+        g = g.div_exact(&w, CAP)?;
+        mult += 1;
+    }
+    if g.as_constant().is_none() {
+        let (_, g_prim) = poly_primitive_z(&g)?;
+        for (sub_sqf, sub_m) in squarefree_factors_mv(&g_prim, rest_vars)? {
+            out.push((sub_sqf, sub_m));
+        }
+    }
+    Some(out)
+}
+
+fn factor_squarefree(
+    f: &Poly,
+    vars: &[u32],
+    out: &mut Vec<(Poly, u32)>,
+) -> Option<()> {
+    let mut work = normalise(f.clone());
+    for _ in 0..64 {
+        if work.as_constant().is_some() {
+            return Some(());
+        }
+        let supp = work.support();
+        if let &[only] = supp.as_slice() {
+            let coeffs: QPoly = work
+                .univariate_in(only)?
+                .iter()
+                .map(Number::to_rational)
+                .collect::<Option<_>>()?;
+            let (_, factors) = univariate::factor(&coeffs);
+            for (z, m) in factors {
+                let nums: Vec<Number> = z
+                    .into_iter()
+                    .map(|c| Number::rat(BigRational::from_integer(c)))
+                    .collect();
+                out.push((normalise(Poly::from_univariate(only, &nums)), m));
+            }
+            return Some(());
+        }
+        if weights(&work, &supp).is_none() {
+            out.push((normalise(work), 1));
+            return Some(());
+        }
+        let g = split_off(&work, &supp).unwrap_or_else(|| normalise(work.clone()));
+        let mut m = 0_u32;
         while let Some(q) = work.div_exact(&g, CAP) {
             work = q;
             m += 1;
@@ -2410,7 +2909,40 @@ pub fn factor(
         }
         out.push((g, m));
     }
+    let _ = vars;
     None
+}
+
+/// `f = unit * prod g_i^m_i` with irreducible `g_i` of positive leading
+/// coefficient, for a polynomial with exact coefficients in the
+/// generators `vars`.
+///
+/// `None` when the polynomial is too large for the
+/// reduction (the caller keeps it unfactored).
+#[must_use]
+pub fn factor(
+    f: &Poly,
+    vars: &[u32],
+) -> Option<(Number, Vec<(Poly, u32)>)> {
+    if let Some(c) = f.as_constant() {
+        return Some((c, Vec::new()));
+    }
+    let (content, prim) = poly_primitive_z(f)?;
+    let sqf_parts = squarefree_factors_mv(&prim, vars)?;
+    let mut out: Vec<(Poly, u32)> = Vec::new();
+    for (sqf, mult) in sqf_parts {
+        let mut sub = Vec::new();
+        factor_squarefree(&sqf, vars, &mut sub)?;
+        for (g, m) in sub {
+            if let Some((_, existing_m)) = out.iter_mut().find(|(eg, _)| *eg == g) {
+                *existing_m += m * mult;
+            } else {
+                out.push((g, m * mult));
+            }
+        }
+    }
+    out.sort_by_key(|(g, _)| (g.total_degree(), g.len()));
+    Some((Number::rat(content), out))
 }
 
 /// Factorization with a checked completion boundary over Q. A bounded
@@ -2551,6 +3083,17 @@ mod tests {
             let p = nth_word_prime(idx);
             assert!(is_prime_u64(p), "fallback prime {p} is composite");
             assert!(seen.insert(p), "duplicate fallback prime {p}");
+        }
+    }
+
+    #[test]
+    fn big_primes_are_all_prime_and_distinct() {
+        let mut seen = HashSet::new();
+        for idx in 0..72 {
+            let p = nth_big_prime(idx);
+            assert!(p < (1_u64 << 61));
+            assert!(is_prime_u64(p), "big prime {p} at {idx} is composite");
+            assert!(seen.insert(p), "duplicate big prime {p}");
         }
     }
 

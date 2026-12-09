@@ -2084,6 +2084,23 @@ impl Term<'_> {
         }
     }
 
+    /// Replaces every free occurrence of the pairs in `map` simultaneously in
+    /// one DAG-memoized pass.
+    #[must_use]
+    pub fn substitute_many(
+        self,
+        map: &[(Term<'_>, Term<'_>)],
+    ) -> Self {
+        let mut inner = self.session.inner.borrow_mut();
+        let pairs: Vec<_> = map.iter().map(|(f, t)| (f.node, t.node)).collect();
+        let node = inner.graph.substitute_many(self.node, &pairs);
+        drop(inner);
+        Self {
+            session: self.session,
+            node,
+        }
+    }
+
     /// Apply a symbolic calculus result at a point. If an unresolved operator
     /// still needs its coordinate, retain a scoped `evaluate_at` request.
     /// # Errors

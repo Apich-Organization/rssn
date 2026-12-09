@@ -2956,16 +2956,6 @@ fn build_list_column(
         ));
     }
     let entries: Vec<(u32, u32)> = reps.iter().copied().zip(defs.iter().copied()).collect();
-    if std::env::var_os("RSSN_PARQUET_DEBUG").is_some() {
-        eprintln!(
-            "list {}: specs {:?} max_def {} max_rep {} entries {:?}",
-            leaf.field.name,
-            leaf.lists,
-            leaf.max_def_level,
-            leaf.max_rep_level,
-            entries.iter().take(12).collect::<Vec<_>>()
-        );
-    }
     let mut decoded = Some(decoded);
     build_list_level(&entries, 1, leaf, &mut decoded)
 }
@@ -3042,14 +3032,7 @@ fn build_list_level(
         build_list_level(&children, depth + 1, leaf, decoded)?
     };
 
-    if std::env::var_os("RSSN_PARQUET_DEBUG").is_some() {
-        eprintln!(
-            "  depth {depth}: offsets {:?} mask {} children {}",
-            offsets.iter().take(8).collect::<Vec<_>>(),
-            mask.len(),
-            children.len()
-        );
-    }
+    let _ = (depth, &offsets, &mask, &children);
     let list = Column::List {
         values: Box::new(values),
         offsets,

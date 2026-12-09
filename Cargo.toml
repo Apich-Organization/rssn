@@ -78,6 +78,7 @@ incremental = true
 # The symbolic test suite runs thousands of nested engine runs and numeric
 # integrations; unoptimised builds make it several times slower.
 [profile.test]
+inherits = "dev"
 opt-level = 1
 
 # For offline tools that run the engine thousands of times (`signature-mine`):

@@ -125,6 +125,12 @@ pub fn hurwitz_zeta_complex(
         -3617.0 / 10_670_622_842_880_000.0,
     ];
 
+    if s.im.abs() < 1e-13 && s.re <= 0.0 && (s.re - s.re.round()).abs() < 1e-13 {
+        let n = (-s.re).round() as u32;
+        if n <= 40 {
+            return -bernoulli_poly_complex(n + 1, a) / f64::from(n + 1);
+        }
+    }
     if (s - ONE).norm() < 1e-14 {
         return Complex64::new(f64::INFINITY, 0.0);
     }
@@ -178,6 +184,24 @@ pub fn lerch_phi_complex(
     }
     if s == ZERO {
         return ONE / (ONE - z);
+    }
+    if s.im.abs() < 1e-13 && s.re < 0.0 && (s.re - s.re.round()).abs() < 1e-13 {
+        let m = (-s.re).round() as usize;
+        if m <= 24 {
+            // Phi(z, -m, a) = a^m/(1-z) + sum_{j=1}^m binom(m, j) * a^(m - j) * Li_{-j}(z)
+            let mut a_pows = vec![ONE; m + 1];
+            for j in 1..=m {
+                a_pows[j] = a_pows[j - 1] * a;
+            }
+            let mut binom = 1.0_f64;
+            let mut sum = a_pows[m] / (ONE - z);
+            for j in 1..=m {
+                binom *= ((m - j + 1) as f64) / (j as f64);
+                let li = polylog_complex(Complex64::new(-(j as f64), 0.0), z);
+                sum += binom * a_pows[m - j] * li;
+            }
+            return sum;
+        }
     }
     if z == ZERO {
         return a.powc(-s);

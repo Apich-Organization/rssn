@@ -372,9 +372,9 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_order: 12,
-            max_degree: 400,
-            max_terms: 4000,
+            max_order: 16,
+            max_degree: 800,
+            max_terms: 8_000,
         }
     }
 }

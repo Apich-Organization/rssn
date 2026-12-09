@@ -103,9 +103,20 @@ enum class RssnStatus {
 struct Ball;
 
 /**
+ * A compiled numeric evaluator (`f64^n -> f64`) produced by
+ * `rssn_term_compile`.
+ */
+struct RssnCompiled;
+
+/**
  * What to compute with and what to aim for. Opaque.
  */
 struct RssnConfig;
+
+/**
+ * An opaque scoped deduction context (`rssn::deduction::Context`).
+ */
+struct RssnContext;
 
 /**
  * An rssn session: owns every term and every dynamic value cell made
@@ -258,6 +269,18 @@ struct RssnTensor {
 extern "C" {
 
 /**
+ * Runs `Session::analyze_integral` on `term` with respect to `var` under
+ * `config` and writes a JSON summary into `*out_json`.
+ *
+ * # Safety
+ * `session` must be a live session; `config` may be null (uses default config);
+ * `out_json` must be a valid output pointer.
+ */
+RssnStatus rssn_analyze_integral_json(const RssnSession *session, uint32_t term,
+                                      uint32_t var, const RssnConfig *config,
+                                      char **out_json);
+
+/**
  * Releases a byte buffer returned by rssn (for example by
  * [`rssn_compute_bincode`]). Null is ignored.
  *
@@ -355,6 +378,42 @@ RssnStatus rssn_callback_new_for(const RssnSession *session, const char *op,
  */
 RssnStatus rssn_callback_signatures(const RssnSession *session, const char *op,
                                     size_t index, char **out);
+
+/**
+ * Checks an operator commutativity / interchange certificate (`"schwarz"`,
+ * `"dct"`,
+ * `"mct"`, `"improper_leibniz"`, or `"custom"`) against `ctx` and writes JSON
+ * to
+ * `*out_json`.
+ *
+ * # Safety
+ * `ctx` may be null; `request_json` must be NUL-terminated UTF-8; `out_json`
+ * must be a valid output pointer.
+ */
+RssnStatus rssn_check_interchange_json(const RssnContext *ctx,
+                                       const char *request_json,
+                                       char **out_json);
+
+/**
+ * Evaluates `prog` on `n_rows` rows where `columns[i]` is a contiguous array
+ * of `n_rows` `f64` values for variable `i`, writing `n_rows` results to `out`.
+ *
+ * # Safety
+ * `prog` must be non-null; `columns` must hold `n_vars` pointers each valid
+ * for `n_rows` `f64` values (null when `n_vars` is 0); `out` must hold `n_rows`
+ * `f64`s.
+ */
+RssnStatus rssn_compiled_eval_batch(const RssnCompiled *prog,
+                                    const double *const *columns, size_t n_vars,
+                                    size_t n_rows, double *out);
+
+/**
+ * Frees a compiled evaluator from `rssn_term_compile`. Null is ignored.
+ *
+ * # Safety
+ * `prog` must be null or a pointer returned by `rssn_term_compile`.
+ */
+void rssn_compiled_free(RssnCompiled *prog);
 
 /**
  * Reduces `term` to the target of `config` (null means the defaults) and
@@ -566,12 +625,121 @@ RssnConfig *rssn_config_new();
 RssnStatus rssn_config_numeric(RssnConfig *config, double tolerance);
 
 /**
+ * Attaches a deduction context to `config` (cloning the `Context`).
+ *
+ * # Safety
+ * `config` must be a valid mutable `RssnConfig` pointer and `ctx` a valid live
+ * `RssnContext` pointer.
+ */
+RssnStatus rssn_config_set_context(RssnConfig *config, const RssnContext *ctx);
+
+/**
  * Asks for a closed-form answer (the default).
  *
  * # Safety
  * `config` must be a live configuration.
  */
 RssnStatus rssn_config_symbolic(RssnConfig *config);
+
+/**
+ * Registers a custom commutativity axiom in `ctx` from a JSON
+ * [`CommutativitySpec`].
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `axiom_json` must be a
+ * NUL-terminated UTF-8 JSON string.
+ */
+RssnStatus rssn_context_add_commutativity_axiom(RssnContext *ctx,
+                                                const char *axiom_json);
+
+/**
+ * Registers a custom predicate implication `premise => conclusion` in `ctx`.
+ * Both `premise_json` and `conclusion_json` are JSON [`PredicateSpec`] objects.
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `rule_name`,
+ * `premise_json`, and `conclusion_json` must be NUL-terminated UTF-8 strings.
+ */
+RssnStatus rssn_context_add_implication(RssnContext *ctx, const char *rule_name,
+                                        const char *premise_json,
+                                        const char *conclusion_json);
+
+/**
+ * Adds an analytic regularity predicate (`kind` in `"c1"`, `"continuous"`,
+ * `"measurable"`, `"nonnegative"`, `"absolutely_integrable"`) for `fn_name`.
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `kind` and `fn_name`
+ * must be NUL-terminated UTF-8 strings.
+ */
+RssnStatus rssn_context_assume_analytic(RssnContext *ctx, const char *kind,
+                                        const char *fn_name);
+
+/**
+ * Adds a scalar comparison `lhs <rel> rhs` (e.g. `"x"`, `">"`, `"0"`) to `ctx`.
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `lhs`, `rel`, `rhs` must
+ * be NUL-terminated UTF-8 strings.
+ */
+RssnStatus rssn_context_assume_comparison(RssnContext *ctx, const char *lhs,
+                                          const char *rel, const char *rhs);
+
+/**
+ * Adds a custom predicate `pred_name(args...)` where `args_json` is a JSON
+ * array of strings (or null for zero arguments).
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `pred_name` must be a
+ * NUL-terminated UTF-8 string; `args_json` may be null or a NUL-terminated JSON
+ * array of strings.
+ */
+RssnStatus rssn_context_assume_predicate(RssnContext *ctx,
+                                         const char *pred_name,
+                                         const char *args_json);
+
+/**
+ * Declares `name` as a real scalar in `ctx`.
+ *
+ * # Safety
+ * `ctx` must be a valid mutable `RssnContext` pointer; `name` must be a
+ * NUL-terminated UTF-8 string.
+ */
+RssnStatus rssn_context_assume_real(RssnContext *ctx, const char *name);
+
+/**
+ * Clones a deduction context. Returns null if `ctx` is null.
+ *
+ * # Safety
+ * `ctx` must be null or a valid live `RssnContext` pointer.
+ */
+RssnContext *rssn_context_clone(const RssnContext *ctx);
+
+/**
+ * Releases a deduction context. Null is ignored.
+ *
+ * # Safety
+ * `ctx` must be null or a pointer returned by [`rssn_context_new`] or
+ * [`rssn_context_clone`] and not yet freed.
+ */
+void rssn_context_free(RssnContext *ctx);
+
+/**
+ * Creates an empty deduction context. Free with [`rssn_context_free`].
+ */
+RssnContext *rssn_context_new();
+
+/**
+ * Checks a [`PredicateSpec`] as a branch condition under `ctx` and writes a
+ * JSON
+ * `{"decision": "ProvenTrue" | "ProvenFalse" | "Undecided" | "Inconsistent"}`.
+ *
+ * # Safety
+ * `ctx` may be null; `pred_json` must be NUL-terminated UTF-8; `out_json` must
+ * be a valid output pointer.
+ */
+RssnStatus rssn_decide_branch_json(const RssnContext *ctx,
+                                   const char *pred_json, char **out_json);
 
 /**
  * Computes `term` and writes its inferred dimension as text (`""` when no
@@ -610,6 +778,19 @@ const char *rssn_dimension_code(size_t index);
  * as `rssn_last_error` describes the first *failing* one.
  */
 size_t rssn_dimension_count();
+
+/**
+ * Checks whether a formal calculus term's operator interchange is justified
+ * under `ctx` (`Session::explain_interchange`) and writes JSON into
+ * `*out_json`.
+ *
+ * # Safety
+ * `session` must be a live session; `ctx` may be null; `out_json` must be a
+ * valid output pointer.
+ */
+RssnStatus rssn_explain_interchange_json(const RssnSession *session,
+                                         uint32_t term, const RssnContext *ctx,
+                                         char **out_json);
 
 /**
  * The message of the last failed call on this thread (empty if none).
@@ -669,6 +850,29 @@ RssnStatus rssn_op_key_at(const char *name, size_t index, char **out_rule_set,
                           char **out_name, uint8_t *out_signature_hash);
 
 /**
+ * Proves or refutes a sparse polynomial sign inequality (`PolySign` SOS + CAD)
+ * described by `request_json` and writes a JSON result into `*out_json`
+ * (free with `rssn_string_free`).
+ *
+ * # Safety
+ * `request_json` must be a NUL-terminated UTF-8 string and `out_json` a valid
+ * output pointer.
+ */
+RssnStatus rssn_prove_poly_sign_json(const char *request_json, char **out_json);
+
+/**
+ * Decides a [`PredicateSpec`] (JSON) under `ctx` and writes a JSON result into
+ * `*out_json` (`status` is `"Proven"`, `"Refuted"`, `"Inconsistent"`, or
+ * `"Unknown"`).
+ *
+ * # Safety
+ * `ctx` may be null (uses empty context); `pred_json` must be NUL-terminated
+ * UTF-8; `out_json` must be a valid output pointer.
+ */
+RssnStatus rssn_prove_predicate_json(const RssnContext *ctx,
+                                     const char *pred_json, char **out_json);
+
+/**
  * Releases a session and all its terms. Null is ignored.
  *
  * # Safety
@@ -683,6 +887,43 @@ void rssn_session_free(RssnSession *session);
  * the reason is then in `rssn_last_error`.
  */
 RssnSession *rssn_session_new();
+
+/**
+ * Installs a TPK-certified commutativity axiom (JSON [`CommutativitySpec`])
+ * into `session`'s CERG via
+ * [`CertifiedKernelBridge`](crate::graph::CertifiedKernelBridge).
+ *
+ * # Safety
+ * `session` must be a live session; `axiom_json` must be NUL-terminated UTF-8.
+ */
+RssnStatus rssn_session_register_commutativity_json(const RssnSession *session,
+                                                    const char *axiom_json);
+
+/**
+ * Registers a new operator on `session` from a JSON [`OperatorSpec`].
+ *
+ * If `callback_cell_id` is nonzero, it must refer to a live `Value::Function`
+ * cell registered on `session` (via `rssn_callback_new`), which will be wired
+ * as the operator's [`EvalDyn`] implementation.
+ *
+ * # Safety
+ * `session` must be a live session; `spec_json` must be NUL-terminated UTF-8.
+ */
+RssnStatus rssn_session_register_operator_json(const RssnSession *session,
+                                               const char *spec_json,
+                                               uint32_t callback_cell_id);
+
+/**
+ * Registers rewrite rules (a JSON array of `"name: lhs => rhs"` strings) in
+ * the specified `tier` (`"normalize"`, `"reduce"`, or `"explore"`).
+ *
+ * # Safety
+ * `session` must be a live session; `tier` and `rules_json` must be
+ * NUL-terminated UTF-8 strings.
+ */
+RssnStatus rssn_session_register_rewrites_json(const RssnSession *session,
+                                               const char *tier,
+                                               const char *rules_json);
 
 /**
  * Runs the simulation scenario `name` (see
@@ -733,6 +974,17 @@ uint32_t rssn_term_apply(const RssnSession *session, const char *op,
                          const uint32_t *args, size_t count);
 
 /**
+ * Compiles `term` as a numeric function of `var_names[0..var_count]`.
+ * Free with `rssn_compiled_free`. Returns null on failure.
+ *
+ * # Safety
+ * `session` must be a live session; `var_names` must hold `var_count`
+ * NUL-terminated strings (null when `var_count` is 0).
+ */
+RssnCompiled *rssn_term_compile(const RssnSession *session, uint32_t term,
+                                const char *const *var_names, size_t var_count);
+
+/**
  * Evaluates a term numerically with `count` symbol bindings
  * `names[i] = values[i]`, without running any rules.
  *
@@ -743,6 +995,21 @@ uint32_t rssn_term_apply(const RssnSession *session, const char *op,
 RssnStatus rssn_term_eval(const RssnSession *session, uint32_t term,
                           const char *const *names, const double *values,
                           size_t count, double *out);
+
+/**
+ * Evaluates `term` at complex bindings `names[i] = re_values[i] + i *
+ * im_values[i]`, without running any rules.
+ *
+ * # Safety
+ * `session` must be a live session; `names`, `re_values`, and `im_values` must
+ * hold `count` entries (null when `count` is 0); `out_re` and `out_im` must be
+ * valid.
+ */
+RssnStatus rssn_term_eval_complex(const RssnSession *session, uint32_t term,
+                                  const char *const *names,
+                                  const double *re_values,
+                                  const double *im_values, size_t count,
+                                  double *out_re, double *out_im);
 
 /**
  * A floating point number.
@@ -777,6 +1044,18 @@ uint32_t rssn_term_parse(const RssnSession *session, const char *source);
  */
 uint32_t rssn_term_rational(const RssnSession *session, int64_t numerator,
                             int64_t denominator);
+
+/**
+ * Simultaneously substitutes `from_terms[i] -> to_terms[i]` in `term` in one
+ * DAG-memoized pass (`O(V + E)`). Returns `RSSN_NO_TERM` on error.
+ *
+ * # Safety
+ * `session` must be a live session; `from_terms` and `to_terms` must hold
+ * `count` entries (null when `count` is 0).
+ */
+uint32_t rssn_term_substitute(const RssnSession *session, uint32_t term,
+                              const uint32_t *from_terms,
+                              const uint32_t *to_terms, size_t count);
 
 /**
  * The symbol `name`, or `RSSN_NO_TERM`.

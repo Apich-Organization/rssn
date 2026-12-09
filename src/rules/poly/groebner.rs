@@ -920,8 +920,8 @@ pub struct GroebnerLimits {
 impl Default for GroebnerLimits {
     fn default() -> Self {
         Self {
-            reductions: 20_000,
-            basis: 500,
+            reductions: 100_000,
+            basis: 1_500,
         }
     }
 }

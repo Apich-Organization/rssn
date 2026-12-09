@@ -724,6 +724,62 @@ fn sieve_range(
     start_idx: usize,
     end_idx: usize,
 ) -> SieveOutput {
+    const L1_TILE: usize = 32_768;
+    let total_len = end_idx.saturating_sub(start_idx);
+    if total_len <= L1_TILE {
+        return sieve_tile(
+            n,
+            polynomial,
+            factor_base,
+            divisors,
+            roots1,
+            roots2,
+            skip,
+            params,
+            start_idx,
+            end_idx,
+        );
+    }
+    let mut combined = SieveOutput::default();
+    let mut tile_start = start_idx;
+    while tile_start < end_idx {
+        let tile_end = (tile_start + L1_TILE).min(end_idx);
+        let tile = sieve_tile(
+            n,
+            polynomial,
+            factor_base,
+            divisors,
+            roots1,
+            roots2,
+            skip,
+            params,
+            tile_start,
+            tile_end,
+        );
+        combined.stats.candidates += tile.stats.candidates;
+        combined.full.extend(tile.full);
+        combined.partial.extend(tile.partial);
+        if tile.factor.is_some() {
+            combined.factor = tile.factor;
+            return combined;
+        }
+        tile_start = tile_end;
+    }
+    combined
+}
+
+fn sieve_tile(
+    n: &BigInt,
+    polynomial: &Polynomial,
+    factor_base: &[FbPrime],
+    divisors: &[BigUint],
+    roots1: &[usize],
+    roots2: &[usize],
+    skip: Option<usize>,
+    params: SieveParams,
+    start_idx: usize,
+    end_idx: usize,
+) -> SieveOutput {
     let mut output = SieveOutput::default();
     let sub_len = end_idx.saturating_sub(start_idx);
     if sub_len == 0 {

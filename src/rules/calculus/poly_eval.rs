@@ -4,6 +4,7 @@
 
 use crate::graph::Arity;
 use crate::graph::ComplexEval;
+use crate::graph::DimRule;
 use crate::graph::Graph;
 use crate::graph::Installer;
 use crate::graph::NodeId;
@@ -27,6 +28,7 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .doc(
             "`poly_eval(x, c0, …, cn)`: evaluates the polynomial with ascending coefficients at x.",
         ))?;
+    i.dim(op, DimRule::NonMetric);
     i.graph().ops_mut().set_attr(
         op,
         ComplexEval(|values| {

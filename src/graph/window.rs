@@ -1200,6 +1200,28 @@ pub struct RewriteIndex<'r> {
 }
 
 impl<'r> RewriteIndex<'r> {
+    /// Builds an index from pre-grouped `(op, rule_indices)` pairs and a stable id.
+    #[must_use]
+    pub fn from_precomputed<R>(
+        rules: &'r [R],
+        groups: &[(OpId, Vec<usize>)],
+        id: u64,
+        extract: impl Fn(&'r R) -> Option<&'r Rewrite>,
+    ) -> Self {
+        let mut by_op: super::id::FastMap<OpId, Vec<&'r Rewrite>> =
+            super::id::FastMap::with_capacity_and_hasher(groups.len(), Default::default());
+        for (op, indices) in groups {
+            let mut list = Vec::with_capacity(indices.len());
+            for &idx in indices {
+                if let Some(rw) = rules.get(idx).and_then(&extract) {
+                    list.push(rw);
+                }
+            }
+            by_op.insert(*op, list);
+        }
+        Self { by_op, id }
+    }
+
     /// Indexes `rewrites`, keeping their order within each operator.
     #[must_use]
     pub fn new(rewrites: &[&'r Rewrite]) -> Self {

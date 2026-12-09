@@ -93,13 +93,13 @@ pub(crate) struct CadLimits {
 impl Default for CadLimits {
     fn default() -> Self {
         Self {
-            projection: 256,
-            projection_total: 4_096,
-            cells: 20_000,
-            degree: 48,
-            terms: 20_000,
-            field_degree: 64,
-            steps: 1_000_000,
+            projection: 512,
+            projection_total: 8_192,
+            cells: 50_000,
+            degree: 64,
+            terms: 50_000,
+            field_degree: 96,
+            steps: 2_000_000,
             spent: Counter::new(0),
         }
     }

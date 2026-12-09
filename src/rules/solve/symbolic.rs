@@ -36,7 +36,7 @@ use crate::rules::poly::repr::Limits;
 use crate::rules::poly::repr::Poly;
 use crate::rules::poly::repr::to_term;
 
-const MAX_DEPTH: usize = 4;
+const MAX_DEPTH: usize = 6;
 
 fn cap() -> usize {
     Limits::default().terms

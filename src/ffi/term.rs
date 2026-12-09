@@ -210,13 +210,10 @@ pub unsafe extern "C" fn rssn_term_apply(
             // SAFETY: `args` points to `count` handles by contract.
             | (false, n) => unsafe { std::slice::from_raw_parts(args, n) },
         };
-        let terms = ids
-            .iter()
-            .map(|&id| resolve(s, id))
-            .collect::<Result<Vec<_>, _>>()?;
-        s.call(op, &terms)
-            .map(Term::id)
-            .map_err(|e| compute_error(&e))
+        for &id in ids {
+            resolve(s, id)?;
+        }
+        s.call_ids(op, ids).map_err(|e| compute_error(&e))
     })
 }
 
@@ -303,6 +300,206 @@ pub unsafe extern "C" fn rssn_term_eval(
             | None => fail(RssnStatus::NotNumeric, "term does not evaluate to a number"),
         }
     })
+}
+
+/// Evaluates `term` at complex bindings `names[i] = re_values[i] + i * im_values[i]`,
+/// without running any rules.
+///
+/// # Safety
+/// `session` must be a live session; `names`, `re_values`, and `im_values` must hold
+/// `count` entries (null when `count` is 0); `out_re` and `out_im` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_term_eval_complex(
+    session: *const RssnSession,
+    term: u32,
+    names: *const *const c_char,
+    re_values: *const f64,
+    im_values: *const f64,
+    count: usize,
+    out_re: *mut f64,
+    out_im: *mut f64,
+) -> RssnStatus {
+    guard(|| {
+        if out_re.is_null()
+            || out_im.is_null()
+            || (count > 0 && (names.is_null() || re_values.is_null() || im_values.is_null()))
+        {
+            return fail(RssnStatus::NullArgument, "null pointer argument");
+        }
+        // SAFETY: caller contract.
+        let s = match unsafe { borrow_session(session) } {
+            | Ok(s) => s,
+            | Err(e) => return e,
+        };
+        let t = match resolve(s, term) {
+            | Ok(t) => t,
+            | Err(e) => return e,
+        };
+        let mut bindings = Vec::with_capacity(count);
+        for i in 0..count {
+            // SAFETY: all arrays hold `count` entries by contract.
+            let (name, re, im) = unsafe { (*names.add(i), *re_values.add(i), *im_values.add(i)) };
+            // SAFETY: each name is a NUL-terminated string by contract.
+            match unsafe { text(name) } {
+                | Ok(name) => bindings.push((name, num_complex::Complex64::new(re, im))),
+                | Err(e) => return e,
+            }
+        }
+        match t.eval_complex(&bindings) {
+            | Some(v) => {
+                // SAFETY: non-null and valid by contract.
+                unsafe {
+                    *out_re = v.re;
+                    *out_im = v.im;
+                }
+                RssnStatus::Ok
+            },
+            | None => {
+                fail(
+                    RssnStatus::NotNumeric,
+                    "term does not evaluate to a complex number",
+                )
+            },
+        }
+    })
+}
+
+/// Simultaneously substitutes `from_terms[i] -> to_terms[i]` in `term` in one
+/// DAG-memoized pass (`O(V + E)`). Returns `RSSN_NO_TERM` on error.
+///
+/// # Safety
+/// `session` must be a live session; `from_terms` and `to_terms` must hold
+/// `count` entries (null when `count` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_term_substitute(
+    session: *const RssnSession,
+    term: u32,
+    from_terms: *const u32,
+    to_terms: *const u32,
+    count: usize,
+) -> u32 {
+    make(session, |s| {
+        if count > 0 && (from_terms.is_null() || to_terms.is_null()) {
+            return Err(fail(RssnStatus::NullArgument, "null pointer argument"));
+        }
+        let target = resolve(s, term)?;
+        let mut pairs = Vec::with_capacity(count);
+        for i in 0..count {
+            // SAFETY: both arrays hold `count` entries by contract.
+            let (from_id, to_id) = unsafe { (*from_terms.add(i), *to_terms.add(i)) };
+            pairs.push((resolve(s, from_id)?, resolve(s, to_id)?));
+        }
+        Ok(target.substitute_many(&pairs).id())
+    })
+}
+
+/// A compiled numeric evaluator (`f64^n -> f64`) produced by `rssn_term_compile`.
+pub struct RssnCompiled {
+    inner: Box<dyn crate::backend::Compiled>,
+}
+
+/// Compiles `term` as a numeric function of `var_names[0..var_count]`.
+/// Free with `rssn_compiled_free`. Returns null on failure.
+///
+/// # Safety
+/// `session` must be a live session; `var_names` must hold `var_count`
+/// NUL-terminated strings (null when `var_count` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_term_compile(
+    session: *const RssnSession,
+    term: u32,
+    var_names: *const *const c_char,
+    var_count: usize,
+) -> *mut RssnCompiled {
+    let mut out = std::ptr::null_mut();
+    let _ = guard(|| {
+        if var_count > 0 && var_names.is_null() {
+            return fail(RssnStatus::NullArgument, "null var_names");
+        }
+        // SAFETY: caller contract.
+        let s = match unsafe { borrow_session(session) } {
+            | Ok(s) => s,
+            | Err(e) => return e,
+        };
+        let t = match resolve(s, term) {
+            | Ok(t) => t,
+            | Err(e) => return e,
+        };
+        let mut names = Vec::with_capacity(var_count);
+        for i in 0..var_count {
+            // SAFETY: array holds `var_count` entries by contract.
+            let raw = unsafe { *var_names.add(i) };
+            match unsafe { text(raw) } {
+                | Ok(name) => names.push(name),
+                | Err(e) => return e,
+            }
+        }
+        match t.compile(&names) {
+            | Ok(compiled) => {
+                out = Box::into_raw(Box::new(RssnCompiled { inner: compiled }));
+                RssnStatus::Ok
+            },
+            | Err(err) => fail(RssnStatus::NotNumeric, &err.to_string()),
+        }
+    });
+    out
+}
+
+/// Evaluates `prog` on `n_rows` rows where `columns[i]` is a contiguous array
+/// of `n_rows` `f64` values for variable `i`, writing `n_rows` results to `out`.
+///
+/// # Safety
+/// `prog` must be non-null; `columns` must hold `n_vars` pointers each valid
+/// for `n_rows` `f64` values (null when `n_vars` is 0); `out` must hold `n_rows` `f64`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_compiled_eval_batch(
+    prog: *const RssnCompiled,
+    columns: *const *const f64,
+    n_vars: usize,
+    n_rows: usize,
+    out: *mut f64,
+) -> RssnStatus {
+    guard(|| {
+        if prog.is_null() || (n_rows > 0 && out.is_null()) || (n_vars > 0 && columns.is_null()) {
+            return fail(RssnStatus::NullArgument, "null pointer argument");
+        }
+        // SAFETY: caller contract.
+        let compiled = unsafe { &*prog };
+        let mut cols: Vec<&[f64]> = Vec::with_capacity(n_vars);
+        for i in 0..n_vars {
+            // SAFETY: caller contract.
+            let ptr = unsafe { *columns.add(i) };
+            if n_rows > 0 && ptr.is_null() {
+                return fail(RssnStatus::NullArgument, "null column pointer");
+            }
+            // SAFETY: caller contract.
+            cols.push(if n_rows == 0 {
+                &[]
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr, n_rows) }
+            });
+        }
+        // SAFETY: caller contract.
+        let out_slice = if n_rows == 0 {
+            &mut []
+        } else {
+            unsafe { std::slice::from_raw_parts_mut(out, n_rows) }
+        };
+        compiled.inner.call_batch(&cols, out_slice);
+        RssnStatus::Ok
+    })
+}
+
+/// Frees a compiled evaluator from `rssn_term_compile`. Null is ignored.
+///
+/// # Safety
+/// `prog` must be null or a pointer returned by `rssn_term_compile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_compiled_free(prog: *mut RssnCompiled) {
+    if !prog.is_null() {
+        // SAFETY: allocated by `rssn_term_compile`.
+        drop(unsafe { Box::from_raw(prog) });
+    }
 }
 
 /// Renders a term with `render`; null on failure.

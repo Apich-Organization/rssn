@@ -166,9 +166,9 @@ pub struct F5Limits {
 impl Default for F5Limits {
     fn default() -> Self {
         Self {
-            pairs: 1_000_000,
-            reductions: 4_000_000,
-            basis: 512,
+            pairs: 4_000_000,
+            reductions: 16_000_000,
+            basis: 2_000,
             strategy: Strategy::default(),
         }
     }
@@ -1464,7 +1464,189 @@ pub fn f5_basis_in(
     order: Order,
     limits: F5Limits,
 ) -> Option<Vec<GPoly>> {
+    if matches!(domain, Domain::Rational)
+        && limits.strategy.syzygy
+        && limits.strategy.rewritten
+        && let Some(modular) = f5_basis_modular_q(generators, order, limits)
+    {
+        return Some(modular);
+    }
     f5_basis_with_stats_in(domain, generators, order, limits).0
+}
+
+/// Multi-modular F5 over `Q` using 61-bit primes, CRT, and Wang rational reconstruction.
+pub(crate) fn f5_basis_modular_q(
+    generators: &[GPoly],
+    order: Order,
+    limits: F5Limits,
+) -> Option<Vec<GPoly>> {
+    use std::collections::BTreeMap;
+
+    use num_integer::Integer;
+    use num_traits::One;
+    use num_traits::ToPrimitive;
+    use num_traits::Zero;
+
+    let mut int_gens: Vec<(Vec<Vec<u32>>, Vec<BigInt>)> = Vec::with_capacity(generators.len());
+    for g in generators {
+        if g.is_zero() {
+            continue;
+        }
+        let mut lcm_den = BigInt::one();
+        for (_, c) in g.terms() {
+            lcm_den = lcm_den.lcm(c.denom());
+        }
+        let mut monos = Vec::with_capacity(g.terms().len());
+        let mut coeffs = Vec::with_capacity(g.terms().len());
+        for (m, c) in g.terms() {
+            monos.push(m.clone());
+            coeffs.push((c * &lcm_den).to_integer());
+        }
+        int_gens.push((monos, coeffs));
+    }
+    if int_gens.is_empty() {
+        return Some(Vec::new());
+    }
+
+    let mut target_lms: Option<Vec<Vec<u32>>> = None;
+    let mut crt_basis: Vec<Vec<(Vec<u32>, BigInt)>> = Vec::new();
+    let mut crt_mod = BigInt::zero();
+    let mut prev_reconstructed: Option<Vec<GPoly>> = None;
+
+    for prime_idx in 0..24 {
+        crate::cancellation::checkpoint().ok()?;
+        let p = super::multifactor::nth_big_prime(prime_idx);
+        let p_big = BigInt::from(p);
+        let domain = Domain::Prime(p_big.clone());
+        let mut mod_gens = Vec::with_capacity(int_gens.len());
+        let mut bad_prime = false;
+        for (monos, coeffs) in &int_gens {
+            let mut terms = Vec::with_capacity(monos.len());
+            for (m, c) in monos.iter().zip(coeffs.iter()) {
+                let r = c.mod_floor(&p_big).to_u64().unwrap_or(0);
+                if r != 0 {
+                    terms.push((m.clone(), BigRational::from_integer(BigInt::from(r))));
+                }
+            }
+            if terms.is_empty()
+                || (terms.len() != monos.len()
+                    && coeffs
+                        .first()
+                        .is_some_and(|c| c.mod_floor(&p_big).is_zero()))
+            {
+                bad_prime = true;
+                break;
+            }
+            mod_gens.push(GPoly::new_in(&domain, terms, order));
+        }
+        if bad_prime {
+            continue;
+        }
+        let (Some(basis_p), _) = f5_basis_with_stats_in(&domain, &mod_gens, order, limits) else {
+            continue;
+        };
+        let lms: Vec<Vec<u32>> = basis_p
+            .iter()
+            .filter_map(|g| g.leading().map(|(m, _)| m.clone()))
+            .collect();
+
+        if let Some(ref expected_lms) = target_lms {
+            if &lms != expected_lms {
+                if crt_mod <= p_big {
+                    target_lms = Some(lms);
+                    crt_mod = p_big;
+                    crt_basis = basis_p
+                        .into_iter()
+                        .map(|g| {
+                            g.terms()
+                                .iter()
+                                .map(|(m, c)| (m.clone(), c.to_integer()))
+                                .collect()
+                        })
+                        .collect();
+                    prev_reconstructed = None;
+                }
+                continue;
+            }
+            let m_inv_p = crt_mod
+                .mod_floor(&p_big)
+                .modpow(&BigInt::from(p - 2), &p_big);
+            let next_mod = &crt_mod * &p_big;
+            for (acc_poly, p_poly) in crt_basis.iter_mut().zip(basis_p.iter()) {
+                let mut map: BTreeMap<Vec<u32>, (BigInt, BigInt)> = BTreeMap::new();
+                for (m, r) in acc_poly.iter() {
+                    map.insert(m.clone(), (r.clone(), BigInt::zero()));
+                }
+                for (m, c) in p_poly.terms() {
+                    let c_int = c.to_integer();
+                    map.entry(m.clone())
+                        .and_modify(|e| e.1 = c_int.clone())
+                        .or_insert((BigInt::zero(), c_int));
+                }
+                *acc_poly = map
+                    .into_iter()
+                    .map(|(m, (r_old, r_new))| {
+                        let diff = (&r_new - &r_old).mod_floor(&p_big);
+                        let k = (&diff * &m_inv_p).mod_floor(&p_big);
+                        let combined = (&r_old + &crt_mod * k).mod_floor(&next_mod);
+                        (m, combined)
+                    })
+                    .collect();
+            }
+            crt_mod = next_mod;
+        } else {
+            target_lms = Some(lms);
+            crt_mod = p_big;
+            crt_basis = basis_p
+                .into_iter()
+                .map(|g| {
+                    g.terms()
+                        .iter()
+                        .map(|(m, c)| (m.clone(), c.to_integer()))
+                        .collect()
+                })
+                .collect();
+            continue;
+        }
+
+        let mut reconstructed = Vec::with_capacity(crt_basis.len());
+        let mut ok = true;
+        for poly_terms in &crt_basis {
+            let mut q_terms = Vec::with_capacity(poly_terms.len());
+            for (m, r) in poly_terms {
+                let Some(q) = super::f4::wang_reconstruct(r, &crt_mod) else {
+                    ok = false;
+                    break;
+                };
+                if !q.is_zero() {
+                    q_terms.push((m.clone(), q));
+                }
+            }
+            if !ok {
+                break;
+            }
+            reconstructed.push(GPoly::new_in(&Domain::Rational, q_terms, order));
+        }
+        if ok {
+            if let Some(prev) = &prev_reconstructed
+                && prev == &reconstructed
+                && generators.iter().all(|g| {
+                    g.is_zero()
+                        || crate::rules::poly::groebner::reduce_in(
+                            &Domain::Rational,
+                            g,
+                            &reconstructed,
+                            order,
+                        )
+                        .is_zero()
+                })
+            {
+                return Some(reconstructed);
+            }
+            prev_reconstructed = Some(reconstructed);
+        }
+    }
+    None
 }
 
 /// The reduced basis, also returning what the run did. The statistics record

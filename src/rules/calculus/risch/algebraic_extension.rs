@@ -37,8 +37,6 @@ pub(in crate::rules::calculus) use syntax::analyze_algebraic_primitive;
 pub(in crate::rules::calculus) use syntax::analyze_explicit;
 pub(in crate::rules::calculus) use syntax::analyze_quadratic_curve;
 pub(in crate::rules::calculus) use syntax::check_explicit_plane_obstruction;
-#[cfg(test)]
-pub(in crate::rules::calculus) use syntax::explicit_holomorphic_obstruction;
 pub(super) use syntax::integrate;
 pub(in crate::rules::calculus) use syntax::integrate_curve_special;
 pub(in crate::rules::calculus) use syntax::obstruction;
