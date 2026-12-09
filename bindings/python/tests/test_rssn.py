@@ -601,6 +601,17 @@ class ValueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "masked"):
             rssn.Value.of(self.session, np.ma.array([1.0, 2.0], mask=[False, True]))
 
+    def test_nested_boolean_sequences_keep_rank_and_kind(self) -> None:
+        for data, shape, cells in [
+            ([[True, False], [False, True]], [2, 2], [True, False, False, True]),
+            ((((False, True),), ((True, True),)), [2, 1, 2], [False, True, True, True]),
+        ]:
+            with self.subTest(shape=shape), rssn.Value.of(self.session, data) as stored:
+                record = stored.json()["tensor"]
+                self.assertEqual((record["shape"], record["elem"]), (shape, "bool"))
+                self.assertEqual(len(stored), len(cells))
+                self.assertEqual([cell["bool"] for cell in record["data"]], cells)
+
     def test_nested_numeric_sequences_preserve_wide_integers(self) -> None:
         for integer in (2**55 + 7, -(2**2000 + 1)):
             with rssn.Value.of(self.session, [[integer, 1]]) as matrix:
