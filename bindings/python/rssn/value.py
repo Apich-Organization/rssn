@@ -86,8 +86,6 @@ def _flatten(values, shape: tuple[int, ...]) -> list[int | float] | None:
 
     def walk(node, depth: int) -> bool:
         if depth == len(shape):
-            if isinstance(node, (list, tuple)) or isinstance(node, bool):
-                return False
             if not isinstance(node, (int, float)):
                 return False
             flat.append(node)
@@ -323,7 +321,9 @@ class Value:
             return cls._dense(session, values, shape, out)
         if len(shape) >= 2:
             flat = _flatten(values, shape)
-            if flat is not None:
+            if flat and all(isinstance(item, bool) for item in flat):
+                return cls.tensor_cells(session, flat, shape)
+            if flat is not None and not any(isinstance(item, bool) for item in flat):
                 # Numeric list matrices traditionally use the floating-point ABI.
                 # Use exact cells if that would round or overflow an integer.
                 try:
