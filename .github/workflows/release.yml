@@ -179,7 +179,7 @@ jobs:
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         with:
-          version: 'v1.13.4'
+          version: 'v1.13.5'
       - name: R binding build tools
         if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         run: sudo apt-get install -y r-base-core r-base-dev
