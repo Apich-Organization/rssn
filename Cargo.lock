@@ -179,9 +179,9 @@ dependencies = [
 
 [[package]]
 name = "bincode-next"
-version = "3.2.0"
+version = "3.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d262d0b897a7057038a9a42ba67ff34427760a66911d8c6f24bb2a7b6bec3e70"
+checksum = "755bd7906523b247e0b82ea44d5c044a1739711d6064a0983f899d1a3f40e7c9"
 dependencies = [
  "bincode_derive-next",
  "pastey",
