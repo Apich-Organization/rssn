@@ -52,7 +52,7 @@ RSSN_WHEEL_PLATFORM=linux_x86_64 pip wheel bindings/python --no-deps
 | `rssn.diff(f, x)` | a generated operator function; returns an **unevaluated** term |
 | `rssn.OPS` | `name -> (min_arity, max_arity, ffi_reachable)` |
 | `rssn.NAMES` | `name -> Python identifier` (differs only for keywords) |
-| `rssn.BY_RULE_SET`, `rssn.BY_CATEGORY` | discovery |
+| `rssn.BY_RULE_SET`, `rssn.BY_CATEGORY` | registered operator names grouped for discovery |
 | `rssn.units`, `rssn.constants` | the manifest's unit and constant tables, exact rationals |
 | `rssn.Value` | a dynamic value: `kind()`, `float()`, `text()`, `json()`, `to_term()`, `tensor()`, `len()`, `[i]` |
 | `rssn.sim` | `run(name, params)`, `names()`, `params(name)`, `defaults(name)` |

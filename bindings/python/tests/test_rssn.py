@@ -390,8 +390,19 @@ class ReferenceTests(unittest.TestCase):
         calculus = rssn.op_search(category="calculus", limit=5)
         self.assertTrue(calculus)
         for name, _ in calculus:
-            self.assertIn(rssn.NAMES[name], rssn.BY_CATEGORY["calculus"])
+            self.assertIn(name, rssn.BY_CATEGORY["calculus"])
         self.assertEqual(rssn.op_search(rule_set="no_such_rule_set"), [])
+
+    def test_discovery_groups_use_registered_operator_names(self) -> None:
+        for groups in (rssn.BY_CATEGORY, rssn.BY_RULE_SET):
+            self.assertFalse({name for names in groups.values() for name in names} - rssn.OPS.keys())
+            for name in ("and", "not", "or"):
+                self.assertIn(name, groups["logic"])
+
+        names = {name for name, _ in rssn.op_search(category="logic", rule_set="logic")}
+        self.assertTrue({"and", "not", "or"} <= names)
+        self.assertIn("rssn.and_(", rssn.op_help("and"))
+        self.assertIn("category   : logic", rssn.op_help("and"))
 
     def test_the_tables(self) -> None:
         self.assertCountEqual(rssn.op_names(), [op["name"] for op in rssn.manifest()["ops"]])

@@ -282,11 +282,11 @@ OPS: dict[str, tuple[int, int | None, bool]] = {{
 NAMES: dict[str, str] = {{
 {names_table}}}
 
-#: Operators grouped by rule set, for discovery.
+#: Operator names grouped by rule set, for discovery.
 BY_RULE_SET: dict[str, tuple[str, ...]] = {{
 {by_rule_set}}}
 
-#: Operators grouped by manifest category (``numerical_matrix``, ``solve``, ...).
+#: Operator names grouped by manifest category (``numerical_matrix``, ``solve``, ...).
 BY_CATEGORY: dict[str, tuple[str, ...]] = {{
 {by_category}}}
 
@@ -332,8 +332,8 @@ def emit_python_ops(api: dict) -> str:
         maximum = "None" if op["arity_max"] is None else op["arity_max"]
         table.append(f'    "{name}": ({op["arity_min"]}, {maximum}, {op["ffi"]}),')
         names.append(f'    "{name}": "{py_name(name)}",')
-        by_rule.setdefault(op["rule_set"], []).append(py_name(name))
-        by_category.setdefault(op["category"] or "uncategorised", []).append(py_name(name))
+        by_rule.setdefault(op["rule_set"], []).append(name)
+        by_category.setdefault(op["category"] or "uncategorised", []).append(name)
 
     def groups(source: dict[str, list[str]]) -> str:
         lines = []
