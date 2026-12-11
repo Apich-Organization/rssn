@@ -85,7 +85,7 @@ def op_help(name: str) -> str:
 
 def _category(name: str) -> str:
     for category, members in _ops.BY_CATEGORY.items():
-        if _ops.NAMES[name] in members:
+        if name in members:
             return category
     return "uncategorised"
 
@@ -127,10 +127,10 @@ def op_search(
     names: Iterable[str] = sorted(_ops.OPS)
     if category is not None:
         wanted = set(_ops.BY_CATEGORY.get(category, ()))
-        names = [name for name in names if _ops.NAMES[name] in wanted]
+        names = [name for name in names if name in wanted]
     if rule_set is not None:
         wanted = set(_ops.BY_RULE_SET.get(rule_set, ()))
-        names = [name for name in names if _ops.NAMES[name] in wanted]
+        names = [name for name in names if name in wanted]
     compiled = re.compile(pattern, re.IGNORECASE) if pattern is not None else None
     results: list[tuple[str, str]] = []
     for name in names:
