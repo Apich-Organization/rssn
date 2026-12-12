@@ -322,18 +322,11 @@ impl Session {
     ) -> Result<Value, Diag> {
         let value = match self.call_value(name, args, ctx) {
             | Ok(value) => value,
-            | Err(error @ (OpError::NotNumeric(_) | OpError::NotReduced(_))) => {
-                // A numeric target turns an unreduced call into an error that
-                // no longer holds the term: ask again symbolically to get it
-                // back, and explain that.
-                let mut symbolic = clone_ctx(ctx);
-                symbolic.target = Target::Symbolic;
-                if let Ok(Value::Term(handle)) = self.call_value(name, args, &symbolic) {
-                    let inner = self.inner.borrow();
-                    let node = NodeId::from_raw(handle.node);
-                    if let Some(found) = crate::rules::numeric::explain(&inner.graph, node) {
-                        return Err(found);
-                    }
+            | Err(
+                error @ (OpError::Domain(_) | OpError::NotNumeric(_) | OpError::NotReduced(_)),
+            ) => {
+                if let Some(found) = self.explain_call_error(name, args, ctx) {
+                    return Err(found);
                 }
                 return Err(diag_of_error(name, error));
             },
@@ -352,6 +345,44 @@ impl Session {
             return Err(crate::kernel::diag::classify(descriptor, args));
         }
         Ok(value)
+    }
+
+    /// Builds an unreduced call node for `(name, args)` and asks the numeric
+    /// table explainer for a structured argument diagnostic.
+    fn explain_call_error(
+        &self,
+        name: &str,
+        args: &[Value],
+        ctx: &CallCtx<'_>,
+    ) -> Option<Diag> {
+        let types = ctx.argument_types(args).ok()?;
+        let manifest = self.manifest();
+        let mut inner = self.inner.borrow_mut();
+        let op = resolve_op_types(&inner.graph, name, &types).ok()?;
+        let unit_positions = unit_parameters(inner.graph.ops().get(op), args.len());
+        let mut nodes = args
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                term_of_argument(
+                    &mut inner.graph,
+                    value,
+                    self.id,
+                    unit_positions.get(index).copied().unwrap_or(false),
+                    &manifest.units,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        for (symbol, value) in &ctx.substitutions {
+            let from = inner.graph.sym(symbol);
+            let to = term_of_value(&mut inner.graph, value, self.id, &manifest.units).ok()?;
+            for node in &mut nodes {
+                *node = inner.graph.substitute(*node, from, to);
+            }
+        }
+        let node = inner.graph.try_node(op, &nodes)?;
+        crate::rules::numeric::explain(&inner.graph, node)
     }
 
     /// Why the call `term` does not reduce, when it is a table-driven numeric
@@ -811,6 +842,17 @@ impl Session {
             crate::cancellation::checkpoint()?;
             return contract::guarantee(self, contract, name, args, result?, deduction.as_deref());
         }
+        if args.is_empty() {
+            if op == crate::graph::op::core::ADD {
+                return Ok(Value::int(0));
+            }
+            if name == "and" {
+                return Ok(Value::Bool(true));
+            }
+            if name == "or" {
+                return Ok(Value::Bool(false));
+            }
+        }
         let manifest = self.manifest();
         let (term, sets, instantiated) = {
             let mut inner = self.inner.borrow_mut();
@@ -1264,6 +1306,7 @@ fn op_error(error: crate::api::ComputeError) -> OpError {
         | crate::api::ComputeError::Inconsistent(what) => OpError::Internal(what),
         | crate::api::ComputeError::Parse(error) => OpError::Domain(error.to_string()),
         | crate::api::ComputeError::Rule(error) => OpError::Domain(error.to_string()),
+        | err @ crate::api::ComputeError::Arity { .. } => OpError::Domain(err.to_string()),
     }
 }
 
@@ -3143,5 +3186,22 @@ mod tests {
             .parse("nminimize(ln(x), list(x), list(1))")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(s.explain(valid_term), None);
+    }
+
+    #[test]
+    fn empty_variadic_add_and_or_return_identities() {
+        let s = Session::new();
+        let ctx = CallCtx::new();
+        assert_eq!(s.call_value("add", &[], &ctx), Ok(Value::int(0)));
+        assert_eq!(s.call_value("and", &[], &ctx), Ok(Value::Bool(true)));
+        assert_eq!(
+            s.call_value("and", &[Value::Bool(true)], &ctx),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(s.call_value("or", &[], &ctx), Ok(Value::Bool(false)));
+        assert_eq!(
+            s.call_value("or", &[Value::Bool(false)], &ctx),
+            Ok(Value::Bool(false))
+        );
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! | operator | meaning |
 //! |---|---|
-//! | `count_real_roots(p, x)` / `count_real_roots(p, x, a, b)` | distinct real roots (in `(a, b]`), by Sturm sequences |
+//! | `count_real_roots(p, x)` / `count_real_roots(p, x, a, b)` | distinct real roots (in `[a, b]`), by Sturm sequences |
 //! | `real_root_intervals(p, x)` | disjoint exact isolating intervals `list(a, b)`, `a = b` for rational roots |
 //! | `sturm_sequence(p, x)` | the Sturm chain |
 //! | `square_free_factors(p, x)` | leading coefficient and monic factors grouped by multiplicity over `Q` |
@@ -87,7 +87,7 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "count_real_roots",
             Arity::Variadic,
             Request::CountRealRoots,
-            "`count_real_roots(poly, var, [a, b])`: counts distinct real roots of `poly` in `var` (globally or in `(a, b]`) using Sturm's theorem.",
+            "`count_real_roots(poly, var, [a, b])`: counts distinct real roots of `poly` in `var` (globally or in `[a, b]`) using Sturm's theorem.",
         ),
         (
             "real_root_intervals",
@@ -725,6 +725,18 @@ fn endpoint(
     v.is_infinite().then_some(End::Infinite)
 }
 
+fn square_free_part_q(q: &[BigRational]) -> QPoly {
+    if q.len() < 2 {
+        return q.to_vec();
+    }
+    let deriv = univariate::derivative(q);
+    let g = super::multifactor::gcd_q(q, &deriv);
+    if g.len() <= 1 {
+        return q.to_vec();
+    }
+    univariate::divrem(q, &g).map_or_else(|| q.to_vec(), |(quo, _)| quo)
+}
+
 fn count_real_roots(
     graph: &mut Graph,
     p: NodeId,
@@ -735,12 +747,26 @@ fn count_real_roots(
     if q.len() < 2 {
         return None;
     }
-    let chain = primitive_sturm_chain(&q);
+    let sqf = square_free_part_q(&q);
+    let chain = primitive_sturm_chain(&sqf);
     let (a, b) = match interval {
         | Some((a, b)) => (endpoint(graph, a)?, endpoint(graph, b)?),
         | None => (End::Infinite, End::Infinite),
     };
-    i64::try_from(sturm_count_z(&chain, a.value(), b.value())).ok()
+    if let (Some(a_val), Some(b_val)) = (a.value(), b.value())
+        && a_val > b_val
+    {
+        return Some(0);
+    }
+    let mut count = sturm_count_z(&chain, a.value(), b.value());
+    if let Some(a_val) = a.value()
+        && chain
+            .first()
+            .is_some_and(|p0| sign_at_z(p0, Some(a_val), false) == 0)
+    {
+        count += 1;
+    }
+    i64::try_from(count).ok()
 }
 
 /// Exact isolating intervals of the distinct real roots, ascending.
@@ -748,17 +774,18 @@ pub(crate) fn isolate(q: &[BigRational]) -> Vec<(BigRational, BigRational)> {
     if q.len() < 2 {
         return Vec::new();
     }
-    let chain = primitive_sturm_chain(q);
+    let sqf = square_free_part_q(q);
+    let chain = primitive_sturm_chain(&sqf);
     // Cauchy bound.
-    let lead = q.last().cloned().unwrap_or_else(BigRational::one);
-    let bound = q
+    let lead = sqf.last().cloned().unwrap_or_else(BigRational::one);
+    let bound = sqf
         .iter()
         .rev()
         .skip(1)
         .map(|c| (c / &lead).abs())
         .fold(BigRational::zero(), |m, c| if c > m { c } else { m })
         + BigRational::one();
-    let rational = univariate::rational_roots(q);
+    let rational = univariate::rational_roots(&sqf);
     let mut out = Vec::new();
     let mut stack = vec![(-bound.clone(), bound)];
     let mut work = 0_u32;
@@ -772,6 +799,14 @@ pub(crate) fn isolate(q: &[BigRational]) -> Vec<(BigRational, BigRational)> {
             | 1 => {
                 match rational.iter().find(|r| **r > a && **r <= b) {
                     | Some(r) => out.push((r.clone(), r.clone())),
+                    | None if chain
+                        .first()
+                        .is_some_and(|p0| sign_at_z(p0, Some(&a), true) == 0) =>
+                    {
+                        let mid = (&a + &b) / BigRational::from_integer(BigInt::from(2));
+                        stack.push((a, mid.clone()));
+                        stack.push((mid, b));
+                    },
                     | None => out.push((a, b)),
                 }
             },
@@ -793,7 +828,8 @@ fn refine(
     width: &BigRational,
 ) -> (BigRational, BigRational) {
     let two = BigRational::from_integer(BigInt::from(2));
-    let chain = primitive_sturm_chain(q);
+    let sqf = square_free_part_q(q);
+    let chain = primitive_sturm_chain(&sqf);
     let Some(p0) = chain.first() else {
         return (a, b);
     };
@@ -1224,8 +1260,9 @@ fn cad_line(qs: &[QPoly]) -> Vec<Number> {
     // chain isolates every root of every polynomial.
     let mut product: QPoly = vec![BigRational::one()];
     for q in qs.iter().filter(|q| q.len() >= 2) {
-        let g = univariate::gcd(&product, q);
-        let (part, _) = univariate::divrem(q, &g).unwrap_or_default();
+        let sqf = square_free_part_q(q);
+        let g = univariate::gcd(&product, &sqf);
+        let (part, _) = univariate::divrem(&sqf, &g).unwrap_or_default();
         product = univariate::mul(&product, &part);
     }
     let width = BigRational::new(BigInt::one(), BigInt::from(10_u64.pow(15)));
@@ -1275,155 +1312,27 @@ fn cad(
             let items: Vec<NodeId> = cad_line(&qs).into_iter().map(|n| graph.num(n)).collect();
             Some(graph.node(core::LIST, &items))
         },
-        | &[x, y] => cad_plane(graph, &ps, x, y),
         | _ => cad_space(graph, &ps, &vs),
     }
 }
 
-/// `p` with the generators in `point` replaced by rational values.
-fn eval_partial(
+fn poly_to_mpoly(
     p: &Poly,
-    point: &[(u32, BigRational)],
-) -> Option<Poly> {
-    let mut out = Poly::zero();
-    for (mono, coeff) in p.terms() {
-        let mut c = coeff.to_rational()?;
-        let mut rest = Vec::new();
-        for &(g, e) in mono {
-            match point.iter().find(|(h, _)| *h == g) {
-                | Some((_, v)) => c *= num_traits::pow(v.clone(), usize::try_from(e).ok()?),
-                | None => rest.push((g, e)),
-            }
-        }
-        out = out.add(&Poly::monomial(rest, Number::rat(c)));
-    }
-    Some(out)
-}
-
-/// The projection of `polys` along the generator `y`: every coefficient
-/// in `y`, the discriminants and the pairwise resultants (`McCallum`'s
-/// set, with the full coefficient sets for safety), without constants
-/// and duplicates. Polynomials free of `y` pass through.
-fn project(
-    polys: &[Poly],
-    y: u32,
-) -> Option<Vec<Poly>> {
-    let mut out: Vec<Poly> = Vec::new();
-    let mut push = |q: Poly| {
-        if q.as_constant().is_none() && !out.contains(&q) && !out.contains(&q.neg()) {
-            out.push(q);
-        }
-    };
-    let coefficient_lists: Vec<Vec<Poly>> = polys
-        .iter()
-        .map(|p| {
-            let mut c = p.coefficients_in(y);
-            while c.last().is_some_and(Poly::is_zero) {
-                c.pop();
-            }
-            c
-        })
-        .collect();
-    for (i, cs) in coefficient_lists.iter().enumerate() {
-        if cs.len() <= 1 {
-            if let Some(c) = cs.first() {
-                push(c.clone());
-            }
-            continue;
-        }
-        for c in cs {
-            push(c.clone());
-        }
-        if cs.len() >= 3 {
-            push(discriminant(cs, y)?);
-        }
-        for other in coefficient_lists.iter().skip(i + 1) {
-            if other.len() >= 2 {
-                push(resultant(cs, other)?);
-            }
-        }
-    }
-    Some(out)
-}
-
-/// Sample points (one per cell) of a CAD of `R^n`, the generators in
-/// `order` (the last one lifted last).
-fn cad_samples(
-    polys: &[Poly],
     order: &[u32],
-) -> Option<Vec<Vec<Number>>> {
-    let (&y, base) = order.split_last()?;
-    let fibre_samples = |point: &[(u32, BigRational)]| -> Option<Vec<Number>> {
-        let mut fibres = Vec::with_capacity(polys.len());
-        for p in polys {
-            let q = eval_partial(p, point)?;
-            let mut coefficients: QPoly = if q.is_zero() {
-                Vec::new()
-            } else {
-                q.univariate_in(y)?
-                    .iter()
-                    .map(Number::to_rational)
-                    .collect::<Option<_>>()?
-            };
-            while coefficients.last().is_some_and(Zero::is_zero) {
-                coefficients.pop();
-            }
-            fibres.push(coefficients);
+) -> Option<crate::rules::solve::qe_poly::MPoly> {
+    use crate::rules::solve::qe_poly::MPoly;
+    let mut out = MPoly::zero();
+    for (mono, coeff) in p.terms() {
+        let c = coeff.to_rational()?;
+        let mut mapped = Vec::with_capacity(mono.len());
+        for &(g, e) in mono {
+            let idx = order.iter().position(|&h| h == g)?;
+            mapped.push((u32::try_from(idx).ok()?, e));
         }
-        Some(cad_line(&fibres))
-    };
-    if base.is_empty() {
-        return Some(fibre_samples(&[])?.into_iter().map(|v| vec![v]).collect());
+        mapped.sort_unstable_by_key(|&(v, _)| v);
+        out = out.add(&MPoly::monomial(mapped, c));
     }
-    let projection = project(polys, y)?;
-    let base_samples = cad_samples(&projection, base)?;
-    if base_samples.len() > 100_000 {
-        return None;
-    }
-    let lift_sample = |sample: &Vec<Number>| -> Result<Vec<Vec<Number>>, ()> {
-        let point: Vec<(u32, BigRational)> = base
-            .iter()
-            .zip(sample)
-            .map(|(&g, v)| {
-                Some((
-                    g,
-                    v.to_rational()
-                        .or_else(|| BigRational::from_float(v.to_f64()))?,
-                ))
-            })
-            .collect::<Option<_>>()
-            .ok_or(())?;
-        let ys = fibre_samples(&point).ok_or(())?;
-        Ok(ys
-            .into_iter()
-            .map(|value| {
-                let mut cell = sample.clone();
-                cell.push(value);
-                cell
-            })
-            .collect())
-    };
-    let lifted: Vec<Vec<Vec<Number>>> =
-        if execution::should_split_work(base_samples.len(), polys.len().saturating_mul(64)) {
-            par::try_map_indexed(base_samples.len(), 2, |index| {
-                lift_sample(base_samples.get(index).ok_or(())?)
-            })
-            .ok()?
-        } else {
-            base_samples
-                .iter()
-                .map(lift_sample)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?
-        };
-    let mut cells = Vec::new();
-    for chunk in lifted {
-        cells.extend(chunk);
-        if cells.len() > 100_000 {
-            return None;
-        }
-    }
-    Some(cells)
+    Some(out)
 }
 
 fn cad_space(
@@ -1431,112 +1340,34 @@ fn cad_space(
     ps: &[NodeId],
     vs: &[NodeId],
 ) -> Option<NodeId> {
+    if vs.is_empty() {
+        return None;
+    }
     let mut gens = Gens::default();
     let order: Vec<u32> = vs.iter().map(|&v| gens.index(graph, v)).collect();
-    let mut polys = Vec::with_capacity(ps.len());
+    let mut mpolys = Vec::with_capacity(ps.len());
     for &t in ps {
         let t = super::best(graph, t)?;
         let p = from_term(graph, &mut gens, t, Limits::default())?;
         if p.support().iter().any(|g| !order.contains(g)) {
             return None;
         }
-        polys.push(p);
+        mpolys.push(poly_to_mpoly(&p, &order)?);
     }
-    let cells = cad_samples(&polys, &order)?;
+    let limits = crate::rules::solve::qe_cad::CadLimits::default();
+    let cells = crate::rules::solve::qe_cad::cells(&mpolys, order.len(), &limits)?;
     let items: Vec<NodeId> = cells
         .into_iter()
-        .map(|c| {
-            let coordinates: Vec<NodeId> = c.into_iter().map(|v| graph.num(v)).collect();
+        .map(|cell| {
+            let coordinates: Vec<NodeId> = cell
+                .to_numbers()
+                .into_iter()
+                .map(|v| graph.num(v))
+                .collect();
             graph.node(core::LIST, &coordinates)
         })
         .collect();
     Some(graph.node(core::LIST, &items))
-}
-
-/// Collins projection onto `x` (leading coefficients and discriminants in
-/// `y`, pairwise resultants), a decomposition of the `x` line, and lifting
-/// over each sample.
-fn cad_plane(
-    graph: &mut Graph,
-    ps: &[NodeId],
-    x: NodeId,
-    y: NodeId,
-) -> Option<NodeId> {
-    let (gens, gy, polys) = in_x(graph, ps, y)?;
-    let gx = gens.find(graph, x);
-    let as_x = |p: &Poly| -> Option<QPoly> {
-        if p.is_zero() {
-            return Some(Vec::new());
-        }
-        match gx {
-            | Some(g) => {
-                p.univariate_in(g)?
-                    .iter()
-                    .map(Number::to_rational)
-                    .collect()
-            },
-            | None => Some(vec![p.as_constant()?.to_rational()?]),
-        }
-    };
-    let mut projection: Vec<QPoly> = Vec::new();
-    for (i, p) in polys.iter().enumerate() {
-        if p.len() >= 2 {
-            projection.push(as_x(p.last()?)?);
-            if p.len() >= 3 {
-                projection.push(as_x(&discriminant(p, gy)?)?);
-            }
-        }
-        for q in polys.iter().skip(i + 1) {
-            if p.len() >= 2 && q.len() >= 2 {
-                projection.push(as_x(&resultant(p, q)?)?);
-            }
-        }
-    }
-    let xs_samples = cad_line(&projection);
-    let polys_q: Vec<Vec<QPoly>> = polys
-        .iter()
-        .map(|p| p.iter().map(as_x).collect::<Option<Vec<_>>>())
-        .collect::<Option<Vec<_>>>()?;
-    let lift_x = |xs: &Number| -> Result<(Number, Vec<Number>), ()> {
-        let at = xs
-            .to_rational()
-            .or_else(|| BigRational::from_float(xs.to_f64()))
-            .ok_or(())?;
-        // Each polynomial at x = xs, as a univariate polynomial in y.
-        let mut fibres = Vec::with_capacity(polys_q.len());
-        for p in &polys_q {
-            let mut q: QPoly = Vec::with_capacity(p.len());
-            for cq in p {
-                q.push(univariate::eval(cq, &at));
-            }
-            while q.last().is_some_and(Zero::is_zero) {
-                q.pop();
-            }
-            fibres.push(q);
-        }
-        Ok((xs.clone(), cad_line(&fibres)))
-    };
-    let lifted: Vec<(Number, Vec<Number>)> =
-        if execution::should_split_work(xs_samples.len(), polys_q.len().saturating_mul(64)) {
-            par::try_map_indexed(xs_samples.len(), 2, |index| {
-                lift_x(xs_samples.get(index).ok_or(())?)
-            })
-            .ok()?
-        } else {
-            xs_samples
-                .iter()
-                .map(lift_x)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?
-        };
-    let mut cells = Vec::new();
-    for (xs, ys_list) in lifted {
-        for ys in ys_list {
-            let (a, b) = (graph.num(xs.clone()), graph.num(ys));
-            cells.push(graph.node(core::LIST, &[a, b]));
-        }
-    }
-    Some(graph.node(core::LIST, &cells))
 }
 
 // ---------------------------------------------------------------------------
@@ -1683,7 +1514,8 @@ mod tests {
         assert_eq!(run("count_real_roots(x^3 - 2*x, x)"), "3");
         assert_eq!(run("count_real_roots(x^4 + 1, x)"), "0");
         assert_eq!(run("count_real_roots((x - 1)^2*(x + 2), x)"), "2");
-        assert_eq!(run("count_real_roots(x^3 - 2*x, x, 0, 10)"), "1");
+        assert_eq!(run("count_real_roots(x^3 - 2*x, x, 0, 10)"), "2");
+        assert_eq!(run("count_real_roots(x^3 - 2*x, x, 1, 10)"), "1");
         assert_eq!(run("count_real_roots(x^5 - x - 1, x, -oo, oo)"), "1");
         assert_eq!(
             run("real_root_intervals(x^2 - 4, x)"),
@@ -1957,5 +1789,55 @@ mod tests {
             let par = crate::execution::with_scoped_pool(Some(4), || simplify(&rules, src));
             assert_eq!(seq, par, "CAD mismatch for {src}");
         }
+    }
+
+    #[test]
+    fn regression_sturm_repeated_and_endpoints() {
+        let rules = crate::rules::standard();
+        // #291: real_root_intervals handles repeated roots (e.g. x^2*(x - 1)).
+        assert_eq!(
+            simplify(&rules, "real_root_intervals(x^2*(x - 1), x)"),
+            "list(list(0, 0), list(1, 1))"
+        );
+        assert_eq!(
+            simplify(&rules, "real_root_intervals((x - 2)^3*(x + 1)^2, x)"),
+            "list(list(-1, -1), list(2, 2))"
+        );
+
+        // #292: count_real_roots uses closed interval [a, b] and counts roots on both endpoints.
+        assert_eq!(
+            simplify(&rules, "count_real_roots(x*(x - 1), x, 0, 2)"),
+            "2"
+        );
+        assert_eq!(
+            simplify(&rules, "count_real_roots(x*(x - 1), x, 0, 1)"),
+            "2"
+        );
+        assert_eq!(
+            simplify(&rules, "count_real_roots(x*(x - 1), x, 1/2, 2)"),
+            "1"
+        );
+        assert_eq!(
+            simplify(&rules, "count_real_roots(x*(x - 1), x, 0, 0)"),
+            "1"
+        );
+    }
+
+    #[test]
+    fn cad_plane_includes_all_coefficients_for_sign_invariance() {
+        let rules = crate::rules::standard();
+        // #448: x^2 - y has coefficients [x^2, -1] in y; x^2 must be projected so
+        // x = 0 is included, yielding 9 cells (matching the 3D CAD projected to (x, y)).
+        let plane = simplify(&rules, "cad(list(x^2 - y), list(x, y))");
+        assert_eq!(
+            plane,
+            "list(list(-1, 0), list(-1, 1), list(-1, 2), list(0, -1), list(0, 0), list(0, 1), list(1, 0), list(1, 1), list(1, 2))"
+        );
+
+        let refined = simplify(&rules, "cad(list(x^2 - y, x - y), list(x, y, z))");
+        assert!(
+            refined.contains("list(-1,") && refined.contains("list(1,"),
+            "expected x = -1 and x = 1 cells in {refined}"
+        );
     }
 }

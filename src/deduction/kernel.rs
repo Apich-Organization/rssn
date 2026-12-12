@@ -29,6 +29,11 @@ use super::higher_order;
 use crate::rules::calculus::IntegrationCertificate;
 use crate::rules::calculus::IntegrationMethod;
 use crate::rules::calculus::IntegrationObstructionScope;
+use crate::rules::calculus::SummationCertificate;
+use crate::rules::poly::groebner_cert::GroebnerCertificate;
+use crate::rules::poly::groebner_cert::MonomialOrder;
+use crate::rules::solve::qe_cad::CadCertificate;
+use crate::rules::solve::qe_cad::CadDecision;
 use crate::rules::solve::qe_poly::MPoly;
 
 /// Identifier of an independently verified [`Judgment`] inside a proof trace.
@@ -123,6 +128,24 @@ pub enum JudgmentClaim {
     },
     /// An operator commutativity or analytic interchange claim.
     OperatorCommutativity(String),
+    /// A certified Gröbner basis / ideal membership / Nullstellensatz claim.
+    GroebnerBasis {
+        /// Number of input generators.
+        generators: usize,
+        /// Number of reduced basis polynomials.
+        basis_len: usize,
+        /// Monomial order used for the basis.
+        order: MonomialOrder,
+    },
+    /// A certified cylindrical algebraic decomposition decision.
+    CadDecision {
+        /// Ambient dimension (number of variables).
+        variables: usize,
+        /// Quantifier-elimination / sign-invariance decision.
+        decision: CadDecision,
+    },
+    /// A certified Gosper or Zeilberger hypergeometric summation identity or obstruction.
+    Summation(String),
     /// A composite claim derived by kernel combinators.
     Compound(String),
 }
@@ -155,6 +178,12 @@ pub enum ProofTerm {
     IntegrationObstruction(Box<IntegrationCertificate>),
     /// Operator commutativity / analytic interchange certificate.
     OperatorCommutativity(OperatorCommutativityCertificate),
+    /// Certified Gröbner basis with cofactor matrix and S-polynomial witnesses.
+    GroebnerBasis(Box<GroebnerCertificate>),
+    /// Certified cylindrical algebraic decomposition with isolating intervals.
+    CadDecision(Box<CadCertificate>),
+    /// Certified Gosper / Zeilberger summation identity or obstruction witness.
+    Summation(Box<SummationCertificate>),
     /// Compositional rule application over already-verified judgments.
     Compose {
         /// Name of the composition rule.
@@ -378,6 +407,56 @@ impl Judgment {
         }
     }
 
+    /// Wraps a [`GroebnerCertificate`] as a unified [`Judgment`].
+    #[must_use]
+    pub fn from_groebner(
+        certificate: GroebnerCertificate,
+        support: ProofSupport,
+    ) -> Self {
+        Self {
+            id: alloc_judgment_id(),
+            claim: JudgmentClaim::GroebnerBasis {
+                generators: certificate.generators.len(),
+                basis_len: certificate.basis.len(),
+                order: certificate.order,
+            },
+            proof: ProofTerm::GroebnerBasis(Box::new(certificate)),
+            support,
+        }
+    }
+
+    /// Wraps a [`CadCertificate`] as a unified [`Judgment`].
+    #[must_use]
+    pub fn from_cad(
+        certificate: CadCertificate,
+        support: ProofSupport,
+    ) -> Self {
+        Self {
+            id: alloc_judgment_id(),
+            claim: JudgmentClaim::CadDecision {
+                variables: certificate.variables,
+                decision: certificate.decision.clone(),
+            },
+            proof: ProofTerm::CadDecision(Box::new(certificate)),
+            support,
+        }
+    }
+
+    /// Wraps a [`SummationCertificate`] as a unified [`Judgment`].
+    #[must_use]
+    pub fn from_summation(
+        description: impl Into<String>,
+        certificate: SummationCertificate,
+        support: ProofSupport,
+    ) -> Self {
+        Self {
+            id: alloc_judgment_id(),
+            claim: JudgmentClaim::Summation(description.into()),
+            proof: ProofTerm::Summation(Box::new(certificate)),
+            support,
+        }
+    }
+
     /// Composes multiple verified judgments into a new [`Judgment`], merging
     /// their [`ProofSupport`].
     #[must_use]
@@ -474,6 +553,18 @@ impl Judgment {
             },
             | (JudgmentClaim::OperatorCommutativity(_), ProofTerm::OperatorCommutativity(cert)) => {
                 cert.check(context)
+            },
+            | (JudgmentClaim::GroebnerBasis { .. }, ProofTerm::GroebnerBasis(cert)) => {
+                cert.verify()
+                    .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::GroebnerBasis"))
+            },
+            | (JudgmentClaim::CadDecision { .. }, ProofTerm::CadDecision(cert)) => {
+                cert.verify()
+                    .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::CadDecision"))
+            },
+            | (JudgmentClaim::Summation(_), ProofTerm::Summation(cert)) => {
+                cert.verify()
+                    .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::Summation"))
             },
             | (_, ProofTerm::Compose { premises, .. }) => {
                 for p in premises {

@@ -70,6 +70,7 @@ use super::solve::solve_for;
 pub fn linalg() -> RuleSet {
     RuleSet::new("linalg", install)
         .needs(calculus())
+        .needs(super::complex::complex())
         .needs(solve())
 }
 
@@ -325,13 +326,13 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "identity",
             Arity::Fixed(1),
             Request::Identity,
-            "`identity(n)`: `n x n` identity matrix `I_n`.",
+            "`identity(n)`: `n x n` identity matrix `I_n` (requires `n * n <= 65536`, i.e. `n <= 256`).",
         ),
         (
             "zeros",
             Arity::Fixed(2),
             Request::Zeros,
-            "`zeros(m, n)`: `m x n` zero matrix.",
+            "`zeros(m, n)`: `m x n` zero matrix (requires `m * n <= 65536` and `m, n <= 65536`).",
         ),
         (
             "dims",
@@ -433,7 +434,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "norm",
             Arity::Fixed(1),
             Request::Norm,
-            "`norm(v)`: Euclidean (L2) norm `||v||_2` of vector `v`.",
+            "`norm(v)`: Euclidean (L2) norm `||v||_2` of vector `v`, or Frobenius norm `||A||_F` of matrix `A`.",
         ),
         (
             "normalize",
@@ -445,7 +446,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "angle",
             Arity::Fixed(2),
             Request::Angle,
-            "`angle(u, v)`: angle in radians between vectors `u` and `v`.",
+            "`angle(u, v)`: angle in radians between non-zero vectors `u` and `v` (undefined if either is zero).",
         ),
         (
             "project",
@@ -523,7 +524,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "volume_integral",
             Arity::Fixed(3),
             Request::VolumeIntegral,
-            "`volume_integral(f, vars, bounds)`: iterated multiple integral of `f` over `vars` with `bounds = list(list(a, b), ...)`.",
+            "`volume_integral(f, vars, bounds)`: iterated multiple integral of `f` over `vars` (outer-first: `vars[0]` is outermost, `vars[n-1]` is innermost) with `bounds = list(list(a, b), ...)`.",
         ),
     ];
     for (name, arity, request, doc) in table {
@@ -576,6 +577,16 @@ impl Broadcast {
             .enodes(graph.find(node))
             .find(|&n| graph.op(n) == core::LIST)
     }
+
+    fn as_sparse(
+        graph: &Graph,
+        node: NodeId,
+    ) -> Option<NodeId> {
+        let sp_op = graph.ops().lookup("sparse")?;
+        graph
+            .enodes(graph.find(node))
+            .find(|&n| graph.op(n) == sp_op)
+    }
 }
 
 impl Kernel for Broadcast {
@@ -593,26 +604,67 @@ impl Kernel for Broadcast {
         let lists: Vec<Option<NodeId>> =
             children.iter().map(|&c| Self::as_list(graph, c)).collect();
         if graph.op(node) == core::ADD {
-            let Some(lists) = lists.into_iter().collect::<Option<Vec<NodeId>>>() else {
-                return Outcome::Pass;
-            };
-            let len = graph.children(lists[0]).len();
-            if lists.iter().any(|&l| graph.children(l).len() != len) {
-                return Outcome::Pass;
+            if let Some(lists) = lists.into_iter().collect::<Option<Vec<NodeId>>>() {
+                if lists.is_empty() {
+                    return Outcome::Pass;
+                }
+                let len = graph.children(lists[0]).len();
+                if lists.iter().any(|&l| graph.children(l).len() != len) {
+                    return Outcome::Pass;
+                }
+                let items: Vec<NodeId> = (0..len)
+                    .map(|k| {
+                        let terms: Vec<NodeId> =
+                            lists.iter().map(|&l| graph.children(l)[k]).collect();
+                        add(graph, &terms)
+                    })
+                    .collect();
+                return Outcome::Equal(list(graph, &items));
             }
-            let items: Vec<NodeId> = (0..len)
-                .map(|k| {
-                    let terms: Vec<NodeId> = lists.iter().map(|&l| graph.children(l)[k]).collect();
-                    add(graph, &terms)
-                })
-                .collect();
-            return Outcome::Equal(list(graph, &items));
+            if let Some(sparse_terms) = children
+                .iter()
+                .map(|&c| Self::as_sparse(graph, c))
+                .collect::<Option<Vec<NodeId>>>()
+                && sparse_terms.len() >= 2
+            {
+                let mut acc = sparse_terms[0];
+                for &next in &sparse_terms[1..] {
+                    let Some(sum) = request(graph, "sp_add", &[acc, next]) else {
+                        return Outcome::Pass;
+                    };
+                    acc = sum;
+                }
+                return Outcome::Equal(acc);
+            }
+            return Outcome::Pass;
         }
         let mut found = lists
             .iter()
             .enumerate()
             .filter_map(|(k, l)| l.map(|l| (k, l)));
         let (Some((at, l)), None) = (found.next(), found.next()) else {
+            if lists.iter().all(Option::is_none) {
+                let sparse: Vec<Option<NodeId>> = children
+                    .iter()
+                    .map(|&c| Self::as_sparse(graph, c))
+                    .collect();
+                let mut found_sp = sparse
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, s)| s.map(|s| (k, s)));
+                if let (Some((at_sp, sp)), None) = (found_sp.next(), found_sp.next()) {
+                    let others: Vec<NodeId> = children
+                        .iter()
+                        .enumerate()
+                        .filter(|&(k, _)| k != at_sp)
+                        .map(|(_, &c)| c)
+                        .collect();
+                    let scalar = mul(graph, &others);
+                    if let Some(scaled) = request(graph, "sp_scale", &[scalar, sp]) {
+                        return Outcome::Equal(scaled);
+                    }
+                }
+            }
             return Outcome::Pass;
         };
         let others: Vec<NodeId> = children
@@ -648,15 +700,17 @@ pub(crate) fn vector(
     graph: &mut Graph,
     node: NodeId,
 ) -> Option<Vec<NodeId>> {
-    let node = best(graph, node)?;
-    if graph.op(node) != core::LIST {
-        return None;
+    let best_node = best(graph, node)?;
+    if graph.op(best_node) == core::LIST {
+        return Some(graph.children(best_node).to_vec());
     }
-    Some(graph.children(node).to_vec())
+    let class = graph.find(node);
+    let list_node = graph.enodes(class).find(|&n| graph.op(n) == core::LIST)?;
+    Some(graph.children(list_node).to_vec())
 }
 
 /// Rows of a matrix `list(list(...), ...)`; all rows must have the same
-/// length.
+/// length and contain scalar (non-list) entries.
 fn matrix(
     graph: &mut Graph,
     node: NodeId,
@@ -664,10 +718,14 @@ fn matrix(
     let rows = vector(graph, node)?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        if graph.op(row) != core::LIST {
-            return None;
+        let row_entries = vector(graph, row)?;
+        for &e in &row_entries {
+            let entry = best(graph, e)?;
+            if graph.op(entry) == core::LIST {
+                return None;
+            }
         }
-        out.push(graph.children(row).to_vec());
+        out.push(row_entries);
     }
     let width = out.first().map_or(0, Vec::len);
     out.iter().all(|r| r.len() == width).then_some(out)
@@ -1348,6 +1406,365 @@ fn charpoly(
     Some(cx.simplify(expanded))
 }
 
+fn eval_complex(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<(f64, f64)> {
+    if let Some(n) = graph.number_of(node) {
+        return Some((n.to_f64(), 0.0));
+    }
+    let op = graph.op(node);
+    if graph.ops().lookup("I").is_some_and(|i_op| op == i_op) {
+        return Some((0.0, 1.0));
+    }
+    if op == core::ADD {
+        let mut re = 0.0;
+        let mut im = 0.0;
+        for &c in graph.children(node) {
+            let (cr, ci) = eval_complex(graph, c)?;
+            re += cr;
+            im += ci;
+        }
+        return Some((re, im));
+    }
+    if op == core::MUL {
+        let mut re = 1.0;
+        let mut im = 0.0;
+        for &c in graph.children(node) {
+            let (cr, ci) = eval_complex(graph, c)?;
+            let next_re = re * cr - im * ci;
+            let next_im = re * ci + im * cr;
+            re = next_re;
+            im = next_im;
+        }
+        return Some((re, im));
+    }
+    if op == core::POW
+        && let &[base, exp] = graph.children(node)
+    {
+        let (br, bi) = eval_complex(graph, base)?;
+        let (er, ei) = eval_complex(graph, exp)?;
+        if ei.abs() < 1e-14 {
+            let r = br.hypot(bi);
+            if r == 0.0 {
+                return (er > 0.0).then_some((0.0, 0.0));
+            }
+            let theta = bi.atan2(br);
+            let mag = r.powf(er);
+            let angle = theta * er;
+            return Some((mag * angle.cos(), mag * angle.sin()));
+        }
+    }
+    graph
+        .eval(node, &crate::graph::Env::numeric(0.0))
+        .map(|r| (r, 0.0))
+}
+
+struct EigenTerms<'c, 'a> {
+    cx: &'c mut Cx<'a>,
+    scale: f64,
+}
+
+impl EigenTerms<'_, '_> {
+    fn mag(
+        &self,
+        a: NodeId,
+    ) -> Option<f64> {
+        eval_complex(self.cx.graph, a).map(|(r, i)| r.hypot(i))
+    }
+}
+
+impl Field for EigenTerms<'_, '_> {
+    type E = NodeId;
+
+    fn zero(&mut self) -> NodeId {
+        self.cx.graph.int(0)
+    }
+
+    fn one(&mut self) -> NodeId {
+        self.cx.graph.int(1)
+    }
+
+    fn sub(
+        &mut self,
+        a: &NodeId,
+        b: &NodeId,
+    ) -> NodeId {
+        let negated = neg(self.cx.graph, *b);
+        let sum = add(self.cx.graph, &[*a, negated]);
+        normal(self.cx, sum)
+    }
+
+    fn mul(
+        &mut self,
+        a: &NodeId,
+        b: &NodeId,
+    ) -> NodeId {
+        let product = mul(self.cx.graph, &[*a, *b]);
+        normal(self.cx, product)
+    }
+
+    fn div(
+        &mut self,
+        a: &NodeId,
+        b: &NodeId,
+    ) -> Option<NodeId> {
+        if self.is_zero(b) {
+            return None;
+        }
+        let inverse = reciprocal(self.cx.graph, *b);
+        let quotient = mul(self.cx.graph, &[*a, inverse]);
+        Some(normal(self.cx, quotient))
+    }
+
+    fn is_zero(
+        &mut self,
+        a: &NodeId,
+    ) -> bool {
+        if let Some(n) = self.cx.graph.number_of(*a) {
+            return n.is_zero();
+        }
+        let value = normal(self.cx, *a);
+        if self.cx.graph.number_of(value).is_some_and(Number::is_zero) {
+            return true;
+        }
+        self.mag(value)
+            .is_some_and(|m| m <= 1e-10 * self.scale.max(1.0))
+    }
+}
+
+fn eigen_nullspace(
+    cx: &mut Cx<'_>,
+    m: &[Vec<NodeId>],
+) -> Option<Vec<Vec<NodeId>>> {
+    let basic = nullspace(cx, m)?;
+    if !basic.is_empty() {
+        return Some(basic);
+    }
+    let rows = m.len();
+    let cols = m.first().map_or(0, Vec::len);
+    let mut scale = 1.0_f64;
+    for row in m {
+        for &e in row {
+            if let Some((r, i)) = eval_complex(cx.graph, e) {
+                scale = scale.max(r.hypot(i));
+            }
+        }
+    }
+    let mut work: Vec<Vec<NodeId>> = m
+        .iter()
+        .map(|r| r.iter().map(|&e| normal(cx, e)).collect())
+        .collect();
+    let mut field = EigenTerms { cx, scale };
+    let mut pivots = Vec::new();
+    let mut row = 0;
+    for col in 0..cols {
+        if row >= rows {
+            break;
+        }
+        let mut best_row: Option<(usize, f64)> = None;
+        for (r, row_vec) in work.iter().enumerate().skip(row) {
+            if field.is_zero(&row_vec[col]) {
+                continue;
+            }
+            let mag = field.mag(row_vec[col]).unwrap_or(1.0);
+            if best_row.is_none_or(|(_, bm)| mag > bm) {
+                best_row = Some((r, mag));
+            }
+        }
+        let Some((pivot_row, _)) = best_row else {
+            continue;
+        };
+        if pivot_row != row {
+            work.swap(pivot_row, row);
+        }
+        let pivot = work[row][col];
+        for c in 0..cols {
+            work[row][c] = field.div(&work[row][c], &pivot)?;
+        }
+        for r in 0..rows {
+            if r == row || field.is_zero(&work[r][col]) {
+                continue;
+            }
+            let factor = work[r][col];
+            for c in 0..cols {
+                let delta = field.mul(&factor, &work[row][c]);
+                work[r][c] = field.sub(&work[r][c], &delta);
+            }
+        }
+        pivots.push(col);
+        row += 1;
+    }
+    let mut basis = Vec::new();
+    for free in (0..cols).filter(|c| !pivots.contains(c)) {
+        let mut v = vec![cx.graph.int(0); cols];
+        v[free] = cx.graph.int(1);
+        for (r_idx, &p) in pivots.iter().enumerate() {
+            let entry = work[r_idx][free];
+            v[p] = neg(cx.graph, entry);
+            v[p] = cx.simplify(v[p]);
+        }
+        basis.push(v);
+    }
+    Some(basis)
+}
+
+fn imaginary_unit(graph: &mut Graph) -> Option<NodeId> {
+    if let Some(op) = graph.ops().lookup("I") {
+        Some(graph.node(op, &[]))
+    } else {
+        let minus_one = graph.int(-1);
+        sqrt(graph, minus_one)
+    }
+}
+
+fn poly_coeffs_in(
+    cx: &mut Cx<'_>,
+    p: NodeId,
+    l: NodeId,
+) -> Option<Vec<NodeId>> {
+    let mut gens = Gens::default();
+    let gl = gens.index(cx.graph, l);
+    let poly = from_term(cx.graph, &mut gens, p, Limits::default())?;
+    let mut coeffs = Vec::new();
+    let mut current = poly;
+    let mut factorial = BigInt::one();
+    let mut degree = 0_usize;
+    let zero = cx.graph.int(0);
+    while !current.is_zero() {
+        let term = to_term(cx.graph, &gens, &current);
+        let at_zero = cx.graph.substitute(term, l, zero);
+        let divisor = cx.graph.num(Number::rat(BigRational::new(
+            BigInt::one(),
+            factorial.clone(),
+        )));
+        let value = mul(cx.graph, &[divisor, at_zero]);
+        coeffs.push(cx.simplify(value));
+        degree += 1;
+        factorial *= degree;
+        current = current.derivative(gl);
+    }
+    Some(coeffs)
+}
+
+fn solve_quadratic_complex(
+    cx: &mut Cx<'_>,
+    c0: NodeId,
+    c1: NodeId,
+    c2: NodeId,
+) -> Option<Vec<NodeId>> {
+    let four = cx.graph.int(4);
+    let two = cx.graph.int(2);
+    let b2 = mul(cx.graph, &[c1, c1]);
+    let ac4 = mul(cx.graph, &[four, c2, c0]);
+    let neg_ac4 = neg(cx.graph, ac4);
+    let disc_sum = add(cx.graph, &[b2, neg_ac4]);
+    let disc = cx.simplify(disc_sum);
+    let sqrt_disc = if let Some(n) = cx.graph.number_of(disc)
+        && n.to_f64() < 0.0
+    {
+        let neg_disc = neg(cx.graph, disc);
+        let neg_d = cx.simplify(neg_disc);
+        let s = sqrt(cx.graph, neg_d)?;
+        let i_unit = imaginary_unit(cx.graph)?;
+        let prod = mul(cx.graph, &[i_unit, s]);
+        cx.simplify(prod)
+    } else {
+        sqrt(cx.graph, disc)?
+    };
+    let neg_b = neg(cx.graph, c1);
+    let two_c2 = mul(cx.graph, &[two, c2]);
+    let denom = cx.simplify(two_c2);
+    let inv_denom = reciprocal(cx.graph, denom);
+    let neg_s = neg(cx.graph, sqrt_disc);
+    let num1 = add(cx.graph, &[neg_b, neg_s]);
+    let prod1 = mul(cx.graph, &[num1, inv_denom]);
+    let r1 = cx.simplify(prod1);
+    let num2 = add(cx.graph, &[neg_b, sqrt_disc]);
+    let prod2 = mul(cx.graph, &[num2, inv_denom]);
+    let r2 = cx.simplify(prod2);
+    Some(vec![r1, r2])
+}
+
+fn complete_complex_roots(
+    cx: &mut Cx<'_>,
+    p: NodeId,
+    l: NodeId,
+    real_roots: Vec<NodeId>,
+) -> Option<Vec<NodeId>> {
+    let mut coeffs = poly_coeffs_in(cx, p, l)?;
+    if coeffs.len() <= 1 {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for r in real_roots {
+        // Synthetic division of coeffs (low-to-high) by (l - r).
+        let deg = coeffs.len().saturating_sub(1);
+        if deg == 0 {
+            break;
+        }
+        let mut q = vec![cx.graph.int(0); deg];
+        let mut rem = coeffs[deg];
+        q[deg - 1] = rem;
+        for k in (0..deg - 1).rev() {
+            let prod = mul(cx.graph, &[r, rem]);
+            let sum = add(cx.graph, &[coeffs[k + 1], prod]);
+            rem = cx.simplify(sum);
+            q[k] = rem;
+        }
+        let prod = mul(cx.graph, &[r, rem]);
+        let sum0 = add(cx.graph, &[coeffs[0], prod]);
+        let final_rem = cx.simplify(sum0);
+        let is_zero = cx.is_zero(final_rem)
+            || (cx.graph.free_symbols(cx.graph.find(final_rem)).is_empty()
+                && eval_complex(cx.graph, final_rem).is_some_and(|(re, im)| re.hypot(im) < 1e-9));
+        if is_zero {
+            out.push(r);
+            coeffs = q;
+        }
+    }
+    while coeffs.len() > 1 && cx.is_zero(*coeffs.last()?) {
+        coeffs.pop();
+    }
+    match coeffs.len().saturating_sub(1) {
+        | 0 => Some(out),
+        | 1 => {
+            let neg_c0 = neg(cx.graph, coeffs[0]);
+            let inv_c1 = reciprocal(cx.graph, coeffs[1]);
+            let root = mul(cx.graph, &[neg_c0, inv_c1]);
+            out.push(cx.simplify(root));
+            Some(out)
+        },
+        | 2 => {
+            let quad = solve_quadratic_complex(cx, coeffs[0], coeffs[1], coeffs[2])?;
+            out.extend(quad);
+            Some(out)
+        },
+        | 4 if cx.is_zero(coeffs[1]) && cx.is_zero(coeffs[3]) => {
+            let u_roots = solve_quadratic_complex(cx, coeffs[0], coeffs[2], coeffs[4])?;
+            for u in u_roots {
+                let s = if let Some(n) = cx.graph.number_of(u)
+                    && n.to_f64() < 0.0
+                {
+                    let neg_u_raw = neg(cx.graph, u);
+                    let neg_u = cx.simplify(neg_u_raw);
+                    let root_u = sqrt(cx.graph, neg_u)?;
+                    let i_unit = imaginary_unit(cx.graph)?;
+                    let prod = mul(cx.graph, &[i_unit, root_u]);
+                    cx.simplify(prod)
+                } else {
+                    sqrt(cx.graph, u)?
+                };
+                let neg_s = neg(cx.graph, s);
+                out.push(cx.simplify(neg_s));
+                out.push(cx.simplify(s));
+            }
+            Some(out)
+        },
+        | _ => Some(out),
+    }
+}
+
 /// Eigenvalues with multiplicities, from the roots of the characteristic
 /// polynomial.
 fn eigenvalues(
@@ -1357,13 +1774,21 @@ fn eigenvalues(
     let fresh = cx.graph.interner_mut().fresh_symbol("lambda");
     let l = cx.graph.symbol_node(fresh);
     let p = charpoly(cx, m, l)?;
-    let roots = solve_for(cx.graph, p, l, 0)?;
+    let real_roots = solve_for(cx.graph, p, l, 0).unwrap_or_default();
+    let roots = complete_complex_roots(cx, p, l, real_roots)?;
     // Multiplicity: the order of vanishing of p at the root.
     let mut gens = Gens::default();
     let gl = gens.index(cx.graph, l);
     let poly = from_term(cx.graph, &mut gens, p, Limits::default())?;
     let mut out = Vec::with_capacity(roots.len());
     for root in roots {
+        if out.iter().any(|&(prev, _)| {
+            let neg_prev = neg(cx.graph, prev);
+            let diff = add(cx.graph, &[root, neg_prev]);
+            cx.is_zero(diff)
+        }) {
+            continue;
+        }
         let mut multiplicity = 0;
         let mut current: Poly = poly.clone();
         loop {
@@ -1378,7 +1803,7 @@ fn eigenvalues(
         out.push((root, multiplicity.max(1)));
     }
     let total: usize = out.iter().map(|(_, k)| k).sum();
-    // Some roots have no closed form (or are complex): incomplete.
+    // Some roots have no closed form: incomplete.
     (total == m.len()).then_some(out)
 }
 
@@ -1450,7 +1875,7 @@ fn eigenvectors(
                     .collect()
             })
             .collect();
-        let basis = nullspace(cx, &shifted)?;
+        let basis = eigen_nullspace(cx, &shifted)?;
         let vectors: Vec<NodeId> = basis.iter().map(|v| list(cx.graph, v)).collect();
         let basis_node = list(cx.graph, &vectors);
         let k = cx.graph.int(i64::try_from(multiplicity).ok()?);
@@ -1476,7 +1901,9 @@ fn lu(
         let mut l = qlinalg::identity(n);
         let mut perm: Vec<usize> = (0..n).collect();
         for col in 0..n {
-            let pivot_row = (col..n).find(|&r| !u[r][col].is_zero())?;
+            let Some(pivot_row) = (col..n).find(|&r| !u[r][col].is_zero()) else {
+                continue;
+            };
             if pivot_row != col {
                 u.swap(pivot_row, col);
                 perm.swap(pivot_row, col);
@@ -1540,7 +1967,9 @@ fn lu(
     let mut perm: Vec<usize> = (0..n).collect();
     let mut field = Terms { cx };
     for col in 0..n {
-        let pivot_row = (col..n).find(|&r| !field.is_zero(&u[r][col]))?;
+        let Some(pivot_row) = (col..n).find(|&r| !field.is_zero(&u[r][col])) else {
+            continue;
+        };
         if pivot_row != col {
             u.swap(pivot_row, col);
             perm.swap(pivot_row, col);
@@ -1586,40 +2015,79 @@ fn qr(
     cx: &mut Cx<'_>,
     m: &[Vec<NodeId>],
 ) -> Option<NodeId> {
+    let rows = m.len();
     let columns = transpose(m);
-    let n = columns.len();
-    let mut q: Vec<Vec<NodeId>> = Vec::with_capacity(n);
-    let mut r = vec![vec![cx.graph.int(0); n]; n];
+    let cols = columns.len();
+    let k = rows.min(cols);
+    let mut q: Vec<Vec<NodeId>> = Vec::with_capacity(k);
+    let mut r = vec![vec![cx.graph.int(0); cols]; k];
     for (j, column) in columns.iter().enumerate() {
         let mut v = column.clone();
         for (i, qi) in q.iter().enumerate() {
             let projection = dot(cx.graph, qi, column);
             let projection = cx.simplify(projection);
             r[i][j] = projection;
-            for (vk, &qk) in v.iter_mut().zip(qi) {
-                let delta = mul(cx.graph, &[projection, qk]);
-                let delta = neg(cx.graph, delta);
-                *vk = add(cx.graph, &[*vk, delta]);
-                *vk = cx.simplify(*vk);
+            if j < k {
+                for (vk, &qk) in v.iter_mut().zip(qi) {
+                    let delta = mul(cx.graph, &[projection, qk]);
+                    let delta = neg(cx.graph, delta);
+                    *vk = add(cx.graph, &[*vk, delta]);
+                    *vk = cx.simplify(*vk);
+                }
             }
         }
-        let squared = dot(cx.graph, &v, &v);
-        let squared = cx.simplify(squared);
-        if cx.is_zero(squared) {
-            return None;
+        if j < k {
+            let squared = dot(cx.graph, &v, &v);
+            let squared = cx.simplify(squared);
+            if !cx.is_zero(squared) {
+                let length = sqrt(cx.graph, squared)?;
+                let length = cx.simplify(length);
+                r[j][j] = length;
+                let inverse = reciprocal(cx.graph, length);
+                let normalised: Vec<NodeId> = v
+                    .iter()
+                    .map(|&vk| {
+                        let scaled = mul(cx.graph, &[vk, inverse]);
+                        cx.simplify(scaled)
+                    })
+                    .collect();
+                q.push(normalised);
+            } else {
+                // Rank-deficient column: complete Q with an orthogonal standard basis vector.
+                let mut found_unit = None;
+                for basis_idx in 0..rows {
+                    let mut e = vec![cx.graph.int(0); rows];
+                    e[basis_idx] = cx.graph.int(1);
+                    for qi in &q {
+                        let proj = dot(cx.graph, qi, &e);
+                        let proj = cx.simplify(proj);
+                        for (ek, &qk) in e.iter_mut().zip(qi) {
+                            let delta = mul(cx.graph, &[proj, qk]);
+                            let delta = neg(cx.graph, delta);
+                            let sum = add(cx.graph, &[*ek, delta]);
+                            *ek = cx.simplify(sum);
+                        }
+                    }
+                    let sq_e_raw = dot(cx.graph, &e, &e);
+                    let sq_e = cx.simplify(sq_e_raw);
+                    if !cx.is_zero(sq_e) {
+                        let len_e_raw = sqrt(cx.graph, sq_e)?;
+                        let len_e = cx.simplify(len_e_raw);
+                        let inv_e = reciprocal(cx.graph, len_e);
+                        let unit: Vec<NodeId> = e
+                            .iter()
+                            .map(|&ek| {
+                                let scaled = mul(cx.graph, &[ek, inv_e]);
+                                cx.simplify(scaled)
+                            })
+                            .collect();
+                        found_unit = Some(unit);
+                        break;
+                    }
+                }
+                q.push(found_unit?);
+            }
         }
-        let length = sqrt(cx.graph, squared)?;
-        let length = cx.simplify(length);
-        r[j][j] = length;
-        let inverse = reciprocal(cx.graph, length);
-        let normalised: Vec<NodeId> = v
-            .iter()
-            .map(|&vk| {
-                let scaled = mul(cx.graph, &[vk, inverse]);
-                cx.simplify(scaled)
-            })
-            .collect();
-        q.push(normalised);
     }
     let q_rows = transpose(&q);
     let (q_node, r_node) = (matrix_term(cx.graph, &q_rows), matrix_term(cx.graph, &r));
@@ -1842,6 +2310,18 @@ impl LinalgKernel {
         let arg = |i: usize| args.get(i).copied();
         match self.request {
             | Request::Matmul => {
+                if let Some(sparse_args) = args
+                    .iter()
+                    .map(|&a| Broadcast::as_sparse(cx.graph, a))
+                    .collect::<Option<Vec<NodeId>>>()
+                    && !sparse_args.is_empty()
+                {
+                    let mut acc = sparse_args[0];
+                    for &next in &sparse_args[1..] {
+                        acc = request(cx.graph, "sp_matmul", &[acc, next])?;
+                    }
+                    return Some(acc);
+                }
                 // A vector is a row on the left of a product and a column
                 // anywhere else; the result of a product with a vector is
                 // a vector again.
@@ -1964,6 +2444,18 @@ impl LinalgKernel {
                 Some(list(cx.graph, &scaled))
             },
             | Request::Madd => {
+                if let Some(sparse_args) = args
+                    .iter()
+                    .map(|&a| Broadcast::as_sparse(cx.graph, a))
+                    .collect::<Option<Vec<NodeId>>>()
+                    && !sparse_args.is_empty()
+                {
+                    let mut acc = sparse_args[0];
+                    for &next in &sparse_args[1..] {
+                        acc = request(cx.graph, "sp_add", &[acc, next])?;
+                    }
+                    return Some(acc);
+                }
                 let mut mats = Vec::with_capacity(args.len());
                 mats.push(matrix(cx.graph, arg(0)?)?);
                 let rows = mats[0].len();
@@ -2014,6 +2506,9 @@ impl LinalgKernel {
             },
             | Request::Smul => {
                 let c = arg(0)?;
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(1)?) {
+                    return request(cx.graph, "sp_scale", &[c, sp]);
+                }
                 let m = matrix(cx.graph, arg(1)?)?;
                 if let (Some(qc), Some(mut qm)) = (
                     cx.graph.number_of(c).and_then(Number::to_rational),
@@ -2045,27 +2540,52 @@ impl LinalgKernel {
                 Some(matrix_term(cx.graph, &scaled))
             },
             | Request::Transpose => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_transpose", &[sp]);
+                }
                 let m = matrix(cx.graph, arg(0)?)?;
                 Some(matrix_term(cx.graph, &transpose(&m)))
             },
             | Request::Identity => {
-                let n = usize::try_from(cx.graph.number_of(arg(0)?)?.to_i64()?)
-                    .ok()
-                    .filter(|&n| n <= 256)?;
+                const MAX_DENSE_MATRIX_ENTRIES: usize = 65_536;
+                let n = usize::try_from(cx.graph.number_of(arg(0)?)?.to_i64()?).ok()?;
+                if n.saturating_mul(n) > MAX_DENSE_MATRIX_ENTRIES {
+                    return crate::kernel::diag::fail(
+                        crate::kernel::diag::DiagKind::Domain,
+                        Some(0),
+                        format_args!(
+                            "identity({n}) exceeds the {MAX_DENSE_MATRIX_ENTRIES}-entry limit"
+                        ),
+                    );
+                }
                 let rows = identity_rows(cx.graph, n);
                 Some(matrix_term(cx.graph, &rows))
             },
             | Request::Zeros => {
-                let size = |g: &Graph, n: NodeId| {
-                    usize::try_from(g.number_of(n)?.to_i64()?)
-                        .ok()
-                        .filter(|&n| n <= 256)
-                };
-                let (r, c) = (size(cx.graph, arg(0)?)?, size(cx.graph, arg(1)?)?);
+                const MAX_DENSE_MATRIX_ENTRIES: usize = 65_536;
+                let dim = |g: &Graph, n: NodeId| usize::try_from(g.number_of(n)?.to_i64()?).ok();
+                let (r, c) = (dim(cx.graph, arg(0)?)?, dim(cx.graph, arg(1)?)?);
+                if r.saturating_mul(c).max(r).max(c) > MAX_DENSE_MATRIX_ENTRIES {
+                    let arg_index = if r > MAX_DENSE_MATRIX_ENTRIES {
+                        0
+                    } else {
+                        1
+                    };
+                    return crate::kernel::diag::fail(
+                        crate::kernel::diag::DiagKind::Domain,
+                        Some(arg_index),
+                        format_args!(
+                            "zeros({r}, {c}) exceeds the {MAX_DENSE_MATRIX_ENTRIES}-entry limit"
+                        ),
+                    );
+                }
                 let zero = cx.graph.int(0);
                 Some(matrix_term(cx.graph, &vec![vec![zero; c]; r]))
             },
             | Request::Dims => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_dims", &[sp]);
+                }
                 let m = matrix(cx.graph, arg(0)?)?;
                 let rows = cx.graph.int(i64::try_from(m.len()).ok()?);
                 let cols = cx
@@ -2074,6 +2594,9 @@ impl LinalgKernel {
                 Some(list(cx.graph, &[rows, cols]))
             },
             | Request::Det => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_det", &[sp]);
+                }
                 let m = matrix(cx.graph, arg(0)?)?;
                 determinant(cx, &m)
             },
@@ -2086,6 +2609,9 @@ impl LinalgKernel {
                 Some(add(cx.graph, &diagonal))
             },
             | Request::Rank => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_rank", &[sp]);
+                }
                 let m = matrix(cx.graph, arg(0)?)?;
                 if let Some(exact) = rational_matrix(cx.graph, &m) {
                     let cols = exact.first().map_or(0, Vec::len);
@@ -2113,12 +2639,18 @@ impl LinalgKernel {
                 Some(matrix_term(cx.graph, &reduced))
             },
             | Request::Nullspace => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_nullspace", &[sp]);
+                }
                 let m = matrix(cx.graph, arg(0)?)?;
                 let basis = nullspace(cx, &m)?;
                 let vectors: Vec<NodeId> = basis.iter().map(|v| list(cx.graph, v)).collect();
                 Some(list(cx.graph, &vectors))
             },
             | Request::Linsolve => {
+                if let Some(sp) = Broadcast::as_sparse(cx.graph, arg(0)?) {
+                    return request(cx.graph, "sp_solve", &[sp, arg(1)?]);
+                }
                 let a = matrix(cx.graph, arg(0)?)?;
                 let b = vector(cx.graph, arg(1)?)?;
                 if b.len() != a.len() {
@@ -2237,7 +2769,8 @@ impl LinalgKernel {
                 for (value, multiplicity) in values {
                     flat.extend(std::iter::repeat_n(value, multiplicity));
                 }
-                Some(list(cx.graph, &flat))
+                let out = list(cx.graph, &flat);
+                Some(cx.simplify(out))
             },
             | Request::Eigenvects => {
                 let m = matrix(cx.graph, arg(0)?)?;
@@ -2290,9 +2823,17 @@ impl LinalgKernel {
                 Some(list(cx.graph, &[c1, c2, c3]))
             },
             | Request::Norm => {
-                let v = vector(cx.graph, arg(0)?)?;
-                let squared = dot(cx.graph, &v, &v);
-                sqrt(cx.graph, squared)
+                match operand(cx.graph, arg(0)?)? {
+                    | Operand::Vector(v) => {
+                        let squared = dot(cx.graph, &v, &v);
+                        sqrt(cx.graph, squared)
+                    },
+                    | Operand::Matrix(m) => {
+                        let flat: Vec<NodeId> = m.into_iter().flatten().collect();
+                        let squared = dot(cx.graph, &flat, &flat);
+                        sqrt(cx.graph, squared)
+                    },
+                }
             },
             | Request::Normalize => {
                 let v = vector(cx.graph, arg(0)?)?;
@@ -2304,9 +2845,15 @@ impl LinalgKernel {
             },
             | Request::Angle => {
                 let (a, b) = (vector(cx.graph, arg(0)?)?, vector(cx.graph, arg(1)?)?);
+                if a.len() != b.len() {
+                    return None;
+                }
                 let ab = dot(cx.graph, &a, &b);
                 let aa = dot(cx.graph, &a, &a);
                 let bb = dot(cx.graph, &b, &b);
+                if cx.is_zero(aa) || cx.is_zero(bb) {
+                    return None;
+                }
                 let product = mul(cx.graph, &[aa, bb]);
                 let length = sqrt(cx.graph, product)?;
                 let inverse = reciprocal(cx.graph, length);
@@ -2490,13 +3037,25 @@ impl LinalgKernel {
             },
             | Request::VolumeIntegral => {
                 // volume_integral(f, list(x, y, z), list(list(x0, x1), ...))
+                // Outer-first convention: `vars[0]` is outermost, `vars[n - 1]` is innermost,
+                // matching standard iterated integral notation `int_{x0}^{x1} ... int_{z0}^{z1} f dz ... dx`.
                 let vars = vector(cx.graph, arg(1)?)?;
                 let bounds = matrix(cx.graph, arg(2)?)?;
                 if bounds.len() != vars.len() || bounds.iter().any(|b| b.len() != 2) {
                     return None;
                 }
+                for (i, limits) in bounds.iter().enumerate() {
+                    for &inner_var in &vars[i..] {
+                        if let Some(sym) = cx.graph.as_symbol(inner_var)
+                            && (cx.graph.depends_on(cx.graph.find(limits[0]), sym)
+                                || cx.graph.depends_on(cx.graph.find(limits[1]), sym))
+                        {
+                            return None;
+                        }
+                    }
+                }
                 let mut body = arg(0)?;
-                for (&x, limits) in vars.iter().zip(&bounds) {
+                for (&x, limits) in vars.iter().zip(&bounds).rev() {
                     body = request(cx.graph, "defint", &[body, x, limits[0], limits[1]])?;
                 }
                 Some(body)
@@ -2649,7 +3208,7 @@ mod tests {
             quintic.starts_with("list(") && quintic.contains("1.22171074511"),
             "{quintic}"
         );
-        assert_eq!(quintic.matches("(-1)^(1/2)").count(), 4, "{quintic}");
+        assert_eq!(quintic.matches('I').count(), 4, "{quintic}");
         assert_eq!(
             run("eigenvects(list(list(2, 1), list(1, 2)))"),
             "list(list(1, 1, list(list(-1, 1))), list(3, 1, list(list(1, 1))))"
@@ -2790,6 +3349,21 @@ mod tests {
         assert_eq!(
             run("volume_integral(x*y*z, list(x, y, z), list(list(0, 1), list(0, 2), list(0, 3)))"),
             "9/2"
+        );
+        // Outer-first triangle: 0 < x < 1, 0 < y < x -> area = 1/2.
+        assert_eq!(
+            run("volume_integral(1, list(x, y), list(list(0, 1), list(0, x)))"),
+            "1/2"
+        );
+        // Outer bound depending on an inner variable must be rejected (not reduced).
+        let (rejected, reduced) = reduce_with(
+            &[linalg()],
+            "volume_integral(1, list(x, y), list(list(0, y), list(0, 1)))",
+            &[],
+        );
+        assert!(
+            !reduced && rejected.starts_with("volume_integral("),
+            "{rejected}"
         );
         let _ = eval;
     }
@@ -3032,7 +3606,7 @@ fn jordan_blocks(
         let mut dims = vec![0_usize];
         loop {
             power = product(cx, &shift, &power)?;
-            let basis = nullspace(cx, &power)?;
+            let basis = eigen_nullspace(cx, &power)?;
             let dim = basis.len();
             kernels.push(basis);
             dims.push(dim);
@@ -3163,6 +3737,23 @@ fn jordan_block_list(
     Some(list(cx.graph, &items))
 }
 
+fn has_zero_division(
+    graph: &Graph,
+    node: NodeId,
+) -> bool {
+    if graph.op(node) == core::POW
+        && let &[base, exp] = graph.children(node)
+        && graph.number_of(base).is_some_and(Number::is_zero)
+        && graph.number_of(exp).is_some_and(|n| n.to_f64() <= 0.0)
+    {
+        return true;
+    }
+    graph
+        .children(node)
+        .iter()
+        .any(|&c| has_zero_division(graph, c))
+}
+
 /// `f(A)` where `f` is an expression in the symbol `x`.
 fn matrix_function(
     cx: &mut Cx<'_>,
@@ -3192,12 +3783,19 @@ fn matrix_function(
                 factorial *= k;
             }
             let value = cx.graph.substitute(d, x, block.value);
+            if has_zero_division(cx.graph, value) {
+                return None;
+            }
             let divisor = cx.graph.num(Number::rat(BigRational::new(
                 BigInt::one(),
                 factorial.clone(),
             )));
             let term = mul(cx.graph, &[divisor, value]);
-            entries.push(normal(cx, term));
+            let entry = normal(cx, term);
+            if has_zero_division(cx.graph, entry) {
+                return None;
+            }
+            entries.push(entry);
         }
         for row in 0..size {
             middle[at + row][at + row..at + size].copy_from_slice(&entries[..size - row]);
@@ -3218,6 +3816,51 @@ fn matrix_exponential(
     m: &[Vec<NodeId>],
     t: NodeId,
 ) -> Option<Mat> {
+    if m.len() == 2 && m[0].len() == 2 && m[1].len() == 2 {
+        let tr_sum = add(cx.graph, &[m[0][0], m[1][1]]);
+        let tr = cx.simplify(tr_sum);
+        let det_a = {
+            let ad = mul(cx.graph, &[m[0][0], m[1][1]]);
+            let bc = mul(cx.graph, &[m[0][1], m[1][0]]);
+            let neg_bc = neg(cx.graph, bc);
+            let det_sum = add(cx.graph, &[ad, neg_bc]);
+            cx.simplify(det_sum)
+        };
+        let four = cx.graph.int(4);
+        let tr2 = mul(cx.graph, &[tr, tr]);
+        let four_det = mul(cx.graph, &[four, det_a]);
+        let det4 = neg(cx.graph, four_det);
+        let disc_sum = add(cx.graph, &[tr2, det4]);
+        let disc = cx.simplify(disc_sum);
+        if let Some(n) = cx.graph.number_of(disc)
+            && n.to_f64() < 0.0
+        {
+            let half = cx.graph.num(Number::fraction(1, 2)?);
+            let alpha_prod = mul(cx.graph, &[tr, half]);
+            let alpha = cx.simplify(alpha_prod);
+            let neg_disc_raw = neg(cx.graph, disc);
+            let neg_disc = cx.simplify(neg_disc_raw);
+            let sqrt_neg_disc = sqrt(cx.graph, neg_disc)?;
+            let beta_prod = mul(cx.graph, &[sqrt_neg_disc, half]);
+            let beta = cx.simplify(beta_prod);
+            let alpha_t_prod = mul(cx.graph, &[alpha, t]);
+            let alpha_t = cx.simplify(alpha_t_prod);
+            let beta_t_prod = mul(cx.graph, &[beta, t]);
+            let beta_t = cx.simplify(beta_t_prod);
+            let exp_at = request(cx.graph, "exp", &[alpha_t])?;
+            let cos_bt = request(cx.graph, "cos", &[beta_t])?;
+            let sin_bt = request(cx.graph, "sin", &[beta_t])?;
+            let inv_beta = reciprocal(cx.graph, beta);
+            let coeff_prod = mul(cx.graph, &[sin_bt, inv_beta]);
+            let coeff = cx.simplify(coeff_prod);
+            let shifted_m = shifted(cx, m, alpha);
+            let eye2 = identity_rows(cx.graph, 2);
+            let term1 = scale(cx, cos_bt, &eye2);
+            let term2 = scale(cx, coeff, &shifted_m);
+            let inner = sum(cx, &term1, &term2, 1)?;
+            return Some(scale(cx, exp_at, &inner));
+        }
+    }
     let x = fresh(cx);
     let argument = mul(cx.graph, &[x, t]);
     let f = request(cx.graph, "exp", &[argument])?;
@@ -3310,17 +3953,21 @@ fn spectral(
     let mut items = Vec::new();
     for (value, multiplicity) in values {
         let shift = shifted(cx, m, value);
-        let basis = nullspace(cx, &shift)?;
+        let basis = eigen_nullspace(cx, &shift)?;
         if basis.len() != multiplicity {
             // Defective: no spectral decomposition into projectors.
             return None;
         }
-        // P = V (Vᵀ V)⁻¹ Vᵀ with the eigenvectors as columns of V.
+        let left_basis = eigen_nullspace(cx, &transpose(&shift))?;
+        if left_basis.len() != multiplicity {
+            return None;
+        }
+        // P = V (W^T V)^-1 W^T with right eigenvectors V and left eigenvectors W.
         let v = transpose(&basis);
-        let gram = product(cx, &basis, &v)?;
+        let gram = product(cx, &left_basis, &v)?;
         let gram_inverse = inverse(cx, &gram)?;
         let left = product(cx, &v, &gram_inverse)?;
-        let projector = product(cx, &left, &basis)?;
+        let projector = product(cx, &left, &left_basis)?;
         debug_assert_eq!(projector.len(), n);
         let projector = matrix_term(cx.graph, &projector);
         items.push(list(cx.graph, &[value, projector]));
@@ -4238,13 +4885,19 @@ fn positive_definite(
     m: &[Vec<NodeId>],
 ) -> Option<bool> {
     if !square(m) {
-        return None;
+        return Some(false);
     }
     let q: Vec<Vec<BigRational>> = m
         .iter()
         .map(|r| {
             r.iter()
-                .map(|&e| graph.number_of(e).and_then(Number::to_rational))
+                .map(|&e| {
+                    match graph.number_of(e)? {
+                        | Number::Int(a) => Some(BigRational::from_integer(a.clone())),
+                        | Number::Rat(a) => Some(a.clone()),
+                        | Number::Float(f) => BigRational::from_float(*f),
+                    }
+                })
                 .collect()
         })
         .collect::<Option<_>>()?;
@@ -4344,12 +4997,20 @@ impl Extension {
                 Some(matrix_term(cx.graph, &k))
             },
             | Kind::Diag => {
-                let d = vector(cx.graph, arg(0)?)?;
-                let mut m = zero_matrix(cx.graph, d.len(), d.len());
-                for (i, &v) in d.iter().enumerate() {
-                    m[i][i] = v;
+                match operand(cx.graph, arg(0)?)? {
+                    | Operand::Vector(d) => {
+                        let mut m = zero_matrix(cx.graph, d.len(), d.len());
+                        for (i, &v) in d.iter().enumerate() {
+                            m[i][i] = v;
+                        }
+                        Some(matrix_term(cx.graph, &m))
+                    },
+                    | Operand::Matrix(m) => {
+                        let n = m.len().min(m[0].len());
+                        let diag_elems: Vec<NodeId> = (0..n).map(|i| m[i][i]).collect();
+                        Some(list(cx.graph, &diag_elems))
+                    },
                 }
-                Some(matrix_term(cx.graph, &m))
             },
             | Kind::Vandermonde => {
                 let xs = vector(cx.graph, arg(0)?)?;
@@ -4455,8 +5116,17 @@ impl Extension {
             },
             | Kind::Matfun => {
                 let m = matrix(cx.graph, arg(2)?)?;
-                let f = best(cx.graph, arg(0)?)?;
-                let result = matrix_function(cx, f, arg(1)?, &m)?;
+                let x = arg(1)?;
+                let mut f = best(cx.graph, arg(0)?)?;
+                if let Some(sym) = cx.graph.symbol_of(f)
+                    && cx.graph.symbol_of(x) != Some(sym)
+                {
+                    let name = cx.graph.interner().symbol_name(sym).to_string();
+                    if cx.graph.ops().lookup(&name).is_some() {
+                        f = request(cx.graph, &name, &[x])?;
+                    }
+                }
+                let result = matrix_function(cx, f, x, &m)?;
                 Some(matrix_term(cx.graph, &result))
             },
             | Kind::Matexp => {
@@ -4810,7 +5480,7 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "smith",
             1,
             Kind::Smith,
-            "`smith(A)`: Smith normal form `list(S, U, V)` of integer matrix `A` with `U A V = S`.",
+            "`smith(A)`: Smith normal form `list(U, S, V)` of integer matrix `A` with `U A V = S`.",
         ),
         (
             "invariant_factors",
@@ -4828,19 +5498,19 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "is_symmetric",
             1,
             Kind::IsSymmetric,
-            "`is_symmetric(A)`: returns `1` if `A = A^T` and `0` otherwise.",
+            "`is_symmetric(A)`: returns `true` if `A = A^T` and `false` otherwise.",
         ),
         (
             "is_orthogonal",
             1,
             Kind::IsOrthogonal,
-            "`is_orthogonal(A)`: returns `1` if `A^T A = I` and `0` otherwise.",
+            "`is_orthogonal(A)`: returns `true` if `A^T A = I` and `false` otherwise.",
         ),
         (
             "is_positive_definite",
             1,
             Kind::IsPositiveDefinite,
-            "`is_positive_definite(A)`: returns `1` if `A` is symmetric positive definite and `0` otherwise.",
+            "`is_positive_definite(A)`: returns `true` if `A` is symmetric positive definite and `false` otherwise.",
         ),
     ] {
         let op = i.op(OpDescriptor::new(name, Arity::Fixed(arity))
@@ -5101,5 +5771,149 @@ mod ext_tests {
         }
         items.push(inner[start..].trim().to_owned());
         items.get(index).cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn issue_regressions() {
+        use crate::rules::testing::reduce_with;
+        // #205: complex eigenvalues
+        assert_eq!(
+            run("eigenvals(list(list(0, -1), list(1, 0)))"),
+            "list(-I, I)"
+        );
+        let ev_rot = run("eigenvals(list(list(2, -1), list(1, 3)))");
+        assert!(
+            ev_rot.contains("I"),
+            "expected complex eigenvalues: {ev_rot}"
+        );
+        let ev3 = run("eigenvals(list(list(1, 0, 0), list(0, 0, -1), list(0, 1, 0)))");
+        assert!(ev3.contains('1') && ev3.contains("I"), "{ev3}");
+
+        // #258: det on large nested constructors
+        assert_eq!(run("det(identity(10))"), "1");
+        let (_, reduced_hilb) = reduce_with(&[linalg()], "det(hilbert(8))", &[]);
+        assert!(reduced_hilb, "det(hilbert(8)) should reduce");
+
+        // #259: matexp on rotation matrix
+        assert_eq!(
+            run("matexp(list(list(0, -1), list(1, 0)), t)"),
+            "list(list(cos(t), -sin(t)), list(sin(t), cos(t)))"
+        );
+
+        // #274: matsqrt on nilpotent matrix with no square root stays unevaluated
+        let (_, reduced_sqrt) =
+            reduce_with(&[linalg()], "matsqrt(list(list(0, 1), list(0, 0)))", &[]);
+        assert!(!reduced_sqrt, "matsqrt([[0,1],[0,0]]) must not reduce");
+
+        // #275 & #323: rank-deficient lu/qr and wide qr
+        let qr_def = run("qr(list(list(1, 0), list(0, 0)))");
+        assert_eq!(
+            run(&format!(
+                "matmul({}, {})",
+                tests_part(&qr_def, 0),
+                tests_part(&qr_def, 1)
+            )),
+            "list(list(1, 0), list(0, 0))"
+        );
+        let lu_def = run("lu(list(list(1, 0), list(0, 0)))");
+        assert_eq!(
+            run(&format!(
+                "matmul({}, {})",
+                tests_part(&lu_def, 1),
+                tests_part(&lu_def, 2)
+            )),
+            run(&format!(
+                "matmul({}, list(list(1, 0), list(0, 0)))",
+                tests_part(&lu_def, 0)
+            ))
+        );
+        let (_, reduced_wide) =
+            reduce_with(&[linalg()], "qr(list(list(1, 2, 3), list(4, 5, 6)))", &[]);
+        assert!(reduced_wide, "wide qr should reduce");
+
+        // #277: matfun with bare function symbol
+        assert_eq!(
+            run("matfun(exp, x, list(list(1, 0), list(0, 2)))"),
+            "list(list(E, 0), list(0, exp(2)))"
+        );
+
+        // #296: sparse(...) accepted by dense linalg ops and +
+        let sp = "sparse(3, 3, list(list(1, 1, 5), list(2, 2, 7), list(3, 3, 9)))";
+        let (_, reduced_dims) = reduce_with(
+            &[linalg(), crate::rules::sparse_symbolic::sparse_symbolic()],
+            &format!("dims({sp})"),
+            &[],
+        );
+        assert!(reduced_dims);
+        let (_, reduced_sum) = reduce_with(
+            &[linalg(), crate::rules::sparse_symbolic::sparse_symbolic()],
+            &format!("{sp} + {sp}"),
+            &[],
+        );
+        assert!(reduced_sum);
+
+        // #309: diag extracts main diagonal of a matrix
+        assert_eq!(
+            run("diag(list(list(1, 2, 3), list(4, 5, 6), list(7, 8, 9)))"),
+            "list(1, 5, 9)"
+        );
+
+        // #312: eigenvects with trigonometric casus irreducibilis roots
+        let evecs = run("eigenvects(list(list(4, 1, 2), list(1, 5, 3), list(2, 3, 6)))");
+        assert!(
+            !evecs.contains(", list())"),
+            "eigenvects should not have empty eigenvector lists: {evecs}"
+        );
+
+        // #322: spectral projectors for non-symmetric diagonalizable matrix
+        let spec = run("spectral(list(list(1, 1), list(0, 2)))");
+        assert!(
+            spec.contains("list(1, list(list(1, -1), list(0, 0)))"),
+            "{spec}"
+        );
+        assert!(
+            spec.contains("list(2, list(list(0, 1), list(0, 1)))"),
+            "{spec}"
+        );
+
+        // #324: matmul rejects rank-3 tensors
+        let t3 = "list(list(list(1, 2), list(3, 4)), list(list(5, 6), list(7, 8)))";
+        let (_, reduced_t3) = reduce_with(
+            &[linalg()],
+            &format!("matmul({t3}, list(list(2, 0), list(0, 3)))"),
+            &[],
+        );
+        assert!(!reduced_t3, "rank-3 matmul should be rejected");
+
+        // #327: angle with zero vector is undefined (unevaluated)
+        let (_, reduced_angle) = reduce_with(&[linalg()], "angle(list(0, 0), list(1, 0))", &[]);
+        assert!(!reduced_angle, "angle with zero vector should be undefined");
+
+        // #359: norm on matrix computes Frobenius norm
+        assert_eq!(run("norm(list(list(3, 4), list(0, 0)))"), "5");
+
+        // #413: is_positive_definite handles float matrices
+        assert_eq!(
+            run("is_positive_definite(list(list(2.5, 1.5), list(1.5, 2.5)))"),
+            "true"
+        );
+        assert_eq!(
+            run("is_positive_definite(list(list(1.0, 2.0), list(2.0, 1.0)))"),
+            "false"
+        );
+
+        // #451: zeros and identity bound total entries rather than per-axis 256
+        assert_eq!(run("dims(zeros(1, 257))"), "list(1, 257)");
+        assert_eq!(run("dims(zeros(257, 1))"), "list(257, 1)");
+        let (over_zeros, reduced_over_zeros) = reduce_with(&[linalg()], "zeros(257, 257)", &[]);
+        assert!(
+            !reduced_over_zeros,
+            "zeros(257, 257) should be rejected: {over_zeros}"
+        );
+        let (over_id, reduced_over_id) = reduce_with(&[linalg()], "identity(257)", &[]);
+        assert!(
+            !reduced_over_id,
+            "identity(257) should be rejected: {over_id}"
+        );
     }
 }

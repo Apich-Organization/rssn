@@ -55,6 +55,7 @@ use crate::kernels::reuse::fft_scratch_for;
 
 /// Parameters for the Schrodinger simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SchrodingerParameters {
     /// Number of grid points in the x-direction.
     pub nx: usize,

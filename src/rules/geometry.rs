@@ -69,7 +69,9 @@ use crate::rules::poly::best;
 /// The geometry rule set.
 #[must_use]
 pub fn geometry() -> RuleSet {
-    RuleSet::new("geometry", install).needs(linalg())
+    RuleSet::new("geometry", install)
+        .needs(linalg())
+        .needs(crate::rules::calculus::calculus())
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -2303,7 +2305,7 @@ mod tests {
         );
         assert_eq!(
             run(&format!("generalized_stokes({x_dy}, list(x, y), {square})")),
-            "1 = 1"
+            "true"
         );
         // ∂∂ = 0: a 0-form integrates to zero over the boundary of a boundary.
         assert_eq!(
@@ -2316,24 +2318,42 @@ mod tests {
         let disc = "cell(list(r*cos(t), r*sin(t)), list(r, t), list(list(0, 1), list(0, 2*pi)))";
         let omega = "form(list(list(-y, list(1)), list(x, list(2))))";
         assert_eq!(
+            run(&format!(
+                "integrate_form({omega}, list(x, y), boundary({disc}))"
+            )),
+            "2*pi"
+        );
+        assert_eq!(
             run(&format!("generalized_stokes({omega}, list(x, y), {disc})")),
-            "2*pi = 2*pi"
+            "true"
         );
         // A 3-cell: the unit cube, ω = x dy∧dz (flux of (x, 0, 0)) = 1.
         let cube = "cell(list(x, y, z), list(x, y, z), list(list(0, 1), list(0, 1), list(0, 1)))";
         assert_eq!(
             run(&format!(
+                "integrate_form(exterior_d(form(list(list(x, list(2, 3)))), list(x, y, z)), list(x, y, z), {cube})"
+            )),
+            "1"
+        );
+        assert_eq!(
+            run(&format!(
                 "generalized_stokes(form(list(list(x, list(2, 3)))), list(x, y, z), {cube})"
             )),
-            "1 = 1"
+            "true"
         );
         // A curved surface in R³: the upper hemisphere, ω = x dy (circulation of (0, x, 0)) = pi.
         let hemisphere = "cell(list(sin(p)*cos(t), sin(p)*sin(t), cos(p)), list(p, t), list(list(0, pi/2), list(0, 2*pi)))";
         assert_eq!(
             run(&format!(
+                "integrate_form(exterior_d(form(list(list(x, list(2)))), list(x, y, z)), list(x, y, z), {hemisphere})"
+            )),
+            "pi"
+        );
+        assert_eq!(
+            run(&format!(
                 "generalized_stokes(form(list(list(x, list(2)))), list(x, y, z), {hemisphere})"
             )),
-            "pi = pi"
+            "true"
         );
         // Pull-back of dx∧dy under polar coordinates: r dr∧dt.
         assert_eq!(
@@ -2425,7 +2445,8 @@ fn simplified_sum(
     terms: &[NodeId],
 ) -> NodeId {
     let total = add(cx.graph, terms);
-    normal_form(cx, total)
+    let norm = normal_form(cx, total);
+    cx.simplify(norm)
 }
 
 fn volume(
@@ -2433,12 +2454,15 @@ fn volume(
     g: &[Vec<NodeId>],
 ) -> Option<NodeId> {
     let det = cx.graph.ops().lookup("det")?;
+    let abs = cx.graph.ops().lookup("abs")?;
     let rows: Vec<NodeId> = g.iter().map(|r| cx.graph.node(core::LIST, r)).collect();
     let matrix = cx.graph.node(core::LIST, &rows);
     let request = cx.graph.try_node(det, &[matrix])?;
     let determinant = cx.simplify(request);
+    let abs_request = cx.graph.try_node(abs, &[determinant])?;
+    let abs_determinant = cx.simplify(abs_request);
     let half = cx.graph.num(crate::graph::Number::fraction(1, 2)?);
-    let root = cx.graph.node(core::POW, &[determinant, half]);
+    let root = cx.graph.node(core::POW, &[abs_determinant, half]);
     Some(cx.simplify(root))
 }
 
@@ -2635,7 +2659,10 @@ impl Extension {
                     rows.push(row);
                 }
                 if matches!(self.kind, Kind::IsKilling) {
-                    let zero = rows.iter().flatten().all(|&e| cx.is_zero(e));
+                    let zero = rows.iter().flatten().all(|&e| {
+                        let simplified = cx.simplify(e);
+                        cx.is_zero(simplified)
+                    });
                     return Some(cx.graph.lit(Payload::Bool(zero)));
                 }
                 let items: Vec<NodeId> =
@@ -2836,6 +2863,25 @@ mod ext_tests {
         assert_eq!(
             run(&format!("is_killing(list(0, 1), {SPHERE}, list(t, p))")),
             "true"
+        );
+        // 3D rotation generator in Session::compute.
+        let session = crate::api::Session::new();
+        let term = session
+            .parse(
+                "is_killing(list(-y, x, 0), list(list(1,0,0), list(0,1,0), list(0,0,1)), list(x, y, z))",
+            )
+            .expect("3d is_killing should parse");
+        let ans = session
+            .compute(term, &crate::api::Config::default())
+            .expect("3d is_killing should compute");
+        assert_eq!(ans.term.to_string(), "true");
+    }
+
+    #[test]
+    fn volume_element_uses_abs_det() {
+        assert_eq!(
+            run("volume_element(list(list(-1, 0), list(0, 1)), list(t, x))"),
+            "1"
         );
     }
 }

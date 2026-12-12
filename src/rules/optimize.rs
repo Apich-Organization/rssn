@@ -23,6 +23,8 @@
 //! numeric optimisation (`nminimize`, `nmaximize`, `nminimize_global`,
 //! `nmaximize_global`).
 
+use std::collections::HashSet;
+
 use crate::graph::Arity;
 use crate::graph::Cx;
 use crate::graph::Env;
@@ -35,6 +37,7 @@ use crate::graph::OpId;
 use crate::graph::Outcome;
 use crate::graph::RuleError;
 use crate::graph::RuleSet;
+use crate::graph::SymbolId;
 use crate::graph::Tier;
 use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
@@ -199,6 +202,271 @@ pub(super) fn list_items(
     })
 }
 
+/// Drops multiplicative factors that are provably non-zero everywhere
+/// (non-zero constants, `exp(...)`, and `a^b` with positive constant `a`).
+fn strip_nonzero_factors(
+    cx: &mut Cx<'_>,
+    eq: NodeId,
+) -> NodeId {
+    let eq = best(cx.graph, eq).unwrap_or(eq);
+    if cx.graph.op(eq) != core::MUL {
+        return eq;
+    }
+    let exp_op = cx.graph.ops().lookup("exp");
+    let is_nonzero = |g: &Graph, f: NodeId| -> bool {
+        if let Some(n) = g.number_of(f) {
+            return !n.is_zero();
+        }
+        if exp_op.is_some() && Some(g.op(f)) == exp_op {
+            return true;
+        }
+        if g.op(f) == core::POW
+            && let &[base, _] = g.children(f)
+            && let Some(n) = g.number_of(base)
+        {
+            return n.to_f64() > 0.0;
+        }
+        false
+    };
+    let kept: Vec<NodeId> = cx
+        .graph
+        .children(eq)
+        .iter()
+        .copied()
+        .filter(|&f| !is_nonzero(cx.graph, f))
+        .collect();
+    match kept.as_slice() {
+        | [] => cx.graph.int(1),
+        | &[single] => single,
+        | many => cx.graph.node(core::MUL, many),
+    }
+}
+
+/// Splits an equation `eq = 0` into `>= 2` factor equations `f_i = 0` when
+/// `eq` is a product or has a common variable factor `v` in `unknowns`.
+fn split_equation_factors(
+    cx: &mut Cx<'_>,
+    eq: NodeId,
+    unknowns: &[NodeId],
+) -> Option<Vec<NodeId>> {
+    let eq = strip_nonzero_factors(cx, eq);
+    if cx.graph.op(eq) == core::MUL {
+        let mut factors = Vec::new();
+        for f in cx.graph.children(eq).to_vec() {
+            let base = if cx.graph.op(f) == core::POW
+                && let &[b, e] = cx.graph.children(f)
+                && cx.graph.number_of(e).is_some_and(|n| n.to_f64() > 0.0)
+            {
+                b
+            } else {
+                f
+            };
+            if cx.graph.number_of(base).is_none() && !factors.contains(&base) {
+                factors.push(base);
+            }
+        }
+        if factors.len() >= 2 {
+            return Some(factors);
+        }
+    }
+    if cx.graph.op(eq) == core::ADD {
+        let zero = cx.graph.int(0);
+        let minus_one = cx.graph.int(-1);
+        for &v in unknowns {
+            let at_zero = cx.graph.substitute(eq, v, zero);
+            let at_zero = cx.simplify(at_zero);
+            if cx.graph.number_of(at_zero).is_some_and(|n| n.is_zero()) {
+                let inv_v = cx.graph.node(core::POW, &[v, minus_one]);
+                let quot = cx.graph.node(core::MUL, &[eq, inv_v]);
+                let quot = cx.simplify(quot);
+                if quot != eq && cx.graph.number_of(quot).is_none() {
+                    return Some(vec![v, quot]);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Deduplicates solution tuples numerically (within `1e-7`) or structurally.
+fn dedup_solutions(
+    cx: &mut Cx<'_>,
+    solutions: Vec<Vec<NodeId>>,
+) -> Vec<Vec<NodeId>> {
+    let mut unique: Vec<(Vec<NodeId>, Option<Vec<f64>>)> = Vec::new();
+    for sol in solutions {
+        let nums: Option<Vec<f64>> = sol
+            .iter()
+            .map(|&s| {
+                let has_free = !cx.graph.free_symbols(cx.graph.find(s)).is_empty();
+                if has_free {
+                    None
+                } else {
+                    number(cx, s)
+                }
+            })
+            .collect();
+        let dup = unique.iter().any(|(existing, existing_nums)| {
+            if *existing == sol {
+                return true;
+            }
+            if let (Some(a), Some(b)) = (&nums, existing_nums) {
+                return a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-7);
+            }
+            false
+        });
+        if !dup {
+            unique.push((sol, nums));
+        }
+    }
+    unique.into_iter().map(|(sol, _)| sol).collect()
+}
+
+/// Multi-start damped Newton fallback for closed square systems where
+/// symbolic `solve` passes.
+fn newton_solve_system(
+    cx: &mut Cx<'_>,
+    equations: &[NodeId],
+    unknowns: &[NodeId],
+) -> Option<Vec<Vec<NodeId>>> {
+    let n = unknowns.len();
+    if equations.len() != n || n == 0 || n > 6 {
+        return None;
+    }
+    let unknown_syms: Vec<SymbolId> = unknowns
+        .iter()
+        .map(|&v| cx.graph.symbol_of(v))
+        .collect::<Option<Vec<_>>>()?;
+    let allowed: HashSet<SymbolId> = unknown_syms.iter().copied().collect();
+    for &eq in equations {
+        if cx
+            .graph
+            .free_symbols(cx.graph.find(eq))
+            .iter()
+            .any(|s| !allowed.contains(s))
+        {
+            return None;
+        }
+    }
+    let mut jac = vec![vec![NodeId::NONE; n]; n];
+    for (i, &eq) in equations.iter().enumerate() {
+        for (j, &v) in unknowns.iter().enumerate() {
+            let d = derivative(cx.graph, eq, v)?;
+            jac[i][j] = cx.simplify(d);
+        }
+    }
+    let eval_f = |graph: &Graph, x: &[f64]| -> Option<Vec<f64>> {
+        let mut env = Env::numeric(0.0);
+        for (&sym, &val) in unknown_syms.iter().zip(x) {
+            env.bind(sym, val);
+        }
+        equations
+            .iter()
+            .map(|&eq| graph.eval(eq, &env).filter(|v| v.is_finite()))
+            .collect()
+    };
+    let eval_j = |graph: &Graph, x: &[f64]| -> Option<Vec<Vec<f64>>> {
+        let mut env = Env::numeric(0.0);
+        for (&sym, &val) in unknown_syms.iter().zip(x) {
+            env.bind(sym, val);
+        }
+        jac.iter()
+            .map(|row| {
+                row.iter()
+                    .map(|&entry| graph.eval(entry, &env).filter(|v| v.is_finite()))
+                    .collect()
+            })
+            .collect()
+    };
+
+    let coords = [-1.0_f64, 0.0, 1.0, 0.5, -0.5];
+    let mut seeds: Vec<Vec<f64>> = Vec::new();
+    let total = coords
+        .len()
+        .saturating_pow(u32::try_from(n).unwrap_or(4))
+        .min(125);
+    for idx in 0..total {
+        let mut v = Vec::with_capacity(n);
+        let mut rem = idx;
+        for _ in 0..n {
+            v.push(coords[rem % coords.len()]);
+            rem /= coords.len();
+        }
+        seeds.push(v);
+    }
+
+    let mut roots: Vec<Vec<f64>> = Vec::new();
+    for seed in seeds {
+        let mut x = seed;
+        let mut converged = false;
+        for _ in 0..40 {
+            let Some(f) = eval_f(cx.graph, &x) else {
+                break;
+            };
+            let norm = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            if norm < 1e-10 {
+                converged = true;
+                break;
+            }
+            let Some(j) = eval_j(cx.graph, &x) else {
+                break;
+            };
+            let Ok(mat) = crate::kernels::dense::Mat::from_rows(&j) else {
+                break;
+            };
+            let Ok(lu) = crate::kernels::dense::lu_factor(&mat) else {
+                break;
+            };
+            let rhs: Vec<f64> = f.iter().map(|v| -v).collect();
+            let dx = lu.solve(&rhs);
+            let mut alpha = 1.0;
+            let mut accepted = false;
+            for _ in 0..10 {
+                let cand: Vec<f64> = x.iter().zip(&dx).map(|(xi, d)| xi + alpha * d).collect();
+                if let Some(fc) = eval_f(cx.graph, &cand) {
+                    let c_norm = fc.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+                    if c_norm < norm || c_norm < 1e-10 {
+                        x = cand;
+                        accepted = true;
+                        break;
+                    }
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                break;
+            }
+        }
+        if converged
+            && !roots
+                .iter()
+                .any(|r| r.iter().zip(&x).all(|(a, b)| (a - b).abs() < 1e-6))
+        {
+            roots.push(x);
+        }
+    }
+    if roots.is_empty() {
+        return None;
+    }
+    let out = roots
+        .into_iter()
+        .map(|r| {
+            r.into_iter()
+                .map(|v| {
+                    let rounded = v.round();
+                    if (v - rounded).abs() < 1e-11 && rounded.abs() < 1e12 {
+                        #[allow(clippy::cast_possible_truncation, reason = "bounded by 1e12")]
+                        cx.graph.int(rounded as i64)
+                    } else {
+                        cx.graph.float(v)
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    Some(out)
+}
+
 /// The solutions of `equations = 0` for `unknowns`, each a tuple in the
 /// order of the unknowns.
 fn solve_system(
@@ -206,6 +474,37 @@ fn solve_system(
     equations: &[NodeId],
     unknowns: &[NodeId],
 ) -> Option<Vec<Vec<NodeId>>> {
+    let sols = solve_system_inner(cx, equations, unknowns, 0)?;
+    Some(dedup_solutions(cx, sols))
+}
+
+fn solve_system_inner(
+    cx: &mut Cx<'_>,
+    equations: &[NodeId],
+    unknowns: &[NodeId],
+    depth: usize,
+) -> Option<Vec<Vec<NodeId>>> {
+    let equations: Vec<NodeId> = equations
+        .iter()
+        .map(|&e| strip_nonzero_factors(cx, e))
+        .collect();
+    if depth < 6 {
+        for (i, &eq) in equations.iter().enumerate() {
+            if let Some(factors) = split_equation_factors(cx, eq, unknowns) {
+                let mut combined = Vec::new();
+                let mut any_solved = false;
+                for fac in factors {
+                    let mut branch = equations.clone();
+                    branch[i] = fac;
+                    if let Some(sols) = solve_system_inner(cx, &branch, unknowns, depth + 1) {
+                        any_solved = true;
+                        combined.extend(sols);
+                    }
+                }
+                return any_solved.then_some(combined);
+            }
+        }
+    }
     let solve = cx.graph.ops().lookup("solve")?;
     let zero = cx.graph.int(0);
     let eqs: Vec<NodeId> = equations
@@ -217,7 +516,7 @@ fn solve_system(
     let request = cx.graph.node(solve, &[eqs, vars]);
     let solved = cx.simplify(request);
     if cx.graph.op(solved) != core::LIST {
-        return None;
+        return newton_solve_system(cx, &equations, unknowns);
     }
     let mut out = Vec::new();
     for tuple in cx.graph.children(solved).to_vec() {
@@ -265,14 +564,27 @@ fn symbol(
     graph.sym(name)
 }
 
-/// Leading principal minors of a numeric symmetric matrix.
-fn leading_minors(h: &[Vec<f64>]) -> Vec<f64> {
-    (1..=h.len())
-        .map(|k| {
-            let sub: Vec<Vec<f64>> = h[..k].iter().map(|r| r[..k].to_vec()).collect();
-            determinant(&sub)
-        })
-        .collect()
+/// Classifies a symmetric Hessian / reduced Hessian matrix via its real
+/// eigenvalues, which is invariant under variable permutations and
+/// orthogonal changes of basis.
+fn classify_symmetric_matrix(
+    m: &[Vec<f64>],
+    allow_semidefinite: bool,
+) -> Option<&'static str> {
+    let mat = crate::kernels::dense::Mat::from_rows(m).ok()?;
+    let (evals, _) = crate::kernels::dense::eigen_symmetric(&mat).ok()?;
+    let eps = 1e-9;
+    let has_pos = evals.iter().any(|&v| v > eps);
+    let has_neg = evals.iter().any(|&v| v < -eps);
+    let has_zero = evals.iter().any(|&v| v.abs() <= eps);
+    match (has_pos, has_neg, has_zero) {
+        | (true, false, false) => Some("local_min"),
+        | (false, true, false) => Some("local_max"),
+        | (true, true, _) => Some("saddle"),
+        | (true, false, true) if allow_semidefinite => Some("local_min"),
+        | (false, true, true) if allow_semidefinite => Some("local_max"),
+        | _ => None,
+    }
 }
 
 /// Determinant via [`crate::kernels::dense::lu_factor`].
@@ -281,6 +593,31 @@ fn determinant(m: &[Vec<f64>]) -> f64 {
         return 0.0;
     };
     crate::kernels::dense::lu_factor(&mat).map_or(0.0, |lu| lu.det())
+}
+
+fn contains_trig(
+    graph: &Graph,
+    root: NodeId,
+) -> bool {
+    let trig: Vec<OpId> = ["sin", "cos", "tan"]
+        .iter()
+        .filter_map(|name| graph.ops().lookup(name))
+        .collect();
+    if trig.is_empty() {
+        return false;
+    }
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if trig.contains(&graph.op(n)) {
+            return true;
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    false
 }
 
 fn unconstrained(
@@ -300,7 +637,71 @@ fn unconstrained(
         let d = derivative(cx.graph, f, v)?;
         gradient.push(cx.simplify(d));
     }
-    let points = solve_system(cx, &gradient, &vars)?;
+    let mut points = solve_system(cx, &gradient, &vars)?;
+    // For 1D periodic (trig) functions where `solve` returns a single
+    // representative, also include shifted critical points (e.g. `p + pi`).
+    if vars.len() == 1 && contains_trig(cx.graph, f) && !points.is_empty() {
+        let pi = match cx.graph.ops().lookup("pi") {
+            | Some(op) => cx.graph.node(op, &[]),
+            | None => cx.graph.sym("pi"),
+        };
+        let minus_one = cx.graph.int(-1);
+        let neg_pi = cx.graph.node(core::MUL, &[minus_one, pi]);
+        let two = cx.graph.int(2);
+        let two_pi = cx.graph.node(core::MUL, &[two, pi]);
+        let mut extra = Vec::new();
+        for pt in &points {
+            let p = pt[0];
+            for shift in [pi, neg_pi, two_pi] {
+                let cand = cx.graph.node(core::ADD, &[p, shift]);
+                let cand = cx.simplify(cand);
+                let g_at = cx.graph.substitute(gradient[0], vars[0], cand);
+                if number(cx, g_at).is_some_and(|v| v.abs() < 1e-9) {
+                    extra.push(vec![cand]);
+                }
+            }
+        }
+        points.extend(extra);
+        points = dedup_solutions(cx, points);
+    }
+    // Instantiate any free optimization variables in critical manifolds
+    // (e.g. `(0, y)` or `(-y, y)`) at concrete sample values.
+    let var_syms: Vec<(NodeId, SymbolId)> = vars
+        .iter()
+        .filter_map(|&v| cx.graph.symbol_of(v).map(|s| (v, s)))
+        .collect();
+    let mut concrete_points: Vec<(Vec<NodeId>, bool)> = Vec::new();
+    for point in points {
+        let free_in_point: Vec<NodeId> = var_syms
+            .iter()
+            .filter_map(|&(v, s)| {
+                point
+                    .iter()
+                    .any(|&coord| cx.graph.depends_on(cx.graph.find(coord), s))
+                    .then_some(v)
+            })
+            .collect();
+        if free_in_point.is_empty() {
+            concrete_points.push((point, false));
+        } else {
+            for sample in [1_i64, -1_i64] {
+                let val = cx.graph.int(sample);
+                let inst: Vec<NodeId> = point
+                    .iter()
+                    .map(|&coord| {
+                        let sub = free_in_point
+                            .iter()
+                            .fold(coord, |acc, &fv| cx.graph.substitute(acc, fv, val));
+                        cx.simplify(sub)
+                    })
+                    .collect();
+                if !concrete_points.iter().any(|(p, _)| *p == inst) {
+                    concrete_points.push((inst, true));
+                }
+            }
+        }
+    }
+
     // Second derivatives.
     let mut hessian = vec![vec![NodeId::NONE; vars.len()]; vars.len()];
     for (i, &gi) in gradient.iter().enumerate() {
@@ -309,8 +710,8 @@ fn unconstrained(
             hessian[i][j] = cx.simplify(d);
         }
     }
-    let mut out = Vec::with_capacity(points.len());
-    for point in points {
+    let mut out = Vec::with_capacity(concrete_points.len());
+    for (point, is_manifold) in concrete_points {
         let kind = if vars.len() == 1 {
             one_variable_kind(cx, f, vars[0], point[0])
         } else {
@@ -323,22 +724,7 @@ fn unconstrained(
                 }
                 h.push(values);
             }
-            let minors = leading_minors(&h);
-            let tiny = |v: f64| v.abs() < 1e-12;
-            let last = *minors.last()?;
-            if minors.iter().all(|&m| m > 0.0 && !tiny(m)) {
-                "local_min"
-            } else if minors
-                .iter()
-                .enumerate()
-                .all(|(k, &m)| !tiny(m) && (m < 0.0) == (k % 2 == 0))
-            {
-                "local_max"
-            } else if !tiny(last) {
-                "saddle"
-            } else {
-                "degenerate"
-            }
+            classify_symmetric_matrix(&h, is_manifold).unwrap_or("degenerate")
         };
         let tuple = cx.graph.node(core::LIST, &point);
         let value = substitute_point(cx.graph, f, &vars, &point);
@@ -534,6 +920,60 @@ mod tests {
         // The closest point of the line x + y = 2 to the origin.
         let text = run("find_constrained_extrema(x^2 + y^2, list(x + y = 2), list(x, y))");
         assert_eq!(text, "list(list(list(1, 1), list(2), local_min, 2))");
+    }
+
+    #[test]
+    fn extrema_manifolds_trig_branches_and_symmetry() {
+        // #226: critical manifolds instantiate concrete points & classify non-isolated minima.
+        let m1 = run("find_extrema(x^2*y^2, list(x, y))");
+        assert!(!m1.contains('y'), "{m1}");
+        assert!(m1.contains("local_min, 0"), "{m1}");
+
+        let m2 = run("find_extrema(x^2 + y^2 + 2*x*y, list(x, y))");
+        assert!(!m2.contains('y'), "{m2}");
+        assert!(m2.contains("local_min, 0"), "{m2}");
+
+        let m3 = run("find_extrema(x*y*z, list(x, y, z))");
+        assert!(!m3.contains('z'), "{m3}");
+        assert!(m3.contains("saddle, 0"), "{m3}");
+
+        // #231: x^2*exp(y) strips positive exp(y) factor; sin(x)/cos(x) include min & max.
+        let exp_res = run("find_extrema(x^2*exp(y), list(x, y))");
+        assert!(exp_res.contains("local_min, 0"), "{exp_res}");
+
+        let sin_res = run("find_extrema(sin(x), list(x))");
+        assert!(
+            sin_res.contains("local_max, 1") && sin_res.contains("local_min, -1"),
+            "{sin_res}"
+        );
+        let cos_res = run("find_extrema(cos(x), list(x))");
+        assert!(
+            cos_res.contains("local_max, 1") && cos_res.contains("local_min, -1"),
+            "{cos_res}"
+        );
+
+        // #230: all stationary branches for symmetric & quartic constrained problems.
+        let c1 = run("find_constrained_extrema(x^4 + y^4, list(x^2 + y^2 - 1), list(x, y))");
+        assert!(
+            c1.contains("local_max, 1") && c1.contains("local_min, 1/2"),
+            "{c1}"
+        );
+        let c2 = run("find_constrained_extrema(x^2*y, list(x^2 + y^2 - 1), list(x, y))");
+        assert!(c2.contains("local_max") && c2.contains("local_min"), "{c2}");
+        let c3 =
+            run("find_constrained_extrema(2*y^2 - 2*x + 2*y, list(x^2 + y^2 - 1), list(x, y))");
+        assert!(c3.starts_with("list(list("), "{c3}");
+
+        // #290: permutation-invariant classification of (1,0,0), (0,1,0), (0,0,1) as saddle.
+        let sym = run("find_constrained_extrema(x*y*z, list(x + y + z - 1), list(x, y, z))");
+        assert!(!sym.contains("critical"), "{sym}");
+        assert_eq!(sym.matches("saddle").count(), 3, "{sym}");
+        assert!(sym.contains("local_max, 1/27"), "{sym}");
+
+        // #226: qp_eq must not leak internal solver symbol t1.
+        let qp = run("qp_eq(list(list(0,0),list(0,0)), list(1,1), list(list(1,1)), list(1))");
+        assert!(!qp.contains("t1"), "{qp}");
+        assert_eq!(qp, "list(list(1, 0), list(-1))");
     }
 }
 
@@ -1356,6 +1796,16 @@ fn qp_eq(
     {
         return None;
     }
+    let mut input_syms = HashSet::new();
+    for &node in q
+        .iter()
+        .flatten()
+        .chain(&c)
+        .chain(a.iter().flatten())
+        .chain(&b)
+    {
+        input_syms.extend(cx.graph.free_symbols(cx.graph.find(node)).iter().copied());
+    }
     let zero = cx.graph.int(0);
     let mut kkt_rows = Vec::with_capacity(n + m);
     for (i, row) in q.iter().enumerate() {
@@ -1381,9 +1831,28 @@ fn qp_eq(
     if cx.graph.op(solved) != core::LIST {
         return None;
     }
-    let items = cx.graph.children(solved).to_vec();
+    let mut items = cx.graph.children(solved).to_vec();
     if items.len() != n + m {
         return None;
+    }
+    // Instantiate any internal free parameters introduced by `linsolve` (e.g. `t1`)
+    // to 0 so a concrete KKT solution is returned without leaking gensyms.
+    for item in &mut items {
+        let extra: Vec<SymbolId> = cx
+            .graph
+            .free_symbols(cx.graph.find(*item))
+            .iter()
+            .copied()
+            .filter(|s| !input_syms.contains(s))
+            .collect();
+        if !extra.is_empty() {
+            let mut cur = *item;
+            for sym in extra {
+                let sym_node = cx.graph.symbol_node(sym);
+                cur = cx.graph.substitute(cur, sym_node, zero);
+            }
+            *item = cx.simplify(cur);
+        }
     }
     let (x, lambda) = items.split_at(n);
     let (x, lambda) = (
@@ -1615,22 +2084,7 @@ pub(super) fn projected_kind(
             reduced[a][b] = total;
         }
     }
-    let minors = leading_minors(&reduced);
-    let tiny = |v: f64| v.abs() < 1e-9;
-    if minors.iter().any(|&m| tiny(m)) {
-        return None;
-    }
-    if minors.iter().all(|&m| m > 0.0) {
-        Some("local_min")
-    } else if minors
-        .iter()
-        .enumerate()
-        .all(|(k, &m)| (m < 0.0) == (k % 2 == 0))
-    {
-        Some("local_max")
-    } else {
-        Some("saddle")
-    }
+    classify_symmetric_matrix(&reduced, false)
 }
 
 /// An orthonormal basis of the null space of the rows of `jacobian`.
@@ -1821,7 +2275,6 @@ mod ext_tests {
 // so the minimiser never evaluates finite differences. Symbols other than
 // the variables take their values from the bindings of the run.
 
-use crate::graph::SymbolId;
 use crate::kernels::optim;
 
 /// Gradient norm at which BFGS stops.
@@ -2036,8 +2489,9 @@ impl Minimize {
                 .map(|g| sign * g)
                 .collect::<Vec<f64>>()
         };
+        let mut box_bounds: Option<Vec<(f64, f64)>> = None;
         let x0 = if self.global {
-            let Some(bounds) = bounds(cx, start, n)? else {
+            let Some(b) = bounds(cx, start, n)? else {
                 return Ok(None);
             };
             let guarded = |x: &[f64]| {
@@ -2049,7 +2503,9 @@ impl Minimize {
                 }
             };
             let population = 15_usize.saturating_mul(n).max(20);
-            optim::differential_evolution(guarded, &bounds, population, 300, 0x5eed).x
+            let de = optim::differential_evolution(guarded, &b, population, 300, 0x5eed).x;
+            box_bounds = Some(b);
+            de
         } else {
             let Some(items) = list_items(cx.graph, start) else {
                 return Ok(None);
@@ -2087,10 +2543,27 @@ impl Minimize {
         {
             return Err("gradient is not finite at start point".to_owned());
         }
-        let result = optim::bfgs(objective, Some(&gradient), &x0, TOLERANCE, MAX_ITERATIONS);
+        let result = if let Some(b) = box_bounds.as_ref() {
+            let (lower, upper): (Vec<f64>, Vec<f64>) = b.iter().copied().unzip();
+            optim::lbfgs_b(
+                objective,
+                Some(&gradient),
+                &x0,
+                &lower,
+                &upper,
+                10,
+                TOLERANCE,
+                MAX_ITERATIONS,
+            )
+        } else {
+            optim::bfgs(objective, Some(&gradient), &x0, TOLERANCE, MAX_ITERATIONS)
+        };
         let fx = sign * result.fx;
         if !fx.is_finite() || result.x.iter().any(|v| !v.is_finite()) {
             return Err("optimization did not converge to a finite point and value".to_owned());
+        }
+        if box_bounds.is_none() && (fx.abs() > 1e60 || result.x.iter().any(|v| v.abs() > 1e30)) {
+            return Err("optimization diverged: objective appears unbounded".to_owned());
         }
         let point: Vec<NodeId> = result.x.iter().map(|&v| cx.graph.float(v)).collect();
         let point = cx.graph.node(core::LIST, &point);
@@ -2215,6 +2688,80 @@ mod numeric_tests {
             .compute(symbolic, &cfg)
             .unwrap_or_else(|e| panic!("symbolic run failed: {e}"));
         assert!(!sym_ans.reduced);
+    }
+
+    #[test]
+    fn global_optimization_respects_box_bounds() {
+        let out = simplify(
+            &standard(),
+            "nminimize_global(x^2, list(x), list(list(2, 3)))",
+        );
+        let n = numbers(&out);
+        assert_eq!(n.len(), 2, "{out}");
+        assert!(
+            (n[0] - 2.0).abs() < 1e-6 && (n[1] - 4.0).abs() < 1e-6,
+            "{out}"
+        );
+
+        let out = simplify(
+            &standard(),
+            "nminimize_global((x - 5)^2, list(x), list(list(0, 1)))",
+        );
+        let n = numbers(&out);
+        assert_eq!(n.len(), 2, "{out}");
+        assert!(
+            (n[0] - 1.0).abs() < 1e-6 && (n[1] - 16.0).abs() < 1e-6,
+            "{out}"
+        );
+
+        let out = simplify(
+            &standard(),
+            "nmaximize_global(-(x - 5)^2, list(x), list(list(0, 1)))",
+        );
+        let n = numbers(&out);
+        assert_eq!(n.len(), 2, "{out}");
+        assert!(
+            (n[0] - 1.0).abs() < 1e-6 && (n[1] + 16.0).abs() < 1e-6,
+            "{out}"
+        );
+
+        let out = simplify(
+            &standard(),
+            "nminimize_global(x, list(x), list(list(2, 3)))",
+        );
+        let n = numbers(&out);
+        assert_eq!(n.len(), 2, "{out}");
+        assert!(
+            (n[0] - 2.0).abs() < 1e-6 && (n[1] - 2.0).abs() < 1e-6,
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn unbounded_local_optimization_errors() {
+        use crate::api::ComputeError;
+        use crate::api::Config;
+        use crate::api::Session;
+
+        let s = Session::new();
+        let cfg = Config::new();
+        for unbounded in [
+            "nminimize(-x^2, list(x), list(1))",
+            "nminimize(x^3, list(x), list(1))",
+            "nmaximize(x^2, list(x), list(1))",
+        ] {
+            let term = s
+                .parse(unbounded)
+                .unwrap_or_else(|e| panic!("parse `{unbounded}`: {e}"));
+            let err = match s.compute(term, &cfg) {
+                | Err(err) => err,
+                | Ok(ans) => panic!("expected error for `{unbounded}`, got {}", ans.term),
+            };
+            assert!(
+                matches!(&err, ComputeError::Domain(_)),
+                "expected Domain error for `{unbounded}`, got {err:?}"
+            );
+        }
     }
 
     #[test]

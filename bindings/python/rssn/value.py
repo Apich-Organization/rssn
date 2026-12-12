@@ -80,12 +80,14 @@ def _shape_of(values) -> tuple[int, ...]:
     return tuple(shape)
 
 
-def _flatten(values, shape: tuple[int, ...]) -> list[int | float] | None:
-    """The row-major numbers of a rectangular numeric sequence, else `None`."""
-    flat: list[int | float] = []
+def _flatten(values, shape: tuple[int, ...]) -> list[int | float | bool] | None:
+    """The row-major numbers or booleans of a rectangular sequence, else `None`."""
+    flat: list[int | float | bool] = []
 
     def walk(node, depth: int) -> bool:
         if depth == len(shape):
+            if isinstance(node, (list, tuple)):
+                return False
             if not isinstance(node, (int, float)):
                 return False
             flat.append(node)
@@ -321,8 +323,11 @@ class Value:
             return cls._dense(session, values, shape, out)
         if len(shape) >= 2:
             flat = _flatten(values, shape)
-            if flat and all(isinstance(item, bool) for item in flat):
-                return cls.tensor_cells(session, flat, shape)
+            if flat is not None:
+                if flat and all(isinstance(item, bool) for item in flat):
+                    return cls.tensor_cells(session, flat, shape)
+                if any(isinstance(item, bool) for item in flat):
+                    flat = None
             if flat is not None and not any(isinstance(item, bool) for item in flat):
                 # Numeric list matrices traditionally use the floating-point ABI.
                 # Use exact cells if that would round or overflow an integer.
@@ -428,6 +433,8 @@ class Value:
         return int(self.float())
 
     def __bool__(self) -> bool:
+        if self.kind() == "bool":
+            return self.text() == "true"
         try:
             return bool(self.float())
         except RssnError:
@@ -499,6 +506,12 @@ class Value:
         tensor = _ffi.RssnTensor()
         check(_ffi.library().rssn_value_to_tensor(self._session.ptr, self._cell, ctypes.byref(tensor)))
         return _ffi.take_tensor(tensor)
+
+    def to_numpy(self) -> Any:
+        """A dense `f64` extraction as a `numpy.ndarray`."""
+        tensor = _ffi.RssnTensor()
+        check(_ffi.library().rssn_value_to_tensor(self._session.ptr, self._cell, ctypes.byref(tensor)))
+        return _ffi.take_tensor(tensor, as_numpy=True)
 
     def __len__(self) -> int:
         out = ctypes.c_size_t()

@@ -183,13 +183,19 @@ pub fn solve_root_newton(
             return Ok(x);
         }
         let slope = df(x);
-        if slope.abs() < 1e-14 {
+        if !slope.is_finite() || slope.abs() < 1e-14 {
             return Err("Derivative too close to zero in Newton's method.".to_string());
         }
         let delta = fx / slope;
         x -= delta;
         if delta.abs() < tolerance {
-            return Ok(x);
+            let fx_next = f(x);
+            if !fx_next.is_finite() {
+                return Err("Function value is not finite.".to_string());
+            }
+            if fx_next.abs() < tolerance {
+                return Ok(x);
+            }
         }
     }
     if f(x).abs() < tolerance * 100.0 {
@@ -374,5 +380,21 @@ mod tests {
         assert!((root - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert!(solve_root_bisection(|x| x * x + 1.0, (-1.0, 1.0), 1e-12, 50).is_err());
         assert!(solve_root(|x| x * x + 1.0, 0.3, 1e-12, 50).is_err());
+    }
+
+    #[test]
+    fn newton_near_pole_does_not_accept_small_step_with_large_residual() {
+        let err = solve_root_newton(|x| 1.0 / x, |x| -1.0 / (x * x), 0.001, 1e-2, 5);
+        assert!(
+            err.is_err(),
+            "small step near pole with large residual must not converge: {err:?}"
+        );
+
+        let root = solve_root(f64::tan, 1.57, 1e-2, 100).unwrap();
+        assert!(
+            root.tan().abs() < 1e-2,
+            "expected genuine root with |tan(root)| < 1e-2, got root={root}, tan={}",
+            root.tan()
+        );
     }
 }

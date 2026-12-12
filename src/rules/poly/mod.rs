@@ -16,6 +16,7 @@ pub mod field;
 pub mod galois;
 pub mod galois_high;
 pub mod groebner;
+pub mod groebner_cert;
 pub mod multifactor;
 pub mod repr;
 pub mod rootof;
@@ -24,6 +25,7 @@ pub mod transitive;
 pub mod univariate;
 
 use num_bigint::BigInt;
+use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::One;
 use num_traits::Signed;
@@ -51,6 +53,9 @@ use crate::graph::dim::DimError;
 use crate::graph::dim::DimTerm;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
+use crate::kernel::diag;
+use crate::kernel::diag::Diag;
+use crate::kernel::diag::DiagKind;
 
 use self::groebner::GPoly;
 use self::groebner::GroebnerLimits;
@@ -169,7 +174,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             2,
             Request::Degree,
             false,
-            "`degree(poly, var)`: returns the polynomial degree of `poly` in `var`.",
+            "`degree(poly, var)`: returns the polynomial degree of `poly` in `var`, or remains unevaluated for the zero polynomial.",
         ),
         (
             "coeff",
@@ -350,8 +355,17 @@ impl Kernel for Collapse {
                             .and_then(Number::to_i64)
                             .is_some_and(|n| (2..=8).contains(&n)))
         };
+        let neg_power = |graph: &Graph, t: NodeId| {
+            let is_neg = |n: NodeId| {
+                graph.op(n) == core::POW
+                    && matches!(*graph.children(n), [_, exponent]
+                        if graph.number_of(exponent).is_some_and(Number::is_negative))
+            };
+            is_neg(t) || (graph.op(t) == core::MUL && graph.children(t).iter().any(|&f| is_neg(f)))
+        };
         let hides_a_sum = graph.children(term).iter().any(|&t| {
             power_of_sum(graph, t)
+                || neg_power(graph, t)
                 || (graph.op(t) == core::MUL
                     && graph
                         .children(t)
@@ -433,9 +447,24 @@ impl Collapse {
             if let Some(q) = numer.div_exact(&denom, 64) {
                 numer = q;
                 denom = Poly::constant(Number::from(1));
-            } else if let Some(q) = denom.div_exact(&numer, 64) {
+            } else if numer.as_constant().is_none()
+                && let Some(q) = denom.div_exact(&numer, 64)
+            {
                 denom = q;
                 numer = Poly::constant(Number::from(1));
+            }
+        }
+        if denom.as_constant().is_none() && numer.is_exact() && denom.is_exact() {
+            let mut lcm = BigInt::one();
+            for (_, c) in denom.terms() {
+                if let Some(r) = c.to_rational() {
+                    lcm = lcm.lcm(r.denom());
+                }
+            }
+            if !lcm.is_one() {
+                let scale = Number::Int(lcm);
+                numer = numer.scale(&scale);
+                denom = denom.scale(&scale);
             }
         }
         let top = to_term(graph, &gens, &numer);
@@ -822,22 +851,58 @@ pub(crate) fn expand_form(
     expand(graph, e)
 }
 
+fn has_negative_power(
+    graph: &Graph,
+    node: NodeId,
+) -> bool {
+    let mut stack = vec![node];
+    while let Some(cur) = stack.pop() {
+        if graph.op(cur) == core::POW
+            && let &[_, exp] = graph.children(cur)
+            && graph.number_of(exp).is_some_and(Number::is_negative)
+        {
+            return true;
+        }
+        stack.extend_from_slice(graph.children(cur));
+    }
+    false
+}
+
+fn expand_single(
+    graph: &mut Graph,
+    term: NodeId,
+    limits: Limits,
+) -> Option<NodeId> {
+    if has_negative_power(graph, term) {
+        return together_with_limits(graph, term, true, limits);
+    }
+    let mut gens = Gens::default();
+    let poly = from_term(graph, &mut gens, term, limits)?;
+    Some(to_term(graph, &gens, &poly))
+}
+
 fn expand(
     graph: &mut Graph,
     e: NodeId,
 ) -> Option<NodeId> {
+    let limits = Limits {
+        terms: 200_000,
+        exponent: 256,
+    };
     let term = best(graph, e)?;
-    let mut gens = Gens::default();
-    let poly = from_term(
-        graph,
-        &mut gens,
-        term,
-        Limits {
-            terms: 200_000,
-            exponent: 256,
-        },
-    )?;
-    Some(to_term(graph, &gens, &poly))
+    if graph.op(term) == core::ADD && has_negative_power(graph, term) {
+        let children = graph.children(term).to_vec();
+        let mut expanded = Vec::with_capacity(children.len());
+        for child in children {
+            expanded.push(expand_single(graph, child, limits)?);
+        }
+        return Some(match expanded.as_slice() {
+            | [] => graph.int(0),
+            | [only] => *only,
+            | _ => graph.node(core::ADD, &expanded),
+        });
+    }
+    expand_single(graph, term, limits)
 }
 
 /// A polynomial in the main variable `x` together with the generator table
@@ -875,18 +940,19 @@ fn power(
     }
 }
 
-fn collect(
+fn collect_poly(
     graph: &mut Graph,
-    e: NodeId,
+    gens: &Gens,
+    poly: &Poly,
     x: NodeId,
-) -> Option<NodeId> {
-    let view = in_variable(graph, e, x)?;
+    gx: u32,
+) -> NodeId {
     let mut terms = Vec::new();
-    for (k, coefficient) in view.poly.coefficients_in(view.x).iter().enumerate() {
+    for (k, coefficient) in poly.coefficients_in(gx).iter().enumerate() {
         if coefficient.is_zero() {
             continue;
         }
-        let c = to_term(graph, &view.gens, coefficient);
+        let c = to_term(graph, gens, coefficient);
         let term = match power(graph, x, k) {
             | None => c,
             | Some(xk) if graph.number_of(c).is_some_and(Number::is_one) => xk,
@@ -894,10 +960,38 @@ fn collect(
         };
         terms.push(term);
     }
-    Some(match terms.as_slice() {
+    match terms.as_slice() {
         | [] => graph.int(0),
         | [only] => *only,
         | _ => graph.node(core::ADD, &terms),
+    }
+}
+
+fn collect(
+    graph: &mut Graph,
+    e: NodeId,
+    x: NodeId,
+) -> Option<NodeId> {
+    let term = best(graph, e)?;
+    let mut gens = Gens::default();
+    let gx = gens.index(graph, x);
+    let mut r = ratio(graph, &mut gens, term, Limits::default())?;
+    if r.denom.is_zero() {
+        return None;
+    }
+    cancel_ratio(graph, &gens, &mut r);
+    if let Some(c) = r.denom.as_constant() {
+        let scaled = r.numer.scale(&c.recip()?);
+        return Some(collect_poly(graph, &gens, &scaled, x, gx));
+    }
+    let numer = collect_poly(graph, &gens, &r.numer, x, gx);
+    let denom = collect_poly(graph, &gens, &r.denom, x, gx);
+    let minus_one = graph.int(-1);
+    let inv = graph.node(core::POW, &[denom, minus_one]);
+    Some(if graph.number_of(numer).is_some_and(Number::is_one) {
+        inv
+    } else {
+        graph.node(core::MUL, &[numer, inv])
     })
 }
 
@@ -909,6 +1003,17 @@ fn degree(
     let view = in_variable(graph, p, x)?;
     // The coefficients must not hide the variable inside a generator.
     independent(graph, &view)?;
+    if view.poly.is_zero() {
+        diag::report(
+            Diag::new(
+                DiagKind::Domain,
+                "degree of the zero polynomial is undefined",
+            )
+            .in_op("degree")
+            .at(0),
+        );
+        return None;
+    }
     Some(graph.int(i64::from(view.poly.degree_in(view.x))))
 }
 
@@ -979,15 +1084,172 @@ fn from_rational(
     to_term(graph, &gens, &Poly::from_univariate(index, &numbers))
 }
 
+fn reduce_poly_ratio(r: &mut PolyRatio) {
+    if r.numer.is_zero() {
+        r.denom = Poly::constant(Number::from(1));
+        return;
+    }
+    if let Some(c) = r.denom.as_constant()
+        && let Some(inv) = c.recip()
+    {
+        r.numer = r.numer.scale(&inv);
+        r.denom = Poly::constant(Number::from(1));
+        return;
+    }
+    if r.numer.is_exact()
+        && r.denom.is_exact()
+        && let Some(g) = multifactor::poly_gcd(&r.numer, &r.denom)
+        && g.as_constant().is_none()
+        && let (Some(nq), Some(dq)) = (
+            r.numer.div_exact(&g, Limits::default().terms),
+            r.denom.div_exact(&g, Limits::default().terms),
+        )
+    {
+        r.numer = nq;
+        r.denom = dq;
+    }
+}
+
+fn poly_ratio_sub_mul(
+    target: &mut PolyRatio,
+    factor: &PolyRatio,
+    rhs: &Poly,
+    limit: usize,
+) -> Option<()> {
+    if factor.numer.is_zero() || rhs.is_zero() {
+        return Some(());
+    }
+    let prod_num = factor.numer.mul(rhs, limit)?;
+    if target.denom == factor.denom {
+        target.numer = target.numer.sub(&prod_num);
+    } else {
+        let lhs = target.numer.mul(&factor.denom, limit)?;
+        let rhs_scaled = prod_num.mul(&target.denom, limit)?;
+        target.numer = lhs.sub(&rhs_scaled);
+        target.denom = target.denom.mul(&factor.denom, limit)?;
+    }
+    reduce_poly_ratio(target);
+    Some(())
+}
+
+fn poly_ratio_vec_to_term(
+    graph: &mut Graph,
+    gens: &Gens,
+    coeffs: &[PolyRatio],
+    x: NodeId,
+) -> Option<NodeId> {
+    let mut terms = Vec::new();
+    for (k, c) in coeffs.iter().enumerate() {
+        if c.numer.is_zero() {
+            continue;
+        }
+        let coeff_node = if let Some(d) = c.denom.as_constant() {
+            let scaled = c.numer.scale(&d.recip()?);
+            to_term(graph, gens, &scaled)
+        } else {
+            let top = to_term(graph, gens, &c.numer);
+            let bottom = to_term(graph, gens, &c.denom);
+            let minus_one = graph.int(-1);
+            let inv = graph.node(core::POW, &[bottom, minus_one]);
+            if graph.number_of(top).is_some_and(Number::is_one) {
+                inv
+            } else {
+                graph.node(core::MUL, &[top, inv])
+            }
+        };
+        let term = match power(graph, x, k) {
+            | None => coeff_node,
+            | Some(xk) if graph.number_of(coeff_node).is_some_and(Number::is_one) => xk,
+            | Some(xk) => graph.node(core::MUL, &[coeff_node, xk]),
+        };
+        terms.push(term);
+    }
+    Some(match terms.as_slice() {
+        | [] => graph.int(0),
+        | [only] => *only,
+        | _ => graph.node(core::ADD, &terms),
+    })
+}
+
 fn divide(
     graph: &mut Graph,
     p: NodeId,
     q: NodeId,
     x: NodeId,
 ) -> Option<(NodeId, NodeId)> {
-    let (a, b) = (rational_in(graph, p, x)?, rational_in(graph, q, x)?);
-    let (quo, rem) = univariate::divrem(&a, &b)?;
-    Some((from_rational(graph, &quo, x), from_rational(graph, &rem, x)))
+    if let (Some(a), Some(b)) = (rational_in(graph, p, x), rational_in(graph, q, x)) {
+        let (quo, rem) = univariate::divrem(&a, &b)?;
+        return Some((from_rational(graph, &quo, x), from_rational(graph, &rem, x)));
+    }
+    let (term_p, term_q) = (best(graph, p)?, best(graph, q)?);
+    let mut gens = Gens::default();
+    let gx = gens.index(graph, x);
+    let poly_p = from_term(graph, &mut gens, term_p, Limits::default())?
+        .normalize_exact_floats()
+        .ok()?;
+    let poly_q = from_term(graph, &mut gens, term_q, Limits::default())?
+        .normalize_exact_floats()
+        .ok()?;
+    if let Some(symbol) = graph.symbol_of(x) {
+        for other in poly_p
+            .support()
+            .into_iter()
+            .chain(poly_q.support())
+            .filter(|&g| g != gx)
+        {
+            if graph.depends_on(graph.find(gens.node(other)?), symbol) {
+                return None;
+            }
+        }
+    }
+    if poly_q.is_zero() {
+        diag::report(
+            Diag::new(DiagKind::Domain, "division by zero polynomial")
+                .in_op("quo")
+                .at(1),
+        );
+        return None;
+    }
+    let q_coeffs = poly_q.coefficients_in(gx);
+    let deg_q = q_coeffs.len().checked_sub(1)?;
+    let p_coeffs = poly_p.coefficients_in(gx);
+    let one = || Poly::constant(Number::from(1));
+    let mut rem: Vec<PolyRatio> = p_coeffs
+        .into_iter()
+        .map(|numer| PolyRatio { numer, denom: one() })
+        .collect();
+    if rem.len() <= deg_q {
+        let quo_term = graph.int(0);
+        let rem_term = poly_ratio_vec_to_term(graph, &gens, &rem, x)?;
+        return Some((quo_term, rem_term));
+    }
+    let limit = Limits::default().terms;
+    let lc_q = &q_coeffs[deg_q];
+    let mut quo = vec![
+        PolyRatio {
+            numer: Poly::zero(),
+            denom: one()
+        };
+        rem.len() - deg_q
+    ];
+    for k in (deg_q..rem.len()).rev() {
+        let c = rem[k].clone();
+        if c.numer.is_zero() {
+            continue;
+        }
+        let mut factor = PolyRatio {
+            numer: c.numer,
+            denom: c.denom.mul(lc_q, limit)?,
+        };
+        reduce_poly_ratio(&mut factor);
+        quo[k - deg_q] = factor.clone();
+        for j in 0..=deg_q {
+            poly_ratio_sub_mul(&mut rem[k - deg_q + j], &factor, &q_coeffs[j], limit)?;
+        }
+    }
+    let quo_term = poly_ratio_vec_to_term(graph, &gens, &quo, x)?;
+    let rem_term = poly_ratio_vec_to_term(graph, &gens, &rem, x)?;
+    Some((quo_term, rem_term))
 }
 
 fn gcd(
@@ -1020,54 +1282,51 @@ fn gcd(
     Some(to_term(graph, &gens, &g))
 }
 
-/// Builds `unit * prod factor_i^e_i` from integer factors in `x`.
-fn factored_term(
-    graph: &mut Graph,
-    unit: &BigRational,
-    factors: &[(Vec<BigInt>, u32)],
-    x: NodeId,
-) -> NodeId {
-    let mut pieces = Vec::with_capacity(factors.len() + 1);
-    if !unit.is_one() || factors.is_empty() {
-        pieces.push(graph.num(Number::rat(unit.clone())));
-    }
-    for (factor, multiplicity) in factors {
-        let coefficients: Vec<BigRational> = factor
-            .iter()
-            .cloned()
-            .map(BigRational::from_integer)
-            .collect();
-        let base = from_rational(graph, &coefficients, x);
-        pieces.push(power(graph, base, *multiplicity as usize).unwrap_or(base));
-    }
-    match pieces.as_slice() {
-        | [only] => *only,
-        | _ => graph.node(core::MUL, &pieces),
+fn normalize_poly_floats(
+    poly: &Poly,
+    op: &str,
+) -> Option<Poly> {
+    match poly.normalize_exact_floats() {
+        | Ok(p) => Some(p),
+        | Err(v) => {
+            diag::report(
+                Diag::new(
+                    DiagKind::Domain,
+                    format!("cannot factor polynomial with non-rational float coefficient {v}"),
+                )
+                .in_op(op)
+                .at(0),
+            );
+            None
+        },
     }
 }
 
-fn factor(
+/// Factors a non-zero exact polynomial into `(unit, Vec<(base_node, multiplicity)>)`.
+fn factor_poly_parts(
     graph: &mut Graph,
-    e: NodeId,
-) -> Option<NodeId> {
-    let term = best(graph, e)?;
-    let mut gens = Gens::default();
-    let poly = from_term(graph, &mut gens, term, Limits::default())?;
-    if !poly.is_exact() {
-        return None;
-    }
+    gens: &Gens,
+    poly: &Poly,
+) -> Option<(BigRational, Vec<(NodeId, u32)>)> {
     let support = poly.support();
+    if support.is_empty() {
+        let c = poly.as_constant()?.to_rational()?;
+        return Some((c, Vec::new()));
+    }
     if let &[only] = support.as_slice() {
         let coefficients: QPoly = poly
             .univariate_in(only)?
             .iter()
             .map(Number::to_rational)
             .collect::<Option<_>>()?;
+        let x = gens.node(only)?;
         let (unit, factors) = univariate::factor(&coefficients);
-        return Some(factored_term(graph, &unit, &factors, gens.node(only)?));
-    }
-    if support.is_empty() {
-        return Some(to_term(graph, &gens, &poly));
+        let mut out = Vec::with_capacity(factors.len());
+        for (f, mult) in factors {
+            let coeffs: Vec<BigRational> = f.into_iter().map(BigRational::from_integer).collect();
+            out.push((from_rational(graph, &coeffs, x), mult));
+        }
+        return Some((unit, out));
     }
     // Several generators: pull out the numeric content and the monomial
     // common to all terms, then split the rest into irreducible factors
@@ -1105,22 +1364,68 @@ fn factor(
     }
     let (unit, pieces) = multifactor::factor(&reduced, &support)
         .unwrap_or_else(|| (Number::from(1), vec![(reduced.clone(), 1)]));
-    if content.is_one()
-        && common.is_empty()
-        && unit.is_one()
-        && pieces.len() == 1
-        && pieces[0].1 == 1
-    {
-        return Some(to_term(graph, &gens, &poly));
-    }
-    let scale = Number::rat(content * unit.to_rational()?);
-    let mut factors = Vec::with_capacity(pieces.len() + 1);
-    if !common.is_empty() || !scale.is_one() {
-        factors.push(to_term(graph, &gens, &Poly::monomial(common, scale)));
+    let total_unit = content * unit.to_rational()?;
+    let mut out = Vec::with_capacity(common.len() + pieces.len());
+    for (g, exp) in common {
+        out.push((gens.node(g)?, exp));
     }
     for (g, m) in pieces {
-        let base = to_term(graph, &gens, &g);
+        out.push((to_term(graph, gens, &g), m));
+    }
+    Some((total_unit, out))
+}
+
+fn factor(
+    graph: &mut Graph,
+    e: NodeId,
+) -> Option<NodeId> {
+    let term = best(graph, e)?;
+    let mut gens = Gens::default();
+    let mut r = ratio(graph, &mut gens, term, Limits::default())?;
+    if r.denom.is_zero() {
+        diag::report(
+            Diag::new(DiagKind::Domain, "division by zero in factor")
+                .in_op("factor")
+                .at(0),
+        );
+        return None;
+    }
+    r.numer = normalize_poly_floats(&r.numer, "factor")?;
+    r.denom = normalize_poly_floats(&r.denom, "factor")?;
+    if r.numer.is_zero() {
+        return Some(graph.int(0));
+    }
+    if r.denom.as_constant().is_none() {
+        cancel_ratio(graph, &gens, &mut r);
+    }
+    if let Some(c) = r.denom.as_constant() {
+        let scaled = r.numer.scale(&c.recip()?);
+        let (unit, parts) = factor_poly_parts(graph, &gens, &scaled)?;
+        let mut factors = Vec::with_capacity(parts.len() + 1);
+        if !unit.is_one() || parts.is_empty() {
+            factors.push(graph.num(Number::rat(unit)));
+        }
+        for (base, m) in parts {
+            factors.push(power(graph, base, m as usize).unwrap_or(base));
+        }
+        return Some(match factors.as_slice() {
+            | [only] => *only,
+            | _ => graph.node(core::MUL, &factors),
+        });
+    }
+    let (unit_n, n_parts) = factor_poly_parts(graph, &gens, &r.numer)?;
+    let (unit_d, d_parts) = factor_poly_parts(graph, &gens, &r.denom)?;
+    let unit = unit_n / unit_d;
+    let mut factors = Vec::with_capacity(n_parts.len() + d_parts.len() + 1);
+    if !unit.is_one() || (n_parts.is_empty() && d_parts.is_empty()) {
+        factors.push(graph.num(Number::rat(unit)));
+    }
+    for (base, m) in n_parts {
         factors.push(power(graph, base, m as usize).unwrap_or(base));
+    }
+    for (base, m) in d_parts {
+        let exp = graph.int(-i64::from(m));
+        factors.push(graph.node(core::POW, &[base, exp]));
     }
     Some(match factors.as_slice() {
         | [only] => *only,
@@ -1137,9 +1442,7 @@ fn cfactor(
     let term = best(graph, e)?;
     let mut gens = Gens::default();
     let poly = from_term(graph, &mut gens, term, Limits::default())?;
-    if !poly.is_exact() {
-        return None;
-    }
+    let poly = normalize_poly_floats(&poly, "cfactor")?;
     let support = poly.support();
     if let &[only] = support.as_slice() {
         let coefficients: QPoly = poly
@@ -1698,6 +2001,7 @@ fn rational_gcd(
 }
 
 /// A quotient of two polynomials over a shared generator table.
+#[derive(Clone)]
 pub(crate) struct PolyRatio {
     /// Numerator.
     pub(crate) numer: Poly,
@@ -1789,64 +2093,81 @@ fn from_term_shared(
     from_term(graph, gens, node, limits)
 }
 
+fn cancel_ratio(
+    graph: &Graph,
+    gens: &Gens,
+    r: &mut PolyRatio,
+) {
+    // Cancel a common factor when the quotient is univariate or multivariate over Q.
+    let mut support = r.numer.support();
+    support.extend(r.denom.support());
+    support.sort_unstable();
+    support.dedup();
+    if let &[only] = support.as_slice() {
+        let as_q = |p: &Poly| -> Option<QPoly> {
+            p.univariate_in(only)?
+                .iter()
+                .map(Number::to_rational)
+                .collect()
+        };
+        if let (Some(n), Some(d)) = (as_q(&r.numer), as_q(&r.denom)) {
+            let g = multifactor::gcd_q(&n, &d);
+            let lead = d.last().cloned().unwrap_or_else(BigRational::one);
+            // Normalise so that the denominator is monic.
+            let scaled: QPoly = g.iter().map(|c| c * &lead).collect();
+            if let (Some((nq, _)), Some((dq, _))) = (
+                univariate::divrem(&n, &scaled),
+                univariate::divrem(&d, &scaled),
+            ) {
+                let back = |q: &QPoly| {
+                    let numbers: Vec<Number> = q.iter().cloned().map(Number::rat).collect();
+                    Poly::from_univariate(only, &numbers)
+                };
+                *r = PolyRatio {
+                    numer: back(&nq),
+                    denom: back(&dq),
+                };
+            }
+        }
+    } else if !support.is_empty()
+        && r.numer.is_exact()
+        && r.denom.is_exact()
+        && let Some(g) = multifactor::poly_gcd(&r.numer, &r.denom)
+        && g.as_constant().is_none()
+        && let (Some(nq), Some(dq)) = (
+            r.numer.div_exact(&g, Limits::default().terms),
+            r.denom.div_exact(&g, Limits::default().terms),
+        )
+    {
+        *r = PolyRatio { numer: nq, denom: dq };
+    }
+    // If algebraic generators (radicals a^(p/q) or I) are present, rationalize
+    // the denominator modulo alpha^d = c and cancel common Q[vars] factors.
+    cancel_algebraic_generators(graph, gens, r);
+}
+
 fn together(
     graph: &mut Graph,
     e: NodeId,
     cancel: bool,
 ) -> Option<NodeId> {
     let term = best(graph, e)?;
+    together_with_limits(graph, term, cancel, Limits::default())
+}
+
+fn together_with_limits(
+    graph: &mut Graph,
+    term: NodeId,
+    cancel: bool,
+    limits: Limits,
+) -> Option<NodeId> {
     let mut gens = Gens::default();
-    let mut r = ratio(graph, &mut gens, term, Limits::default())?;
+    let mut r = ratio(graph, &mut gens, term, limits)?;
     if r.denom.is_zero() {
         return None;
     }
     if cancel {
-        // Cancel a common factor when the quotient is univariate or multivariate over Q.
-        let mut support = r.numer.support();
-        support.extend(r.denom.support());
-        support.sort_unstable();
-        support.dedup();
-        if let &[only] = support.as_slice() {
-            let as_q = |p: &Poly| -> Option<QPoly> {
-                p.univariate_in(only)?
-                    .iter()
-                    .map(Number::to_rational)
-                    .collect()
-            };
-            if let (Some(n), Some(d)) = (as_q(&r.numer), as_q(&r.denom)) {
-                let g = multifactor::gcd_q(&n, &d);
-                let lead = d.last().cloned().unwrap_or_else(BigRational::one);
-                // Normalise so that the denominator is monic.
-                let scaled: QPoly = g.iter().map(|c| c * &lead).collect();
-                if let (Some((nq, _)), Some((dq, _))) = (
-                    univariate::divrem(&n, &scaled),
-                    univariate::divrem(&d, &scaled),
-                ) {
-                    let back = |q: &QPoly| {
-                        let numbers: Vec<Number> = q.iter().cloned().map(Number::rat).collect();
-                        Poly::from_univariate(only, &numbers)
-                    };
-                    r = PolyRatio {
-                        numer: back(&nq),
-                        denom: back(&dq),
-                    };
-                }
-            }
-        } else if !support.is_empty()
-            && r.numer.is_exact()
-            && r.denom.is_exact()
-            && let Some(g) = multifactor::poly_gcd(&r.numer, &r.denom)
-            && g.as_constant().is_none()
-            && let (Some(nq), Some(dq)) = (
-                r.numer.div_exact(&g, Limits::default().terms),
-                r.denom.div_exact(&g, Limits::default().terms),
-            )
-        {
-            r = PolyRatio { numer: nq, denom: dq };
-        }
-        // If algebraic generators (radicals a^(p/q) or I) are present, rationalize
-        // the denominator modulo alpha^d = c and cancel common Q[vars] factors.
-        cancel_algebraic_generators(graph, &gens, &mut r);
+        cancel_ratio(graph, &gens, &mut r);
     }
     let numer = to_term(graph, &gens, &r.numer);
     if let Some(c) = r.denom.as_constant() {
@@ -2387,5 +2708,54 @@ mod tests {
             let g2 = eval(&[poly()], &diff_sq, &at);
             assert!((w2 - g2).abs() < 1e-10, "{diff_sq}: {w2} vs {g2}");
         }
+    }
+
+    #[test]
+    fn regression_poly_issues() {
+        // #381: exact float coefficients factor cleanly, non-exact floats emit a domain diagnostic.
+        assert_eq!(run("factor(x^2 - 2.0*x + 1.0)"), "(x - 1)^2");
+        assert_eq!(run("factor(2.0*x^2 - 2.0)"), "2*(x - 1)*(x + 1)");
+        let ((non_exact_out, non_exact_reduced), non_exact_diags) =
+            diag::capture_all(|| reduce_with(&[poly()], "factor(0.1*x^2 - 0.1)", &[]));
+        assert!(!non_exact_reduced, "{non_exact_out}");
+        assert!(non_exact_out.starts_with("factor("));
+        assert!(
+            non_exact_diags
+                .iter()
+                .any(|d| d.kind == DiagKind::Domain && d.op == "factor")
+        );
+
+        // #284: factor() factors both numerator and denominator of rational expressions.
+        assert_eq!(
+            run("factor((x^2 - 1)/(x^2 - 4))"),
+            "(x - 1)*(x + 1)/((x - 2)*(x + 2))"
+        );
+        assert_eq!(run("factor((x^2 - 1)/(x - 1))"), "x + 1");
+
+        // #285: quo/rem accept polynomials with symbolic coefficients.
+        assert_eq!(run("quo(x^2 + a*x + 1, x + 1, x)"), "a + x - 1");
+        assert_eq!(run("rem(x^2 + a*x + 1, x + 1, x)"), "2 - a");
+
+        // #293: degree(0, x) is undefined (unevaluated with Domain diagnostic), distinct from degree(5, x) = 0.
+        assert_eq!(run("degree(5, x)"), "0");
+        let (_, deg0_reduced) = reduce_with(&[poly()], "degree(0, x)", &[]);
+        assert!(!deg0_reduced);
+        let (_, deg_xx_reduced) = reduce_with(&[poly()], "degree(x - x, x)", &[]);
+        assert!(!deg_xx_reduced);
+
+        // #332: Collapse keeps integer-coefficient denominators instead of 1/(1/3*x^3 + 1/3).
+        assert_eq!(run("(2 - x)/(x^2 - x + 1) + 1/(x + 1)"), "3/(x^3 + 1)");
+        assert_eq!(run("1/(1/3*x^3 + 1/3) - 3/(x^3 + 1)"), "0");
+
+        // #333: expand() does not split a numerator over its denominator.
+        assert_eq!(run("expand((x + 1)^2/(x + 1))"), "x + 1");
+        assert_eq!(run("expand((x + 1)^(-2)*(x + 1)^2)"), "1");
+        assert_eq!(run("expand((x + y)/(x + y))"), "1");
+        assert_eq!(run("expand((x + 1)^2/(x + 2))"), "(x^2 + 2*x + 1)/(x + 2)");
+
+        // #336: collect() does not split a quotient into uncancelled sums of quotients.
+        assert_eq!(run("collect((x^2 + 1)/x, x)"), "(x^2 + 1)/x");
+        assert_eq!(run("collect((x^2 + 1)/x^2, x)"), "(x^2 + 1)/x^2");
+        assert_eq!(run("collect((x^2 + x)/x, x)"), "x + 1");
     }
 }

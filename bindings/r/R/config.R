@@ -109,7 +109,13 @@ cfg_numeric <- function(config, tolerance = 1e-12) {
 #' cfg <- rssn_config() |> cfg_numeric(1e-12) |> cfg_bind("x", 0.5)
 #' @export
 cfg_bind <- function(config, symbol, value) {
-    .Call(C_rssn_config_bind, config_ptr(config), as.character(symbol), as.numeric(value))
+    if (!is.character(symbol) || length(symbol) != 1L || is.na(symbol) || !nzchar(symbol)) {
+        stop("symbol must be a single non-empty string")
+    }
+    if (inherits(value, "rssn_term") || !is.numeric(value) || length(value) != 1L || is.na(value)) {
+        stop("value must be a single number")
+    }
+    .Call(C_rssn_config_bind, config_ptr(config), symbol, as.numeric(value))
     invisible(config)
 }
 

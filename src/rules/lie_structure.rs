@@ -127,6 +127,39 @@ const MAX_MATRIX: usize = 40;
 // Reading
 // ----------------------------------------------------------------------
 
+fn parse_type_name(name: &str) -> Option<(char, usize)> {
+    let mut chars = name.trim().chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    let n: usize = chars.as_str().trim().parse().ok()?;
+    Some((letter, n))
+}
+
+fn d_low_cartan_matrix(n: usize) -> Option<ks::Cartan> {
+    match n {
+        | 2 => Some(vec![vec![2, 0], vec![0, 2]]),
+        | 3 => Some(vec![vec![2, -1, -1], vec![-1, 2, 0], vec![-1, 0, 2]]),
+        | _ => None,
+    }
+}
+
+fn d_low_euclidean_simple_roots(n: usize) -> Option<Vec<Vec<Q>>> {
+    if !(2..=3).contains(&n) {
+        return None;
+    }
+    let mut r = Vec::with_capacity(n);
+    for i in 0..(n - 1) {
+        let mut v = ql::zeros(n);
+        v[i] = ql::q(1);
+        v[i + 1] = ql::q(-1);
+        r.push(v);
+    }
+    let mut last = ql::zeros(n);
+    last[n - 2] = ql::q(1);
+    last[n - 1] = ql::q(1);
+    r.push(last);
+    Some(r)
+}
+
 fn read_type(
     g: &Graph,
     n: NodeId,
@@ -141,7 +174,15 @@ fn read_type(
             })
             .collect();
     }
-    ks::parse_type(g.display(n).trim_matches('"'))
+    let raw = g.display(n);
+    let name = raw.trim_matches('"');
+    if let Some(c) = ks::parse_type(name) {
+        return Some(c);
+    }
+    if let Some(('D', rank)) = parse_type_name(name) {
+        return d_low_cartan_matrix(rank);
+    }
+    None
 }
 
 fn root_system(
@@ -327,11 +368,29 @@ fn lie_simple_roots(
     cx: &mut Cx<'_>,
     a: &[NodeId],
 ) -> Option<V> {
-    let c = read_type(cx.graph, *a.first()?)?;
+    let arg = *a.first()?;
+    if rows(cx.graph, arg).is_none() {
+        let raw = cx.graph.display(arg);
+        if let Some((letter, n)) = parse_type_name(raw.trim_matches('"')) {
+            if letter == 'D' && (2..=3).contains(&n) {
+                return Some(mat_v(&d_low_euclidean_simple_roots(n)?));
+            }
+            if let Some(roots) = ks::euclidean_simple_roots(letter, n) {
+                return Some(mat_v(&roots));
+            }
+        }
+    }
+    let c = read_type(cx.graph, arg)?;
     let n = c.len();
-    let (letter, _) = *ks::recognize(&c)?.first()?;
-    (ks::recognize(&c)?.len() == 1 && ks::cartan_matrix(letter, n)? == c).then_some(())?;
-    Some(mat_v(&ks::euclidean_simple_roots(letter, n)?))
+    for letter in ['A', 'B', 'C', 'D', 'E', 'F', 'G'] {
+        if ks::cartan_matrix(letter, n).is_some_and(|std| std == c) {
+            return Some(mat_v(&ks::euclidean_simple_roots(letter, n)?));
+        }
+    }
+    if (2..=3).contains(&n) && d_low_cartan_matrix(n).is_some_and(|std| std == c) {
+        return Some(mat_v(&d_low_euclidean_simple_roots(n)?));
+    }
+    None
 }
 
 fn lie_positive_roots(
@@ -1650,6 +1709,12 @@ mod tests {
         );
         assert_eq!(run("lie_gram(B2)"), "list(list(2, -1), list(-1, 1))");
         assert_eq!(run("lie_simple_roots(B2)"), "list(list(1, -1), list(0, 1))");
+        assert_eq!(run("lie_simple_roots(C2)"), "list(list(1, -1), list(0, 2))");
+        assert_eq!(
+            run("lie_simple_roots(D3)"),
+            "list(list(1, -1, 0), list(0, 1, -1), list(0, 1, 1))"
+        );
+        assert_eq!(run("lie_simple_roots(D2)"), "list(list(1, -1), list(1, 1))");
         assert_eq!(
             run("lie_simple_roots(G2)"),
             "list(list(1, -1, 0), list(-2, 1, 1))"

@@ -1863,7 +1863,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         name: "mad",
         params: "v",
         eval: mad,
-        doc: "`mad(x)`: median absolute deviation of sample `x`.",
+        doc: "`mad(x)`: raw median absolute deviation of sample `x` (see `mad_sigma(x)` for the `1.4826`-scaled normal-consistent estimator).",
     },
     Entry {
         name: "mad_sigma",
@@ -2103,7 +2103,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         name: "tensor_contract",
         params: "nss",
         eval: tensor_contract,
-        doc: "`tensor_contract(t, i, j)`: self-contraction (generalized trace) of tensor `t` over axes `i` and `j`.",
+        doc: "`tensor_contract(t, i, j)`: self-contraction (generalized trace) of tensor `t` over 0-based axes `i` and `j` (unlike `contract`, which uses 1-based index slots).",
     },
     Entry {
         name: "function_l1_norm",
@@ -2287,9 +2287,20 @@ impl Kernel for Bridge {
         let Some(args) = args else {
             return Outcome::Pass;
         };
-        match eval(&args).and_then(|out| encode(cx.graph, &out)) {
-            | Some(term) => Outcome::Equal(term),
-            | None => Outcome::Pass,
+        let (result, found) = diag::capture(|| eval(&args));
+        match result.and_then(|out| encode(cx.graph, &out)) {
+            | Some(term) => {
+                cx.graph.clear_domain_error(node);
+                Outcome::Equal(term)
+            },
+            | None => {
+                if let Some(d) = found
+                    && d.kind == DiagKind::Domain
+                {
+                    cx.graph.record_domain_error(node, d.message);
+                }
+                Outcome::Pass
+            },
         }
     }
 }

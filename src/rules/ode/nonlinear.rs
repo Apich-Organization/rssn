@@ -448,25 +448,39 @@ fn autonomous_integral(
         let Some((_, answer)) = solve_equation(cx, equation, y_fn, depth + 1) else {
             continue;
         };
-        let &[left, right] = cx.graph.children(answer) else {
-            continue;
+        let branches: Vec<NodeId> = if cx.graph.op(answer) == core::LIST {
+            cx.graph.children(answer).to_vec()
+        } else {
+            vec![answer]
         };
         // Back to the original functions.
         let (xa, yb) = (system.funcs[a], system.funcs[b]);
-        let relation = if left == y_fn {
-            // A relation between the two unknowns, written as `Φ = 0`.
-            let v = cx.graph.substitute(right, x, xa);
-            let difference = sub(cx.graph, yb, v);
-            let zero = cx.graph.int(0);
-            cx.graph.node(core::EQ, &[difference, zero])
-        } else {
-            let l = cx.graph.replace_subterm(left, y_fn, yb);
-            let l = cx.graph.substitute(l, x, xa);
-            let r = cx.graph.replace_subterm(right, y_fn, yb);
-            let r = cx.graph.substitute(r, x, xa);
-            cx.graph.node(core::EQ, &[l, r])
-        };
-        return Some(cx.graph.node(core::LIST, &[relation]));
+        let mut relations = Vec::new();
+        for branch in branches {
+            if cx.graph.op(branch) != core::EQ {
+                continue;
+            }
+            let &[left, right] = cx.graph.children(branch) else {
+                continue;
+            };
+            let relation = if left == y_fn {
+                // A relation between the two unknowns, written as `Φ = 0`.
+                let v = cx.graph.substitute(right, x, xa);
+                let difference = sub(cx.graph, yb, v);
+                let zero = cx.graph.int(0);
+                cx.graph.node(core::EQ, &[difference, zero])
+            } else {
+                let l = cx.graph.replace_subterm(left, y_fn, yb);
+                let l = cx.graph.substitute(l, x, xa);
+                let r = cx.graph.replace_subterm(right, y_fn, yb);
+                let r = cx.graph.substitute(r, x, xa);
+                cx.graph.node(core::EQ, &[l, r])
+            };
+            relations.push(relation);
+        }
+        if !relations.is_empty() {
+            return Some(cx.graph.node(core::LIST, &relations));
+        }
     }
     None
 }

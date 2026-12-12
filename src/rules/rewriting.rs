@@ -605,6 +605,22 @@ impl Kernel for Rewriting {
         let variables_of = |graph: &Graph, list: NodeId| -> Option<Vec<NodeId>> {
             (graph.op(list) == core::LIST).then(|| graph.children(list).to_vec())
         };
+        if let (Request::Rewrite, &[t, rules, vars]) = (self.request, args.as_slice()) {
+            let written = (|| {
+                let codec = Codec {
+                    variables: variables_of(graph, vars)?,
+                };
+                let rules = read_equations(graph, &codec, rules)?;
+                // Variables of the term itself are ordinary constants.
+                let plain = Codec {
+                    variables: Vec::new(),
+                };
+                let term = plain.read(graph, t);
+                let normal = normalize(&term, &rules)?;
+                plain.write(graph, &normal)
+            })();
+            return written.map_or(Outcome::Pass, |w| Outcome::Pinned(cx.simplify(w)));
+        }
         let result = match (self.request, args.as_slice()) {
             | (Request::Complete, [equations, vars, rest @ ..]) if rest.len() <= 1 => {
                 (|| {
@@ -633,21 +649,6 @@ impl Kernel for Rewriting {
                     let prec = Precedence { explicit, names };
                     let rules = complete(equations, &prec)?;
                     write_rules(graph, &codec, &rules)
-                })()
-            },
-            | (Request::Rewrite, &[t, rules, vars]) => {
-                (|| {
-                    let codec = Codec {
-                        variables: variables_of(graph, vars)?,
-                    };
-                    let rules = read_equations(graph, &codec, rules)?;
-                    // Variables of the term itself are ordinary constants.
-                    let plain = Codec {
-                        variables: Vec::new(),
-                    };
-                    let term = plain.read(graph, t);
-                    let normal = normalize(&term, &rules)?;
-                    plain.write(graph, &normal)
                 })()
             },
             | (Request::CriticalPairs, &[rules, vars]) => {
@@ -734,5 +735,17 @@ mod tests {
             &[],
         );
         assert!(!reduced);
+    }
+
+    #[test]
+    fn rewrite_with_normalizes_arithmetic_after_rewriting() {
+        let sets = [crate::rules::elementary(), rewriting()];
+        assert_eq!(
+            simplify(
+                &sets,
+                "rewrite_with(sin(x)^2 + cos(x)^2, list(sin(x)^2 = 1 - cos(x)^2), list(x))"
+            ),
+            "1"
+        );
     }
 }

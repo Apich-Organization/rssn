@@ -901,8 +901,8 @@ mod tests {
             .map(|(i, _)| i)
             .unwrap();
         let (a_star, e_star) = (&inner[..split], inner[split + 1..].trim());
-        // ħ is the CODATA constant.
-        let hbar = crate::constant::REDUCED_PLANCK_CONSTANT;
+        // ħ = h / (2π) is the exact CODATA ratio used by `physics`.
+        let hbar = crate::constant::PLANCK_CONSTANT / (2.0 * std::f64::consts::PI);
         let at = [("m", 1.3), ("w", 0.7)];
         assert!(
             (eval(&rules, e_star, &at) / (0.5 * hbar * 0.7) - 1.0).abs() < 1e-10,

@@ -125,7 +125,8 @@ fn percentile_and_iqr() {
     // Q1 = 3, Q3 = 7 for 1..=9 under the standard-library-free definition used by statrs.
     let spread = iqr(&mut d);
     assert!(spread > 3.0 && spread < 5.0, "iqr = {spread}");
-    assert!(iqr(&mut [1.0, 2.0, 3.0]).is_nan());
+    assert_eq!(iqr(&mut [1.0, 2.0, 3.0]), 1.0);
+    assert!(iqr(&mut []).is_nan());
 }
 
 #[test]

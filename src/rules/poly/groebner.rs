@@ -58,6 +58,15 @@ use crate::kernels::finite_field::BarrettMod;
 use crate::kernels::modular::mod_inv_u64;
 use crate::kernels::reuse::global_pool;
 use crate::rules::poly::field::Domain;
+pub use crate::rules::poly::groebner_cert::GroebnerCertificate;
+pub use crate::rules::poly::groebner_cert::IdealMembershipWitness;
+pub use crate::rules::poly::groebner_cert::MonomialOrder;
+pub use crate::rules::poly::groebner_cert::NullstellensatzWitness;
+pub use crate::rules::poly::groebner_cert::RadicalMembershipWitness;
+pub use crate::rules::poly::groebner_cert::SPolyReductionWitness;
+pub use crate::rules::poly::groebner_cert::gpoly_to_mpoly;
+pub use crate::rules::poly::groebner_cert::mpoly_to_gpoly;
+pub use crate::rules::poly::groebner_cert::reduce_with_cofactors;
 
 /// A monomial order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1415,9 +1424,67 @@ fn groebner_general(
         .iter()
         .map(|g| g.leading().map_or(0_u64, |(m, _)| mono_div_mask(m)) as i64)
         .collect();
-    let mut pairs: Vec<(usize, usize)> = (0..basis.len())
-        .flat_map(|i| (0..i).map(move |j| (j, i)))
-        .collect();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut sugars: Vec<u64> = Vec::with_capacity(basis.len());
+    for i in 0..basis.len() {
+        let s = basis.get(i).map_or(0, |g| {
+            g.terms()
+                .iter()
+                .map(|(m, _)| m.iter().map(|&e| u64::from(e)).sum::<u64>())
+                .max()
+                .unwrap_or(0)
+        });
+        sugars.push(s);
+        // Gebauer-Möller pair update (Criteria B, M, F, T_k).
+        if let Some((new_lm, _)) = basis.get(i).and_then(GPoly::leading) {
+            let new_mask = lead_masks.get(i).copied().unwrap_or(0) as u64;
+            pairs.retain(|&(pi, pj)| {
+                let (Some((li, _)), Some((lj, _))) = (
+                    basis.get(pi).and_then(GPoly::leading),
+                    basis.get(pj).and_then(GPoly::leading),
+                ) else {
+                    return true;
+                };
+                let common_ij = lcm(li, lj);
+                let common_mask = mono_div_mask(&common_ij);
+                if (new_mask & !common_mask) != 0 || !divides(new_lm, &common_ij) {
+                    return true;
+                }
+                lcm(li, new_lm) == common_ij || lcm(lj, new_lm) == common_ij
+            });
+            let mut candidates: Vec<(usize, Vec<u32>, bool)> = Vec::with_capacity(i);
+            for k in 0..i {
+                if let Some((lk, _)) = basis.get(k).and_then(GPoly::leading) {
+                    let lk_mask = lead_masks.get(k).copied().unwrap_or(0) as u64;
+                    let coprime = coprime_with_masks(lk, new_lm, lk_mask, new_mask);
+                    candidates.push((k, lcm(lk, new_lm), coprime));
+                }
+            }
+            for idx in 0..candidates.len() {
+                let Some((k, ref lcm_k, coprime_k)) = candidates.get(idx).cloned() else {
+                    continue;
+                };
+                if coprime_k {
+                    continue;
+                }
+                let dominated =
+                    candidates
+                        .iter()
+                        .enumerate()
+                        .any(|(m_idx, &(m, ref lcm_m, coprime_m))| {
+                            m_idx != idx
+                                && if *lcm_m == *lcm_k {
+                                    coprime_m || m < k
+                                } else {
+                                    divides(lcm_m, &lcm_k)
+                                }
+                        });
+                if !dominated {
+                    pairs.push((k, i));
+                }
+            }
+        }
+    }
     let mut reductions = 0_usize;
     let threads = crate::execution::effective_threads();
     let cap = if threads > 1 {
@@ -1430,19 +1497,32 @@ fn groebner_general(
         let mut batch_degree: Option<u64> = None;
         while !pairs.is_empty() && batch.len() < cap {
             let pick = (0..pairs.len()).min_by(|&a, &b| {
-                let key = |pair_idx: usize| -> Vec<u32> {
+                let key = |pair_idx: usize| -> (u64, Vec<u32>) {
                     let Some(&(i, j)) = pairs.get(pair_idx) else {
-                        return Vec::new();
+                        return (0, Vec::new());
                     };
                     match (
                         basis.get(i).and_then(GPoly::leading),
                         basis.get(j).and_then(GPoly::leading),
                     ) {
-                        | (Some((x, _)), Some((y, _))) => lcm(x, y),
-                        | _ => Vec::new(),
+                        | (Some((x, _)), Some((y, _))) => {
+                            let common = lcm(x, y);
+                            let c_deg: u64 = common.iter().map(|&e| u64::from(e)).sum();
+                            let x_deg: u64 = x.iter().map(|&e| u64::from(e)).sum();
+                            let y_deg: u64 = y.iter().map(|&e| u64::from(e)).sum();
+                            let si = sugars.get(i).copied().unwrap_or(x_deg);
+                            let sj = sugars.get(j).copied().unwrap_or(y_deg);
+                            let pair_sugar = si
+                                .saturating_add(c_deg.saturating_sub(x_deg))
+                                .max(sj.saturating_add(c_deg.saturating_sub(y_deg)));
+                            (pair_sugar, common)
+                        },
+                        | _ => (0, Vec::new()),
                     }
                 };
-                order.cmp(&key(a), &key(b))
+                let (sa, la) = key(a);
+                let (sb, lb) = key(b);
+                sa.cmp(&sb).then_with(|| order.cmp(&la, &lb))
             })?;
             let &(i, j) = pairs.get(pick)?;
             let (Some((lead_i, _)), Some((lead_j, _))) = (
@@ -1458,26 +1538,6 @@ fn groebner_general(
                 break;
             }
             pairs.swap_remove(pick);
-            let mask_i = lead_masks.get(i).copied().unwrap_or(0) as u64;
-            let mask_j = lead_masks.get(j).copied().unwrap_or(0) as u64;
-            if coprime_with_masks(lead_i, lead_j, mask_i, mask_j) {
-                continue;
-            }
-            let common_mask = mono_div_mask(&common);
-            let covered = (0..basis.len()).any(|k| {
-                k != i
-                    && k != j
-                    && ((lead_masks.get(k).copied().unwrap_or(0) as u64) & !common_mask) == 0
-                    && basis
-                        .get(k)
-                        .and_then(GPoly::leading)
-                        .is_some_and(|(m, _)| divides(m, &common))
-                    && !pairs.contains(&(i.min(k), i.max(k)))
-                    && !pairs.contains(&(j.min(k), j.max(k)))
-            });
-            if covered {
-                continue;
-            }
             reductions = reductions.saturating_add(1);
             if reductions > limits.reductions {
                 return None;
@@ -1536,9 +1596,61 @@ fn groebner_general(
                 }
                 let new = basis.len();
                 let monic_rem = remainder.monic_in(domain);
+                let rem_sugar: u64 = monic_rem
+                    .terms()
+                    .iter()
+                    .map(|(m, _)| m.iter().map(|&e| u64::from(e)).sum::<u64>())
+                    .max()
+                    .unwrap_or(0);
                 let mask = monic_rem.leading().map_or(0_u64, |(m, _)| mono_div_mask(m)) as i64;
-                pairs.extend((0..new).map(|k| (k, new)));
+                let mask_u64 = mask as u64;
+                if let Some((new_lm, _)) = monic_rem.leading() {
+                    pairs.retain(|&(pi, pj)| {
+                        let (Some((li, _)), Some((lj, _))) = (
+                            basis.get(pi).and_then(GPoly::leading),
+                            basis.get(pj).and_then(GPoly::leading),
+                        ) else {
+                            return true;
+                        };
+                        let common_ij = lcm(li, lj);
+                        let common_mask = mono_div_mask(&common_ij);
+                        if (mask_u64 & !common_mask) != 0 || !divides(new_lm, &common_ij) {
+                            return true;
+                        }
+                        lcm(li, new_lm) == common_ij || lcm(lj, new_lm) == common_ij
+                    });
+                    let mut candidates: Vec<(usize, Vec<u32>, bool)> = Vec::with_capacity(new);
+                    for k in 0..new {
+                        if let Some((lk, _)) = basis.get(k).and_then(GPoly::leading) {
+                            let lk_mask = lead_masks.get(k).copied().unwrap_or(0) as u64;
+                            let coprime = coprime_with_masks(lk, new_lm, lk_mask, mask_u64);
+                            candidates.push((k, lcm(lk, new_lm), coprime));
+                        }
+                    }
+                    for idx in 0..candidates.len() {
+                        let Some((k, ref lcm_k, coprime_k)) = candidates.get(idx).cloned() else {
+                            continue;
+                        };
+                        if coprime_k {
+                            continue;
+                        }
+                        let dominated = candidates.iter().enumerate().any(
+                            |(m_idx, &(m, ref lcm_m, coprime_m))| {
+                                m_idx != idx
+                                    && if *lcm_m == *lcm_k {
+                                        coprime_m || m < k
+                                    } else {
+                                        divides(lcm_m, &lcm_k)
+                                    }
+                            },
+                        );
+                        if !dominated {
+                            pairs.push((k, new));
+                        }
+                    }
+                }
                 lead_masks.push(mask);
+                sugars.push(rem_sugar);
                 basis.push(monic_rem);
             }
         }
@@ -1744,6 +1856,85 @@ pub fn elimination_ideal(
         })
         .cloned()
         .collect()
+}
+
+/// Computes the reduced Gröbner basis of the saturation ideal
+/// `I : multiplier^∞ = { f | exists k >= 0: multiplier^k * f in I }`
+/// over the rationals using Rabinowitsch elimination `(I + <1 - t * multiplier>) ∩ Q[x_0..x_{n-1}]`.
+#[must_use]
+pub fn saturate(
+    generators: &[GPoly],
+    multiplier: &GPoly,
+    order: Order,
+    limits: GroebnerLimits,
+) -> Option<Vec<GPoly>> {
+    saturate_in(&Domain::Rational, generators, multiplier, order, limits)
+}
+
+/// [`saturate`] over `domain`.
+#[must_use]
+pub fn saturate_in(
+    domain: &Domain,
+    generators: &[GPoly],
+    multiplier: &GPoly,
+    order: Order,
+    limits: GroebnerLimits,
+) -> Option<Vec<GPoly>> {
+    let num_vars = generators
+        .iter()
+        .chain(std::iter::once(multiplier))
+        .filter_map(|g| g.leading().map(|(m, _)| m.len()))
+        .max()?;
+    if multiplier.is_zero() {
+        return Some(vec![GPoly::new_in(
+            domain,
+            vec![(vec![0_u32; num_vars], domain.one())],
+            order,
+        )]);
+    }
+    let block = Order::Block(1);
+    let mut extended: Vec<GPoly> = Vec::with_capacity(generators.len().saturating_add(1));
+    for g in generators {
+        let terms: Vec<Term> = g
+            .terms()
+            .iter()
+            .map(|(m, c)| {
+                let mut em = Vec::with_capacity(m.len().saturating_add(1));
+                em.push(0_u32);
+                em.extend_from_slice(m);
+                (em, c.clone())
+            })
+            .collect();
+        extended.push(GPoly::new_in(domain, terms, block));
+    }
+    let mut rab_terms: Vec<Term> = Vec::with_capacity(multiplier.terms().len().saturating_add(1));
+    rab_terms.push((vec![0_u32; num_vars.saturating_add(1)], domain.one()));
+    for (m, c) in multiplier.terms() {
+        let mut em = Vec::with_capacity(m.len().saturating_add(1));
+        em.push(1_u32);
+        em.extend_from_slice(m);
+        rab_terms.push((em, domain.neg(c)));
+    }
+    extended.push(GPoly::new_in(domain, rab_terms, block));
+
+    let basis = groebner_eliminate_in(domain, &extended, 1, limits)?;
+    let elim = elimination_ideal(&basis, 1);
+    let projected: Vec<GPoly> = elim
+        .iter()
+        .map(|g| {
+            let terms: Vec<Term> = g
+                .terms()
+                .iter()
+                .map(|(m, c)| (m.get(1..).unwrap_or_default().to_vec(), c.clone()))
+                .collect();
+            GPoly::new_in(domain, terms, order)
+        })
+        .collect();
+    if order == Order::GradedRevLex {
+        Some(projected)
+    } else {
+        groebner_via_in(domain, &projected, order, limits)
+    }
 }
 
 /// A row of the incremental echelon form used by [`fglm`]: the reduced
@@ -3384,5 +3575,27 @@ mod tests {
             )
         });
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn saturation_removes_component_at_origin() {
+        // I = <x * y, x * (y - 1)> = <x> ∩ <y, y - 1>? Wait: <x*y, x*(y-1)> = <x>
+        // More simply: I = <x * (y - 1), x^2>, saturate by x gives (1).
+        // Better: I = <x * (x - 1), x * y>, saturate by x gives <x - 1, y>.
+        let order = Order::GradedRevLex;
+        let f1 = p(&[(1, [2, 0, 0]), (-1, [1, 0, 0])], order); // x^2 - x = x*(x-1)
+        let f2 = p(&[(1, [1, 1, 0])], order); // x*y
+        let mult = p(&[(1, [1, 0, 0])], order); // x
+        let sat = saturate(&[f1, f2], &mult, order, GroebnerLimits::default()).unwrap_or_default();
+        let expected = groebner(
+            &[
+                p(&[(1, [1, 0, 0]), (-1, [0, 0, 0])], order), // x - 1
+                p(&[(1, [0, 1, 0])], order),                  // y
+            ],
+            order,
+            GroebnerLimits::default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(sat, expected);
     }
 }

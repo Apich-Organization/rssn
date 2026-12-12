@@ -69,21 +69,15 @@ struct OwnedAnswerMetadata {
 
 impl OwnedAnswerMetadata {
     fn computed(answer: &Answer<'_>) -> Self {
+        let codes = answer_diagnostic_codes(answer);
         Self {
             dimension: answer
                 .dimension
                 .as_ref()
                 .and_then(|dimension| CString::new(dimension.to_string()).ok()),
-            diagnostic_codes: (!answer.diagnostics.is_empty())
-                .then(|| {
-                    answer
-                        .diagnostics
-                        .iter()
-                        .map(crate::graph::DimError::code)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .and_then(|codes| CString::new(codes).ok()),
+            diagnostic_codes: (!codes.is_empty())
+                .then(|| codes.join("\n"))
+                .and_then(|joined| CString::new(joined).ok()),
             message: None,
         }
     }
@@ -157,9 +151,22 @@ pub struct RssnComputeRecord {
     pub diagnostic_codes: Vec<String>,
 }
 
+fn answer_diagnostic_codes(answer: &Answer<'_>) -> Vec<String> {
+    let mut codes: Vec<String> = answer
+        .diagnostics
+        .iter()
+        .map(|d| d.code().to_string())
+        .collect();
+    if !answer.term.unknown_operators().is_empty() {
+        codes.push("unknown_operator".to_owned());
+    }
+    codes
+}
+
 /// The record both wire formats carry.
 fn record(answer: &Answer<'_>) -> RssnComputeRecord {
-    super::remember_dimensions(&answer.diagnostics);
+    let codes = answer_diagnostic_codes(answer);
+    super::remember_dimension_codes(codes.iter().map(String::as_str));
     RssnComputeRecord {
         term: answer.term.to_string(),
         value: answer.value,
@@ -175,11 +182,7 @@ fn record(answer: &Answer<'_>) -> RssnComputeRecord {
             .iter()
             .map(std::string::ToString::to_string)
             .collect(),
-        diagnostic_codes: answer
-            .diagnostics
-            .iter()
-            .map(|d| d.code().to_string())
-            .collect(),
+        diagnostic_codes: codes,
     }
 }
 
@@ -231,7 +234,10 @@ unsafe fn run_request<'s>(
     // The dimension codes are part of the answer a C host may need without
     // parsing JSON: record them here, where every compute entry point meets.
     match &result {
-        | Ok(answer) => super::remember_dimensions(&answer.diagnostics),
+        | Ok(answer) => {
+            let codes = answer_diagnostic_codes(answer);
+            super::remember_dimension_codes(codes.iter().map(String::as_str));
+        },
         | Err(crate::api::ComputeError::Dimension(error)) => {
             super::remember_dimension_codes([error.code()]);
         },
@@ -358,6 +364,118 @@ pub unsafe extern "C" fn rssn_config_budget(
             budget.max_nodes = max_nodes;
         }
         Ok(c.budget(budget))
+    })
+}
+
+/// A thread-safe cooperative cancellation token. Opaque.
+///
+/// Hosts create a token with `rssn_cancel_token_new`, attach it to a
+/// configuration with `rssn_config_cancel_token`, and may call
+/// `rssn_cancel_token_cancel` from any thread while a computation is running.
+pub struct RssnCancelToken(pub(crate) std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+/// Creates a new cancellation token (initially not cancelled). Free it with
+/// `rssn_cancel_token_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rssn_cancel_token_new() -> *mut RssnCancelToken {
+    Box::into_raw(Box::new(RssnCancelToken(std::sync::Arc::new(
+        std::sync::atomic::AtomicBool::new(false),
+    ))))
+}
+
+/// Releases a cancellation token. Null is ignored.
+///
+/// # Safety
+/// `token` must be null or a pointer returned by `rssn_cancel_token_new`
+/// and not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_cancel_token_free(token: *mut RssnCancelToken) {
+    if !token.is_null() {
+        // SAFETY: caller contract.
+        drop(unsafe { Box::from_raw(token) });
+    }
+}
+
+/// Signals cancellation on `token`. Safe to call from any thread while `token`
+/// is live. Null is ignored.
+///
+/// # Safety
+/// `token` must be null or a live `RssnCancelToken` pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_cancel_token_cancel(token: *const RssnCancelToken) {
+    if !token.is_null() {
+        // SAFETY: `AtomicBool::store` is thread-safe and `token` is live by contract.
+        unsafe { &*token }
+            .0
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Clears the cancellation flag on `token`. Null is ignored.
+///
+/// # Safety
+/// `token` must be null or a live `RssnCancelToken` pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_cancel_token_reset(token: *const RssnCancelToken) {
+    if !token.is_null() {
+        // SAFETY: `AtomicBool::store` is thread-safe and `token` is live by contract.
+        unsafe { &*token }
+            .0
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Returns whether `token` has been cancelled. Returns `false` for null.
+///
+/// # Safety
+/// `token` must be null or a live `RssnCancelToken` pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_cancel_token_is_cancelled(token: *const RssnCancelToken) -> bool {
+    if token.is_null() {
+        false
+    } else {
+        // SAFETY: `AtomicBool::load` is thread-safe and `token` is live by contract.
+        unsafe { &*token }
+            .0
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// Sets the wall-clock time limit on `config` in milliseconds. Zero clears the
+/// time limit.
+///
+/// # Safety
+/// `config` must be a live configuration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_config_time_limit_ms(
+    config: *mut RssnConfig,
+    ms: u64,
+) -> RssnStatus {
+    edit(config, |c| {
+        let limit = (ms > 0).then(|| std::time::Duration::from_millis(ms));
+        Ok(c.time_limit(limit))
+    })
+}
+
+/// Attaches a cancellation token to `config`, or clears it when `token` is
+/// null.
+///
+/// # Safety
+/// `config` must be a live configuration; `token` must be null or a live
+/// `RssnCancelToken`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_config_cancel_token(
+    config: *mut RssnConfig,
+    token: *const RssnCancelToken,
+) -> RssnStatus {
+    edit(config, |c| {
+        let arc = if token.is_null() {
+            None
+        } else {
+            // SAFETY: caller contract.
+            Some(std::sync::Arc::clone(&unsafe { &*token }.0))
+        };
+        Ok(c.cancel_token(arc))
     })
 }
 

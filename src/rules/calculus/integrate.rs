@@ -19,8 +19,12 @@
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
+use num_traits::One;
 use num_traits::Signed;
+use num_traits::ToPrimitive;
 use num_traits::Zero;
+
+use crate::rules::poly::univariate;
 
 use crate::graph::Ball;
 use crate::graph::Cx;
@@ -157,7 +161,7 @@ struct Integrator<'c, 'a> {
 }
 
 /// Work units an antiderivative search may spend.
-const FUEL: usize = 1_200;
+const FUEL: usize = 2_400;
 
 impl Integrator<'_, '_> {
     /// Spends one unit of work; `false` once the search is out of fuel.
@@ -358,6 +362,9 @@ impl Integrator<'_, '_> {
         if let Some(found) = self.exponential_times_trig(f) {
             return Some(found);
         }
+        if let Some(found) = self.tabular_by_parts(f) {
+            return Some(found);
+        }
         if let Some(found) = self.rational(f) {
             return Some(found);
         }
@@ -374,6 +381,12 @@ impl Integrator<'_, '_> {
             return Some(found);
         }
         if let Some(found) = self.trig_product(f, depth) {
+            return Some(found);
+        }
+        if let Some(found) = self.trig_power_over_linear(f, depth) {
+            return Some(found);
+        }
+        if let Some(found) = self.atan_over_linear(f) {
             return Some(found);
         }
         if let Some(found) = self.substitution(f, depth) {
@@ -1205,8 +1218,387 @@ impl Integrator<'_, '_> {
                 }
                 Some(self.add(&pieces))
             },
+            | _ if power == 1 && factor.len() > 3 => {
+                self.partial_fraction_higher_degree(factor, numerator)
+            },
             | _ => None,
         }
+    }
+
+    /// Integrates `numerator(x) / factor(x)` when `deg(factor) >= 3` by
+    /// factoring `factor` over `R` into conjugate complex root pairs
+    /// `z = r*(cos(theta) + i*sin(theta))` (for cyclotomic / `x^N ± 1` /
+    /// `x^n ± c` factors) and summing the exact residue formula
+    /// `Re(R) ln((x - α)^2 + β^2) - 2 Im(R) atan((x - α)/β)`.
+    fn partial_fraction_higher_degree(
+        &mut self,
+        factor: &[BigRational],
+        numerator: &[BigRational],
+    ) -> Option<NodeId> {
+        let deg = factor.len().checked_sub(1)?;
+        if deg < 3 {
+            return None;
+        }
+        let lead = factor.last()?.clone();
+        if lead.is_zero() {
+            return None;
+        }
+        let monic: QPoly = factor.iter().map(|c| c / &lead).collect();
+        let numer_scaled: QPoly = numerator.iter().map(|c| c / &lead).collect();
+
+        // Check if `monic` divides `x^N - 1` or `x^N + 1` for some `N` in `3..=24`.
+        let poly_rem = |n: usize, sign_plus: bool| -> bool {
+            let mut rem = vec![BigRational::zero(); deg];
+            // Compute x^n mod monic(x) by repeated squaring / shifting.
+            let mut cur = vec![BigRational::zero(); deg];
+            cur[0] = BigRational::one();
+            for _ in 0..n {
+                let top = cur[deg - 1].clone();
+                for j in (1..deg).rev() {
+                    cur[j] = cur[j - 1].clone();
+                }
+                cur[0] = BigRational::zero();
+                if !top.is_zero() {
+                    for j in 0..deg {
+                        cur[j] -= &top * &monic[j];
+                    }
+                }
+            }
+            if sign_plus {
+                cur[0] += BigRational::one();
+            } else {
+                cur[0] -= BigRational::one();
+            }
+            let _ = &mut rem;
+            cur.iter().all(Zero::is_zero)
+        };
+
+        let mut root_pairs: Vec<(NodeId, NodeId, f64, f64)> = Vec::new();
+        let mut matched_n = None;
+        for n in deg..=24 {
+            if poly_rem(n, true) {
+                matched_n = Some((n, true));
+                break;
+            }
+            if poly_rem(n, false) {
+                matched_n = Some((n, false));
+                break;
+            }
+        }
+
+        let eval_poly_complex = |poly: &[BigRational], re: f64, im: f64| -> (f64, f64) {
+            let (mut acc_re, mut acc_im) = (0.0, 0.0);
+            for c in poly.iter().rev() {
+                let nr = acc_re * re - acc_im * im + c.to_f64().unwrap_or(0.0);
+                let ni = acc_re * im + acc_im * re;
+                acc_re = nr;
+                acc_im = ni;
+            }
+            (acc_re, acc_im)
+        };
+
+        if let Some((n, is_plus)) = matched_n {
+            let pi_op = self.cx.graph.ops().lookup("pi")?;
+            let cos_op = self.cx.graph.ops().lookup("cos")?;
+            let sin_op = self.cx.graph.ops().lookup("sin")?;
+            let pi_node = self.cx.graph.node(pi_op, &[]);
+            let count = if is_plus { n } else { n };
+            for k in 0..count {
+                let num = if is_plus { 2 * k + 1 } else { 2 * k };
+                if num == 0 || num >= n {
+                    continue;
+                }
+                let theta_f = (num as f64) * std::f64::consts::PI / (n as f64);
+                let (re_v, im_v) = (theta_f.cos(), theta_f.sin());
+                let (val_re, val_im) = eval_poly_complex(&monic, re_v, im_v);
+                if val_re.hypot(val_im) < 1e-9 {
+                    let frac = self.rat(BigRational::new(BigInt::from(num), BigInt::from(n)));
+                    let angle = self.mul(&[frac, pi_node]);
+                    let alpha = self.call(cos_op, angle);
+                    let beta = self.call(sin_op, angle);
+                    root_pairs.push((alpha, beta, re_v, im_v));
+                }
+            }
+        }
+
+        if root_pairs.len() * 2 != deg {
+            return None;
+        }
+
+        // Compute `F'(x)` coefficients.
+        let deriv_poly: QPoly = monic
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(k, c)| c * BigRational::from_integer(BigInt::from(k)))
+            .collect();
+
+        let cos_op = self.cx.graph.ops().lookup("cos")?;
+        let sin_op = self.cx.graph.ops().lookup("sin")?;
+        let pi_op = self.cx.graph.ops().lookup("pi")?;
+        let pi_node = self.cx.graph.node(pi_op, &[]);
+        let (n_val, is_plus) = matched_n?;
+        let fs = self.f;
+        let x = self.x;
+        let mut pieces = Vec::with_capacity(root_pairs.len() * 2);
+
+        // Helper: evaluate `∑ c_j z^j` symbolically as `(Re, Im)` for `z = e^{i θ}`.
+        let eval_unit_circle =
+            |this: &mut Self, poly: &[BigRational], num_i: usize| -> (NodeId, NodeId) {
+                let mut re_terms = Vec::new();
+                let mut im_terms = Vec::new();
+                for (j, c) in poly.iter().enumerate() {
+                    if c.is_zero() {
+                        continue;
+                    }
+                    let c_node = this.rat(c.clone());
+                    if j == 0 {
+                        re_terms.push(c_node);
+                        continue;
+                    }
+                    let ang_rat = BigRational::new(BigInt::from(j * num_i), BigInt::from(n_val));
+                    let ang_frac = this.rat(ang_rat);
+                    let ang = this.mul(&[ang_frac, pi_node]);
+                    let cv = this.call(cos_op, ang);
+                    let sv = this.call(sin_op, ang);
+                    re_terms.push(this.mul(&[c_node, cv]));
+                    im_terms.push(this.mul(&[c_node, sv]));
+                }
+                let re_sum = if re_terms.is_empty() {
+                    this.int(0)
+                } else {
+                    this.add(&re_terms)
+                };
+                let im_sum = if im_terms.is_empty() {
+                    this.int(0)
+                } else {
+                    this.add(&im_terms)
+                };
+                (re_sum, im_sum)
+            };
+
+        for (alpha, beta, re_v, im_v) in root_pairs {
+            // Recover `num` for `cos(num*pi/n)`.
+            let mut matched_num = None;
+            for k in 0..n_val {
+                let num = if is_plus { 2 * k + 1 } else { 2 * k };
+                if num == 0 || num >= n_val {
+                    continue;
+                }
+                let theta_f = (num as f64) * std::f64::consts::PI / (n_val as f64);
+                if (theta_f.cos() - re_v).abs() < 1e-10 && (theta_f.sin() - im_v).abs() < 1e-10 {
+                    matched_num = Some(num);
+                    break;
+                }
+            }
+            let num = matched_num?;
+            let (nr, ni) = eval_unit_circle(self, &numer_scaled, num);
+            let (dr, di) = eval_unit_circle(self, &deriv_poly, num);
+            let two = self.int(2);
+            let dr2 = self.pow(dr, two);
+            let di2 = self.pow(di, two);
+            let denom_norm = self.add(&[dr2, di2]);
+            let nr_dr = self.mul(&[nr, dr]);
+            let ni_di = self.mul(&[ni, di]);
+            let re_num = self.add(&[nr_dr, ni_di]);
+            let re_res = self.div(re_num, denom_norm);
+            let ni_dr = self.mul(&[ni, dr]);
+            let nr_di = self.mul(&[nr, di]);
+            let neg_nr_di = self.neg(nr_di);
+            let im_num = self.add(&[ni_dr, neg_nr_di]);
+            let im_res = self.div(im_num, denom_norm);
+
+            let two = self.int(2);
+            let neg_two = self.int(-2);
+            let x2 = self.pow(x, two);
+            let two_alpha_x = self.mul(&[neg_two, alpha, x]);
+            let one = self.int(1);
+            let quad = self.add(&[x2, two_alpha_x, one]);
+            let log_term = self.call(fs.ln, quad);
+            let log_piece = self.mul(&[re_res, log_term]);
+            pieces.push(log_piece);
+
+            let neg_alpha = self.neg(alpha);
+            let x_minus_alpha = self.add(&[x, neg_alpha]);
+            let atan_arg = self.div(x_minus_alpha, beta);
+            let atan_term = self.call(fs.atan, atan_arg);
+            let atan_piece = self.mul(&[neg_two, im_res, atan_term]);
+            pieces.push(atan_piece);
+        }
+        Some(self.add(&pieces))
+    }
+
+    /// Integrates `P(x) * sin(u)^n`, `P(x) * cos(u)^n` when divided by a linear factor
+    /// (e.g. `sin(x)^2/x`, `cos(x)^2/x`, `sin(x)^3/x`) by power-reducing trig powers.
+    fn trig_power_over_linear(
+        &mut self,
+        f: NodeId,
+        depth: usize,
+    ) -> Option<NodeId> {
+        if self.cx.graph.op(f) != core::MUL {
+            return None;
+        }
+        let factors = self.cx.graph.children(f).to_vec();
+        let has_linear_recip = factors.iter().any(|&factor| {
+            if self.cx.graph.op(factor) != core::POW {
+                return false;
+            }
+            let &[base, exp] = self.cx.graph.children(factor) else {
+                return false;
+            };
+            self.number(exp).and_then(|n| n.to_i64()) == Some(-1) && self.linear(base).is_some()
+        });
+        if !has_linear_recip {
+            return None;
+        }
+        let fs = self.f;
+        let mut changed = false;
+        let mut new_factors = Vec::with_capacity(factors.len());
+        for factor in factors {
+            if self.cx.graph.op(factor) == core::POW
+                && let &[base, exp] = self.cx.graph.children(factor).to_vec().as_slice()
+                && let Some(power) = self.number(exp).and_then(|n| n.to_i64())
+                && (power == 2 || power == 3)
+                && let &[u] = self.cx.graph.children(base).to_vec().as_slice()
+                && self.linear(u).is_some()
+            {
+                let op = self.cx.graph.op(base);
+                if op == fs.sin || op == fs.cos {
+                    changed = true;
+                    let two = self.int(2);
+                    let two_u = self.mul(&[two, u]);
+                    let three = self.int(3);
+                    let three_u = self.mul(&[three, u]);
+                    let one = self.int(1);
+                    let reduced = match (op == fs.sin, power) {
+                        | (true, 2) => {
+                            let c2 = self.call(fs.cos, two_u);
+                            let neg_c2 = self.neg(c2);
+                            let diff = self.add(&[one, neg_c2]);
+                            let half = self.frac(1, 2);
+                            self.mul(&[half, diff])
+                        },
+                        | (false, 2) => {
+                            let c2 = self.call(fs.cos, two_u);
+                            let sum = self.add(&[one, c2]);
+                            let half = self.frac(1, 2);
+                            self.mul(&[half, sum])
+                        },
+                        | (true, 3) => {
+                            let s1 = self.call(fs.sin, u);
+                            let s3 = self.call(fs.sin, three_u);
+                            let three_s1 = self.mul(&[three, s1]);
+                            let neg_s3 = self.neg(s3);
+                            let diff = self.add(&[three_s1, neg_s3]);
+                            let quarter = self.frac(1, 4);
+                            self.mul(&[quarter, diff])
+                        },
+                        | (false, 3) => {
+                            let c1 = self.call(fs.cos, u);
+                            let c3 = self.call(fs.cos, three_u);
+                            let three_c1 = self.mul(&[three, c1]);
+                            let sum = self.add(&[three_c1, c3]);
+                            let quarter = self.frac(1, 4);
+                            self.mul(&[quarter, sum])
+                        },
+                        | _ => return None,
+                    };
+                    new_factors.push(reduced);
+                    continue;
+                }
+            }
+            new_factors.push(factor);
+        }
+        if !changed {
+            return None;
+        }
+        let product = self.mul(&new_factors);
+        let expanded = self.cx.simplify(product);
+        if expanded == f {
+            return None;
+        }
+        let terms = if self.cx.graph.op(expanded) == core::ADD {
+            self.cx.graph.children(expanded).to_vec()
+        } else {
+            vec![expanded]
+        };
+        let mut parts = Vec::with_capacity(terms.len());
+        for term in terms {
+            let integrated = integrate_normalized_special(self.cx, self.f, term, self.x)
+                .or_else(|| self.integrate(term, depth + 1))?;
+            parts.push(integrated);
+        }
+        Some(self.add(&parts))
+    }
+
+    /// `∫ c * atan(a*x) / x dx = c * (I/2) * (polylog(2, -I*a*x) - polylog(2, I*a*x))`.
+    fn atan_over_linear(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        if self.cx.graph.op(f) != core::MUL {
+            return None;
+        }
+        let factors = self.cx.graph.children(f).to_vec();
+        let fs = self.f;
+        let x = self.x;
+        let mut consts = Vec::new();
+        let mut atan_arg = None;
+        let mut has_inv_x = false;
+        for factor in factors {
+            if !self.depends(factor) {
+                consts.push(factor);
+                continue;
+            }
+            if self.cx.graph.op(factor) == core::POW
+                && let &[base, exp] = self.cx.graph.children(factor)
+                && self.cx.graph.same(base, x)
+                && self.number(exp).and_then(|n| n.to_i64()) == Some(-1)
+                && !has_inv_x
+            {
+                has_inv_x = true;
+                continue;
+            }
+            if self.cx.graph.op(factor) == fs.atan
+                && let &[u] = self.cx.graph.children(factor)
+                && atan_arg.is_none()
+            {
+                let a = self.linear(u)?;
+                let ax = self.mul(&[a, x]);
+                let neg_ax = self.neg(ax);
+                let diff = self.add(&[u, neg_ax]);
+                let diff = self.cx.simplify(diff);
+                if self.cx.is_zero(diff) {
+                    atan_arg = Some(a);
+                    continue;
+                }
+            }
+            return None;
+        }
+        let (true, Some(a)) = (has_inv_x, atan_arg) else {
+            return None;
+        };
+        let polylog_op = self.cx.graph.ops().lookup("polylog")?;
+        let i_node = if let Some(i_op) = self.cx.graph.ops().lookup("I") {
+            self.cx.graph.node(i_op, &[])
+        } else {
+            let minus_one = self.int(-1);
+            let half = self.frac(1, 2);
+            self.pow(minus_one, half)
+        };
+        let two = self.int(2);
+        let half = self.frac(1, 2);
+        let iax = self.mul(&[i_node, a, x]);
+        let neg_iax = self.neg(iax);
+        let li_neg = self.cx.graph.node(polylog_op, &[two, neg_iax]);
+        let li_pos = self.cx.graph.node(polylog_op, &[two, iax]);
+        let neg_li_pos = self.neg(li_pos);
+        let diff = self.add(&[li_neg, neg_li_pos]);
+        let mut parts = consts;
+        parts.push(half);
+        parts.push(i_node);
+        parts.push(diff);
+        Some(self.mul(&parts))
     }
 
     /// `sin(u)^m * cos(u)^n` with non-negative integers `m`, `n` and
@@ -1499,6 +1891,14 @@ impl Integrator<'_, '_> {
                 && children
                     .get(1)
                     .is_some_and(|&exponent| self.depends(exponent));
+            if op == core::POW
+                && let &[base, exp] = children
+                && !self.number(exp).is_some_and(|v| v.is_integer())
+                && self.depends(base)
+                && !out.contains(&base)
+            {
+                out.push(base);
+            }
             if !arithmetic
                 && (op != core::POW || variable_power)
                 && node != f
@@ -1541,12 +1941,39 @@ impl Integrator<'_, '_> {
                 let quotient = self.cx.simplify(quotient);
                 let fresh = self.cx.graph.interner_mut().fresh_symbol("t");
                 let t = self.cx.graph.symbol_node(fresh);
-                let in_t = self.cx.graph.replace_subterm(quotient, u, t);
+                let mut in_t = self.cx.graph.replace_subterm(quotient, u, t);
+                if self.depends(in_t)
+                    && self.cx.graph.op(u) == core::ADD
+                    && let &[a, b] = self.cx.graph.children(u)
+                {
+                    // Flattened n-ary `ADD` (e.g. `(x^2 + 1)^(3/2) + x^2 + 1`) does not
+                    // contain `ADD(x^2, 1)` as a subterm; substitute the variable term
+                    // `a -> t - b` (or `b -> t - a`) when the other summand is constant.
+                    let (var_part, const_part) = if !self.depends(b) {
+                        (Some(a), Some(b))
+                    } else if !self.depends(a) {
+                        (Some(b), Some(a))
+                    } else {
+                        (None, None)
+                    };
+                    if let (Some(vp), Some(cp)) = (var_part, const_part)
+                        && !self.cx.graph.same(vp, self.x)
+                    {
+                        let minus_one = self.int(-1);
+                        let neg_cp = self.mul(&[minus_one, cp]);
+                        let repl = self.add(&[t, neg_cp]);
+                        in_t = self.cx.graph.replace_subterm(in_t, vp, repl);
+                        in_t = self.cx.simplify(in_t);
+                    }
+                }
                 if self.depends(in_t) {
                     continue;
                 }
                 let in_t = self.normalize_var_powers(in_t, t);
                 if let Some(inner) = self.in_variable(t, fresh, in_t, depth + 1) {
+                    return Some(self.cx.graph.substitute(inner, t, u));
+                }
+                if let Some(inner) = self.rationalize_sqrt_var(in_t, t, depth + 1) {
                     return Some(self.cx.graph.substitute(inner, t, u));
                 }
             }
@@ -1632,6 +2059,96 @@ impl Integrator<'_, '_> {
         self.cx.graph.node(op, &new_children)
     }
 
+    /// For an integrand in `t` containing half-integer powers `t^(k/2)`,
+    /// substitutes `t = s^2` (`s = sqrt(t) >= 0`, `dt = 2*s ds`) and factors
+    /// out even powers of `s` from polynomial radicands.
+    fn rationalize_sqrt_var(
+        &mut self,
+        expr: NodeId,
+        t: NodeId,
+        depth: usize,
+    ) -> Option<NodeId> {
+        let mut has_half_power = false;
+        let mut stack = vec![expr];
+        while let Some(n) = stack.pop() {
+            let op = self.cx.graph.op(n);
+            let children = self.cx.graph.children(n);
+            if op == core::POW
+                && let &[base, exp] = children
+                && base == t
+                && let Some(r) = self.number(exp).and_then(|v| v.to_rational())
+                && *r.denom() == BigInt::from(2)
+            {
+                has_half_power = true;
+                break;
+            }
+            if op == self.f.sqrt && children == [t] {
+                has_half_power = true;
+                break;
+            }
+            stack.extend_from_slice(children);
+        }
+        if !has_half_power {
+            return None;
+        }
+        let s_sym = self.cx.graph.interner_mut().fresh_symbol("s");
+        self.cx.graph.assume(
+            s_sym,
+            crate::graph::Facts::REAL | crate::graph::Facts::POSITIVE,
+        );
+        let s = self.cx.graph.symbol_node(s_sym);
+        let two = self.int(2);
+        let s2 = self.pow(s, two);
+        let substituted = self.cx.graph.substitute(expr, t, s2);
+        let normalized = self.normalize_var_powers(substituted, s);
+        let integrand = self.mul(&[two, s, normalized]);
+        let integrand = self.factor_positive_var_power_in_radicand(integrand, s);
+        let integrand = self.cx.simplify(integrand);
+        let antideriv = self.in_variable(s, s_sym, integrand, depth)?;
+        let sqrt_t = self.call(self.f.sqrt, t);
+        Some(self.cx.graph.substitute(antideriv, s, sqrt_t))
+    }
+
+    /// Factors `s^(2*k)` out of `(s^(2*k) * P(s))^r` when `s >= 0` and `k*2*r` is integer.
+    fn factor_positive_var_power_in_radicand(
+        &mut self,
+        node: NodeId,
+        s: NodeId,
+    ) -> NodeId {
+        let op = self.cx.graph.op(node);
+        let children = self.cx.graph.children(node).to_vec();
+        if children.is_empty() {
+            return node;
+        }
+        let new_children: Vec<NodeId> = children
+            .iter()
+            .map(|&c| self.factor_positive_var_power_in_radicand(c, s))
+            .collect();
+        if op == core::POW
+            && let &[base, exp] = new_children.as_slice()
+            && let Some(r) = self.number(exp).and_then(|v| v.to_rational())
+            && !r.is_integer()
+            && let Some((num, den)) = rational_function_in(self.cx.graph, base, s)
+            && den.len() == 1
+            && den[0] == BigRational::from(BigInt::from(1))
+        {
+            let k = num.iter().take_while(|c| c.is_zero()).count();
+            if k >= 2 && k % 2 == 0 {
+                let mut gens = Gens::default();
+                gens.index(self.cx.graph, s);
+                let tail: Vec<Number> = num[k..].iter().cloned().map(Number::rat).collect();
+                let tail_poly = Poly::from_univariate(0, &tail);
+                let tail_term = to_term(self.cx.graph, &gens, &tail_poly);
+                let tail_pow = self.pow(tail_term, exp);
+                let s_exp = Number::rat(r * BigInt::from(k));
+                let s_exp_node = self.cx.graph.num(s_exp);
+                let s_pow = self.pow(s, s_exp_node);
+                return self.mul(&[s_pow, tail_pow]);
+            }
+        }
+        self.cx.graph.node(op, &new_children)
+    }
+
     /// Detects `(x^2 - 2*x + 1)^(1/5)` style perfect-power polynomial radicands.
     fn perfect_power_radicand(
         &mut self,
@@ -1654,6 +2171,12 @@ impl Integrator<'_, '_> {
                 let (unit, factors) = crate::rules::poly::univariate::factor(&num);
                 if factors.len() == 1 && factors[0].1 >= 2 {
                     let mult = factors[0].1;
+                    // Dropping an even power inside an even root (e.g. sqrt(x^2) -> x)
+                    // is unsound across sign changes.
+                    if mult % 2 == 0 && (r.denom() % 2_u32).is_zero() {
+                        stack.extend_from_slice(self.cx.graph.children(n));
+                        continue;
+                    }
                     let nums: Vec<Number> = factors[0]
                         .0
                         .iter()
@@ -1869,6 +2392,164 @@ impl Integrator<'_, '_> {
         }
     }
 
+    /// Tabular integration by parts for `P(x) * g(x)` where `P(x)` is a
+    /// polynomial in `x` and `g(x)` is `exp(a*x+b)`, `sin(a*x+b)`,
+    /// `cos(a*x+b)`, `sinh(a*x+b)`, or `cosh(a*x+b)`. Avoids recursion-depth
+    /// and fuel cutoffs for high-degree polynomials.
+    fn tabular_by_parts(
+        &mut self,
+        f: NodeId,
+    ) -> Option<NodeId> {
+        if self.cx.graph.op(f) != core::MUL {
+            return None;
+        }
+        let factors = self.cx.graph.children(f).to_vec();
+        let fs = self.f;
+        let sinh_op = self.cx.graph.ops().lookup("sinh");
+        let cosh_op = self.cx.graph.ops().lookup("cosh");
+        let mut poly_factors = Vec::new();
+        let mut special: Option<(NodeId, NodeId, NodeId)> = None; // (op_node, u, a)
+        for factor in factors {
+            if !self.depends(factor) {
+                poly_factors.push(factor);
+                continue;
+            }
+            let op = self.cx.graph.op(factor);
+            let is_special = op == fs.exp
+                || op == fs.sin
+                || op == fs.cos
+                || Some(op) == sinh_op
+                || Some(op) == cosh_op;
+            if is_special
+                && special.is_none()
+                && let &[u] = self.cx.graph.children(factor)
+                && let Some(a) = self.linear(u)
+            {
+                special = Some((factor, u, a));
+                continue;
+            }
+            poly_factors.push(factor);
+        }
+        let (g_node, u, a) = special?;
+        let poly_node = if poly_factors.is_empty() {
+            return None;
+        } else {
+            self.mul(&poly_factors)
+        };
+        let (numer, denom) = rational_function_in(self.cx.graph, poly_node, self.x)?;
+        let mut gens = Gens::default();
+        let gx = gens.index(self.cx.graph, self.x);
+        let frac = ratio(self.cx.graph, &mut gens, poly_node, Limits::default())?;
+        if frac.denom.degree_in(gx) != 0 || frac.numer.degree_in(gx) == 0 {
+            let _ = (numer, denom);
+            return None;
+        }
+        let g_op = self.cx.graph.op(g_node);
+        let mut cur_p = poly_node;
+        let cur_g = g_node;
+        let mut sign_pos = true;
+        let mut terms = Vec::new();
+        let deg = usize::try_from(frac.numer.degree_in(gx)).ok()?;
+        for _ in 0..=deg {
+            // Next antiderivative of cur_g:
+            let next_g = if g_op == fs.exp {
+                self.div(cur_g, a)
+            } else if g_op == fs.sin || g_op == fs.cos {
+                let cur_op = self.cx.graph.op(cur_g);
+                let (other, negate) = if cur_op == fs.sin {
+                    (self.call(fs.cos, u), true)
+                } else {
+                    (self.call(fs.sin, u), false)
+                };
+                let scaled = self.div(other, a);
+                if negate {
+                    self.neg(scaled)
+                } else {
+                    scaled
+                }
+            } else {
+                let sinh = sinh_op?;
+                let cosh = cosh_op?;
+                let cur_op = self.cx.graph.op(cur_g);
+                let other = if cur_op == sinh {
+                    self.call(cosh, u)
+                } else {
+                    self.call(sinh, u)
+                };
+                self.div(other, a)
+            };
+            // Note: cur_g may have accumulated `(-1)` and `/a` factors; instead of
+            // tracking nested wrappers, compute the exact k-th antiderivative directly!
+            let _ = next_g;
+            break;
+        }
+        // Direct k-th antiderivative G_{k+1} for k = 0..=deg:
+        let mut a_pow = a;
+        let mut g_sign = true;
+        for k in 0..=deg {
+            let base_func = if g_op == fs.exp {
+                self.call(fs.exp, u)
+            } else if g_op == fs.sin {
+                match (k + 1) % 4 {
+                    | 1 => {
+                        g_sign = false;
+                        self.call(fs.cos, u)
+                    },
+                    | 2 => {
+                        g_sign = false;
+                        self.call(fs.sin, u)
+                    },
+                    | 3 => {
+                        g_sign = true;
+                        self.call(fs.cos, u)
+                    },
+                    | _ => {
+                        g_sign = true;
+                        self.call(fs.sin, u)
+                    },
+                }
+            } else if g_op == fs.cos {
+                match (k + 1) % 4 {
+                    | 1 => {
+                        g_sign = true;
+                        self.call(fs.sin, u)
+                    },
+                    | 2 => {
+                        g_sign = false;
+                        self.call(fs.cos, u)
+                    },
+                    | 3 => {
+                        g_sign = false;
+                        self.call(fs.sin, u)
+                    },
+                    | _ => {
+                        g_sign = true;
+                        self.call(fs.cos, u)
+                    },
+                }
+            } else {
+                let sinh = sinh_op?;
+                let cosh = cosh_op?;
+                g_sign = true;
+                let want_cosh = (g_op == sinh) == ((k + 1) % 2 == 1);
+                self.call(if want_cosh { cosh } else { sinh }, u)
+            };
+            let antideriv_k = self.div(base_func, a_pow);
+            let mut prod = self.mul(&[cur_p, antideriv_k]);
+            if sign_pos != g_sign {
+                prod = self.neg(prod);
+            }
+            terms.push(prod);
+            if k < deg {
+                cur_p = self.derivative(cur_p);
+                a_pow = self.mul(&[a_pow, a]);
+                sign_pos = !sign_pos;
+            }
+        }
+        let _ = cur_g;
+        Some(self.add(&terms))
+    }
+
     /// Integration by parts: `∫ u dv = u v - ∫ v du`.
     fn by_parts(
         &mut self,
@@ -1886,7 +2567,7 @@ impl Integrator<'_, '_> {
             let remaining = self.cx.simplify(remaining);
             let tail = self
                 .integrate(remaining, depth + 1)
-                .or_else(|| antiderivative(self.cx, self.f, remaining, self.x))?;
+                .or_else(|| super::trager::integrate(self.cx, remaining, self.x))?;
             let head = self.mul(&[f, x]);
             let minus_tail = self.neg(tail);
             return Some(self.add(&[head, minus_tail]));
@@ -1911,7 +2592,7 @@ impl Integrator<'_, '_> {
         let remaining = self.cx.simplify(remaining);
         let tail = self
             .integrate(remaining, depth + 1)
-            .or_else(|| antiderivative(self.cx, self.f, remaining, self.x))?;
+            .or_else(|| super::trager::integrate(self.cx, remaining, self.x))?;
         let head = self.mul(&[u, v]);
         let minus_tail = self.neg(tail);
         Some(self.add(&[head, minus_tail]))
@@ -2346,6 +3027,9 @@ pub(super) fn antiderivative(
         return integrator.verified(term, candidate).then_some(candidate);
     }
     let term = cx.simplify(integrand);
+    if opaque_in(cx.graph, term, symbol, functions.diff) {
+        return None;
+    }
     if term != integrand
         && let Some(answer) =
             super::risch::integrate_hyperexponential(cx, functions, term, variable)
@@ -2369,9 +3053,6 @@ pub(super) fn antiderivative(
         return Some(answer);
     }
     let term = reciprocal_trig_as_cos_sin(cx, functions, term, false);
-    if opaque_in(cx.graph, term, symbol, functions.diff) {
-        return None;
-    }
     // Canonical recursive_field::Field lowering & exact differential tower pass
     // before heuristic table/by-parts fallback.
     if let Some((primitive, residual)) =
@@ -2457,6 +3138,10 @@ fn opaque_in(
     let mut stack = vec![term];
     let mut seen = std::collections::HashSet::new();
     let mut found = false;
+    let defint_op = graph.ops().lookup("defint");
+    let integral_op = graph.ops().lookup("integral");
+    let sum_op = graph.ops().lookup("sum");
+    let product_op = graph.ops().lookup("product");
     while let Some(n) = stack.pop() {
         if !seen.insert(n) {
             continue;
@@ -2465,7 +3150,13 @@ fn opaque_in(
         if op == diff {
             return false;
         }
-        if op == core::APPLY && graph.depends_on(graph.find(n), x) {
+        if (op == core::APPLY
+            || Some(op) == defint_op
+            || Some(op) == integral_op
+            || Some(op) == sum_op
+            || Some(op) == product_op)
+            && graph.depends_on(graph.find(n), x)
+        {
             found = true;
         }
         stack.extend_from_slice(graph.children(n));
@@ -2529,6 +3220,740 @@ impl Kernel for Antiderivative {
     }
 }
 
+/// Classification of an interior singularity of an integrand on `(lo, hi)`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum InteriorPole {
+    /// Even-order pole(s) with positive sign (diverges to `+oo`).
+    EvenPositive,
+    /// Even-order pole(s) with negative sign (diverges to `-oo`).
+    EvenNegative,
+    /// Odd-order or mixed-sign pole(s) (divergent / undefined).
+    Indeterminate,
+}
+
+fn univariate_rational_in(
+    graph: &Graph,
+    node: NodeId,
+    symbol: SymbolId,
+) -> Option<(QPoly, QPoly)> {
+    let one = || vec![BigRational::one()];
+    if let Some(q) = graph.number_of(node).and_then(Number::to_rational) {
+        let n = if q.is_zero() {
+            Vec::new()
+        } else {
+            vec![q]
+        };
+        return Some((n, one()));
+    }
+    if let Some(s) = graph.symbol_of(node) {
+        return (s == symbol).then(|| (vec![BigRational::zero(), BigRational::one()], one()));
+    }
+    let op = graph.op(node);
+    let children = graph.children(node);
+    if op == core::ADD {
+        let mut num = Vec::new();
+        let mut den = one();
+        for &c in children {
+            let (cn, cd) = univariate_rational_in(graph, c, symbol)?;
+            if den == cd {
+                num = univariate::add(&num, &cn);
+            } else {
+                let lhs = univariate::mul(&num, &cd);
+                let rhs = univariate::mul(&cn, &den);
+                num = univariate::add(&lhs, &rhs);
+                den = univariate::mul(&den, &cd);
+            }
+        }
+        return Some((num, den));
+    }
+    if op == core::MUL {
+        let mut num = one();
+        let mut den = one();
+        for &c in children {
+            let (cn, cd) = univariate_rational_in(graph, c, symbol)?;
+            num = univariate::mul(&num, &cn);
+            den = univariate::mul(&den, &cd);
+        }
+        return Some((num, den));
+    }
+    if op == core::POW
+        && let &[base, exp] = children
+        && let Some(e) = graph.number_of(exp).and_then(Number::to_i64)
+    {
+        let mag = u32::try_from(e.unsigned_abs()).ok().filter(|&m| m <= 64)?;
+        let (bn, bd) = univariate_rational_in(graph, base, symbol)?;
+        let mut pn = one();
+        let mut pd = one();
+        for _ in 0..mag {
+            pn = univariate::mul(&pn, &bn);
+            pd = univariate::mul(&pd, &bd);
+        }
+        if e < 0 {
+            if pn.iter().all(Zero::is_zero) {
+                return None;
+            }
+            return Some((pd, pn));
+        }
+        return Some((pn, pd));
+    }
+    None
+}
+
+/// Checks whether `integrand` has a non-integrable interior pole strictly
+/// inside `(lo, hi)` (where `lo < hi`, possibly infinite).
+pub(super) fn has_interior_singularity(
+    graph: &Graph,
+    integrand: NodeId,
+    symbol: SymbolId,
+    lo: f64,
+    hi: f64,
+) -> Option<InteriorPole> {
+    if !(lo < hi) {
+        return None;
+    }
+    let tol = 1e-11;
+    let in_open = |r: f64| -> bool {
+        let left_ok = if lo.is_infinite() {
+            true
+        } else {
+            r > lo + tol
+        };
+        let right_ok = if hi.is_infinite() {
+            true
+        } else {
+            r < hi - tol
+        };
+        left_ok && right_ok
+    };
+
+    if let Some((mut nq, mut dq)) = univariate_rational_in(graph, integrand, symbol) {
+        while nq.last().is_some_and(Zero::is_zero) {
+            nq.pop();
+        }
+        while dq.last().is_some_and(Zero::is_zero) {
+            dq.pop();
+        }
+        if dq.len() >= 2 {
+            let g = univariate::gcd(&nq, &dq);
+            let nq = univariate::divrem(&nq, &g).map_or(nq, |(q, _)| q);
+            let dq = univariate::divrem(&dq, &g).map_or(dq, |(q, _)| q);
+            let sqf = univariate::square_free(&dq);
+            let mut found_pole = false;
+            let mut all_even = true;
+            let mut sign_pos: Option<bool> = None;
+            for (factor, mult) in sqf {
+                let roots = real_roots_in_open(&factor, lo, hi, tol);
+                if !roots.is_empty() {
+                    found_pole = true;
+                    if mult % 2 != 0 {
+                        all_even = false;
+                    } else {
+                        for r in roots {
+                            let eps = 1e-5 * r.abs().max(1.0);
+                            let nv = eval_qpoly(&nq, r);
+                            let dv = eval_qpoly(&dq, r + eps);
+                            if dv != 0.0 && nv != 0.0 {
+                                let pos = (nv / dv) > 0.0;
+                                match sign_pos {
+                                    | None => sign_pos = Some(pos),
+                                    | Some(prev) if prev != pos => all_even = false,
+                                    | _ => {},
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if found_pole {
+                return Some(if all_even {
+                    match sign_pos {
+                        | Some(true) => InteriorPole::EvenPositive,
+                        | Some(false) => InteriorPole::EvenNegative,
+                        | None => InteriorPole::Indeterminate,
+                    }
+                } else {
+                    InteriorPole::Indeterminate
+                });
+            }
+            return None;
+        }
+    }
+
+    // Fallback for non-rational denominators (e.g. `1/(x - pi)` or `1/(x - a)`).
+    let mut stack = vec![integrand];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if graph.op(n) == core::POW
+            && let &[base, exp] = graph.children(n)
+            && graph.depends_on(graph.find(base), symbol)
+            && graph.eval(exp, &Env::numeric(0.0)).is_some_and(|e| e < 0.0)
+        {
+            if let Some((a, b)) = linear_coeffs_f64(graph, base, symbol)
+                && a.abs() > 1e-15
+            {
+                let root = -b / a;
+                if in_open(root) {
+                    let e = graph.eval(exp, &Env::numeric(0.0)).unwrap_or(-1.0);
+                    let is_even = (e - e.round()).abs() < 1e-12 && (e.round() as i64) % 2 == 0;
+                    if is_even {
+                        let mut env = Env::numeric(0.0);
+                        env.bind(symbol, root + 1e-5);
+                        if let Some(v) = graph.eval(integrand, &env)
+                            && v.is_finite()
+                        {
+                            return Some(if v > 0.0 {
+                                InteriorPole::EvenPositive
+                            } else {
+                                InteriorPole::EvenNegative
+                            });
+                        }
+                    }
+                    return Some(InteriorPole::Indeterminate);
+                }
+            }
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    None
+}
+
+fn eval_qpoly(
+    p: &[BigRational],
+    x: f64,
+) -> f64 {
+    let mut acc = 0.0;
+    for c in p.iter().rev() {
+        acc = acc * x + c.to_f64().unwrap_or(0.0);
+    }
+    acc
+}
+
+fn real_roots_in_open(
+    p: &[BigRational],
+    lo: f64,
+    hi: f64,
+    tol: f64,
+) -> Vec<f64> {
+    let in_open = |r: f64| -> bool {
+        let left_ok = if lo.is_infinite() {
+            true
+        } else {
+            r > lo + tol
+        };
+        let right_ok = if hi.is_infinite() {
+            true
+        } else {
+            r < hi - tol
+        };
+        left_ok && right_ok
+    };
+    let deg = p.len().saturating_sub(1);
+    if deg == 1 {
+        let c0 = p[0].to_f64().unwrap_or(0.0);
+        let c1 = p[1].to_f64().unwrap_or(0.0);
+        if c1.abs() > 1e-15 {
+            let r = -c0 / c1;
+            return if in_open(r) {
+                vec![r]
+            } else {
+                vec![]
+            };
+        }
+        return vec![];
+    }
+    if deg == 2 {
+        let c = p[0].to_f64().unwrap_or(0.0);
+        let b = p[1].to_f64().unwrap_or(0.0);
+        let a = p[2].to_f64().unwrap_or(0.0);
+        let disc = b * b - 4.0 * a * c;
+        if disc < 0.0 || a.abs() <= 1e-15 {
+            return vec![];
+        }
+        let s = disc.sqrt();
+        let mut out = Vec::new();
+        for r in [(-b - s) / (2.0 * a), (-b + s) / (2.0 * a)] {
+            if in_open(r) && !out.iter().any(|&x: &f64| (x - r).abs() < 1e-10) {
+                out.push(r);
+            }
+        }
+        return out;
+    }
+    // Degree >= 3: sample on bounded interval [a, b] for sign changes.
+    let lead = p.last().and_then(ToPrimitive::to_f64).unwrap_or(1.0).abs();
+    if lead <= 1e-15 {
+        return vec![];
+    }
+    let bound = 1.0
+        + p.iter()
+            .take(deg)
+            .filter_map(ToPrimitive::to_f64)
+            .map(|v| v.abs() / lead)
+            .fold(0.0_f64, f64::max);
+    let a = if lo.is_infinite() {
+        -bound
+    } else {
+        lo.max(-bound)
+    };
+    let b = if hi.is_infinite() {
+        bound
+    } else {
+        hi.min(bound)
+    };
+    if !(a < b) {
+        return vec![];
+    }
+    let steps = 128;
+    let h = (b - a) / f64::from(steps);
+    let mut roots = Vec::new();
+    let mut prev_x = a;
+    let mut prev_v = eval_qpoly(p, prev_x);
+    for i in 1..=steps {
+        let cur_x = a + h * f64::from(i);
+        let cur_v = eval_qpoly(p, cur_x);
+        if prev_v * cur_v <= 0.0 {
+            let (mut l, mut r, mut fl) = (prev_x, cur_x, prev_v);
+            for _ in 0..50 {
+                let m = 0.5 * (l + r);
+                let fm = eval_qpoly(p, m);
+                if fl * fm <= 0.0 {
+                    r = m;
+                } else {
+                    l = m;
+                    fl = fm;
+                }
+            }
+            let root = 0.5 * (l + r);
+            if in_open(root) && !roots.iter().any(|&x: &f64| (x - root).abs() < 1e-9) {
+                roots.push(root);
+            }
+        }
+        prev_x = cur_x;
+        prev_v = cur_v;
+    }
+    roots
+}
+
+fn linear_coeffs_f64(
+    graph: &Graph,
+    expr: NodeId,
+    symbol: SymbolId,
+) -> Option<(f64, f64)> {
+    let mut env0 = Env::numeric(0.0);
+    env0.bind(symbol, 0.0);
+    let b = graph.eval(expr, &env0)?;
+    let mut env1 = Env::numeric(0.0);
+    env1.bind(symbol, 1.0);
+    let v1 = graph.eval(expr, &env1)?;
+    let mut env2 = Env::numeric(0.0);
+    env2.bind(symbol, -1.0);
+    let v2 = graph.eval(expr, &env2)?;
+    let a = 0.5 * (v1 - v2);
+    if (a + b - v1).abs() < 1e-10 && (-a + b - v2).abs() < 1e-10 {
+        Some((a, b))
+    } else {
+        None
+    }
+}
+
+fn has_singular_at_point(
+    graph: &Graph,
+    expr: NodeId,
+    var: NodeId,
+    point: NodeId,
+) -> bool {
+    let Some(val) = graph.eval(point, &Env::numeric(0.0)) else {
+        return false;
+    };
+    let Some(symbol) = graph.symbol_of(var) else {
+        return false;
+    };
+    let mut env = Env::numeric(0.0);
+    env.bind(symbol, val);
+    let mut stack = vec![expr];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let op = graph.op(n);
+        let children = graph.children(n);
+        if op == core::POW
+            && let &[base, exp] = children
+            && graph.eval(exp, &env).is_some_and(|e| e < 0.0)
+            && graph.eval(base, &env).is_some_and(|b| b.abs() < 1e-12)
+        {
+            return true;
+        }
+        let name = graph.ops().get(op).name.as_ref();
+        match (name, children) {
+            | ("tan" | "sec", &[arg])
+                if graph.eval(arg, &env).is_some_and(|a| a.cos().abs() < 1e-12) =>
+            {
+                return true;
+            },
+            | ("cot" | "csc", &[arg])
+                if graph.eval(arg, &env).is_some_and(|a| a.sin().abs() < 1e-12) =>
+            {
+                return true;
+            },
+            | ("ln" | "log", &[arg]) if graph.eval(arg, &env).is_some_and(|a| a.abs() < 1e-12) => {
+                return true;
+            },
+            | _ => {},
+        }
+        stack.extend_from_slice(children);
+    }
+    false
+}
+
+/// Simplifies `abs(u)^n` for real `u` on `(lo, hi)` and splits the interval
+/// at zeros of any remaining `abs(g)` subterms.
+fn simplify_abs_powers(
+    graph: &mut Graph,
+    expr: NodeId,
+    abs_op: OpId,
+) -> NodeId {
+    let mut replacements = Vec::new();
+    let mut stack = vec![expr];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if graph.op(n) == core::POW
+            && let &[base, exp] = graph.children(n)
+            && graph.op(base) == abs_op
+            && let &[u] = graph.children(base)
+            && let Some(k) = graph.number_of(exp).and_then(Number::to_i64)
+            && k >= 2
+        {
+            let replacement = if k % 2 == 0 {
+                let k_node = graph.int(k);
+                graph.node(core::POW, &[u, k_node])
+            } else {
+                let even = graph.int(k - 1);
+                let u_even = graph.node(core::POW, &[u, even]);
+                graph.node(core::MUL, &[u_even, base])
+            };
+            replacements.push((n, replacement));
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    let mut out = expr;
+    for (old, new) in replacements {
+        out = graph.replace_subterm(out, old, new);
+    }
+    out
+}
+
+fn split_abs_integrand(
+    cx: &mut Cx<'_>,
+    defint_op: OpId,
+    integrand: NodeId,
+    var: NodeId,
+    lower: NodeId,
+    upper: NodeId,
+    lo: f64,
+    hi: f64,
+) -> Option<NodeId> {
+    let abs_op = cx.graph.ops().lookup("abs")?;
+    let simplified = simplify_abs_powers(cx.graph, integrand, abs_op);
+    let symbol = cx.graph.symbol_of(var)?;
+    let mut abs_args = Vec::new();
+    let mut stack = vec![simplified];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if cx.graph.op(n) == abs_op
+            && let &[arg] = cx.graph.children(n)
+            && cx.graph.depends_on(cx.graph.find(arg), symbol)
+        {
+            abs_args.push((n, arg));
+        }
+        stack.extend_from_slice(cx.graph.children(n));
+    }
+    if abs_args.is_empty() {
+        return (simplified != integrand)
+            .then(|| cx.graph.node(defint_op, &[simplified, var, lower, upper]));
+    }
+
+    let sin_op = cx.graph.ops().lookup("sin");
+    let cos_op = cx.graph.ops().lookup("cos");
+    let pi_op = cx.graph.ops().lookup("pi");
+    let mut split_points: Vec<(NodeId, f64)> = Vec::new();
+    let tol = 1e-11;
+
+    for &(_, arg) in &abs_args {
+        if let Some((numer, denom)) = rational_function_in(cx.graph, arg, var) {
+            let mut gens = Gens::default();
+            let gx = gens.index(cx.graph, var);
+            if let Some(frac) = ratio(cx.graph, &mut gens, arg, Limits::default())
+                && gens.len() == 1
+                && frac.denom.degree_in(gx) == 0
+            {
+                let as_q = |p: &Poly| -> Option<QPoly> {
+                    let mut q: QPoly = p
+                        .univariate_in(gx)?
+                        .iter()
+                        .map(Number::to_rational)
+                        .collect::<Option<_>>()?;
+                    while q.last().is_some_and(Zero::is_zero) {
+                        q.pop();
+                    }
+                    Some(q)
+                };
+                if let Some(pq) = as_q(&frac.numer) {
+                    let (_, factors) = univariate::factor(&pq);
+                    for (fac, _) in factors {
+                        if fac.len() == 2 {
+                            let r = BigRational::new(-fac[0].clone(), fac[1].clone());
+                            if let Some(rf) = r.to_f64()
+                                && rf > lo + tol
+                                && rf < hi - tol
+                            {
+                                let r_node = cx.graph.num(Number::rat(r));
+                                split_points.push((r_node, rf));
+                            }
+                        } else if fac.len() == 3 {
+                            let c = BigRational::from_integer(fac[0].clone());
+                            let b = BigRational::from_integer(fac[1].clone());
+                            let a = BigRational::from_integer(fac[2].clone());
+                            let disc =
+                                &b * &b - BigRational::from_integer(BigInt::from(4)) * &a * &c;
+                            if !disc.is_negative() {
+                                let two_a = BigRational::from_integer(BigInt::from(2)) * &a;
+                                let d_node = cx.graph.num(Number::rat(disc.clone()));
+                                let half = cx.graph.num(Number::fraction(1, 2)?);
+                                let sqrt_d = cx.graph.node(core::POW, &[d_node, half]);
+                                let neg_b = cx.graph.num(Number::rat(-b.clone()));
+                                let inv_2a = cx.graph.num(Number::rat(two_a.recip()));
+                                for sign in [-1_i64, 1] {
+                                    let s_node = cx.graph.int(sign);
+                                    let signed = cx.graph.node(core::MUL, &[s_node, sqrt_d]);
+                                    let num = cx.graph.node(core::ADD, &[neg_b, signed]);
+                                    let root_node = cx.graph.node(core::MUL, &[num, inv_2a]);
+                                    if let Some(rf) = cx.graph.eval(root_node, &Env::numeric(0.0))
+                                        && rf > lo + tol
+                                        && rf < hi - tol
+                                    {
+                                        split_points.push((root_node, rf));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = (numer, denom);
+        } else if (Some(cx.graph.op(arg)) == sin_op || Some(cx.graph.op(arg)) == cos_op)
+            && let &[inner] = cx.graph.children(arg)
+            && let Some((a, b)) = linear_coeffs_f64(cx.graph, inner, symbol)
+            && a.abs() > 1e-12
+            && let Some(pi_op) = pi_op
+        {
+            let is_sin = Some(cx.graph.op(arg)) == sin_op;
+            let pi = std::f64::consts::PI;
+            let offset = if is_sin { 0.0 } else { 0.5 * pi };
+            let t_lo = (a * lo + b - offset) / pi;
+            let t_hi = (a * hi + b - offset) / pi;
+            let (k_min, k_max) = (t_lo.min(t_hi).ceil() as i64, t_lo.max(t_hi).floor() as i64);
+            if k_max - k_min <= 32 {
+                // Recover exact `a` and `b` nodes for `inner = a*x + b`.
+                let zero = cx.graph.int(0);
+                let b_node = cx.graph.substitute(inner, var, zero);
+                let one = cx.graph.int(1);
+                let at_one = cx.graph.substitute(inner, var, one);
+                let minus_one = cx.graph.int(-1);
+                let neg_b = cx.graph.node(core::MUL, &[minus_one, b_node]);
+                let a_node = cx.graph.node(core::ADD, &[at_one, neg_b]);
+                let pi_node = cx.graph.node(pi_op, &[]);
+                for k in k_min..=k_max {
+                    let rf = (f64::from(i32::try_from(k).ok()?) * pi + offset - b) / a;
+                    if rf > lo + tol && rf < hi - tol {
+                        let mult = if is_sin {
+                            cx.graph.int(k)
+                        } else {
+                            cx.graph.num(Number::fraction(2 * k + 1, 2)?)
+                        };
+                        let k_pi = cx.graph.node(core::MUL, &[mult, pi_node]);
+                        let num = cx.graph.node(core::ADD, &[k_pi, neg_b]);
+                        let inv_a = cx.graph.node(core::POW, &[a_node, minus_one]);
+                        let z_node = cx.graph.node(core::MUL, &[num, inv_a]);
+                        split_points.push((z_node, rf));
+                    }
+                }
+            }
+        }
+    }
+
+    split_points.sort_by(|a, b| a.1.total_cmp(&b.1));
+    split_points.dedup_by(|a, b| (a.1 - b.1).abs() < 1e-9);
+
+    let mut bounds = Vec::with_capacity(split_points.len() + 2);
+    bounds.push((lower, lo));
+    bounds.extend(split_points);
+    bounds.push((upper, hi));
+
+    let mut pieces = Vec::with_capacity(bounds.len() - 1);
+    let minus_one = cx.graph.int(-1);
+    for w in bounds.windows(2) {
+        let ((b_lo, v_lo), (b_hi, v_hi)) = (w[0], w[1]);
+        let mid = 0.5 * (v_lo + v_hi);
+        let mut env = Env::numeric(0.0);
+        env.bind(symbol, mid);
+        let mut piece = simplified;
+        for &(abs_node, arg) in &abs_args {
+            let val = cx.graph.eval(arg, &env)?;
+            let repl = if val >= 0.0 {
+                arg
+            } else {
+                cx.graph.node(core::MUL, &[minus_one, arg])
+            };
+            piece = cx.graph.replace_subterm(piece, abs_node, repl);
+        }
+        pieces.push(cx.graph.node(defint_op, &[piece, var, b_lo, b_hi]));
+    }
+    Some(cx.graph.node(core::ADD, &pieces))
+}
+
+/// Wraps `ln(u)` in `primitive` as `ln(abs(u))` when `u` is real and not known
+/// to be positive on `(lo, hi)`.
+fn wrap_real_logs(
+    graph: &mut Graph,
+    primitive: NodeId,
+    var: NodeId,
+    lo: f64,
+    hi: f64,
+) -> NodeId {
+    let (Some(ln_op), Some(abs_op)) = (graph.ops().lookup("ln"), graph.ops().lookup("abs")) else {
+        return primitive;
+    };
+    let Some(symbol) = graph.symbol_of(var) else {
+        return primitive;
+    };
+    let mid = if lo.is_finite() && hi.is_finite() {
+        0.5 * (lo + hi)
+    } else if lo.is_finite() {
+        lo + 1.0
+    } else if hi.is_finite() {
+        hi - 1.0
+    } else {
+        0.5
+    };
+    let mut env = Env::numeric(0.0);
+    env.bind(symbol, mid);
+    let mut logs = Vec::new();
+    let mut stack = vec![primitive];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        if graph.op(n) == ln_op
+            && let Some(&u) = graph.children(n).first()
+            && graph.op(u) != abs_op
+            && !graph.facts(u).has(crate::graph::Facts::POSITIVE)
+            && graph.eval(u, &env).is_some_and(|v| v < 0.0)
+        {
+            logs.push((n, u));
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    let mut out = primitive;
+    for (n, u) in logs {
+        let a = graph.node(abs_op, &[u]);
+        let repl = graph.node(ln_op, &[a]);
+        out = graph.replace_subterm(out, n, repl);
+    }
+    out
+}
+
+/// Finds interior jump-discontinuity points of `primitive` due to `tan(a*x+b)`
+/// or `cot(a*x+b)` inside `(lo, hi)`.
+fn antiderivative_jump_points(
+    graph: &mut Graph,
+    primitive: NodeId,
+    var: NodeId,
+    lo: f64,
+    hi: f64,
+) -> Vec<(NodeId, f64)> {
+    if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+        return Vec::new();
+    }
+    let Some(symbol) = graph.symbol_of(var) else {
+        return Vec::new();
+    };
+    let tan_op = graph.ops().lookup("tan");
+    let cot_op = graph.ops().lookup("cot");
+    let Some(pi_op) = graph.ops().lookup("pi") else {
+        return Vec::new();
+    };
+    let mut points = Vec::new();
+    let mut stack = vec![primitive];
+    let mut seen = std::collections::HashSet::new();
+    let tol = 1e-11;
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let op = graph.op(n);
+        let is_tan = Some(op) == tan_op;
+        let is_cot = Some(op) == cot_op;
+        if (is_tan || is_cot)
+            && let &[inner] = graph.children(n)
+            && let Some((a, b)) = linear_coeffs_f64(graph, inner, symbol)
+            && a.abs() > 1e-12
+        {
+            let pi = std::f64::consts::PI;
+            let offset = if is_tan { 0.5 * pi } else { 0.0 };
+            let t_lo = (a * lo + b - offset) / pi;
+            let t_hi = (a * hi + b - offset) / pi;
+            let k_min = t_lo.min(t_hi).ceil() as i64;
+            let k_max = t_lo.max(t_hi).floor() as i64;
+            if k_max - k_min <= 32 {
+                let zero = graph.int(0);
+                let b_node = graph.substitute(inner, var, zero);
+                let one = graph.int(1);
+                let at_one = graph.substitute(inner, var, one);
+                let minus_one = graph.int(-1);
+                let neg_b = graph.node(core::MUL, &[minus_one, b_node]);
+                let a_node = graph.node(core::ADD, &[at_one, neg_b]);
+                let pi_node = graph.node(pi_op, &[]);
+                for k in k_min..=k_max {
+                    let Some(kf) = i32::try_from(k).ok() else {
+                        continue;
+                    };
+                    let rf = (f64::from(kf) * pi + offset - b) / a;
+                    if rf > lo + tol && rf < hi - tol {
+                        let mult = if is_tan {
+                            let Some(frac) = Number::fraction(2 * k + 1, 2) else {
+                                continue;
+                            };
+                            graph.num(frac)
+                        } else {
+                            graph.int(k)
+                        };
+                        let k_pi = graph.node(core::MUL, &[mult, pi_node]);
+                        let num = graph.node(core::ADD, &[k_pi, neg_b]);
+                        let inv_a = graph.node(core::POW, &[a_node, minus_one]);
+                        let z_node = graph.node(core::MUL, &[num, inv_a]);
+                        points.push((z_node, rf));
+                    }
+                }
+            }
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    points.sort_by(|a, b| a.1.total_cmp(&b.1));
+    points.dedup_by(|a, b| (a.1 - b.1).abs() < 1e-9);
+    points
+}
+
 /// Symbolic kernel for `defint(f, x, a, b)`: the antiderivative at the
 /// limits, or its limits at infinite ends.
 pub(super) struct Definite {
@@ -2546,9 +3971,90 @@ impl Kernel for Definite {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Outcome {
-        let &[integrand, variable, lower, upper] = cx.graph.children(node) else {
+        let &[integrand, orig_variable, raw_lower, raw_upper] = cx.graph.children(node) else {
             return Outcome::Pass;
         };
+        let oo_op = cx.graph.ops().lookup("oo");
+        let (mut lower, mut upper) = if let Some(oo) = oo_op {
+            (
+                super::normalize_inf_bound(cx.graph, raw_lower, Some(orig_variable), oo),
+                super::normalize_inf_bound(cx.graph, raw_upper, Some(orig_variable), oo),
+            )
+        } else {
+            (raw_lower, raw_upper)
+        };
+        let lo_val = cx.graph.eval(lower, &Env::numeric(0.0));
+        let hi_val = cx.graph.eval(upper, &Env::numeric(0.0));
+        let mut flip_sign = false;
+        if let (Some(lo), Some(hi)) = (lo_val, hi_val)
+            && lo > hi
+        {
+            std::mem::swap(&mut lower, &mut upper);
+            flip_sign = true;
+        }
+        let lo_val = cx.graph.eval(lower, &Env::numeric(0.0));
+        let hi_val = cx.graph.eval(upper, &Env::numeric(0.0));
+
+        // Reject float bounds that sit on a pole of the integrand (#340).
+        if (cx.graph.number_of(lower).is_some_and(|n| !n.is_exact())
+            && has_singular_at_point(cx.graph, integrand, orig_variable, lower))
+            || (cx.graph.number_of(upper).is_some_and(|n| !n.is_exact())
+                && has_singular_at_point(cx.graph, integrand, orig_variable, upper))
+        {
+            return Outcome::Pass;
+        }
+
+        // Check for interior poles before applying Newton-Leibniz (#184).
+        if let (Some(lo), Some(hi), Some(orig_sym)) =
+            (lo_val, hi_val, cx.graph.symbol_of(orig_variable))
+            && let Some(pole) = has_interior_singularity(cx.graph, integrand, orig_sym, lo, hi)
+        {
+            return match (pole, oo_op) {
+                | (InteriorPole::EvenPositive, Some(oo)) => {
+                    let oo_node = cx.graph.node(oo, &[]);
+                    if flip_sign {
+                        let minus_one = cx.graph.int(-1);
+                        Outcome::Equal(cx.graph.node(core::MUL, &[minus_one, oo_node]))
+                    } else {
+                        Outcome::Equal(oo_node)
+                    }
+                },
+                | (InteriorPole::EvenNegative, Some(oo)) => {
+                    let oo_node = cx.graph.node(oo, &[]);
+                    if flip_sign {
+                        Outcome::Equal(oo_node)
+                    } else {
+                        let minus_one = cx.graph.int(-1);
+                        Outcome::Equal(cx.graph.node(core::MUL, &[minus_one, oo_node]))
+                    }
+                },
+                | _ => Outcome::Pass,
+            };
+        }
+
+        // Split `abs(...)` at zeros on finite intervals (#347).
+        if let (Some(lo), Some(hi)) = (lo_val, hi_val)
+            && lo.is_finite()
+            && hi.is_finite()
+            && lo < hi
+            && let Some(split) = split_abs_integrand(
+                cx,
+                self.defint,
+                integrand,
+                orig_variable,
+                lower,
+                upper,
+                lo,
+                hi,
+            )
+        {
+            if flip_sign {
+                let minus_one = cx.graph.int(-1);
+                return Outcome::Equal(cx.graph.node(core::MUL, &[minus_one, split]));
+            }
+            return Outcome::Equal(split);
+        }
+
         // An infinite limit needs a limit, not a substitution.
         let infinite = |graph: &Graph, n: NodeId| {
             graph
@@ -2561,68 +4067,242 @@ impl Kernel for Definite {
         // fresh symbol carries what is known about it (real, and its sign
         // when the interval lies on one side of zero), so that |x| or
         // sqrt(x^2) can be resolved.
-        let (variable, integrand) = match (
-            cx.graph.eval(lower, &Env::numeric(0.0)),
-            cx.graph.eval(upper, &Env::numeric(0.0)),
-        ) {
-            | (Some(lo), Some(hi)) if lo <= hi && cx.graph.symbol_of(variable).is_some() => {
-                // The end points are a null set: the open interval is
-                // what matters to the value of the integral.
-                let mut facts = crate::graph::Facts::REAL;
+        let (local_var, integrand_local, fresh_opt) = if cx.graph.symbol_of(orig_variable).is_some()
+        {
+            let mut facts = crate::graph::Facts::REAL;
+            if let (Some(lo), Some(hi)) = (lo_val, hi_val)
+                && lo <= hi
+            {
                 if lo >= 0.0 && hi > lo {
                     facts = facts | crate::graph::Facts::POSITIVE;
                 }
                 if hi <= 0.0 && hi > lo {
                     facts = facts | crate::graph::Facts::NEGATIVE;
                 }
-                let fresh = cx.graph.interner_mut().fresh_symbol("x");
-                cx.graph.assume(fresh, facts);
-                let local = cx.graph.symbol_node(fresh);
-                let body = best(cx.graph, integrand).unwrap_or(integrand);
-                (local, cx.graph.substitute(body, variable, local))
-            },
-            | _ => (variable, integrand),
+            }
+            let fresh = cx.graph.interner_mut().fresh_symbol("x");
+            cx.graph.assume(fresh, facts);
+            let local = cx.graph.symbol_node(fresh);
+            let body = best(cx.graph, integrand).unwrap_or(integrand);
+            (
+                local,
+                cx.graph.substitute(body, orig_variable, local),
+                Some(local),
+            )
+        } else {
+            (orig_variable, integrand, None)
+        };
+        let wrap_flip = |graph: &mut Graph, val: NodeId| {
+            if flip_sign {
+                let minus_one = graph.int(-1);
+                graph.node(core::MUL, &[minus_one, val])
+            } else {
+                val
+            }
         };
         if let Some(value) =
-            integrate_ext::classical_definite(cx, integrand, variable, lower, upper)
+            integrate_ext::classical_definite(cx, integrand_local, local_var, lower, upper)
         {
-            return Outcome::Equal(value);
+            let value = if let Some(local) = fresh_opt {
+                cx.graph.substitute(value, local, orig_variable)
+            } else {
+                value
+            };
+            return Outcome::Equal(wrap_flip(cx.graph, value));
         }
         // Rational and Fourier-type integrals over the whole line: residues.
         if lower_infinite
             && upper_infinite
-            && let Some(value) = integrate_ext::by_residues(cx, integrand, variable, lower, upper)
+            && let Some(value) =
+                integrate_ext::by_residues(cx, integrand_local, local_var, lower, upper)
         {
-            return Outcome::Equal(value);
+            let value = if let Some(local) = fresh_opt {
+                cx.graph.substitute(value, local, orig_variable)
+            } else {
+                value
+            };
+            return Outcome::Equal(wrap_flip(cx.graph, value));
         }
-        let Some(primitive) = antiderivative(cx, self.functions, integrand, variable) else {
+        let Some(raw_primitive) = antiderivative(cx, self.functions, integrand_local, local_var)
+        else {
             // No antiderivative: residues and classical tables.
-            return integrate_ext::by_residues(cx, integrand, variable, lower, upper)
+            return integrate_ext::by_residues(cx, integrand_local, local_var, lower, upper)
+                .map(|v| {
+                    let v = if let Some(local) = fresh_opt {
+                        cx.graph.substitute(v, local, orig_variable)
+                    } else {
+                        v
+                    };
+                    wrap_flip(cx.graph, v)
+                })
                 .map_or(Outcome::Pass, Outcome::Equal);
         };
-        if !super::risch::has_continuous_real_arguments(cx.graph, primitive, variable) {
+        if !super::risch::has_continuous_real_arguments(cx.graph, raw_primitive, local_var) {
             return Outcome::Pass;
         }
-        let graph = &mut *cx.graph;
-        // An improper integral is the difference of the antiderivative's
-        // limits at the infinite ends.
-        let limit = graph.ops().lookup("limit");
-        let at = |graph: &mut Graph, bound: NodeId, is_infinite: bool| {
-            match (is_infinite, limit) {
-                | (true, Some(limit)) => Some(graph.node(limit, &[primitive, variable, bound])),
-                | (true, None) => None,
-                | (false, _) => Some(graph.substitute(primitive, variable, bound)),
+        // Never apply Newton-Leibniz to a partial antiderivative that still
+        // contains an unresolved `integral(..., var)` subterm.
+        if let Some(integral_op) = cx.graph.ops().lookup("integral") {
+            let mut stack = vec![raw_primitive];
+            while let Some(n) = stack.pop() {
+                if cx.graph.op(n) == integral_op {
+                    return Outcome::Pass;
+                }
+                stack.extend_from_slice(cx.graph.children(n));
+            }
+        }
+        // Always restore the original user variable so internal gensyms never leak (#392).
+        let mut primitive = if let Some(local) = fresh_opt {
+            cx.graph.substitute(raw_primitive, local, orig_variable)
+        } else {
+            raw_primitive
+        };
+        if let (Some(lo), Some(hi)) = (lo_val, hi_val) {
+            primitive = wrap_real_logs(cx.graph, primitive, orig_variable, lo, hi);
+        }
+
+        let limit_op = cx.graph.ops().lookup("limit");
+        let plus_sym = cx.graph.interner_mut().symbol("plus");
+        let minus_sym = cx.graph.interner_mut().symbol("minus");
+        let plus_node = cx.graph.symbol_node(plus_sym);
+        let minus_node = cx.graph.symbol_node(minus_sym);
+
+        let eval_at_bound = |graph: &mut Graph,
+                             bound: NodeId,
+                             is_inf: bool,
+                             dir: Option<NodeId>|
+         -> Option<NodeId> {
+            let needs_limit =
+                is_inf || has_singular_at_point(graph, primitive, orig_variable, bound);
+            if needs_limit {
+                let lim = limit_op?;
+                if is_inf {
+                    Some(graph.node(lim, &[primitive, orig_variable, bound]))
+                } else if let Some(d) = dir {
+                    Some(graph.node(lim, &[primitive, orig_variable, bound, d]))
+                } else {
+                    Some(graph.node(lim, &[primitive, orig_variable, bound]))
+                }
+            } else {
+                Some(graph.substitute(primitive, orig_variable, bound))
             }
         };
-        let (Some(at_upper), Some(at_lower)) = (
-            at(graph, upper, upper_infinite),
-            at(graph, lower, lower_infinite),
-        ) else {
-            return Outcome::Pass;
+
+        let jumps = if let (Some(lo), Some(hi)) = (lo_val, hi_val) {
+            antiderivative_jump_points(cx.graph, primitive, orig_variable, lo, hi)
+        } else {
+            Vec::new()
         };
-        let minus_one = graph.int(-1);
-        let negated = graph.node(core::MUL, &[minus_one, at_lower]);
-        Outcome::Equal(graph.node(core::ADD, &[at_upper, negated]))
+
+        let result = if jumps.is_empty() {
+            let (Some(at_upper), Some(at_lower)) = (
+                eval_at_bound(cx.graph, upper, upper_infinite, Some(minus_node)),
+                eval_at_bound(cx.graph, lower, lower_infinite, Some(plus_node)),
+            ) else {
+                return Outcome::Pass;
+            };
+            let at_upper_s = cx.simplify(at_upper);
+            let at_lower_s = cx.simplify(at_lower);
+            if let Some(oo) = oo_op {
+                let signed_oo = |g: &Graph, n: NodeId| -> Option<bool> {
+                    if g.op(n) == oo {
+                        return Some(true);
+                    }
+                    if g.op(n) == core::MUL
+                        && let &[a, b] = g.children(n)
+                    {
+                        let is_neg1 = |id| g.number_of(id).is_some_and(|v| *v == Number::from(-1));
+                        if (is_neg1(a) && g.op(b) == oo) || (is_neg1(b) && g.op(a) == oo) {
+                            return Some(false);
+                        }
+                    }
+                    None
+                };
+                let is_finite_node = |g: &Graph, n: NodeId| -> bool {
+                    let mut stack = vec![n];
+                    while let Some(cur) = stack.pop() {
+                        if g.op(cur) == oo || Some(g.op(cur)) == limit_op {
+                            return false;
+                        }
+                        stack.extend_from_slice(g.children(cur));
+                    }
+                    g.eval(n, &Env::numeric(0.0)).is_some_and(f64::is_finite)
+                };
+                let make_oo = |g: &mut Graph, pos: bool| -> NodeId {
+                    let oo_node = g.node(oo, &[]);
+                    if pos {
+                        oo_node
+                    } else {
+                        let minus_one = g.int(-1);
+                        g.node(core::MUL, &[minus_one, oo_node])
+                    }
+                };
+                match (
+                    signed_oo(cx.graph, at_upper_s),
+                    signed_oo(cx.graph, at_lower_s),
+                ) {
+                    | (Some(pos_u), Some(pos_l)) if pos_u != pos_l => {
+                        let oo_node = make_oo(cx.graph, pos_u);
+                        return Outcome::Equal(wrap_flip(cx.graph, oo_node));
+                    },
+                    | (Some(pos_u), None) if is_finite_node(cx.graph, at_lower_s) => {
+                        let oo_node = make_oo(cx.graph, pos_u);
+                        return Outcome::Equal(wrap_flip(cx.graph, oo_node));
+                    },
+                    | (None, Some(pos_l)) if is_finite_node(cx.graph, at_upper_s) => {
+                        let oo_node = make_oo(cx.graph, !pos_l);
+                        return Outcome::Equal(wrap_flip(cx.graph, oo_node));
+                    },
+                    | _ => {},
+                }
+            }
+            let minus_one = cx.graph.int(-1);
+            let negated = cx.graph.node(core::MUL, &[minus_one, at_lower]);
+            cx.graph.node(core::ADD, &[at_upper, negated])
+        } else {
+            let mut pts = Vec::with_capacity(jumps.len() + 2);
+            pts.push((lower, lower_infinite, false));
+            for (j, _) in jumps {
+                pts.push((j, false, true));
+            }
+            pts.push((upper, upper_infinite, false));
+            let mut sum_terms = Vec::with_capacity(pts.len() - 1);
+            let minus_one = cx.graph.int(-1);
+            for w in pts.windows(2) {
+                let (b_lo, inf_lo, is_jump_lo) = w[0];
+                let (b_hi, inf_hi, is_jump_hi) = w[1];
+                let at_lo = if is_jump_lo {
+                    let lim = match limit_op {
+                        | Some(l) => l,
+                        | None => return Outcome::Pass,
+                    };
+                    cx.graph
+                        .node(lim, &[primitive, orig_variable, b_lo, plus_node])
+                } else {
+                    match eval_at_bound(cx.graph, b_lo, inf_lo, Some(plus_node)) {
+                        | Some(v) => v,
+                        | None => return Outcome::Pass,
+                    }
+                };
+                let at_hi = if is_jump_hi {
+                    let lim = match limit_op {
+                        | Some(l) => l,
+                        | None => return Outcome::Pass,
+                    };
+                    cx.graph
+                        .node(lim, &[primitive, orig_variable, b_hi, minus_node])
+                } else {
+                    match eval_at_bound(cx.graph, b_hi, inf_hi, Some(minus_node)) {
+                        | Some(v) => v,
+                        | None => return Outcome::Pass,
+                    }
+                };
+                let neg_lo = cx.graph.node(core::MUL, &[minus_one, at_lo]);
+                sum_terms.push(cx.graph.node(core::ADD, &[at_hi, neg_lo]));
+            }
+            cx.graph.node(core::ADD, &sum_terms)
+        };
+        Outcome::Equal(wrap_flip(cx.graph, result))
     }
 }
 
@@ -2874,17 +4554,25 @@ impl Kernel for Quadrature {
             }
         }
         let tolerance = cx.env.tolerance.max(1e-13);
-        let Some(compiled) = compile_nested(graph, self.defint, term, &inputs, tolerance, 0) else {
-            return Outcome::Pass;
+        let (value, error) = if let Some(compiled) =
+            compile_nested(graph, self.defint, term, &inputs, tolerance, 0)
+        {
+            let f = |t: f64| {
+                let mut args = values.clone();
+                if let Some(slot) = args.first_mut() {
+                    *slot = t;
+                }
+                compiled(&args)
+            };
+            robust_quadrature(f, a, b, tolerance, 4_000)
+        } else {
+            let f = |t: f64| {
+                let mut env = cx.env.clone();
+                env.bind(x, t);
+                graph.eval(term, &env).unwrap_or(f64::NAN)
+            };
+            robust_quadrature(f, a, b, tolerance, 4_000)
         };
-        let f = |t: f64| {
-            let mut args = values.clone();
-            if let Some(slot) = args.first_mut() {
-                *slot = t;
-            }
-            compiled(&args)
-        };
-        let (value, error) = robust_quadrature(f, a, b, tolerance, 4_000);
         if value.is_finite() && error.is_finite() {
             Outcome::Approx(Ball {
                 mid: value,

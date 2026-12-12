@@ -754,12 +754,13 @@ impl Expander<'_, '_> {
     ) -> Series {
         let s = self.normalise(s.clone());
         let mut out = Vec::new();
-        let mut val = s.valuation;
+        let orig_val = s.valuation;
+        let mut out_val = orig_val - 1;
         for (i, &c) in s.coefficients.iter().enumerate() {
-            let p = val + i64::try_from(i).unwrap_or(0);
+            let p = orig_val + i64::try_from(i).unwrap_or(0);
             if p == 0 {
                 if i == 0 {
-                    val += 1;
+                    out_val = 0;
                     continue;
                 }
                 out.push(self.zero());
@@ -768,7 +769,7 @@ impl Expander<'_, '_> {
             }
         }
         Series {
-            valuation: val - 1,
+            valuation: out_val,
             coefficients: out,
         }
     }

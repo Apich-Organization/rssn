@@ -27,7 +27,7 @@ compute_bincode(x, config = NULL, session = NULL)
 
 compute_all_bincode(requests, config = NULL, session = NULL)
 
-eval_term(term, ...)
+eval_term(.term, ...)
 
 dimension(x, config = NULL, session = NULL)
 
@@ -47,7 +47,7 @@ is_answer(x)
   \item{errors}{What to do with a request that failed: \code{"raise"} raises
     the first failure, \code{"collect"} puts the condition in its place and
     \code{"ignore"} puts \code{NULL} there.}
-  \item{term}{A \code{rssn_term}.}
+  \item{.term}{A \code{rssn_term}.}
   \item{...}{Named numbers binding the free symbols, such as \code{x = 0.5}.}
   \item{text, value, error, reduced, iterations, dimension, diagnostic_codes}{
     The fields of an answer.}

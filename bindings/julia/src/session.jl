@@ -78,6 +78,11 @@ end
 
 Base.isopen(session::Session) = session.ptr != C_NULL
 
+@inline function _require_open(session::Session)
+    session.ptr == C_NULL && throw(RssnError(Int32(1), "this Session has been closed"))
+    return session.ptr
+end
+
 """
     Session(f::Function)
 
@@ -109,7 +114,8 @@ struct Term
     handle::UInt32
 end
 
-Base.show(io::IO, term::Term) = print(io, "Term(", repr(text(term)), ")")
+Base.show(io::IO, term::Term) =
+    print(io, "Term(", isopen(term.session) ? repr(text(term)) : "closed", ")")
 
 function Base.:(==)(left::Term, right::Term)
     return left.session === right.session && left.handle == right.handle
@@ -124,16 +130,16 @@ handle(term::Term) = term.handle
 
 The term as infix text, parseable by [`parse_term`](@ref).
 """
-text(term::Term) = take_string(term_to_string(term.session.ptr, term.handle))
+text(term::Term) = take_string(term_to_string(_require_open(term.session), term.handle))
 
 """The term as LaTeX math."""
-latex(term::Term) = take_string(term_to_latex(term.session.ptr, term.handle))
+latex(term::Term) = take_string(term_to_latex(_require_open(term.session), term.handle))
 
 """The term as Typst math."""
-typst(term::Term) = take_string(term_to_typst(term.session.ptr, term.handle))
+typst(term::Term) = take_string(term_to_typst(_require_open(term.session), term.handle))
 
 """The term as a multi-line Unicode drawing."""
-pretty(term::Term) = take_string(term_to_pretty(term.session.ptr, term.handle))
+pretty(term::Term) = take_string(term_to_pretty(_require_open(term.session), term.handle))
 
 """
     value(term) -> Union{Float64, Nothing}
@@ -141,8 +147,9 @@ pretty(term::Term) = take_string(term_to_pretty(term.session.ptr, term.handle))
 The value of a literal number, or `nothing` for a symbolic term.
 """
 function value(term::Term)
+    ptr = _require_open(term.session)
     out = Ref{Cdouble}(0.0)
-    code = term_to_f64(term.session.ptr, term.handle, out)
+    code = term_to_f64(ptr, term.handle, out)
     code == 0 && return out[]
     code == 9 && return nothing    # RSSN_STATUS_NO_VALUE
     throw(RssnError(Int32(code), last_error()))
@@ -155,8 +162,9 @@ A dense `f64` extraction of a list term, reshaped to its extents. A scalar
 term gives a zero-dimensional array.
 """
 function tensor(term::Term)
+    ptr = _require_open(term.session)
     out = Ref{CTensor}()
-    _check(term_tensor(term.session.ptr, term.handle, out))
+    _check(term_tensor(ptr, term.handle, out))
     raw = out[]
     shape = [Int(unsafe_load(raw.shape, index)) for index in 1:Int(raw.rank)]
     data = [unsafe_load(raw.data, index) for index in 1:Int(raw.len)]
@@ -192,12 +200,13 @@ Base.Float64(term::Term) = to_float(term)
 
 """The symbol `name`."""
 sym(session::Session, name::AbstractString) =
-    _wrap(session, term_sym(session.ptr, name), Int32(4))
+    _wrap(session, term_sym(_require_open(session), name), Int32(4))
 
 """An exact integer."""
 function integer(session::Session, x::Integer)
+    ptr = _require_open(session)
     if typemin(Int64) <= x <= typemax(Int64)
-        return _wrap(session, term_int(session.ptr, x), Int32(13))
+        return _wrap(session, term_int(ptr, x), Int32(13))
     end
     exact = value(session, x)
     try
@@ -209,10 +218,11 @@ end
 
 """A floating point number."""
 number(session::Session, value::Real) =
-    _wrap(session, term_float(session.ptr, value), Int32(13))
+    _wrap(session, term_float(_require_open(session), value), Int32(13))
 
 """The exact fraction `numerator / denominator`."""
 function rational(session::Session, numerator::Integer, denominator::Integer = 1)
+    ptr = _require_open(session)
     iszero(denominator) && throw(RssnError(Int32(13), "zero denominator"))
     if !(typemin(Int64) <= numerator <= typemax(Int64) && typemin(Int64) <= denominator <= typemax(Int64))
         exact = call_value(session, "divide", numerator, denominator)
@@ -222,7 +232,7 @@ function rational(session::Session, numerator::Integer, denominator::Integer = 1
             close(exact)
         end
     end
-    handle = term_rational(session.ptr, numerator, denominator)
+    handle = term_rational(ptr, numerator, denominator)
     handle == NO_TERM && throw(RssnError(Int32(13), last_error()))
     return Term(session, handle)
 end
@@ -233,7 +243,7 @@ end
 Parse infix text such as `"diff(sin(x)^2, x)"`.
 """
 function parse_term(session::Session, source::AbstractString)
-    handle = term_parse(session.ptr, source)
+    handle = term_parse(_require_open(session), source)
     handle == NO_TERM && throw(RssnError(Int32(3), last_error()))
     return Term(session, handle)
 end
@@ -271,8 +281,9 @@ end
 Apply the operator `op` to `args`, as an unevaluated request.
 """
 function apply(session::Session, op::AbstractString, args...)
+    ptr = _require_open(session)
     handles = UInt32[term(session, value).handle for value in args]
-    handle = term_apply(session.ptr, op, handles)
+    handle = term_apply(ptr, op, handles)
     handle == NO_TERM && throw(RssnError(Int32(4), last_error()))
     return Term(session, handle)
 end
@@ -416,7 +427,7 @@ compute(session::Session, request, config::Union{Config, Nothing} = nothing) =
 Parse and reduce `source` with the default symbolic configuration.
 """
 function simplify(session::Session, source::AbstractString)
-    handle = simplify(session.ptr, source)
+    handle = simplify(_require_open(session), source)
     handle == NO_TERM && throw(RssnError(Int32(3), last_error()))
     return compute(Term(session, handle))
 end
@@ -433,6 +444,7 @@ first failure, `:collect` puts the [`RssnError`](@ref) in its place, and
 function compute_all(session::Session, requests;
                      config::Union{Config, Nothing} = nothing,
                      errors::Symbol = :raise)
+    ptr = _require_open(session)
     errors in (:raise, :collect, :ignore) ||
         throw(ArgumentError("errors must be :raise, :collect, or :ignore"))
     terms = Term[term(session, request) for request in requests]
@@ -447,9 +459,9 @@ function compute_all(session::Session, requests;
     first_error = nothing
     try
         if metadata === nothing
-            _check(compute_all(session.ptr, handles, config_ptr, answers, statuses))
+            _check(compute_all(ptr, handles, config_ptr, answers, statuses))
         else
-            _check(compute_all_with_metadata(symbol, session.ptr, handles, config_ptr,
+            _check(compute_all_with_metadata(symbol, ptr, handles, config_ptr,
                                              answers, statuses, metadata))
         end
         batch_error = last_error()
@@ -480,17 +492,19 @@ end
 
 """The compute record (`RssnComputeRecord`) as a JSON string."""
 function compute_json(term::Term, config::Union{Config, Nothing} = nothing)
+    ptr = _require_open(term.session)
     out = Ref{Ptr{UInt8}}(C_NULL)
-    _check(compute_json(term.session.ptr, term.handle,
+    _check(compute_json(ptr, term.handle,
                         config === nothing ? C_NULL : config.ptr, out))
     return take_string(out[])
 end
 
 """The compute record in the deterministic `bincode-next` wire format."""
 function compute_bincode(term::Term, config::Union{Config, Nothing} = nothing)
+    ptr = _require_open(term.session)
     out = Ref{Ptr{UInt8}}(C_NULL)
     length = Ref{Csize_t}(0)
-    _check(compute_bincode(term.session.ptr, term.handle,
+    _check(compute_bincode(ptr, term.handle,
                            config === nothing ? C_NULL : config.ptr, out, length))
     return take_bytes(out[], length[])
 end
@@ -498,10 +512,11 @@ end
 """The batch record (`RssnComputeBatchRecord`) in the `bincode-next` format."""
 function compute_all_bincode(session::Session, requests,
                              config::Union{Config, Nothing} = nothing)
+    ptr = _require_open(session)
     handles = UInt32[term(session, request).handle for request in requests]
     out = Ref{Ptr{UInt8}}(C_NULL)
     length = Ref{Csize_t}(0)
-    _check(compute_all_bincode(session.ptr, handles,
+    _check(compute_all_bincode(ptr, handles,
                                config === nothing ? C_NULL : config.ptr, out, length))
     return take_bytes(out[], length[])
 end
@@ -531,29 +546,32 @@ end
 
 function eval_term(term::Term,
                    bindings::AbstractDict{<:AbstractString, <:Real})
+    ptr = _require_open(term.session)
     names = String[String(name) for name in keys(bindings)]
     values = Float64[Float64(bindings[name]) for name in keys(bindings)]
     out = Ref{Cdouble}(0.0)
-    _check(term_eval(term.session.ptr, term.handle, names, values, out))
+    _check(term_eval(ptr, term.handle, names, values, out))
     return out[]
 end
 
 function eval_term(term::Term,
                    bindings::AbstractDict{<:AbstractString, <:Number})
+    ptr = _require_open(term.session)
     names = String[String(name) for name in keys(bindings)]
     re_values = Float64[Float64(real(bindings[name])) for name in keys(bindings)]
     im_values = Float64[Float64(imag(bindings[name])) for name in keys(bindings)]
     out_re = Ref{Cdouble}(0.0)
     out_im = Ref{Cdouble}(0.0)
-    _check(term_eval_complex(term.session.ptr, term.handle, names, re_values, im_values, out_re, out_im))
+    _check(term_eval_complex(ptr, term.handle, names, re_values, im_values, out_re, out_im))
     return ComplexF64(out_re[], out_im[])
 end
 
 """Simultaneously substitute `from => to` pairs in `term` in one DAG-memoized pass."""
 function substitute(term::Term, pairs::Pair{Term, Term}...)
+    ptr = _require_open(term.session)
     from_handles = UInt32[p.first.handle for p in pairs]
     to_handles = UInt32[p.second.handle for p in pairs]
-    h = term_substitute(term.session.ptr, term.handle, from_handles, to_handles)
+    h = term_substitute(ptr, term.handle, from_handles, to_handles)
     h == 0 && error(last_error())
     return Term(term.session, h)
 end
@@ -569,8 +587,9 @@ mutable struct CompiledTerm
 end
 
 function compile_term(term::Term, vars::AbstractVector{<:AbstractString})
+    session_ptr = _require_open(term.session)
     var_names = String[String(v) for v in vars]
-    ptr = term_compile(term.session.ptr, term.handle, var_names)
+    ptr = term_compile(session_ptr, term.handle, var_names)
     ptr == C_NULL && error(last_error())
     return CompiledTerm(ptr, length(var_names))
 end
@@ -591,8 +610,9 @@ rur(polys, vars; session = nothing) = _apply("rur", (polys, vars), session)
 
 """The inferred dimension of a term as text (`""` when none)."""
 function dimension(term::Term, config::Union{Config, Nothing} = nothing)
+    ptr = _require_open(term.session)
     out = Ref{Ptr{UInt8}}(C_NULL)
-    _check(dimension(term.session.ptr, term.handle,
+    _check(dimension(ptr, term.handle,
                      config === nothing ? C_NULL : config.ptr, out))
     return take_string(out[])
 end

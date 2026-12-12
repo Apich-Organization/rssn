@@ -47,6 +47,26 @@ function _artifact_candidates()
     return candidates
 end
 
+function _package_version()
+    toml_path = normpath(joinpath(@__DIR__, "..", "Project.toml"))
+    isfile(toml_path) || return nothing
+    for line in eachline(toml_path)
+        m = match(r"^\s*version\s*=\s*\"([^\"]+)\"", line)
+        m !== nothing && return String(m.captures[1])
+    end
+    return nothing
+end
+
+function _check_library_version(handle::Ptr{Cvoid}, path::AbstractString)
+    ver_sym = Libdl.dlsym_e(handle, :rssn_version)
+    ver_sym == C_NULL && return
+    loaded = unsafe_string(ccall(ver_sym, Ptr{UInt8}, ()))
+    expected = _package_version()
+    if expected !== nothing && loaded != expected
+        @warn "Loaded RSSN shared library version $(repr(loaded)) from $(repr(path)) differs from Project.toml version $(repr(expected))"
+    end
+end
+
 function _candidate_paths()
     explicit = get(ENV, "RSSN_LIB", "")
     isempty(explicit) || return [_library_location(explicit)]
@@ -54,6 +74,7 @@ function _candidate_paths()
     here = @__DIR__
     root = normpath(joinpath(here, "..", "..", ".."))
     paths = [joinpath(here, "..", "lib", libname())]
+    append!(paths, _artifact_candidates())
     if here == joinpath(root, "bindings", "julia", "src") && isfile(joinpath(root, "rssn.h"))
         push!(paths, joinpath(root, libname()))
         if isfile(joinpath(root, "MODULE.bazel"))
@@ -68,7 +89,6 @@ function _candidate_paths()
             push!(paths, joinpath(root, directory, profile, libname()))
         end
     end
-    append!(paths, _artifact_candidates())
     filter!(isfile, paths)
     push!(paths, libname())
     return paths
@@ -78,8 +98,9 @@ end
     libpath() -> String
 
 The path or platform loader name of the bound RSSN shared library. On first
-use, resolves `RSSN_LIB`, the package or extracted distribution, a source
-checkout's build directories, then the platform loader path.
+use, resolves `RSSN_LIB`, the package `lib/` directory, the declared
+`Artifacts.toml` binary, a source checkout's build directories, then the
+platform loader path.
 """
 function libpath()
     lock(_LIB_LOCK) do
@@ -93,6 +114,7 @@ function libpath()
                     isempty(requested) || error("the library at $(repr(path)) does not expose the RSSN C ABI")
                     continue
                 end
+                _check_library_version(handle, path)
                 _HANDLE[] = handle
                 _LIB[] = path
                 break
@@ -121,6 +143,9 @@ function set_library!(path::AbstractString)
         if handle != C_NULL && Libdl.dlsym_e(handle, :rssn_version) == C_NULL
             Libdl.dlclose(handle)
             error("the library at $(repr(resolved)) does not expose the RSSN C ABI")
+        end
+        if handle != C_NULL
+            _check_library_version(handle, resolved)
         end
         if _HANDLE[] != C_NULL
             Libdl.dlclose(_HANDLE[])
@@ -386,15 +411,15 @@ compute_json(ptr::Ptr{Cvoid}, term::UInt32, config::Ptr{Cvoid}, out::Base.RefVal
     ccall(_sym(:rssn_compute_json), Cint,
           (Ptr{Cvoid}, UInt32, Ptr{Cvoid}, Ptr{Ptr{UInt8}}), ptr, term, config, out)
 compute_bincode(ptr::Ptr{Cvoid}, term::UInt32, config::Ptr{Cvoid},
-                out::Base.RefValue{Ptr{UInt8}}, length::Base.RefValue{Csize_t}) =
+                out::Base.RefValue{Ptr{UInt8}}, out_len::Base.RefValue{Csize_t}) =
     ccall(_sym(:rssn_compute_bincode), Cint,
           (Ptr{Cvoid}, UInt32, Ptr{Cvoid}, Ptr{Ptr{UInt8}}, Ptr{Csize_t}),
-          ptr, term, config, out, length)
+          ptr, term, config, out, out_len)
 compute_all_bincode(ptr::Ptr{Cvoid}, terms::Vector{UInt32}, config::Ptr{Cvoid},
-                    out::Base.RefValue{Ptr{UInt8}}, length::Base.RefValue{Csize_t}) =
+                    out::Base.RefValue{Ptr{UInt8}}, out_len::Base.RefValue{Csize_t}) =
     ccall(_sym(:rssn_compute_all_bincode), Cint,
           (Ptr{Cvoid}, Ptr{UInt32}, Csize_t, Ptr{Cvoid}, Ptr{Ptr{UInt8}}, Ptr{Csize_t}),
-          ptr, Base.pointer(terms), length(terms), config, out, length)
+          ptr, Base.pointer(terms), length(terms), config, out, out_len)
 simplify(ptr::Ptr{Cvoid}, source::AbstractString) =
     ccall(_sym(:rssn_simplify), UInt32, (Ptr{Cvoid}, Cstring), ptr, source)
 dimension(ptr::Ptr{Cvoid}, term::UInt32, config::Ptr{Cvoid}, out::Base.RefValue{Ptr{UInt8}}) =

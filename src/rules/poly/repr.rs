@@ -221,6 +221,34 @@ impl Poly {
         self.terms.is_empty()
     }
 
+    /// Converts finite exact/small-dyadic float coefficients (such as `2.0` or
+    /// `0.5`) to exact rationals, returning `Err(v)` for the first float `v`
+    /// that cannot be represented as a small-denominator exact rational.
+    pub(crate) fn normalize_exact_floats(&self) -> Result<Self, f64> {
+        let mut terms = BTreeMap::new();
+        for (mono, coeff) in &self.terms {
+            let normalized = match coeff {
+                | Number::Int(_) | Number::Rat(_) => coeff.clone(),
+                | Number::Float(v) => {
+                    if !v.is_finite() {
+                        return Err(*v);
+                    }
+                    let Some(r) = num_rational::BigRational::from_float(*v) else {
+                        return Err(*v);
+                    };
+                    if *r.denom() > num_bigint::BigInt::from(1024) {
+                        return Err(*v);
+                    }
+                    Number::rat(r)
+                },
+            };
+            if !normalized.is_zero() {
+                terms.insert(mono.clone(), normalized);
+            }
+        }
+        Ok(Self { terms })
+    }
+
     /// Number of terms.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -485,7 +513,10 @@ impl Poly {
         let mut scratch = Vec::new();
         let mut tmp_mono = Vec::new();
 
-        #[allow(clippy::too_many_arguments)]
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "recursive multinomial expansion threads accumulator state without extra allocation"
+        )]
         fn expand_rec(
             idx: usize,
             rem: u32,

@@ -65,6 +65,8 @@ value_cell <- function(value) {
 print.rssn_value <- function(x, ...) {
     if (x$cell == 0L) {
         cat("<rssn value> released\n")
+    } else if (is.null(x$session$ptr)) {
+        cat("<rssn value> closed session\n")
     } else {
         cat("<rssn value> ", value_kind(x), ": ", value_text(x), "\n", sep = "")
     }
@@ -73,29 +75,49 @@ print.rssn_value <- function(x, ...) {
 
 #' @export
 format.rssn_value <- function(x, ...) {
-    if (x$cell == 0L) "released" else value_text(x)
+    if (x$cell == 0L) {
+        "released"
+    } else if (is.null(x$session$ptr)) {
+        "closed session"
+    } else {
+        value_text(x)
+    }
 }
 
 #' @export
 as.character.rssn_value <- function(x, ...) format(x)
 
 #' @export
-as.numeric.rssn_value <- function(x, ...) value_float(x)
+as.double.rssn_value <- function(x, ...) value_float(x)
 
 #' @export
-length.rssn_value <- function(x) value_len(x)
+as.numeric.rssn_value <- as.double.rssn_value
+
+#' @export
+length.rssn_value <- function(x) {
+    tryCatch(
+        value_len(x),
+        rssn_error = function(condition) {
+            if (identical(condition$status_name, "no_value")) return(1L)
+            stop(condition)
+        }
+    )
+}
 
 .rssn_value_at <- function(session, cell, index) {
-    .rssn_value(session, .Call(C_rssn_value_at, session$ptr, cell, index - 1L))
+    .rssn_value(session, .Call(C_rssn_value_at, .rssn_session_ptr(session), cell, index - 1L))
 }
 
 .rssn_value_field_name <- function(session, cell, index) {
-    .Call(C_rssn_value_field_name, session$ptr, cell, index - 1L)
+    .Call(C_rssn_value_field_name, .rssn_session_ptr(session), cell, index - 1L)
 }
 
 #' @export
 `[[.rssn_value` <- function(x, index) {
-    if (is.character(index) && value_kind(x) == "record") {
+    if (is.character(index)) {
+        if (value_kind(x) != "record") {
+            stop("a record field name requires a record", call. = FALSE)
+        }
         if (length(index) != 1L || is.na(index)) {
             stop("a record field name must be a single string", call. = FALSE)
         }
@@ -108,9 +130,12 @@ length.rssn_value <- function(x) value_len(x)
         }
         stop(sprintf("no record field named %s", sQuote(index)), call. = FALSE)
     }
+    if (!is.numeric(index) || length(index) != 1L || is.na(index) || index != trunc(index)) {
+        stop("subscript must be a single integer", call. = FALSE)
+    }
     index <- as.integer(index)
     length <- value_len(x)
-    if (index < 1L || index > length) stop("subscript out of bounds")
+    if (index < 1L || index > length) stop("subscript out of bounds", call. = FALSE)
     .rssn_value_at(x$session, value_cell(x), index)
 }
 
@@ -135,7 +160,7 @@ close.rssn_value <- function(con, ...) {
 #' @return One of [VALUE_KINDS]: `"float"`, `"tensor"`, `"opaque"`, ...
 #' @export
 value_kind <- function(value) {
-    code <- .Call(C_rssn_value_kind, value$session$ptr, value_cell(value))
+    code <- .Call(C_rssn_value_kind, .rssn_session_ptr(value$session), value_cell(value))
     if (code < length(VALUE_KINDS)) VALUE_KINDS[[code + 1L]] else paste0("kind", code)
 }
 
@@ -144,7 +169,7 @@ value_kind <- function(value) {
 #' @return A number.
 #' @export
 value_float <- function(value) {
-    .Call(C_rssn_value_to_f64, value$session$ptr, value_cell(value))
+    .Call(C_rssn_value_to_f64, .rssn_session_ptr(value$session), value_cell(value))
 }
 
 #' The text of a string or symbol value, or any value's display form
@@ -152,7 +177,14 @@ value_float <- function(value) {
 #' @return A string.
 #' @export
 value_text <- function(value) {
-    .Call(C_rssn_value_to_text, value$session$ptr, value_cell(value))
+    session_ptr <- .rssn_session_ptr(value$session)
+    cell <- value_cell(value)
+    code <- .Call(C_rssn_value_kind, session_ptr, cell)
+    if (code < length(VALUE_KINDS) && VALUE_KINDS[[code + 1L]] == "term") {
+        return(.Call(C_rssn_term_to_string, session_ptr,
+                     .Call(C_rssn_value_to_term, session_ptr, cell)))
+    }
+    .Call(C_rssn_value_to_text, session_ptr, cell)
 }
 
 #' The number of elements of a list, tensor or record value
@@ -160,7 +192,7 @@ value_text <- function(value) {
 #' @return An integer.
 #' @export
 value_len <- function(value) {
-    .Call(C_rssn_value_len, value$session$ptr, value_cell(value))
+    .Call(C_rssn_value_len, .rssn_session_ptr(value$session), value_cell(value))
 }
 
 #' The value in its `serde` JSON form, decoded
@@ -168,7 +200,7 @@ value_len <- function(value) {
 #' @return A list, vector or scalar.
 #' @export
 value_json <- function(value) {
-    json_decode(.Call(C_rssn_value_json, value$session$ptr, value_cell(value)))
+    json_decode(.Call(C_rssn_value_json, .rssn_session_ptr(value$session), value_cell(value)))
 }
 
 #' The value as a term, when it has a graph form
@@ -176,7 +208,8 @@ value_json <- function(value) {
 #' @return A `rssn_term`.
 #' @export
 value_term <- function(value) {
-    .rssn_term(value$session, .Call(C_rssn_value_to_term, value$session$ptr, value_cell(value)))
+    .rssn_term(value$session,
+               .Call(C_rssn_value_to_term, .rssn_session_ptr(value$session), value_cell(value)))
 }
 
 #' A dense extraction of a tensor value
@@ -186,11 +219,46 @@ value_term <- function(value) {
 #' describes.
 #'
 #' @param value A `rssn_value`.
-#' @return A numeric array.
+#' @return An array.
 #' @export
 value_tensor <- function(value) {
-    raw <- .Call(C_rssn_value_to_tensor, value$session$ptr, value_cell(value))
-    .rssn_array(raw$data, raw$dim)
+    session_ptr <- .rssn_session_ptr(value$session)
+    cell <- value_cell(value)
+    tryCatch({
+        raw <- .Call(C_rssn_value_to_tensor, session_ptr, cell)
+        .rssn_array(raw$data, raw$dim)
+    }, rssn_error = function(condition) {
+        if (value_kind(value) != "tensor") stop(condition)
+        info <- value_json(value)
+        shape <- unlist(info$tensor$shape, use.names = FALSE)
+        n <- value_len(value)
+        if (is.null(shape)) shape <- n
+        if (n == 0L) {
+            elem <- tolower(as.character(info$tensor$elem %||% ""))
+            empty <- switch(elem,
+                bool = logical(),
+                string = character(),
+                complex = complex(),
+                numeric()
+            )
+            return(.rssn_array(empty, shape))
+        }
+        elements <- lapply(seq_len(n), function(index) {
+            child <- value[[index]]
+            on.exit(close(child))
+            .rssn_value_to_r(child)
+        })
+        if (all(vapply(elements, function(e) is.logical(e) && length(e) == 1L, logical(1)))) {
+            return(.rssn_array(unlist(elements, use.names = FALSE), shape))
+        }
+        if (all(vapply(elements, function(e) is.character(e) && length(e) == 1L, logical(1)))) {
+            return(.rssn_array(unlist(elements, use.names = FALSE), shape))
+        }
+        if (all(vapply(elements, function(e) is.complex(e) && length(e) == 1L, logical(1)))) {
+            return(.rssn_array(unlist(elements, use.names = FALSE), shape))
+        }
+        stop(condition)
+    })
 }
 
 #' A dense extraction of a term's list value
@@ -225,7 +293,7 @@ tensor <- function(x) {
 #' @export
 value_count <- function(session = NULL) {
     session <- session %||% default_session()
-    .Call(C_rssn_value_count, session$ptr)
+    .Call(C_rssn_value_count, .rssn_session_ptr(session))
 }
 
 # ---------------------------------------------------------------------------
@@ -279,12 +347,13 @@ value_tensor_cells <- function(values, shape, session = NULL, exemplar = NULL) {
     if (length(values) && !is.null(exemplar)) stop("an element exemplar requires an empty tensor")
     arguments <- if (is.null(exemplar)) values else list(exemplar)
     session <- session %||% .rssn_argument_session(arguments)
+    session_ptr <- .rssn_session_ptr(session)
     extents <- as.integer(shape)
     cell <- .rssn_with_cells(arguments, session, function(cells) {
         if (is.null(exemplar)) {
-            .Call(C_rssn_value_new_tensor_cells, session$ptr, cells, extents, 0L)
+            .Call(C_rssn_value_new_tensor_cells, session_ptr, cells, extents, 0L)
         } else {
-            .Call(C_rssn_value_new_tensor_cells, session$ptr, integer(), extents, cells[[1L]])
+            .Call(C_rssn_value_new_tensor_cells, session_ptr, integer(), extents, cells[[1L]])
         }
     })
     .rssn_value(session, cell)
@@ -299,7 +368,7 @@ value_tensor_cells <- function(values, shape, session = NULL, exemplar = NULL) {
 value_with_coherent_dimension <- function(value, dimension) {
     json <- charToRaw(enc2utf8(json_encode(dimension)))
     .rssn_value(value$session, .Call(C_rssn_value_with_coherent_dimension,
-                                    value$session$ptr, value_cell(value), json))
+                                    .rssn_session_ptr(value$session), value_cell(value), json))
 }
 
 #' Construct an exact integer from signed decimal digits
@@ -313,7 +382,7 @@ value_integer_decimal <- function(digits, session = NULL) {
         stop("provide one character string of signed decimal digits")
     }
     session <- session %||% default_session()
-    .rssn_value(session, .Call(C_rssn_value_new_int_decimal, session$ptr, digits))
+    .rssn_value(session, .Call(C_rssn_value_new_int_decimal, .rssn_session_ptr(session), digits))
 }
 
 #' @rdname value_new
@@ -321,9 +390,10 @@ value_integer_decimal <- function(digits, session = NULL) {
 value_of <- value_new
 
 .rssn_owned_cell <- function(x, session) {
+    session_ptr <- .rssn_session_ptr(session)
     cell <- .rssn_cell(x, session)
     if (inherits(x, c("rssn_value", "rssn_callback"))) {
-        return(.Call(C_rssn_value_clone, session$ptr, cell))
+        return(.Call(C_rssn_value_clone, session_ptr, cell))
     }
     cell
 }
@@ -331,10 +401,11 @@ value_of <- value_new
 # Keep existing values and callbacks alive. Release every temporary created
 # from a host object, including when conversion of a later argument fails.
 .rssn_with_cells <- function(arguments, session, consume, kinds = rep("auto", length(arguments))) {
+    session_ptr <- .rssn_session_ptr(session)
     cells <- integer(length(arguments))
     owned <- logical(length(arguments))
     on.exit({
-        for (cell in cells[owned & cells != 0L]) .Call(C_rssn_value_free, session$ptr, cell)
+        for (cell in cells[owned & cells != 0L]) .Call(C_rssn_value_free, session_ptr, cell)
     })
     for (index in seq_along(arguments)) {
         argument <- arguments[[index]]
@@ -345,26 +416,27 @@ value_of <- value_new
 }
 
 .rssn_cell <- function(x, session, numeric = "auto") {
+    session_ptr <- .rssn_session_ptr(session)
     if (inherits(x, "rssn_value")) {
-        if (!identical(x$session$ptr, session$ptr)) {
+        if (!identical(.rssn_session_ptr(x$session), session_ptr)) {
             stop("the value belongs to another session")
         }
         return(value_cell(x))
     }
     if (inherits(x, "rssn_term")) {
-        if (!identical(.rssn_session_of(x)$ptr, session$ptr)) {
+        if (!identical(.rssn_session_ptr(.rssn_session_of(x)), session_ptr)) {
             stop("the term belongs to another session")
         }
-        return(.Call(C_rssn_value_new_term, session$ptr, handle(x)))
+        return(.Call(C_rssn_value_new_term, session_ptr, handle(x)))
     }
     if (inherits(x, "rssn_callback")) {
-        if (!identical(x$session$ptr, session$ptr)) {
+        if (!identical(.rssn_session_ptr(x$session), session_ptr)) {
             stop("the callback belongs to another session")
         }
         return(callback_cell(x))
     }
     if (inherits(x, "rssn_integer_decimal")) {
-        return(.Call(C_rssn_value_new_int_decimal, session$ptr, as.character(x)))
+        return(.Call(C_rssn_value_new_int_decimal, session_ptr, as.character(x)))
     }
     if (is.function(x)) {
         stop("a function is a value only as an operator argument: pass it to call_value()")
@@ -372,26 +444,26 @@ value_of <- value_new
     if (is.logical(x)) {
         if (length(x) == 1L) {
             if (is.na(x)) stop("NA has no value form")
-            return(.Call(C_rssn_value_new_bool, session$ptr, x))
+            return(.Call(C_rssn_value_new_bool, session_ptr, x))
         }
         return(.rssn_cell_list(x, session))
     }
     if (is.numeric(x)) {
-        if (!is.null(dim(x))) return(.rssn_cell_tensor(x, session))
+        if (!is.null(dim(x)) || identical(numeric, "tensor")) return(.rssn_cell_tensor(x, session))
         if (length(x) == 1L) return(.rssn_cell_number(x, session, numeric))
         if (is.double(x) && !anyNA(x)) return(.rssn_cell_tensor(x, session))
         return(.rssn_cell_list(x, session))
     }
     if (is.complex(x)) {
         if (length(x) == 1L) {
-            return(.Call(C_rssn_value_new_complex, session$ptr, Re(x), Im(x)))
+            return(.Call(C_rssn_value_new_complex, session_ptr, Re(x), Im(x)))
         }
         return(.rssn_cell_list(x, session))
     }
     if (is.character(x)) {
         if (length(x) == 1L) {
             if (is.na(x)) stop("NA has no value form")
-            return(.Call(C_rssn_value_new_text, session$ptr, x))
+            return(.Call(C_rssn_value_new_text, session_ptr, x))
         }
         return(.rssn_cell_list(x, session))
     }
@@ -400,7 +472,7 @@ value_of <- value_new
         if (!is.null(names) && any(nzchar(names))) {
             if (any(!nzchar(names))) stop("a record needs a name for every field")
             return(.rssn_with_cells(x, session, function(cells) {
-                .Call(C_rssn_value_new_record, session$ptr, names, cells)
+                .Call(C_rssn_value_new_record, session_ptr, names, cells)
             }))
         }
         return(.rssn_cell_list(x, session))
@@ -416,29 +488,32 @@ value_of <- value_new
 # `.rssn_value_call()` uses when an operator's parameter turns out to be the
 # other kind.
 .rssn_cell_number <- function(x, session, numeric = "auto") {
+    session_ptr <- .rssn_session_ptr(session)
     if (is.na(x)) stop("NA has no value form")
     if (identical(numeric, "int")) {
         if (x != round(x)) stop("the operator wants an integer and this is not one")
-        return(.Call(C_rssn_value_new_int, session$ptr, as.numeric(x)))
+        return(.Call(C_rssn_value_new_int, session_ptr, as.numeric(x)))
     }
     if (identical(numeric, "float")) {
-        return(.Call(C_rssn_value_new_float, session$ptr, as.numeric(x)))
+        return(.Call(C_rssn_value_new_float, session_ptr, as.numeric(x)))
     }
     if (is.integer(x)) {
-        return(.Call(C_rssn_value_new_int, session$ptr, as.numeric(x)))
+        return(.Call(C_rssn_value_new_int, session_ptr, as.numeric(x)))
     }
-    .Call(C_rssn_value_new_float, session$ptr, as.numeric(x))
+    .Call(C_rssn_value_new_float, session_ptr, as.numeric(x))
 }
 
 .rssn_cell_list <- function(x, session) {
-    .rssn_with_cells(x, session, function(cells) .Call(C_rssn_value_new_list, session$ptr, cells))
+    session_ptr <- .rssn_session_ptr(session)
+    .rssn_with_cells(x, session, function(cells) .Call(C_rssn_value_new_list, session_ptr, cells))
 }
 
 .rssn_cell_tensor <- function(x, session) {
+    session_ptr <- .rssn_session_ptr(session)
     extents <- dim(x) %||% length(x)
     rank <- length(extents)
     data <- if (rank == 1L) as.numeric(x) else as.numeric(aperm(x, rev(seq_len(rank))))
-    .Call(C_rssn_value_new_tensor, session$ptr, data, as.integer(extents))
+    .Call(C_rssn_value_new_tensor, session_ptr, data, as.integer(extents))
 }
 
 # ---------------------------------------------------------------------------
@@ -584,8 +659,9 @@ call_key <- function(key, ..., session = NULL) {
     }
     arguments <- list(...)
     session <- session %||% .rssn_argument_session(arguments)
+    session_ptr <- .rssn_session_ptr(session)
     cell <- .rssn_with_cells(arguments, session, function(cells) {
-        .Call(C_rssn_value_call_key, session$ptr, rule_set, name, as.raw(hash), cells)
+        .Call(C_rssn_value_call_key, session_ptr, rule_set, name, as.raw(hash), cells)
     })
     .rssn_value(session, cell)
 }
@@ -622,12 +698,19 @@ call_key <- function(key, ..., session = NULL) {
 .rssn_flip_kind <- function(message, kinds) {
     match <- regmatches(
         message,
-        regexec("argument ([0-9]+) has type [A-Za-z0-9_<>]+, expected (Int|Float)", message)
+        regexec("argument ([0-9]+) has type [A-Za-z0-9_<>, ]+, expected (Int|Float|Tensor<[^>]+>)", message)
     )[[1L]]
     if (length(match) < 3L) return(NULL)
     index <- as.integer(match[[2L]]) + 1L
     if (index < 1L || index > length(kinds)) return(NULL)
-    wanted <- if (match[[3L]] == "Int") "int" else "float"
+    expected <- match[[3L]]
+    wanted <- if (expected == "Int") {
+        "int"
+    } else if (expected == "Float") {
+        "float"
+    } else {
+        "tensor"
+    }
     if (identical(kinds[[index]], wanted)) return(NULL)
     kinds[[index]] <- wanted
     kinds
@@ -635,9 +718,10 @@ call_key <- function(key, ..., session = NULL) {
 
 # One attempt: the callbacks registered, the other arguments converted, one call.
 .rssn_value_call_once <- function(op, arguments, session, kinds) {
+    session_ptr <- .rssn_session_ptr(session)
     positions <- which(vapply(arguments, is.function, logical(1)))
     invoke <- function(args) {
-        .rssn_with_cells(args, session, function(cells) .Call(C_rssn_value_call, session$ptr, op, cells), kinds)
+        .rssn_with_cells(args, session, function(cells) .Call(C_rssn_value_call, session_ptr, op, cells), kinds)
     }
     if (length(positions) == 0L) return(invoke(arguments))
     options <- lapply(positions, function(position) {

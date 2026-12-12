@@ -623,12 +623,17 @@ pub fn anova_one_way(groups: &[&[f64]]) -> Result<TestResult, StatsExtError> {
 fn ks_asymptotic_p_value(
     d: f64,
     n_eff: f64,
+    stephens_correction: bool,
 ) -> f64 {
     if d <= 0.0 {
         return 1.0;
     }
     let en = n_eff.sqrt();
-    let lambda = (en + 0.12 + 0.11 / en) * d;
+    let lambda = if stephens_correction {
+        (en + 0.12 + 0.11 / en) * d
+    } else {
+        en * d
+    };
     // The alternating survival series converges slowly as lambda -> 0.
     // Use its Jacobi-theta transform for the lower tail instead.
     if lambda < 1.18 {
@@ -689,7 +694,7 @@ pub fn ks_test_one_sample(
     }
     Ok(TestResult {
         statistic: d_max,
-        p_value: ks_asymptotic_p_value(d_max, n),
+        p_value: ks_asymptotic_p_value(d_max, n, true),
         df: None,
     })
 }
@@ -732,7 +737,7 @@ pub fn ks_test_two_sample(
     let n_eff = (n1 as f64 * n2 as f64) / (n1 as f64 + n2 as f64);
     Ok(TestResult {
         statistic: d_max,
-        p_value: ks_asymptotic_p_value(d_max, n_eff),
+        p_value: ks_asymptotic_p_value(d_max, n_eff, false),
         df: None,
     })
 }
@@ -2020,5 +2025,13 @@ mod tests {
         let bad = |_: &[f64]| Ok(f64::NAN);
         assert!(bootstrap(&[1.0], 1, &bad, &mut || 0.0).is_err());
         assert!(jackknife(&[1.0, 2.0], &bad).is_err());
+    }
+
+    #[test]
+    fn ks_test_two_sample_uses_plain_asymptotic_lambda() -> Result<(), StatsExtError> {
+        let res = ks_test_two_sample(&[1.2, 2.3, 3.1, 4.5, 5.0], &[2.0, 3.5, 4.0, 6.0, 7.5])?;
+        assert!((res.statistic - 0.4).abs() < 1e-12);
+        assert!((res.p_value - 0.818_621_174).abs() < 1e-6);
+        Ok(())
     }
 }

@@ -23,8 +23,12 @@ use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::One;
+use num_traits::Signed;
 use num_traits::ToPrimitive;
 use num_traits::Zero;
+
+use super::SummationCertificate;
+use super::SummationObstructionReason;
 
 use crate::graph::Cx;
 use crate::graph::Env;
@@ -330,7 +334,7 @@ fn gosper(
     let (mut qk, mut rk, mut pk): (QPoly, QPoly, QPoly) =
         (a, shift(&b, -1), vec![BigRational::one()]);
     // Gosper form: remove common factors of q(k) and r(k + j), j ≥ 1.
-    while let Some((j, g)) = shift_factor(&qk, &rk) {
+    while let Some((j, g)) = shift_factor_exact(&qk, &rk) {
         qk = univariate::divrem(&qk, &g)?.0;
         rk = univariate::divrem(&rk, &shift(&g, -j))?.0;
         for i in 1..j {
@@ -426,6 +430,422 @@ fn shift_factor(
         }
     }
     None
+}
+
+fn interpolate_q(
+    xs: &[BigRational],
+    ys: &[BigRational],
+) -> QPoly {
+    let mut c = ys.to_vec();
+    for j in 1..xs.len() {
+        for i in (j..xs.len()).rev() {
+            let step = &xs[i] - &xs[i - j];
+            c[i] = (&c[i] - &c[i - 1]) / step;
+        }
+    }
+    let Some(last) = c.last() else {
+        return Vec::new();
+    };
+    let mut p = vec![last.clone()];
+    for i in (0..xs.len().saturating_sub(1)).rev() {
+        let factor = vec![-xs[i].clone(), BigRational::one()];
+        p = univariate::add(&univariate::mul(&p, &factor), std::slice::from_ref(&c[i]));
+    }
+    trim(p)
+}
+
+/// Finds all non-negative integer shifts `h >= 0` where `gcd(a(k), b(k + h))`
+/// is non-constant, using the resultant `Res_k(a(k), b(k + h))`.
+fn shift_roots_ge(
+    a: &[BigRational],
+    b: &[BigRational],
+    min_h: i64,
+) -> Option<Vec<i64>> {
+    let a = trim(a.to_vec());
+    let b = trim(b.to_vec());
+    if a.len() < 2 || b.len() < 2 {
+        return Some(Vec::new());
+    }
+    let deg_a = a.len() - 1;
+    let deg_b = b.len() - 1;
+    let count = deg_a.checked_mul(deg_b)?.checked_add(1)?;
+    let mut xs = Vec::with_capacity(count);
+    let mut ys = Vec::with_capacity(count);
+    let mut roots = Vec::new();
+    for idx in 0..count {
+        let h = min_h.checked_add(i64::try_from(idx).ok()?)?;
+        let val = univariate::resultant(&a, &shift(&b, h))?;
+        if val.is_zero() {
+            roots.push(h);
+        }
+        xs.push(q(h));
+        ys.push(val);
+    }
+    let res_poly = interpolate_q(&xs, &ys);
+    if !res_poly.is_empty() {
+        for root in univariate::rational_roots(&res_poly) {
+            if root.is_integer()
+                && let Some(h) = root.to_integer().to_i64()
+                && h >= min_h
+            {
+                roots.push(h);
+            }
+        }
+    }
+    roots.sort_unstable();
+    roots.dedup();
+    Some(roots)
+}
+
+fn shift_factor_exact(
+    qk: &[BigRational],
+    rk: &[BigRational],
+) -> Option<(i64, QPoly)> {
+    if let Some(found) = shift_factor(qk, rk) {
+        return Some(found);
+    }
+    let roots = shift_roots_ge(qk, rk, MAX_SHIFT + 1)?;
+    for j in roots {
+        let g = univariate::gcd(qk, &shift(rk, j));
+        if g.len() > 1 {
+            return Some((j, g));
+        }
+    }
+    None
+}
+
+/// Normalizes a rational ratio `num(k) / den(k)` into a Gosper triple
+/// `(a, b, c)` over `Q[k]` such that `num(k)/den(k) = (a(k)/b(k)) * (c(k+1)/c(k))`
+/// and `gcd(a(k), b(k + h)) = 1` for all integers `h >= 0`.
+#[must_use]
+pub fn normalize_gosper_triple(
+    num: &[BigRational],
+    den: &[BigRational],
+) -> Option<(QPoly, QPoly, QPoly)> {
+    let mut a = trim(num.to_vec());
+    let mut b = trim(den.to_vec());
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    let mut c = vec![BigRational::one()];
+    let g0 = univariate::gcd(&a, &b);
+    if g0.len() > 1 {
+        a = univariate::divrem(&a, &g0)?.0;
+        b = univariate::divrem(&b, &g0)?.0;
+    }
+    loop {
+        let roots = shift_roots_ge(&a, &b, 1)?;
+        let Some((h, g)) = roots.into_iter().find_map(|h| {
+            let g = univariate::gcd(&a, &shift(&b, h));
+            (g.len() > 1).then_some((h, g))
+        }) else {
+            break;
+        };
+        a = univariate::divrem(&a, &g)?.0;
+        b = univariate::divrem(&b, &shift(&g, -h))?.0;
+        for i in 1..=h {
+            c = univariate::mul(&c, &shift(&g, -i));
+        }
+    }
+    Some((trim(a), trim(b), trim(c)))
+}
+
+/// Exact upper bound on `deg(x)` for any polynomial solution `x(k)` of
+/// `a(k) * x(k + 1) - b(k - 1) * x(k) = c(k)` with `a, b, c` nonzero.
+/// Returns `None` when no non-negative degree is possible.
+#[must_use]
+pub fn exact_degree_bound(
+    a: &[BigRational],
+    b: &[BigRational],
+    c: &[BigRational],
+) -> Option<usize> {
+    let a = trim(a.to_vec());
+    let b = trim(b.to_vec());
+    let c = trim(c.to_vec());
+    if a.is_empty() || b.is_empty() || c.is_empty() {
+        return None;
+    }
+    let deg_a = a.len() - 1;
+    let deg_b = b.len() - 1;
+    let deg_c = c.len() - 1;
+    let l = deg_a.max(deg_b);
+    let lead_a = &a[deg_a];
+    let lead_b = &b[deg_b];
+    if deg_a != deg_b || lead_a != lead_b {
+        return deg_c.checked_sub(l);
+    }
+    if l == 0 {
+        return Some(deg_c + 1);
+    }
+    let b_prev = shift(&b, -1);
+    let alpha_prev = &a[l - 1];
+    let beta_prev = b_prev.get(l - 1).cloned().unwrap_or_else(BigRational::zero);
+    let mut best = deg_c.checked_add(1).and_then(|v| v.checked_sub(l));
+    let resonance = (beta_prev - alpha_prev) / lead_a;
+    if resonance.is_integer()
+        && !resonance.is_negative()
+        && let Some(r_deg) = resonance.to_integer().to_usize()
+    {
+        best = Some(best.map_or(r_deg, |d0| d0.max(r_deg)));
+    }
+    best
+}
+
+/// Builds the linear system `A * coeff(x) = rhs` for `a(k) x(k+1) - b(k-1) x(k) = c(k)`
+/// with `deg(x) <= degree`.
+fn gosper_linear_system(
+    a: &[BigRational],
+    b: &[BigRational],
+    c: &[BigRational],
+    degree: usize,
+) -> (Vec<Vec<BigRational>>, Vec<BigRational>) {
+    let b_prev = shift(b, -1);
+    let unknowns = degree + 1;
+    let num_rows = (a.len().max(b_prev.len()) + degree).max(c.len());
+    let mut rows = vec![vec![BigRational::zero(); unknowns]; num_rows];
+    let mut rhs = vec![BigRational::zero(); num_rows];
+    for (m, val) in c.iter().enumerate() {
+        rhs[m] = val.clone();
+    }
+    let mut shifted = vec![BigRational::one()];
+    for i in 0..unknowns {
+        if i > 0 {
+            shifted.push(BigRational::zero());
+            for m in (1..=i).rev() {
+                shifted[m] = &shifted[m] + &shifted[m - 1];
+            }
+        }
+        let left = univariate::mul(a, &shifted);
+        for (m, coeff) in left.iter().enumerate() {
+            rows[m][i] += coeff;
+        }
+        for (m, coeff) in b_prev.iter().enumerate() {
+            rows[m + i][i] -= coeff;
+        }
+    }
+    (rows, rhs)
+}
+
+/// Solves `A * x = rhs` over `Q`. Returns `Ok(x)` if consistent, or
+/// `Err(dual_vector)` with `A^T * v = 0` and `rhs . v != 0` if inconsistent.
+fn solve_q_with_dual(
+    mut rows: Vec<Vec<BigRational>>,
+    mut rhs: Vec<BigRational>,
+    unknowns: usize,
+) -> Result<QPoly, Vec<BigRational>> {
+    let m = rows.len();
+    let mut transform = vec![vec![BigRational::zero(); m]; m];
+    for (i, row) in transform.iter_mut().enumerate() {
+        row[i] = BigRational::one();
+    }
+    let mut pivots = Vec::new();
+    let mut rank = 0;
+    for col in 0..unknowns {
+        let Some(p) = (rank..m).find(|&r| !rows[r][col].is_zero()) else {
+            continue;
+        };
+        rows.swap(rank, p);
+        rhs.swap(rank, p);
+        transform.swap(rank, p);
+        for r in 0..m {
+            if r == rank || rows[r][col].is_zero() {
+                continue;
+            }
+            let factor = &rows[r][col] / &rows[rank][col];
+            #[allow(
+                clippy::needless_range_loop,
+                reason = "simultaneous column update across rows[r] and rows[rank]"
+            )]
+            for c in col..unknowns {
+                let delta = &factor * &rows[rank][c];
+                rows[r][c] -= delta;
+            }
+            let rhs_delta = &factor * &rhs[rank];
+            rhs[r] -= rhs_delta;
+            #[allow(
+                clippy::needless_range_loop,
+                reason = "simultaneous row-operation tracking in transform matrix"
+            )]
+            for k in 0..m {
+                let t_delta = &factor * &transform[rank][k];
+                transform[r][k] -= t_delta;
+            }
+        }
+        pivots.push((rank, col));
+        rank += 1;
+        if rank == m {
+            break;
+        }
+    }
+    if let Some(inconsistent_row) = (rank..m).find(|&r| !rhs[r].is_zero()) {
+        return Err(transform[inconsistent_row].clone());
+    }
+    let mut x = vec![BigRational::zero(); unknowns];
+    for &(r, col) in &pivots {
+        x[col] = &rhs[r] / &rows[r][col];
+    }
+    Ok(trim(x))
+}
+
+/// Certifies whether a hypergeometric term with rational shift ratio
+/// `t(k + 1) / t(k) = num(k) / den(k)` over `Q(k)` is Gosper-summable,
+/// returning either `GosperIdentity` or `GosperObstruction`.
+///
+/// # Errors
+/// Returns an error if `num` or `den` is the zero polynomial or normalization fails.
+pub fn gosper_certify_ratio(
+    num: &[BigRational],
+    den: &[BigRational],
+) -> Result<SummationCertificate, String> {
+    let (a, b, c) = normalize_gosper_triple(num, den)
+        .ok_or_else(|| "cannot normalize zero or degenerate hypergeometric ratio".to_owned())?;
+    let Some(degree_bound) = exact_degree_bound(&a, &b, &c) else {
+        return Ok(SummationCertificate::GosperObstruction {
+            a,
+            b,
+            c,
+            degree_bound: None,
+            dual_vector: Vec::new(),
+            reason: SummationObstructionReason::NegativeDegreeBound,
+        });
+    };
+    let (rows, rhs) = gosper_linear_system(&a, &b, &c, degree_bound);
+    match solve_q_with_dual(rows, rhs, degree_bound + 1) {
+        | Ok(x) => Ok(SummationCertificate::GosperIdentity { a, b, c, x }),
+        | Err(dual_vector) => {
+            Ok(SummationCertificate::GosperObstruction {
+                a,
+                b,
+                c,
+                degree_bound: Some(degree_bound),
+                dual_vector,
+                reason: SummationObstructionReason::InconsistentGosperSystem,
+            })
+        },
+    }
+}
+
+/// Runs Gosper's decision procedure on a graph term `t(k)` whose shift ratio
+/// `t(k + 1) / t(k)` lies in `Q(k)`, returning a verified [`SummationCertificate`].
+pub fn certify_gosper(
+    cx: &mut Cx<'_>,
+    t: NodeId,
+    k: NodeId,
+    nonnegative: bool,
+) -> Option<SummationCertificate> {
+    let t = best(cx.graph, t)?;
+    let fresh = cx.graph.interner_mut().fresh_symbol("k");
+    let facts = if nonnegative {
+        crate::graph::Facts::INTEGER | crate::graph::Facts::NONNEGATIVE
+    } else {
+        crate::graph::Facts::INTEGER
+    };
+    cx.graph.assume(fresh, facts);
+    let index = cx.graph.symbol_node(fresh);
+    let local = cx.graph.substitute(t, k, index);
+    let (c_node, a_poly, b_poly) = hypergeometric_ratio(cx, local, index)?;
+    let c_rat = cx.graph.number_of(c_node).and_then(Number::to_rational)?;
+    let num: QPoly = a_poly.into_iter().map(|coeff| coeff * &c_rat).collect();
+    let cert = gosper_certify_ratio(&num, &b_poly).ok()?;
+    cert.verify().ok()?;
+    Some(cert)
+}
+
+pub(super) fn verify_gosper_identity(
+    a: &[BigRational],
+    b: &[BigRational],
+    c: &[BigRational],
+    x: &[BigRational],
+) -> Result<(), String> {
+    let a_trim = trim(a.to_vec());
+    let b_trim = trim(b.to_vec());
+    let c_trim = trim(c.to_vec());
+    if a_trim.is_empty() || b_trim.is_empty() || c_trim.is_empty() {
+        return Err("Gosper triple polynomials must be nonzero".to_owned());
+    }
+    let lhs = univariate::sub(
+        &univariate::mul(&a_trim, &shift(x, 1)),
+        &univariate::mul(&shift(&b_trim, -1), x),
+    );
+    if trim(lhs) != c_trim {
+        return Err("Gosper identity a(k)*x(k+1) - b(k-1)*x(k) == c(k) failed".to_owned());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_gosper_obstruction(
+    a: &[BigRational],
+    b: &[BigRational],
+    c: &[BigRational],
+    degree_bound: Option<usize>,
+    dual_vector: &[BigRational],
+    reason: SummationObstructionReason,
+) -> Result<(), String> {
+    let a_trim = trim(a.to_vec());
+    let b_trim = trim(b.to_vec());
+    let c_trim = trim(c.to_vec());
+    if a_trim.is_empty() || b_trim.is_empty() || c_trim.is_empty() {
+        return Err("Gosper obstruction triple polynomials must be nonzero".to_owned());
+    }
+    let bad_shifts = shift_roots_ge(&a_trim, &b_trim, 0)
+        .ok_or_else(|| "failed to compute resultant for Gosper normalization check".to_owned())?;
+    if !bad_shifts.is_empty() {
+        return Err(format!(
+            "Gosper triple is not normalized: gcd(a(k), b(k+h)) != 1 at h = {:?}",
+            bad_shifts
+        ));
+    }
+    let expected_bound = exact_degree_bound(&a_trim, &b_trim, &c_trim);
+    if degree_bound != expected_bound {
+        return Err(format!(
+            "Gosper degree bound mismatch: claimed {:?}, expected {:?}",
+            degree_bound, expected_bound
+        ));
+    }
+    match degree_bound {
+        | None => {
+            if reason != SummationObstructionReason::NegativeDegreeBound {
+                return Err("expected NegativeDegreeBound reason for None degree bound".to_owned());
+            }
+            Ok(())
+        },
+        | Some(deg) => {
+            if reason != SummationObstructionReason::InconsistentGosperSystem {
+                return Err(
+                    "expected InconsistentGosperSystem reason for non-negative degree bound"
+                        .to_owned(),
+                );
+            }
+            let (rows, rhs) = gosper_linear_system(&a_trim, &b_trim, &c_trim, deg);
+            if dual_vector.len() != rows.len() {
+                return Err(format!(
+                    "dual vector length {} does not match system row count {}",
+                    dual_vector.len(),
+                    rows.len()
+                ));
+            }
+            let unknowns = deg + 1;
+            for col in 0..unknowns {
+                let mut dot = BigRational::zero();
+                for (r, row) in rows.iter().enumerate() {
+                    dot += &row[col] * &dual_vector[r];
+                }
+                if !dot.is_zero() {
+                    return Err(format!(
+                        "dual vector fails A^T v == 0 at column {col}: {dot}"
+                    ));
+                }
+            }
+            let mut rhs_dot = BigRational::zero();
+            for (r, rhs_val) in rhs.iter().enumerate() {
+                rhs_dot += rhs_val * &dual_vector[r];
+            }
+            if rhs_dot.is_zero() {
+                return Err("dual vector fails rhs . v != 0".to_owned());
+            }
+            Ok(())
+        },
+    }
 }
 
 fn candidate_degrees(
@@ -600,5 +1020,142 @@ mod tests {
                 .unwrap();
             assert_eq!(pool.install(|| shift_factor(&qk, &rk)), expected);
         }
+    }
+
+    #[test]
+    fn gosper_certify_identities_including_large_shift_and_tamper() {
+        // t(k) = k: ratio (k + 1) / k
+        let cert_k = gosper_certify_ratio(&polynomial(&[1, 1]), &polynomial(&[0, 1]))
+            .expect("gosper_certify_ratio");
+        assert!(matches!(
+            cert_k,
+            SummationCertificate::GosperIdentity { .. }
+        ));
+        assert_eq!(cert_k.verify(), Ok(()));
+
+        // Tamper x(k) -> verify() must fail (x[0] is in the kernel of Δ for a=b=1, so tamper x[1])
+        if let SummationCertificate::GosperIdentity { a, b, c, mut x } = cert_k {
+            x[1] += q(1);
+            let tampered = SummationCertificate::GosperIdentity { a, b, c, x };
+            assert!(tampered.verify().is_err());
+        }
+
+        // t(k) = k * k!: ratio (k + 1)^2 / k
+        let cert_kkfact = gosper_certify_ratio(&polynomial(&[1, 2, 1]), &polynomial(&[0, 1]))
+            .expect("gosper_certify_ratio");
+        assert!(matches!(
+            cert_kkfact,
+            SummationCertificate::GosperIdentity { .. }
+        ));
+        assert_eq!(cert_kkfact.verify(), Ok(()));
+
+        // t(k) = 1 / (k * (k + 100)): ratio k(k + 100) / ((k + 1)(k + 101))
+        // Requires shift h = 99 > MAX_SHIFT (48).
+        let num = univariate::mul(&polynomial(&[0, 1]), &polynomial(&[100, 1]));
+        let den = univariate::mul(&polynomial(&[1, 1]), &polynomial(&[101, 1]));
+        let cert_large_shift = gosper_certify_ratio(&num, &den).expect("gosper_certify_ratio");
+        assert!(matches!(
+            cert_large_shift,
+            SummationCertificate::GosperIdentity { .. }
+        ));
+        assert_eq!(cert_large_shift.verify(), Ok(()));
+    }
+
+    #[test]
+    fn gosper_certify_obstructions_and_tamper() {
+        // t(k) = 1 / k: ratio k / (k + 1) -> non-summable with degree bound 0 and dual vector.
+        let cert_harm = gosper_certify_ratio(&polynomial(&[0, 1]), &polynomial(&[1, 1]))
+            .expect("gosper_certify_ratio");
+        assert_eq!(cert_harm.verify(), Ok(()));
+        let SummationCertificate::GosperObstruction {
+            a,
+            b,
+            c,
+            degree_bound,
+            dual_vector,
+            reason,
+        } = cert_harm
+        else {
+            panic!("expected GosperObstruction for 1/k");
+        };
+        assert_eq!(degree_bound, Some(0));
+        assert_eq!(reason, SummationObstructionReason::InconsistentGosperSystem);
+        assert!(!dual_vector.is_empty());
+
+        // Tamper dual_vector -> must fail
+        let mut bad_v = dual_vector.clone();
+        bad_v[0] = q(0);
+        assert!(
+            SummationCertificate::GosperObstruction {
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
+                degree_bound,
+                dual_vector: bad_v,
+                reason,
+            }
+            .verify()
+            .is_err()
+        );
+
+        // Tamper degree_bound -> must fail
+        assert!(
+            SummationCertificate::GosperObstruction {
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
+                degree_bound: Some(1),
+                dual_vector: dual_vector.clone(),
+                reason,
+            }
+            .verify()
+            .is_err()
+        );
+
+        // Tamper b to break normalization gcd(a(k), b(k)) != 1 -> must fail
+        assert!(
+            SummationCertificate::GosperObstruction {
+                a: a.clone(),
+                b: a.clone(),
+                c,
+                degree_bound,
+                dual_vector,
+                reason,
+            }
+            .verify()
+            .is_err()
+        );
+
+        // t(k) = k!: ratio (k + 1) / 1 -> non-summable with negative degree bound.
+        let cert_fact = gosper_certify_ratio(&polynomial(&[1, 1]), &polynomial(&[1]))
+            .expect("gosper_certify_ratio");
+        assert_eq!(cert_fact.verify(), Ok(()));
+        let SummationCertificate::GosperObstruction {
+            a,
+            b,
+            c,
+            degree_bound,
+            dual_vector,
+            reason,
+        } = cert_fact
+        else {
+            panic!("expected GosperObstruction for k!");
+        };
+        assert_eq!(degree_bound, None);
+        assert_eq!(reason, SummationObstructionReason::NegativeDegreeBound);
+
+        // Tamper degree_bound on k! -> must fail
+        assert!(
+            SummationCertificate::GosperObstruction {
+                a,
+                b,
+                c,
+                degree_bound: Some(0),
+                dual_vector,
+                reason: SummationObstructionReason::InconsistentGosperSystem,
+            }
+            .verify()
+            .is_err()
+        );
     }
 }

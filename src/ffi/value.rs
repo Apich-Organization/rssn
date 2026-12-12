@@ -144,9 +144,8 @@ const fn kind_code(kind: ValueKind) -> u8 {
 /// The status of a failed dynamic call.
 const fn status_of(error: &OpError) -> RssnStatus {
     match error {
-        | OpError::UnknownOp(_) | OpError::Arity { .. } | OpError::Ambiguous { .. } => {
-            RssnStatus::UnknownOperator
-        },
+        | OpError::UnknownOp(_) | OpError::Ambiguous { .. } => RssnStatus::UnknownOperator,
+        | OpError::Arity { .. } => RssnStatus::InvalidArgument,
         | OpError::Dimension(_) => RssnStatus::Dimension,
         | OpError::NotNumeric(_) => RssnStatus::NotNumeric,
         | OpError::ForeignTerm { .. } => RssnStatus::NoSuchTerm,
@@ -166,7 +165,16 @@ const fn status_of(error: &OpError) -> RssnStatus {
 
 /// Records `error` and returns its status.
 fn op_error(error: &OpError) -> RssnStatus {
-    fail(status_of(error), &error.to_string())
+    let status = match error {
+        | OpError::Host(_) => {
+            super::callback::take_callback_status().unwrap_or(RssnStatus::InvalidArgument)
+        },
+        | _ => {
+            let _ = super::callback::take_callback_status();
+            status_of(error)
+        },
+    };
+    fail(status, &error.to_string())
 }
 
 /// The context a value call runs with: the symbolic target, the default
@@ -369,6 +377,12 @@ fn number_of(value: &Value) -> Option<f64> {
     match value {
         | Value::Dyn(inner) => number_of(&inner.value),
         | Value::Quantity(quantity) => number_of(&quantity.value),
+        | Value::Variant(variant) if variant.tag == "Some" && variant.payload.len() == 1 => {
+            number_of(&variant.payload[0])
+        },
+        | Value::Variant(variant) if variant.tag == "None" && variant.payload.is_empty() => {
+            Some(f64::NAN)
+        },
         | other => other.as_f64(),
     }
 }
@@ -1355,4 +1369,31 @@ pub unsafe extern "C" fn rssn_value_free(
 pub unsafe extern "C" fn rssn_value_count(session: *const RssnSession) -> usize {
     // SAFETY: caller contract.
     unsafe { borrow(session) }.map_or(0, |session| session.values.borrow().len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::value::VariantValue;
+
+    #[test]
+    fn number_of_unwraps_option_variants() {
+        let some_int = Value::Variant(VariantValue {
+            tag: "Some".to_owned(),
+            payload: vec![Value::Int(52.into())],
+        });
+        assert_eq!(number_of(&some_int), Some(52.0));
+
+        let none = Value::Variant(VariantValue {
+            tag: "None".to_owned(),
+            payload: Vec::new(),
+        });
+        assert!(number_of(&none).is_some_and(f64::is_nan));
+
+        let other = Value::Variant(VariantValue {
+            tag: "Err".to_owned(),
+            payload: vec![Value::Int(1.into())],
+        });
+        assert_eq!(number_of(&other), None);
+    }
 }

@@ -137,6 +137,39 @@ pub fn hurwitz_zeta_complex(
     if a.im == 0.0 && a.re <= 0.0 && (a.re - a.re.round()).abs() == 0.0 {
         return Complex64::new(f64::INFINITY, 0.0);
     }
+    if s.re < -4.0 && a.im.abs() < 1e-13 {
+        // Hurwitz's formula on a0 in (0, 1] avoids catastrophic cancellation.
+        let mut pre_sum = ZERO;
+        while a.re <= 0.0 {
+            pre_sum += a.powc(-s);
+            a += ONE;
+        }
+        let shift = if a.re > 1.0 {
+            (a.re - 1.0).ceil() as usize
+        } else {
+            0
+        };
+        let a0 = a - (shift as f64);
+        let one_minus_s = ONE - s;
+        let phase_s = std::f64::consts::FRAC_PI_2 * s;
+        let mut series = ZERO;
+        for n in 1..=2000_usize {
+            let nf = n as f64;
+            let arg = std::f64::consts::TAU * nf * a0 + phase_s;
+            let term = arg.sin() * Complex64::new(nf, 0.0).powc(-one_minus_s);
+            series += term;
+            if n > 4 && term.norm() < 1e-16 * series.norm().max(1e-300) {
+                break;
+            }
+        }
+        let log_pref = Complex64::new(std::f64::consts::LN_2, 0.0) + ln_gamma_complex(one_minus_s)
+            - one_minus_s * std::f64::consts::TAU.ln();
+        let mut val = pre_sum + log_pref.exp() * series;
+        for j in 0..shift {
+            val -= (a0 + (j as f64)).powc(-s);
+        }
+        return val;
+    }
     let mut pre_sum = ZERO;
     while a.re <= 0.5 {
         pre_sum += a.powc(-s);

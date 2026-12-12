@@ -39,9 +39,9 @@ use statrs::distribution::DiscreteCDF;
 use statrs::distribution::Normal;
 use statrs::distribution::Uniform;
 use statrs::statistics::Data;
+use statrs::statistics::Distribution as _;
 use statrs::statistics::Max;
 use statrs::statistics::Min;
-use statrs::statistics::OrderStatistics;
 
 use crate::kernels::krylov::exact_product_sum_integer;
 use crate::kernels::numeric_common::scale_product;
@@ -197,9 +197,7 @@ pub fn percentile(
         return f64::NAN;
     }
 
-    let mut data_container = Data::new(data);
-
-    data_container.quantile(p / 100.0)
+    super::robust::quantile_select(data, p / 100.0, 7)
 }
 
 /// Computes the sample covariance of two slices of data.
@@ -296,7 +294,10 @@ impl NormalDist {
         &self,
         x: f64,
     ) -> f64 {
-        self.0.cdf(x)
+        let mu = self.0.mean().unwrap_or(0.0);
+        let sigma = self.0.std_dev().unwrap_or(1.0);
+        let z = scaled_difference(x, mu, sigma);
+        0.5 * crate::kernels::special::erfc_numerical(-z / std::f64::consts::SQRT_2)
     }
 
     /// Returns the quantile (inverse CDF) at probability `p`.
@@ -810,6 +811,9 @@ pub fn one_way_anova(groups: &mut [&mut [f64]]) -> (f64, f64) {
     let ms_within = ss_within / df_within;
 
     if ms_within == 0.0 {
+        if ms_between == 0.0 || ms_between.is_nan() {
+            return (f64::NAN, f64::NAN);
+        }
         return (f64::INFINITY, 0.0);
     }
 
@@ -935,15 +939,13 @@ pub fn range(data: &[f64]) -> f64 {
 
 /// Computes the Interquartile Range (IQR) = Q3 - Q1.
 pub fn iqr(data: &mut [f64]) -> f64 {
-    if data.len() < 4 || data.iter().any(|x| x.is_nan()) {
+    if data.is_empty() || data.iter().any(|x| x.is_nan()) {
         return f64::NAN;
     }
 
-    let mut data_container = Data::new(data);
+    let q1 = super::robust::quantile_select(data, 0.25, 7);
 
-    let q1 = data_container.percentile(25);
-
-    let q3 = data_container.percentile(75);
+    let q3 = super::robust::quantile_select(data, 0.75, 7);
 
     q3 - q1
 }
@@ -1106,4 +1108,49 @@ pub fn standard_error(data: &[f64]) -> f64 {
     }
 
     std_dev(data) / (data.len() as f64).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_dist_cdf_matches_erfc_numerical() {
+        let d = NormalDist::new(0.0, 1.0).expect("valid normal");
+        for x in [0.5, 1.0, 1.5, 2.0, 3.0, -3.0, -8.0] {
+            let got = d.cdf(x);
+            let expected =
+                0.5 * crate::kernels::special::erfc_numerical(-x / std::f64::consts::SQRT_2);
+            assert!(
+                (got - expected).abs() <= 1e-15 * expected.abs().max(1e-16),
+                "x={x}: got={got}, expected={expected}"
+            );
+        }
+        assert!((d.cdf(1.0) - 0.841_344_746_068_542_9).abs() < 1e-15);
+    }
+
+    #[test]
+    fn percentile_and_iqr_use_type7() {
+        let mut xs = [0.0, 0.0, 0.0, 0.0, 10.0];
+        assert_eq!(iqr(&mut xs), 0.0);
+
+        let mut pair = [1.0, 2.0];
+        assert_eq!(iqr(&mut pair), 0.5);
+
+        let mut dec = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        assert!((percentile(&mut dec, 25.0) - 3.25).abs() < 1e-15);
+    }
+
+    #[test]
+    fn one_way_anova_identical_constant_groups_returns_nan() {
+        let mut g1 = [5.0, 5.0, 5.0];
+        let mut g2 = [5.0, 5.0, 5.0];
+        let (f, p) = one_way_anova(&mut [&mut g1, &mut g2]);
+        assert!(f.is_nan() && p.is_nan());
+
+        let mut d1 = [1.0, 1.0, 1.0];
+        let mut d2 = [2.0, 2.0, 2.0];
+        let (f_diff, p_diff) = one_way_anova(&mut [&mut d1, &mut d2]);
+        assert!(f_diff.is_infinite() && p_diff == 0.0);
+    }
 }

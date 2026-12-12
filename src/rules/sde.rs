@@ -81,7 +81,6 @@ use crate::graph::dim::DimRule;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
 use crate::kernels::random::Rng;
-use crate::kernels::sde::brownian_increments;
 use crate::kernels::sde::levy_areas;
 
 /// Largest number of Wiener processes one request may draw.
@@ -215,8 +214,7 @@ impl Kernel for Wiener {
         {
             return Outcome::Pass;
         }
-        let mut rng = Rng::new(seed);
-        let increments = brownian_increments(&mut rng, m, steps, h);
+        let increments = crate::sim::stochastic::wiener(seed, m, steps, h);
         let rows: Vec<NodeId> = increments
             .iter()
             .map(|row| {
@@ -309,11 +307,16 @@ fn scheme_name(
 /// integrals.
 fn scheme_fields(name: &str) -> Option<[f64; 5]> {
     let fields = match name {
-        | "euler_maruyama" => [0.5, 1.0, 0.0, 0.0, 0.0],
-        | "milstein" | "srk_platen" => [1.0, 1.0, 1.0, 0.0, 0.0],
+        | "euler_maruyama" | "em" => [0.5, 1.0, 0.0, 0.0, 0.0],
+        | "drift_implicit_euler" | "implicit_euler" | "theta_maruyama" | "theta" => {
+            [0.5, 1.0, 0.0, 0.0, 0.0]
+        },
+        | "milstein" | "srk_platen" | "srk" | "drift_implicit_milstein" | "implicit_milstein" => {
+            [1.0, 1.0, 1.0, 0.0, 0.0]
+        },
         | "milstein_stratonovich" => [1.0, 0.0, 1.0, 0.0, 0.0],
         | "milstein_noncommutative" | "srk_noncommutative" => [1.0, 1.0, 0.0, 0.0, 1.0],
-        | "heun_stratonovich" => [1.0, 0.0, 0.0, 0.0, 0.0],
+        | "heun_stratonovich" | "heun" => [1.0, 0.0, 0.0, 0.0, 0.0],
         | "sde_adaptive" => [1.0, 1.0, 1.0, 1.0, 0.0],
         | "sde_adaptive_noncommutative" => [1.0, 1.0, 0.0, 1.0, 1.0],
         | "milstein_noncommutative_stratonovich" | "srk_noncommutative_stratonovich" => {
@@ -660,5 +663,45 @@ mod tests {
         }
         // A plain numeric request does reduce.
         assert!(simplify(&[sde()], "sde_wiener(1, 2, 3, 1/100)").starts_with("list("));
+    }
+
+    #[test]
+    fn sde_wiener_matches_stochastic_wiener_bit_for_bit() {
+        let val = call(
+            "sde_wiener",
+            &[
+                Value::int(1_i32),
+                Value::int(2_i32),
+                Value::int(5_i32),
+                real(0.01),
+            ],
+        );
+        let flat = floats(&val);
+        let expected: Vec<f64> = crate::sim::stochastic::wiener(1, 2, 5, 0.01)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(bits(&flat), bits(&expected));
+    }
+
+    #[test]
+    fn sde_scheme_info_covers_all_implicit_and_alias_schemes() {
+        for name in [
+            "drift_implicit_euler",
+            "implicit_euler",
+            "theta_maruyama",
+            "theta",
+            "drift_implicit_milstein",
+            "implicit_milstein",
+            "em",
+            "heun",
+            "srk",
+        ] {
+            let answer = call("sde_scheme_info", &[Value::String(name.to_owned())]);
+            assert!(
+                matches!(answer, Value::Tensor(_)),
+                "expected tensor metadata for {name}, got {answer:?}"
+            );
+        }
     }
 }

@@ -160,7 +160,10 @@ def ffi(build, kind, profile=None):
     else:
         flags = build.profile(["--all-features"])
     late_ffi = (build.root / "src/lib.rs", *files) if build.standalone_llvm else None
-    build.cargo(["rustc", "--lib", *flags, "--crate-type", types], env=overrides, late_ffi=late_ffi)
+    rustc_args = ["rustc", "--lib", *flags, "--crate-type", types]
+    if "apple" in build.target and "cdylib" in types:
+        rustc_args.extend(["--", "-C", "link-arg=-Wl,-install_name,@rpath/librssn.dylib"])
+    build.cargo(rustc_args, env=overrides, late_ffi=late_ffi)
     build.copy_artifacts("ffi", build.cargo_output("debug" if profile == "dev" else profile), files)
 
 

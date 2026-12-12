@@ -1,5 +1,6 @@
 use std::ffi::CStr;
 use std::ffi::CString;
+use std::ptr;
 
 use super::*;
 
@@ -285,7 +286,7 @@ fn batch_metadata_stays_with_its_request() {
                 ptr::null(),
                 answers.as_mut_ptr().cast(),
                 statuses.as_mut_ptr().cast(),
-                ptr::null_mut(),
+                std::ptr::null_mut(),
             ),
             RssnStatus::NullArgument,
         );
@@ -1746,6 +1747,179 @@ fn optimization_domain_error_maps_to_invalid_argument_and_last_error() {
             let _ = owned(good_meta.diagnostic_codes);
         }
         assert!(owned(bad_meta.message).contains("outside the domain of the operator"));
+        rssn_session_free(session);
+    }
+}
+
+extern "C" fn fail_with_status_no_msg(
+    user: *mut std::ffi::c_void,
+    _session: *const RssnSession,
+    _args: *const u32,
+    _count: usize,
+    out: *mut u32,
+) -> RssnStatus {
+    // SAFETY: test passes a valid RssnStatus pointer.
+    let code = unsafe { *user.cast::<RssnStatus>() };
+    // SAFETY: `out` is valid per callback contract.
+    unsafe { *out = 0 };
+    code
+}
+
+#[test]
+fn host_callback_status_preserved_and_failure_message_not_reused() {
+    let session = rssn_session_new();
+    assert!(!session.is_null());
+    // SAFETY: valid session and pointers throughout.
+    unsafe {
+        let mut cb_refuses = 0u32;
+        assert_ok(rssn_callback_new_for(
+            session,
+            c("num_brent").as_ptr(),
+            4,
+            refuses,
+            std::ptr::null_mut(),
+            &raw mut cb_refuses,
+        ));
+        let mut a = cell_of(session, 1.0);
+        let mut b = cell_of(session, 2.0);
+        let mut tol = cell_of(session, 1e-12);
+        let mut max_iter = int_cell_of(session, 64);
+        let mut out = 0u32;
+        let args = [a, b, tol, max_iter, cb_refuses];
+        assert_eq!(
+            rssn_value_call(
+                session,
+                c("num_brent").as_ptr(),
+                args.as_ptr(),
+                args.len(),
+                &raw mut out
+            ),
+            RssnStatus::InvalidArgument
+        );
+        assert!(last_error().contains("the host refuses to evaluate"));
+
+        let mut cancelled_code = RssnStatus::Cancelled;
+        let mut cb_cancel = 0u32;
+        assert_ok(rssn_callback_new_for(
+            session,
+            c("num_brent").as_ptr(),
+            4,
+            fail_with_status_no_msg,
+            (&raw mut cancelled_code).cast(),
+            &raw mut cb_cancel,
+        ));
+        a = cell_of(session, 1.0);
+        b = cell_of(session, 2.0);
+        tol = cell_of(session, 1e-12);
+        max_iter = int_cell_of(session, 64);
+        let cancel_args = [a, b, tol, max_iter, cb_cancel];
+        assert_eq!(
+            rssn_value_call(
+                session,
+                c("num_brent").as_ptr(),
+                cancel_args.as_ptr(),
+                cancel_args.len(),
+                &raw mut out,
+            ),
+            RssnStatus::Cancelled
+        );
+        let err1 = last_error();
+        assert!(!err1.contains("refuses"), "stale message leaked: {err1}");
+        assert_eq!(
+            rssn_value_call(
+                session,
+                c("num_brent").as_ptr(),
+                cancel_args.as_ptr(),
+                cancel_args.len(),
+                &raw mut out,
+            ),
+            RssnStatus::Cancelled
+        );
+        assert_eq!(last_error(), err1, "prefix must not grow across failures");
+        rssn_session_free(session);
+    }
+}
+
+#[test]
+fn wrong_arity_and_last_error_status_and_unknown_op_diagnostic() {
+    let session = rssn_session_new();
+    assert!(!session.is_null());
+    // SAFETY: valid session and C strings.
+    unsafe {
+        let x = rssn_term_sym(session, c("x").as_ptr());
+        assert_ne!(x, RSSN_NO_TERM);
+        assert_eq!(
+            rssn_term_apply(session, c("gcd").as_ptr(), &raw const x, 1),
+            RSSN_NO_TERM
+        );
+        assert_eq!(rssn_last_error_status(), RssnStatus::InvalidArgument);
+        assert!(last_error().contains("cannot take 1 arguments"));
+
+        assert_eq!(rssn_term_parse(session, c("x +").as_ptr()), RSSN_NO_TERM);
+        assert_eq!(rssn_last_error_status(), RssnStatus::Parse);
+
+        let mut out = 0u32;
+        assert_eq!(
+            rssn_value_call(session, c("gcd").as_ptr(), &raw const out, 0, &raw mut out),
+            RssnStatus::InvalidArgument
+        );
+
+        let typo = rssn_term_parse(session, c("simplfy(sqrt(12))").as_ptr());
+        assert_ne!(typo, RSSN_NO_TERM);
+        let mut json = ptr::null_mut();
+        assert_ok(rssn_compute_json(session, typo, ptr::null(), &raw mut json));
+        let doc: serde_json::Value = serde_json::from_str(&owned(json)).unwrap();
+        let codes = doc["diagnostic_codes"].as_array().unwrap();
+        assert!(codes.iter().any(|c| c.as_str() == Some("unknown_operator")));
+        rssn_session_free(session);
+    }
+}
+
+#[test]
+fn cancel_token_and_time_limit_ffi_work() {
+    let session = rssn_session_new();
+    let config = rssn_config_new();
+    let token = rssn_cancel_token_new();
+    assert!(!session.is_null());
+    assert!(!config.is_null());
+    assert!(!token.is_null());
+
+    // SAFETY: valid FFI handles for the duration of the test.
+    unsafe {
+        assert!(!rssn_cancel_token_is_cancelled(token));
+        assert_ok(rssn_config_cancel_token(config, token));
+        assert_ok(rssn_config_time_limit_ms(config, 500));
+
+        let term = rssn_term_parse(session, c("1 + 1").as_ptr());
+        assert_ne!(term, RSSN_NO_TERM);
+
+        let mut answer = RssnAnswer {
+            term: RSSN_NO_TERM,
+            value: 0.0,
+            error: 0.0,
+            has_value: false,
+            reduced: false,
+            iterations: 0,
+        };
+        assert_ok(rssn_compute(session, term, config, &raw mut answer));
+        assert!(answer.reduced);
+        assert_eq!(answer.value, 2.0);
+
+        rssn_cancel_token_cancel(token);
+        assert!(rssn_cancel_token_is_cancelled(token));
+        assert_eq!(
+            rssn_compute(session, term, config, &raw mut answer),
+            RssnStatus::Cancelled
+        );
+
+        rssn_cancel_token_reset(token);
+        assert!(!rssn_cancel_token_is_cancelled(token));
+        assert_ok(rssn_config_time_limit_ms(config, 0));
+        assert_ok(rssn_config_cancel_token(config, ptr::null()));
+        assert_ok(rssn_compute(session, term, config, &raw mut answer));
+
+        rssn_cancel_token_free(token);
+        rssn_config_free(config);
         rssn_session_free(session);
     }
 }

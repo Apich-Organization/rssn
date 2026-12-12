@@ -112,12 +112,16 @@ fn probe_one_side(
     from_above: bool,
     env: &Env,
 ) -> Probe {
-    const SAMPLES: usize = 21;
+    const MAX_SAMPLES: usize = 26;
     let mut env = env.clone();
-    let mut values = [0.0; SAMPLES];
+    let mut values = [0.0; MAX_SAMPLES];
     let mut count = 0;
     let mut nonreal = 0;
-    for k in 6..=26 {
+    let mut inf_pos = 0_usize;
+    let mut inf_neg = 0_usize;
+    let start_k = if target.is_infinite() { 1 } else { 6 };
+    let total_samples = usize::try_from(26 - start_k + 1).unwrap_or(21);
+    for k in start_k..=26 {
         let step = 0.5_f64.powi(k);
         let point = if target.is_infinite() {
             // Large arguments of alternating sign size: 2^k.
@@ -129,15 +133,38 @@ fn probe_one_side(
         };
         env.bind(x, point);
         match graph.eval(term, &env) {
-            | Some(v) if !v.is_nan() => {
+            | Some(v) if v.is_finite() => {
                 values[count] = v;
                 count += 1;
+            },
+            | Some(v) if v.is_infinite() => {
+                if target.is_infinite() {
+                    // Intermediate overflow (e.g. `(2^x)^(1/x)`) at large `k`:
+                    // track infinite samples separately so finite earlier samples
+                    // still decide bounded vs diverging behaviour.
+                    if v.is_sign_positive() {
+                        inf_pos += 1;
+                    } else {
+                        inf_neg += 1;
+                    }
+                } else {
+                    values[count] = v;
+                    count += 1;
+                }
             },
             | Some(_) => nonreal += 1,
             | None => {},
         }
     }
-    if nonreal == SAMPLES && target.is_finite() {
+    if count < 6 && target.is_infinite() {
+        if inf_pos >= 6 && inf_neg == 0 {
+            return Probe::PlusInfinity;
+        }
+        if inf_neg >= 6 && inf_pos == 0 {
+            return Probe::MinusInfinity;
+        }
+    }
+    if nonreal == total_samples && target.is_finite() {
         // The regular steps can all overshoot a nearby endpoint. Test the
         // closest representable point on this side before rejecting it.
         let nearest = if from_above {
@@ -177,9 +204,9 @@ fn probe_one_side(
     if !last.is_finite() {
         return Probe::Unknown;
     }
-    // Slow divergence (logarithms): the values move steadily in one
-    // direction and the steps do not shrink.
-    if n >= 11 && last.abs() > 5.0 {
+    // Slow divergence (logarithms, including iterated logs): the values move
+    // steadily in one direction and the steps do not shrink rapidly.
+    if n >= 11 && last.abs() > 2.0 {
         let recent = &values[n - 11..];
         let first_step = recent[1] - recent[0];
         let last_step = recent[10] - recent[9];
@@ -239,6 +266,74 @@ pub(super) fn probe(
                 | _ => Probe::Unknown,
             }
         },
+    }
+}
+
+/// Whether `node` contains a division by zero, near-pole, or non-positive log argument under `env`.
+fn has_singular_subterm(
+    graph: &Graph,
+    node: NodeId,
+    env: &Env,
+) -> bool {
+    let mut stack = vec![node];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let op = graph.op(n);
+        let children = graph.children(n);
+        if op == core::POW
+            && let &[base, exp] = children
+            && graph.eval(exp, env).is_some_and(|e| e < 0.0)
+            && graph.eval(base, env).is_some_and(|b| b.abs() < 1e-12)
+        {
+            return true;
+        }
+        let name = graph.ops().get(op).name.as_ref();
+        match (name, children) {
+            | ("tan" | "sec", &[arg])
+                if graph.eval(arg, env).is_some_and(|a| a.cos().abs() < 1e-12) =>
+            {
+                return true;
+            },
+            | ("cot" | "csc", &[arg])
+                if graph.eval(arg, env).is_some_and(|a| a.sin().abs() < 1e-12) =>
+            {
+                return true;
+            },
+            | ("ln", &[arg]) if graph.eval(arg, env).is_some_and(|a| a <= 1e-12) => {
+                return true;
+            },
+            | _ => {},
+        }
+        stack.extend_from_slice(children);
+    }
+    false
+}
+
+/// Whether the left and right one-sided numeric probes both settle on distinct limits.
+fn sides_disagree(
+    graph: &Graph,
+    term: NodeId,
+    x: SymbolId,
+    target: f64,
+    env: &Env,
+) -> bool {
+    if !target.is_finite() {
+        return false;
+    }
+    let above = probe_one_side(graph, term, x, target, true, env);
+    let below = probe_one_side(graph, term, x, target, false, env);
+    match (above, below) {
+        | (Probe::Finite(a), Probe::Finite(b)) => {
+            (a - b).abs() > 1e-5 * (1.0 + a.abs().max(b.abs()))
+        },
+        | (Probe::PlusInfinity, Probe::MinusInfinity)
+        | (Probe::MinusInfinity, Probe::PlusInfinity)
+        | (Probe::Finite(_), Probe::PlusInfinity | Probe::MinusInfinity)
+        | (Probe::PlusInfinity | Probe::MinusInfinity, Probe::Finite(_)) => true,
+        | _ => false,
     }
 }
 
@@ -389,10 +484,29 @@ impl Limiter<'_, '_> {
         if self.target.is_finite() {
             let raw = self.cx.graph.substitute(f, self.x, self.point);
             let env = generic_env(self.cx.graph, raw, self.symbol, &Env::numeric(0.0));
+            if self.side == Side::Both
+                && sides_disagree(self.cx.graph, f, self.symbol, self.target, &env)
+            {
+                return None;
+            }
             if self.cx.graph.eval(raw, &env).is_some_and(f64::is_finite)
                 && !indeterminate_power(self.cx.graph, raw, &env)
+                && !has_singular_subterm(self.cx.graph, raw, &env)
             {
-                return Some(self.cx.simplify(raw));
+                let probe_agrees = match self.probe(f) {
+                    | Probe::Finite(pv) => {
+                        let val = self.cx.graph.eval(raw, &env).unwrap_or(pv);
+                        (pv - val).abs() <= 1e-4 * (1.0 + val.abs())
+                    },
+                    | Probe::PlusInfinity | Probe::MinusInfinity => false,
+                    | Probe::NoRealSamples | Probe::Unknown => true,
+                };
+                if probe_agrees {
+                    let simplified = self.cx.simplify(raw);
+                    if !has_singular_subterm(self.cx.graph, simplified, &env) {
+                        return Some(simplified);
+                    }
+                }
             }
             // Not evaluable for lack of semantics (an undetermined
             // function), rather than undefined: nothing to be done.
@@ -402,6 +516,42 @@ impl Limiter<'_, '_> {
             return Some(found);
         }
         let op = self.cx.graph.op(f);
+        if self.target.is_finite() {
+            let name = self.cx.graph.ops().get(op).name.to_string();
+            let children = self.cx.graph.children(f).to_vec();
+            if let &[arg] = children.as_slice() {
+                if matches!(name.as_str(), "tan" | "cot" | "sec" | "csc") {
+                    let (sin_op, cos_op) = (
+                        self.cx.graph.ops().lookup("sin"),
+                        self.cx.graph.ops().lookup("cos"),
+                    );
+                    if let (Some(sin_op), Some(cos_op)) = (sin_op, cos_op) {
+                        let minus_one = self.cx.graph.int(-1);
+                        let s = self.cx.graph.node(sin_op, &[arg]);
+                        let c = self.cx.graph.node(cos_op, &[arg]);
+                        let rewritten = match name.as_str() {
+                            | "tan" => {
+                                let inv_c = self.cx.graph.node(core::POW, &[c, minus_one]);
+                                self.cx.graph.node(core::MUL, &[s, inv_c])
+                            },
+                            | "cot" => {
+                                let inv_s = self.cx.graph.node(core::POW, &[s, minus_one]);
+                                self.cx.graph.node(core::MUL, &[c, inv_s])
+                            },
+                            | "sec" => self.cx.graph.node(core::POW, &[c, minus_one]),
+                            | _ => self.cx.graph.node(core::POW, &[s, minus_one]),
+                        };
+                        return self.limit(rewritten, depth + 1);
+                    }
+                }
+                if name == "sign" {
+                    if self.side == Side::Both {
+                        return None;
+                    }
+                    return self.recognised(f);
+                }
+            }
+        }
         if op == core::ADD || op == core::MUL {
             // Sum or product of limits when every part has a finite one.
             let parts = self.cx.graph.children(f).to_vec();
@@ -427,6 +577,19 @@ impl Limiter<'_, '_> {
             return Some(found);
         }
         if let Some(found) = self.hospital(f, depth) {
+            return Some(found);
+        }
+        if depth > 0
+            && let Some(found) = super::gruntz::limit(
+                self.cx,
+                self.infinity,
+                f,
+                self.x,
+                self.point,
+                self.target,
+                self.side,
+            )
+        {
             return Some(found);
         }
         self.series_limit(f, depth)
@@ -470,7 +633,18 @@ impl Limiter<'_, '_> {
         if self.depends(leading) {
             return None;
         }
-        Some(self.cx.simplify(leading))
+        let simplified = self.cx.simplify(leading);
+        let env = generic_env(self.cx.graph, simplified, self.symbol, &Env::numeric(0.0));
+        if self
+            .cx
+            .graph
+            .eval(simplified, &env)
+            .is_some_and(|v| !v.is_finite())
+            || has_singular_subterm(self.cx.graph, simplified, &env)
+        {
+            return None;
+        }
+        Some(simplified)
     }
 
     /// The limit at `±oo` read off the expansion of `f(±1/t)` about `t = 0+`
@@ -823,8 +997,15 @@ impl Limiter<'_, '_> {
             return match self.cx.graph.eval(rebuilt, &env) {
                 | Some(v) if v.is_finite() => Some(self.cx.simplify(rebuilt)),
                 // The outer function has a pole or a logarithmic
-                // singularity exactly there.
-                | Some(v) if v.is_infinite() => Some(self.infinite(v > 0.0)),
+                // singularity exactly there; the side of approach determines
+                // the sign of the infinity.
+                | Some(v) if v.is_infinite() => {
+                    match self.probe(f) {
+                        | Probe::PlusInfinity => Some(self.infinite(true)),
+                        | Probe::MinusInfinity => Some(self.infinite(false)),
+                        | _ => None,
+                    }
+                },
                 | _ => None,
             };
         }
@@ -881,8 +1062,25 @@ impl Limiter<'_, '_> {
         if self.cx.graph.op(f) != core::POW || !self.depends(exponent) {
             return None;
         }
-        let log = self.cx.graph.node(self.f.ln, &[base]);
+        let log = if self.cx.graph.op(base) == self.f.exp
+            && let &[arg] = self.cx.graph.children(base)
+        {
+            arg
+        } else if self.cx.graph.op(base) == core::POW
+            && let &[inner_base, inner_exp] = self.cx.graph.children(base)
+            && self
+                .cx
+                .graph
+                .eval(inner_base, &Env::numeric(0.0))
+                .is_some_and(|v| v > 0.0 && v.is_finite())
+        {
+            let ln_inner = self.cx.graph.node(self.f.ln, &[inner_base]);
+            self.cx.graph.node(core::MUL, &[inner_exp, ln_inner])
+        } else {
+            self.cx.graph.node(self.f.ln, &[base])
+        };
         let product = self.cx.graph.node(core::MUL, &[exponent, log]);
+        let product = self.cx.simplify(product);
         let inner = self.limit(product, depth + 1)?;
         if self.is_infinite(inner) {
             let positive = self.cx.graph.eval(inner, &Env::numeric(0.0))? > 0.0;
@@ -1334,6 +1532,7 @@ pub(super) fn limit_at(
     side: Side,
 ) -> Option<NodeId> {
     let symbol = cx.graph.symbol_of(x)?;
+    let a = super::normalize_inf_bound(cx.graph, a, Some(x), infinity);
     let point = best(cx.graph, a)?;
     // A symbolic point is given a generic value: enough to decide
     // continuity there, which is all that can be done symbolically.
@@ -1343,6 +1542,9 @@ pub(super) fn limit_at(
         return None;
     }
     let term = cx.simplify(f);
+    if !cx.graph.depends_on(cx.graph.find(term), symbol) {
+        return Some(term);
+    }
     let mut limiter = Limiter {
         cx,
         f: functions,
@@ -1379,6 +1581,12 @@ pub(super) fn limit_at(
     if limiter.verified(term, candidate)? {
         return Some(candidate);
     }
+    if side == Side::Both {
+        let env = generic_env(limiter.cx.graph, term, symbol, &Env::numeric(0.0));
+        if sides_disagree(limiter.cx.graph, term, symbol, target, &env) {
+            return None;
+        }
+    }
     // The numeric probe cannot see a finite limit that is hidden behind
     // catastrophic cancellation near the point; the exact Laurent expansion
     // can, and it is accepted when the probe is unusable.
@@ -1414,6 +1622,11 @@ impl Kernel for NumericLimit {
         }
         let Some((f, x, a, side)) = arguments(graph, node) else {
             return Outcome::Pass;
+        };
+        let a = if let Some(oo) = graph.ops().lookup("oo") {
+            super::normalize_inf_bound(graph, a, Some(x), oo)
+        } else {
+            a
         };
         let (Some(symbol), Some(term), Some(point)) =
             (graph.symbol_of(x), best(graph, f), best(graph, a))

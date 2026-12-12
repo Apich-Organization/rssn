@@ -142,10 +142,19 @@ def documented_params(op: dict) -> list[str] | None:
     that disagrees with the declared arity -- gives `None`, and the caller falls
     back to positional names.
     """
-    match = DOC_SIGNATURE.match(op.get("doc") or "")
-    if not match:
-        return None
-    tokens = [token.strip() for token in match.group(2).split(",") if token.strip()]
+    doc = op.get("doc") or ""
+    match = DOC_SIGNATURE.match(doc)
+    if match:
+        tokens = [token.strip() for token in match.group(2).split(",") if token.strip()]
+    else:
+        arg_match = re.search(
+            r"(?:^|\n)#+\s*Arguments\s*\n(.*?)(?:\n#+\s|\Z)", doc, re.DOTALL
+        )
+        if not arg_match:
+            return None
+        tokens = re.findall(
+            r"^\s*[-*]\s*`([A-Za-z_][A-Za-z0-9_]*)`", arg_match.group(1), re.MULTILINE
+        )
     if not tokens or len(tokens) != op["arity_max"]:
         return None
     if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token) for token in tokens):
@@ -368,12 +377,37 @@ def emit_python_ops(api: dict) -> str:
     return "".join(chunks)
 
 
+#: Operators whose parameters are text or lists and therefore must be
+#: called through the value ABI (`_call`) rather than the infix term ABI.
+VALUE_ABI_OPS = {
+    "milp_solve",
+    "mp_add",
+    "mp_ball",
+    "mp_compare",
+    "mp_const",
+    "mp_digits",
+    "mp_div",
+    "mp_eval",
+    "mp_from_float",
+    "mp_mul",
+    "mp_round",
+    "mp_round_mode",
+    "mp_sub",
+    "mp_to_float",
+}
+
+
 def _python_function(op: dict) -> str:
     name = py_name(op["name"])
     minimum, maximum = op["arity_min"], op["arity_max"]
-    # A higher-order operator can only be called through the value ABI, because
-    # that is the one that carries a host callback.
-    caller = "_call" if op["eval"] == "host_callback" else "_apply"
+    # A higher-order operator or text/list-parameter operator is called through
+    # the value ABI, because that is the one that carries host callbacks,
+    # strings, and lists without parsing strings as infix source.
+    caller = (
+        "_call"
+        if op["eval"] == "host_callback" or op["name"] in VALUE_ABI_OPS
+        else "_apply"
+    )
     checked = _checked_value(op)
     keyword_option = ", checked=False" if checked else ""
     if checked:
@@ -572,7 +606,115 @@ def emit_python_constants(api: dict) -> str:
     return "\n".join(lines)
 
 
+FIXED_SCENARIO_PARAMS: dict[str, dict[str, dict[str, Any]]] = {
+    "fdtd": {
+        "width": {"type": "int", "default": None},
+        "height": {"type": "int", "default": None},
+        "time_steps": {"type": "int", "default": None},
+        "source_pos": {"type": "int[2]", "default": None},
+        "source_freq": {"type": "float", "default": None},
+    },
+    "geodesic": {
+        "black_hole_mass": {"type": "float", "default": None},
+        "initial_state": {"type": "float[4]", "default": None},
+        "proper_time_end": {"type": "float", "default": None},
+        "initial_dt": {"type": "float", "default": None},
+    },
+    "gpe": {
+        "nx": {"type": "int", "default": None},
+        "ny": {"type": "int", "default": None},
+        "lx": {"type": "float", "default": None},
+        "ly": {"type": "float", "default": None},
+        "d_tau": {"type": "float", "default": None},
+        "time_steps": {"type": "int", "default": None},
+        "g": {"type": "float", "default": None},
+        "trap_strength": {"type": "float", "default": None},
+    },
+    "ising": {
+        "width": {"type": "int", "default": None},
+        "height": {"type": "int", "default": None},
+        "temperature": {"type": "float", "default": None},
+        "mc_steps": {"type": "int", "default": None},
+        "seed": {"type": "int|null", "default": None},
+    },
+    "elasticity": {
+        "nodes": {"type": "float[][2]", "default": None},
+        "elements": {"type": "int[][4]", "default": None},
+        "youngs_modulus": {"type": "float", "default": None},
+        "poissons_ratio": {"type": "float", "default": None},
+        "fixed_nodes": {"type": "int[]", "default": None},
+        "loads": {"type": "float[][3]", "default": None},
+    },
+    "lid_driven_cavity": {
+        "nx": {"type": "int", "default": None},
+        "ny": {"type": "int", "default": None},
+        "re": {"type": "float", "default": None},
+        "dt": {"type": "float", "default": None},
+        "n_iter": {"type": "int", "default": None},
+        "lid_velocity": {"type": "float", "default": None},
+    },
+    "channel_flow": {
+        "nx": {"type": "int", "default": None},
+        "ny": {"type": "int", "default": None},
+        "re": {"type": "float", "default": None},
+        "dt": {"type": "float", "default": None},
+        "n_iter": {"type": "int", "default": None},
+        "obstacle_mask": {"type": "bool[][]", "default": None},
+    },
+    "schrodinger": {
+        "params": {"type": "object", "default": None},
+        "initial_psi": {"type": "float[][2]", "default": None},
+    },
+    "ising_wolff": {
+        "width": {"type": "int", "default": None},
+        "height": {"type": "int", "default": None},
+        "temperature": {"type": "float", "default": None},
+        "thermalisation": {"type": "int", "default": None},
+        "sweeps": {"type": "int", "default": None},
+        "seed": {"type": "int|null", "default": None},
+    },
+    "sod_shock_tube": {
+        "cells": {"type": "int", "default": None},
+        "t": {"type": "float", "default": None},
+        "limiter": {"type": "string|null", "default": None},
+    },
+    "kepler_symplectic": {
+        "q": {"type": "float[2]", "default": None},
+        "p": {"type": "float[2]", "default": None},
+        "dt": {"type": "float", "default": None},
+        "steps": {"type": "int", "default": None},
+        "order": {"type": "int|null", "default": None},
+    },
+    "nbody_gravity": {
+        "positions": {"type": "float[][3]", "default": None},
+        "masses": {"type": "float[]", "default": None},
+        "g": {"type": "float", "default": None},
+        "softening": {"type": "float", "default": None},
+        "theta": {"type": "float", "default": None},
+    },
+}
+
+
+def _normalized_scenarios(api: dict) -> list[dict]:
+    """Fill in flat parameter schemas for fixed scenarios missing from the manifest."""
+    out = []
+    for scenario in api["scenarios"]:
+        name = scenario["name"]
+        params = scenario["params"]
+        if name in FIXED_SCENARIO_PARAMS and (
+            not params
+            or (name == "ising" and "params" in params)
+        ):
+            updated = dict(scenario)
+            updated["params"] = FIXED_SCENARIO_PARAMS[name]
+            out.append(updated)
+        else:
+            out.append(scenario)
+    return out
+
+
 def emit_python_scenarios(api: dict) -> str:
+    scenarios = _normalized_scenarios(api)
     lines = [
         f'"""{BANNER}"""',
         "",
@@ -585,7 +727,7 @@ def emit_python_scenarios(api: dict) -> str:
         "#: implementation writes.",
         "SCENARIOS: tuple[dict, ...] = json.loads(",
         "    r'''",
-        json.dumps(api["scenarios"], indent=1),
+        json.dumps(scenarios, indent=1),
         "'''",
         ")",
         "",
@@ -781,7 +923,7 @@ def emit_julia_constants(api: dict) -> str:
         '"""`value(c)` is `numer/denom * pi^pi` as a `Float64`."""',
         "function value(constant::PhysicalConstant)",
         "    return parse(Float64, constant.numer) / parse(Float64, constant.denom) *",
-        "           pi ^ constant.pi",
+        "           Float64(pi) ^ constant.pi",
         "end",
         "",
         "function Base.show(io::IO, constant::PhysicalConstant)",
@@ -834,6 +976,7 @@ def _jl_literal(value) -> str:
 
 
 def emit_julia_scenarios(api: dict) -> str:
+    scenarios = _normalized_scenarios(api)
     return "\n".join(
         [
             f"# {BANNER}",
@@ -841,7 +984,7 @@ def emit_julia_scenarios(api: dict) -> str:
             '"""Scenario names `run_scenario` accepts, in catalog order."""',
             "const SCENARIO_NAMES = [",
         ]
-        + [f'    "{scenario["name"]}",' for scenario in api["scenarios"]]
+        + [f'    "{scenario["name"]}",' for scenario in scenarios]
         + [
             "]",
             "",
@@ -856,7 +999,7 @@ def emit_julia_scenarios(api: dict) -> str:
                     for field, spec in scenario["params"].items()
                 ),
             )
-            for scenario in api["scenarios"]
+            for scenario in scenarios
         ]
         + [")", ""]
     )
@@ -1180,7 +1323,7 @@ def _r_literal(value) -> str:
 
 def emit_r_scenarios(api: dict) -> str:
     entries = []
-    for scenario in api["scenarios"]:
+    for scenario in _normalized_scenarios(api):
         parameters = ", ".join(
             f'{json.dumps(field)} = list(type = "{spec["type"]}", '
             f'default = {_r_literal(spec["default"])})'
@@ -1341,17 +1484,55 @@ def emit_cpp_ops(api: dict) -> str:
         lines.append(
             f'    {{"{op["name"]}", {op["arity_min"]}, {maximum}, {str(op["ffi"]).lower()}}},'
         )
+    canonical_names = {op["name"] for op in api["ops"]}
+    alias_entries = sorted(
+        (alias, op["name"])
+        for op in api["ops"]
+        for alias in op["aliases"]
+        if alias not in canonical_names
+    )
     lines += [
         "};",
         "",
-        "/// The spec of `name`, or nullptr when the name is not registered.",
+        "/// An operator alias mapped to its canonical name in `kOps`.",
+        "struct OpAlias {",
+        "    const char* alias;",
+        "    const char* canonical;",
+        "};",
+        "",
+        "/// Every registered operator alias, sorted by alias name.",
+        "inline constexpr OpAlias kOpAliases[] = {",
+    ]
+    for alias, canonical in alias_entries:
+        lines.append(f'    {{"{alias}", "{canonical}"}},')
+    lines += [
+        "};",
+        "",
+        "/// The spec of `name` (or alias), or nullptr when the name is not registered.",
         "inline const OpSpec* op_spec(const char* name) {",
-        "    const OpSpec* begin = std::begin(kOps);",
-        "    const OpSpec* end = std::end(kOps);",
-        "    const OpSpec* found = std::lower_bound(",
-        "        begin, end, name,",
-        "        [](const OpSpec& spec, const char* key) { return std::strcmp(spec.name, key) < 0; });",
-        "    return (found != end && std::strcmp(found->name, name) == 0) ? found : nullptr;",
+        "    if (name == nullptr) {",
+        "        return nullptr;",
+        "    }",
+        "    const auto lookup_canonical = [](const char* key) -> const OpSpec* {",
+        "        const OpSpec* begin = std::begin(kOps);",
+        "        const OpSpec* end = std::end(kOps);",
+        "        const OpSpec* found = std::lower_bound(",
+        "            begin, end, key,",
+        "            [](const OpSpec& spec, const char* target) { return std::strcmp(spec.name, target) < 0; });",
+        "        return (found != end && std::strcmp(found->name, key) == 0) ? found : nullptr;",
+        "    };",
+        "    if (const OpSpec* direct = lookup_canonical(name)) {",
+        "        return direct;",
+        "    }",
+        "    const OpAlias* alias_begin = std::begin(kOpAliases);",
+        "    const OpAlias* alias_end = std::end(kOpAliases);",
+        "    const OpAlias* alias_found = std::lower_bound(",
+        "        alias_begin, alias_end, name,",
+        "        [](const OpAlias& entry, const char* target) { return std::strcmp(entry.alias, target) < 0; });",
+        "    if (alias_found != alias_end && std::strcmp(alias_found->alias, name) == 0) {",
+        "        return lookup_canonical(alias_found->canonical);",
+        "    }",
+        "    return nullptr;",
         "}",
         "",
     ]
@@ -1514,6 +1695,9 @@ def emit_cpp_units(api: dict) -> str:
         "",
         "/// The unit with this canonical name, or nullptr.",
         "inline const UnitDef* find_unit(const char* name) {",
+        "    if (name == nullptr) {",
+        "        return nullptr;",
+        "    }",
         "    for (const UnitDef& unit : kUnits) {",
         "        if (std::strcmp(unit.name, name) == 0) return &unit;",
         "    }",
@@ -1522,6 +1706,9 @@ def emit_cpp_units(api: dict) -> str:
         "",
         "/// The unit with this name or alias, or nullptr.",
         "inline const UnitDef* lookup_unit(const char* name) {",
+        "    if (name == nullptr) {",
+        "        return nullptr;",
+        "    }",
         "    if (const UnitDef* unit = find_unit(name)) return unit;",
         "    for (const auto& alias : kUnitAliases) {",
         "        if (std::strcmp(alias[0], name) == 0) return find_unit(alias[1]);",
@@ -1583,6 +1770,9 @@ def emit_cpp_constants(api: dict) -> str:
         "",
         "/// The constant with this display name or symbol, or nullptr.",
         "inline const ConstantDef* lookup_constant(const char* name) {",
+        "    if (name == nullptr) {",
+        "        return nullptr;",
+        "    }",
         "    for (const ConstantDef& constant : kConstants) {",
         "        if (std::strcmp(constant.name, name) == 0) return &constant;",
         "    }",
@@ -1646,7 +1836,7 @@ def emit_cpp_scenarios(api: dict) -> str:
         "/// Every scenario of the engine's catalog, in catalog order.",
         "inline constexpr ScenarioDef kScenarios[] = {",
     ]
-    for scenario in api["scenarios"]:
+    for scenario in _normalized_scenarios(api):
         lines.append(
             f'    {{"{scenario["name"]}", "{scenario["group"]}", "{summary(scenario)}"}},'
         )
@@ -1655,6 +1845,9 @@ def emit_cpp_scenarios(api: dict) -> str:
         "",
         "/// The scenario with this name, or nullptr.",
         "inline const ScenarioDef* lookup_scenario(const char* name) {",
+        "    if (name == nullptr) {",
+        "        return nullptr;",
+        "    }",
         "    for (const ScenarioDef& scenario : kScenarios) {",
         "        if (std::strcmp(scenario.name, name) == 0) return &scenario;",
         "    }",

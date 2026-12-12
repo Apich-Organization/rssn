@@ -1423,7 +1423,10 @@ fn solve_transposed_vandermonde_fp(
 
 /// Zippel sparse interpolation for a prime `p` given a known monomial skeleton
 /// `(main_deg, aux_exps)` from a previous prime.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sparse Zippel interpolation passes polynomial inputs, leading coefficients, and skeleton state directly"
+)]
 fn gcd_zippel_sparse_fp(
     a_fp: &FpPoly,
     b_fp: &FpPoly,

@@ -87,7 +87,10 @@ class Session:
     # -- terms ------------------------------------------------------------
     def sym(self, name: str) -> Term:
         """The symbol `name`."""
-        return Term(self, _ffi.library().rssn_term_sym(self.ptr, _ffi.c_string(name)))
+        raw = _ffi.c_string(name)
+        if not name.isidentifier():
+            raise ValueError(f"symbol name must be an identifier, got {name!r}")
+        return Term(self, _ffi.library().rssn_term_sym(self.ptr, raw))
 
     def int(self, value: int) -> Term:
         """An exact integer."""
@@ -466,28 +469,42 @@ class Session:
         """
         if errors not in ("raise", "collect", "ignore"):
             raise ValueError("errors must be 'raise', 'collect', or 'ignore'")
-        terms = [self.term(request) for request in requests]
-        count = len(terms)
+        request_list = list(requests)
+        count = len(request_list)
         if count == 0:
             return []
+        terms: list[Term] = []
+        valid_indices: list[int] = []
+        out: list[Answer | RssnError | None] = [None] * count
+        for index, request in enumerate(request_list):
+            try:
+                terms.append(self.term(request))
+                valid_indices.append(index)
+            except RssnError as error:
+                if errors == "raise":
+                    raise
+                out[index] = error if errors == "collect" else None
+        if not terms:
+            return out
+        valid_count = len(terms)
         handles = _ffi.as_handle_buffer([term.handle for term in terms])
-        answers = (_ffi.RssnAnswer * count)()
-        statuses = (ctypes.c_int * count)()
+        answers = (_ffi.RssnAnswer * valid_count)()
+        statuses = (ctypes.c_int * valid_count)()
         library = _ffi.library()
         with_metadata = getattr(library, "rssn_compute_all_with_metadata", None)
-        arguments = (self.ptr, handles, count, config.ptr if config is not None else None,
+        arguments = (self.ptr, handles, valid_count, config.ptr if config is not None else None,
                      answers, statuses)
         metadata = None
-        out: list[Answer | RssnError | None] = []
         first_error: RssnError | None = None
         try:
             if with_metadata is None:
                 check(library.rssn_compute_all(*arguments))
             else:
-                metadata = (_ffi.RssnAnswerMetadata * count)()
+                metadata = (_ffi.RssnAnswerMetadata * valid_count)()
                 check(with_metadata(*arguments, metadata))
             batch_error = _ffi.last_error()
             for index, term in enumerate(terms):
+                out_index = valid_indices[index]
                 status = int(statuses[index])
                 row = metadata[index] if metadata is not None else None
                 if status == int(Status.OK):
@@ -497,12 +514,12 @@ class Session:
                     else:
                         dimension = row.take("dimension")
                         codes = tuple(row.take("diagnostic_codes").splitlines())
-                    out.append(self._answer(answers[index], dimension, codes))
+                    out[out_index] = self._answer(answers[index], dimension, codes)
                 else:
                     message = batch_error if row is None else row.take("message")
                     error = error_for_status(status, message)
                     first_error = first_error or error
-                    out.append(error if errors == "collect" else None)
+                    out[out_index] = error if errors == "collect" else None
         finally:
             if metadata is not None:
                 for row in metadata:
@@ -581,11 +598,15 @@ class Session:
         )
         return _ffi.take_string(pointer.value)
 
-    def numeric_config(self, tolerance: float = 1e-12) -> Config:
-        """A cached configuration asking for a numeric answer."""
+    def _default_numeric_config(self) -> Config:
+        """Internal cached numeric configuration for `Term.to_float()`."""
         if self._numeric_config is None:
-            self._numeric_config = Config().numeric(tolerance)
+            self._numeric_config = Config().numeric(1e-12)
         return self._numeric_config
+
+    def numeric_config(self, tolerance: float = 1e-12) -> Config:
+        """A fresh configuration asking for a numeric answer."""
+        return Config().numeric(tolerance)
 
     # -- kernel metadata --------------------------------------------------
     def manifest(self) -> dict:
@@ -620,8 +641,19 @@ class Session:
         return tuple(codes)
 
     def _answer(self, raw: _ffi.RssnAnswer, dimension: str, codes: tuple[str, ...]) -> Answer:
+        from .answer import _UNSET
+
         answer_term = Term(self, raw.term)
         text = _ffi.take_string(_ffi.library().rssn_term_to_string(self.ptr, raw.term))
+        latex = answer_term.latex
+        typst = answer_term.typst
+        pretty = answer_term.pretty
+        tensor_cached = _UNSET
+        tensor_error: Exception | None = None
+        try:
+            tensor_cached = answer_term.tensor()
+        except RssnError as error:
+            tensor_error = error
         return Answer(
             term=answer_term,
             text=text,
@@ -631,6 +663,11 @@ class Session:
             iterations=int(raw.iterations),
             dimension=dimension or None,
             diagnostic_codes=codes,
+            _latex=latex,
+            _typst=typst,
+            _pretty=pretty,
+            _tensor_cached=tensor_cached,
+            _tensor_error=tensor_error,
         )
 
 

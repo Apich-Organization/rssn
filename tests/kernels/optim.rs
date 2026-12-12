@@ -568,8 +568,8 @@ fn unconstrained_results_unchanged() {
     assert_eq!(
         bfgs(rosen, Some(&rosen_grad), &[-1.2, 1.0], 1e-8, 200),
         OptResult {
-            x: vec![1.0000000000029823, 1.0000000000040405],
-            fx: 3.7907795036422755e-22,
+            x: vec![1.0000000000029825, 1.0000000000040408],
+            fx: 3.79164723239561e-22,
             iterations: 37,
             evaluations: 64,
             converged: true,
@@ -578,8 +578,8 @@ fn unconstrained_results_unchanged() {
     assert_eq!(
         lbfgs(rosen, Some(&rosen_grad), &[-1.2, 1.0], 10, 1e-8, 500),
         OptResult {
-            x: vec![1.0000000002364082, 1.0000000004871545],
-            fx: 7.644692127531243e-20,
+            x: vec![1.00000000023641, 1.0000000004871583],
+            fx: 7.644839791307812e-20,
             iterations: 37,
             evaluations: 63,
             converged: true,

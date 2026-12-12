@@ -257,11 +257,18 @@ fn dim_rule(name: &str) -> DimRule {
             | "gfx_inv"
             | "gfx_pow"
             | "hamming_encode"
-            | "hamming_check"
             | "hamming_decode"
             | "rs_encode"
-            | "rs_check"
             | "rs_decode"
+            | "ec_neg"
+            | "ec_double"
+            | "ec_add"
+            | "ec_mul"
+            | "ec_compress"
+            | "ec_decompress"
+            | "ecdh_public"
+            | "ecdh_shared"
+            | "ecdsa_sign"
             | "bch_encode"
             | "bch_decode"
             | "interleave"
@@ -1062,5 +1069,34 @@ mod tests {
         let (text, reduced) = reduce_with(&[discrete()], "hamming_weight(list(1, 0, 1, 1))", &[]);
         assert!(reduced);
         assert_eq!(text, "3");
+    }
+
+    #[test]
+    fn ecc_and_coding_checks_emit_no_dimension_diagnostics() {
+        let session = crate::api::Session::new();
+        for expr in [
+            "ec_add(list(0,7,17), list(1,5), list(1,5))",
+            "ec_double(list(0,7,17), list(1,5))",
+            "ec_mul(list(0,7,17), 2, list(1,5))",
+            "ec_neg(list(0,7,17), list(1,5))",
+            "ec_compress(list(1,5))",
+            "ec_decompress(list(0,7,17), 1, 1)",
+            "ecdh_public(list(0,7,17), list(1,5), 3)",
+            "ecdh_shared(list(0,7,17), 2, list(1,5))",
+            "hamming_check(list(1,0,1,0,1,0,1))",
+            "rs_check(list(1,2,3,4,4), 2)",
+        ] {
+            let term = session
+                .parse(expr)
+                .unwrap_or_else(|e| panic!("{expr} parse failed: {e}"));
+            let ans = session
+                .compute(term, &crate::api::Config::default())
+                .unwrap_or_else(|e| panic!("{expr} failed: {e}"));
+            assert!(
+                ans.diagnostics.is_empty(),
+                "{expr} had unexpected diagnostics: {:?}",
+                ans.diagnostics
+            );
+        }
     }
 }

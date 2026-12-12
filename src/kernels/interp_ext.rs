@@ -1254,8 +1254,17 @@ pub fn spline(
     ys: &[f64],
     x: f64,
 ) -> Result<f64, InterpError> {
+    if xs.len() != ys.len() {
+        return Err(InterpError::ShapeMismatch(format!(
+            "x and y lengths differ ({} vs {})",
+            xs.len(),
+            ys.len()
+        )));
+    }
     if xs.len() < 3 {
-        return interp1(xs, ys, x);
+        return Err(InterpError::Domain(
+            "natural cubic spline requires at least three points".into(),
+        ));
     }
     cubic_spline(xs, ys, x, SplineBc::Natural)
 }
@@ -1587,5 +1596,26 @@ mod bilinear_tests {
         assert!((actual - 0.01).abs() < 1e-15);
         assert_eq!(prepared.eval(query, 0.5).unwrap(), actual);
         assert_eq!(prepared.eval(0.2, -0.2).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn natural_spline_rejects_fewer_than_three_points() {
+        use super::InterpError;
+        use super::spline;
+        assert!(matches!(
+            spline(&[0.0], &[1.0, 2.0], 0.5),
+            Err(InterpError::ShapeMismatch(_))
+        ));
+        assert!(matches!(spline(&[], &[], 0.5), Err(InterpError::Domain(_))));
+        assert!(matches!(
+            spline(&[0.0], &[7.0], 0.5),
+            Err(InterpError::Domain(_))
+        ));
+        assert!(matches!(
+            spline(&[0.0, 1.0], &[0.0, 1.0], 0.5),
+            Err(InterpError::Domain(_))
+        ));
+        let ok = spline(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0], 1.0).unwrap();
+        assert!((ok - 1.0).abs() < 1e-12);
     }
 }

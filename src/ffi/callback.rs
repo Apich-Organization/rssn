@@ -80,6 +80,8 @@
 //! They may re-enter rssn on the same session — a callback that calls
 //! `rssn_value_call` is legal — but they must not outlive the session.
 
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::sync::Arc;
@@ -88,8 +90,6 @@ use super::RssnSession;
 use super::RssnStatus;
 use super::fail;
 use super::guard;
-use super::last_error_text;
-use super::set_error;
 use super::to_c;
 use crate::kernel::call::OpError;
 use crate::kernel::plugin::HostCallback;
@@ -153,6 +153,8 @@ impl HostCallback for HostFn {
                 .collect()
         };
         let mut out = 0u32;
+        CALLBACK_ERROR.with(|e| *e.borrow_mut() = None);
+        CALLBACK_STATUS.with(|s| s.set(None));
         let status = (self.function)(
             self.user,
             self.session,
@@ -175,7 +177,10 @@ impl HostCallback for HostFn {
             }
         }
         if status != RssnStatus::Ok {
-            let message = last_error_text();
+            CALLBACK_STATUS.with(|s| s.set(Some(status)));
+            let message = CALLBACK_ERROR
+                .with(|e| e.borrow_mut().take())
+                .unwrap_or_default();
             return Err(OpError::Host(if message.is_empty() {
                 format!("host callback returned status {}", status as i32)
             } else {
@@ -203,6 +208,15 @@ struct CallbackSignature {
     ret: TypeExpr,
 }
 
+thread_local! {
+    static CALLBACK_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CALLBACK_STATUS: Cell<Option<RssnStatus>> = const { Cell::new(None) };
+}
+
+pub(crate) fn take_callback_status() -> Option<RssnStatus> {
+    CALLBACK_STATUS.with(Cell::take)
+}
+
 /// Records the message of a failed host callback.
 ///
 /// Call this from inside a callback before returning a non-`Ok` status: the
@@ -218,7 +232,7 @@ pub unsafe extern "C" fn rssn_callback_fail(message: *const c_char) {
     }
     // SAFETY: caller contract.
     if let Ok(text) = unsafe { super::text(message) } {
-        set_error(text);
+        CALLBACK_ERROR.with(|e| *e.borrow_mut() = Some(text.to_owned()));
     }
 }
 
@@ -502,11 +516,12 @@ fn erase_type(ty: &TypeExpr) -> TypeExpr {
         | TypeExpr::Unit(dim) => TypeExpr::Unit(erase_dim(dim)),
         | TypeExpr::Point(dim) => TypeExpr::Point(erase_dim(dim)),
         | TypeExpr::Tensor { rank, shape, elem } => {
+            let shape = shape.as_ref().and_then(|dims| {
+                (!dims.iter().any(has_nat_var)).then(|| dims.iter().map(erase_nat).collect())
+            });
             TypeExpr::Tensor {
                 rank: erase_nat(rank),
-                shape: shape
-                    .as_ref()
-                    .map(|shape| shape.iter().map(erase_nat).collect()),
+                shape,
                 elem: Box::new(erase_type(elem)),
             }
         },
@@ -564,6 +579,15 @@ fn erase_dim(dim: &DimExpr) -> DimExpr {
     }
 }
 
+/// Returns `true` when a natural-number expression depends on a variable.
+fn has_nat_var(nat: &NatExpr) -> bool {
+    match nat {
+        | NatExpr::Lit(_) => false,
+        | NatExpr::Var(_) => true,
+        | NatExpr::Sum(a, b) | NatExpr::Product(a, b) => has_nat_var(a) || has_nat_var(b),
+    }
+}
+
 /// A natural-number expression with its variables replaced by `1`.
 fn erase_nat(nat: &NatExpr) -> NatExpr {
     match nat {
@@ -573,5 +597,54 @@ fn erase_nat(nat: &NatExpr) -> NatExpr {
         | NatExpr::Product(a, b) => {
             NatExpr::Product(Box::new(erase_nat(a)), Box::new(erase_nat(b)))
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn erase_type_erases_symbolic_tensor_shape_to_none() {
+        let symbolic = TypeExpr::Tensor {
+            rank: NatExpr::Lit(1),
+            shape: Some(vec![NatExpr::Var("n".to_owned())]),
+            elem: Box::new(TypeExpr::Real),
+        };
+        assert_eq!(
+            erase_type(&symbolic),
+            TypeExpr::Tensor {
+                rank: NatExpr::Lit(1),
+                shape: None,
+                elem: Box::new(TypeExpr::Real),
+            }
+        );
+
+        let concrete = TypeExpr::Tensor {
+            rank: NatExpr::Lit(1),
+            shape: Some(vec![NatExpr::Lit(3)]),
+            elem: Box::new(TypeExpr::Real),
+        };
+        assert_eq!(erase_type(&concrete), concrete);
+    }
+
+    #[test]
+    fn candidate_signatures_for_num_ode_bdf_allow_arbitrary_vector_length() {
+        let session = crate::api::Session::new();
+        let candidates = candidate_signatures(&session, "num_ode_bdf", 7);
+        assert!(
+            !candidates.is_empty(),
+            "expected num_ode_bdf to declare a callback parameter"
+        );
+        for sig in candidates {
+            for param in sig.params {
+                if let TypeExpr::Tensor { shape, .. } = param {
+                    assert_eq!(shape, None);
+                }
+            }
+            if let TypeExpr::Tensor { shape, .. } = sig.ret {
+                assert_eq!(shape, None);
+            }
+        }
     }
 }

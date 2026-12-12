@@ -1021,7 +1021,8 @@ fn graph_min_cost_flow(
     }
     let (mut flow, mut total) = (BigRational::zero(), BigRational::zero());
     loop {
-        // Bellman-Ford over the residual arcs.
+        // Bellman-Ford over the residual arcs, restricting to simple s->* paths
+        // so that undirected negative-cost edges cannot form 2-cycles u->v->u.
         let mut dist: Vec<Option<BigRational>> = vec![None; gr.n];
         let mut via = vec![usize::MAX; gr.n];
         dist[s] = Some(BigRational::zero());
@@ -1031,7 +1032,27 @@ fn graph_min_cost_flow(
                 let Some(du) = dist[u].clone() else { continue };
                 for &id in &out[u] {
                     let arc = &arcs[id];
-                    if arc.cap.is_positive() {
+                    if arc.cap.is_positive() && arc.to != s {
+                        // Skip if `arc.to` is already on the current path s -> ... -> u.
+                        let mut on_path = false;
+                        let mut cur = u;
+                        let mut steps = 0;
+                        while cur != s && steps < gr.n {
+                            let edge_id = via[cur];
+                            if edge_id == usize::MAX {
+                                break;
+                            }
+                            let prev = arcs[edge_id ^ 1].to;
+                            if prev == arc.to {
+                                on_path = true;
+                                break;
+                            }
+                            cur = prev;
+                            steps += 1;
+                        }
+                        if on_path {
+                            continue;
+                        }
                         let candidate = &du + &arc.cost;
                         if dist[arc.to].as_ref().is_none_or(|d| candidate < *d) {
                             dist[arc.to] = Some(candidate);
@@ -1231,6 +1252,9 @@ fn graph_floyd_warshall(
                 term: e.w,
                 key: key(cx.graph, e.w),
             };
+            if !w.key.is_finite() {
+                continue;
+            }
             if u == e.to {
                 if w.key < 0.0 {
                     d[u][u] = w;
@@ -1781,10 +1805,7 @@ const MATCH_LIMIT: usize = 64;
 /// The kernel view of a graph term: no vertex colours and one label per
 /// parallel edge, which is the adjacency the legacy matcher compared. Weights
 /// stay ignored, as before, and so do hyperedges.
-fn colour_graph(gr: &Gr) -> Option<ColourGraph> {
-    if gr.n > CANONICAL_LIMIT {
-        return None;
-    }
+fn colour_graph_unbounded(gr: &Gr) -> Option<ColourGraph> {
     let mut cg = ColourGraph::new(gr.n, gr.directed);
     for (u, row) in multiplicity(gr).iter().enumerate() {
         for (v, &count) in row.iter().enumerate() {
@@ -1794,6 +1815,13 @@ fn colour_graph(gr: &Gr) -> Option<ColourGraph> {
         }
     }
     Some(cg)
+}
+
+fn colour_graph(gr: &Gr) -> Option<ColourGraph> {
+    if gr.n > CANONICAL_LIMIT {
+        return None;
+    }
+    colour_graph_unbounded(gr)
 }
 
 /// The canonical labelling of a graph term.
@@ -1823,7 +1851,10 @@ fn graph_isomorphic_heuristic(
 ) -> Option<V> {
     let [x, y] = a else { return None };
     let (g1, g2) = (read(cx, *x)?, read(cx, *y)?);
-    let (c1, c2) = (colour_graph(&g1)?, colour_graph(&g2)?);
+    if g1.n != g2.n || g1.directed != g2.directed {
+        return Some(V::Bool(false));
+    }
+    let (c1, c2) = (colour_graph_unbounded(&g1)?, colour_graph_unbounded(&g2)?);
     Some(V::Bool(wl_equivalent(&c1, &c2)))
 }
 
@@ -1862,6 +1893,9 @@ fn graph_isomorphic(
     let (g1, g2) = (read(cx, *x)?, read(cx, *y)?);
     if g1.n != g2.n || g1.directed != g2.directed {
         return Some(V::Bool(false));
+    }
+    if g1.edges.is_empty() && g2.edges.is_empty() {
+        return Some(V::Bool(true));
     }
     let (Some(c1), Some(c2)) = (colour_graph(&g1), colour_graph(&g2)) else {
         return None;
@@ -2568,7 +2602,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "graph_canonical_form",
         Arity::Fixed(1),
         graph_canonical_form,
-        "Computes the canonical labeling `list(order, adjacency)` of graph `g` (up to search budget).",
+        "Computes the canonical labeling `list(order, adjacency)` of graph `g` (up to search budget), where `adjacency` is the isomorphism-invariant canonical matrix and `order` maps canonical indices back to input vertices.",
     )?;
     def_doc(
         i,
@@ -2682,6 +2716,44 @@ mod tests {
                 .iter()
                 .enumerate()
                 .all(|(v, vertices)| vertices == &[v])
+        );
+    }
+
+    #[test]
+    fn min_cost_flow_undirected_negative_cost_matches_directed() {
+        let s =
+            |src: &str| crate::rules::testing::simplify(&[crate::rules::discrete::discrete()], src);
+        assert_eq!(
+            s("graph_min_cost_flow(graph(2, list(list(0, 1, list(5, -1)))), 0, 1)"),
+            "list(5, -5)"
+        );
+        assert_eq!(
+            s("graph_min_cost_flow(digraph(2, list(list(0, 1, list(5, -1)))), 0, 1)"),
+            "list(5, -5)"
+        );
+    }
+
+    #[test]
+    fn floyd_warshall_treats_symbolic_weights_as_unreachable() {
+        let s =
+            |src: &str| crate::rules::testing::simplify(&[crate::rules::discrete::discrete()], src);
+        assert_eq!(
+            s("graph_floyd_warshall(graph(3, list(list(0, 1, a))))"),
+            "list(list(0, oo, oo), list(oo, 0, oo), list(oo, oo, 0))"
+        );
+    }
+
+    #[test]
+    fn isomorphic_large_empty_graphs() {
+        let s =
+            |src: &str| crate::rules::testing::simplify(&[crate::rules::discrete::discrete()], src);
+        assert_eq!(
+            s("graph_isomorphic(graph_empty(65), graph_empty(65))"),
+            "true"
+        );
+        assert_eq!(
+            s("graph_isomorphic_heuristic(graph_empty(1025), graph_empty(1025))"),
+            "true"
         );
     }
 }

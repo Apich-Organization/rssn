@@ -110,6 +110,7 @@ pub(crate) fn native_charge() {
 
 /// Parameters for the geodesic simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GeodesicParameters {
     /// The mass of the black hole.
     pub black_hole_mass: f64,

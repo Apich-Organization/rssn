@@ -288,11 +288,15 @@ static void check_status(int code) {
 /* ------------------------------------------------------------------------- */
 
 static const char *as_cstring(SEXP x) {
-    if (x == NA_STRING) Rf_error("a string argument is NA");
-    return Rf_translateCharUTF8(Rf_asChar(x));
+    SEXP elt = Rf_asChar(x);
+    if (elt == NA_STRING) Rf_error("a string argument is NA");
+    return Rf_translateCharUTF8(elt);
 }
 
 static void *as_handle(SEXP x, const char *what) {
+    if (x == R_NilValue || TYPEOF(x) != EXTPTRSXP) {
+        Rf_error("this %s has already been released", what);
+    }
     void *pointer = R_ExternalPtrAddr(x);
     if (pointer == NULL) Rf_error("this %s has already been released", what);
     return pointer;
@@ -1224,15 +1228,16 @@ static uintptr_t registry_add(SEXP closure) {
             return (uintptr_t)(index + 1);
         }
     }
+    size_t slot = registry_capacity;
     size_t next = registry_capacity + 16;
     SEXP *grown = (SEXP *)realloc(registry_closures, next * sizeof(SEXP));
     if (grown == NULL) Rf_error("cannot grow the callback registry");
-    for (size_t index = registry_capacity; index < next; index++) grown[index] = NULL;
+    for (size_t index = slot; index < next; index++) grown[index] = NULL;
     registry_closures = grown;
     registry_capacity = next;
-    registry_closures[0] = closure;
+    registry_closures[slot] = closure;
     R_PreserveObject(closure);
-    return (uintptr_t)1;
+    return (uintptr_t)(slot + 1);
 }
 
 static SEXP registry_get(uintptr_t id) {

@@ -33,7 +33,12 @@ pub mod transforms;
 
 use std::collections::HashMap;
 
+use num_bigint::BigInt;
 use num_complex::Complex64;
+use num_rational::BigRational;
+use num_traits::One;
+use num_traits::ToPrimitive as _;
+use num_traits::Zero;
 
 use crate::graph::Always;
 use crate::graph::Arity;
@@ -226,6 +231,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "complex/to-sphere: to_riemann_sphere(?z) => list(2*re(?z)/(abs(?z)^2 + 1), 2*im(?z)/(abs(?z)^2 + 1), (abs(?z)^2 - 1)/(abs(?z)^2 + 1))",
             "complex/from-sphere: from_riemann_sphere(?x, ?y, ?z) => (?x + I * ?y) / (1 - ?z)",
             "complex/chordal: chordal_distance(?a, ?b) => 2 * abs(?a - ?b) / sqrt((1 + abs(?a)^2) * (1 + abs(?b)^2))",
+            "complex/sqrt-neg: sqrt(?x) => I * sqrt(-?x) if negative(?x)",
         ],
     )?;
     i.rewrites(
@@ -387,6 +393,15 @@ pub(crate) mod build {
         add(graph, &[a, negated])
     }
 
+    pub fn div(
+        graph: &mut Graph,
+        a: NodeId,
+        b: NodeId,
+    ) -> NodeId {
+        let inv = powi(graph, b, -1);
+        mul(graph, &[a, inv])
+    }
+
     pub fn pow(
         graph: &mut Graph,
         base: NodeId,
@@ -419,9 +434,23 @@ pub(crate) mod build {
         re: NodeId,
         im: NodeId,
     ) -> NodeId {
+        if graph.number_of(im).is_some_and(super::Number::is_zero) {
+            return re;
+        }
         let i = graph.node(unit, &[]);
-        let imaginary = mul(graph, &[im, i]);
-        add(graph, &[re, imaginary])
+        let imaginary = if graph
+            .number_of(im)
+            .is_some_and(|n| *n == super::Number::from(1))
+        {
+            i
+        } else {
+            mul(graph, &[im, i])
+        };
+        if graph.number_of(re).is_some_and(super::Number::is_zero) {
+            imaginary
+        } else {
+            add(graph, &[re, imaginary])
+        }
     }
 }
 
@@ -837,14 +866,151 @@ fn mentions(
     false
 }
 
-/// `I^n` for integer `n`.
+/// Desugars surface arithmetic operators (`neg`, `pos`, `sub`, `divide`)
+/// into canonical `ADD` / `MUL` / `POW` nodes so structural matchers treat
+/// Python-built and parser-built terms identically.
+pub(crate) fn canonicalize_arith(
+    graph: &mut Graph,
+    node: NodeId,
+) -> NodeId {
+    fn go(
+        graph: &mut Graph,
+        node: NodeId,
+        neg_op: Option<OpId>,
+        pos_op: Option<OpId>,
+        sub_op: Option<OpId>,
+        div_op: Option<OpId>,
+        memo: &mut HashMap<NodeId, NodeId>,
+    ) -> NodeId {
+        if let Some(&cached) = memo.get(&node) {
+            return cached;
+        }
+        let op = graph.op(node);
+        let children = graph.children(node).to_vec();
+        let rebuilt: Vec<NodeId> = children
+            .iter()
+            .map(|&c| go(graph, c, neg_op, pos_op, sub_op, div_op, memo))
+            .collect();
+        let out = if Some(op) == neg_op && rebuilt.len() == 1 {
+            build::neg(graph, rebuilt[0])
+        } else if Some(op) == pos_op && rebuilt.len() == 1 {
+            rebuilt[0]
+        } else if Some(op) == sub_op && rebuilt.len() == 2 {
+            build::sub(graph, rebuilt[0], rebuilt[1])
+        } else if Some(op) == div_op && rebuilt.len() == 2 {
+            build::div(graph, rebuilt[0], rebuilt[1])
+        } else if rebuilt == children {
+            node
+        } else {
+            graph.node(op, &rebuilt)
+        };
+        memo.insert(node, out);
+        out
+    }
+    let neg_op = graph.ops().lookup("neg");
+    let pos_op = graph.ops().lookup("pos");
+    let sub_op = graph.ops().lookup("sub");
+    let div_op = graph.ops().lookup("divide");
+    let mut memo = HashMap::new();
+    go(graph, node, neg_op, pos_op, sub_op, div_op, &mut memo)
+}
+
+/// Exact Gaussian rational `a + b*I` if `node` is a constant rational expression.
+fn gaussian_rational(
+    graph: &Graph,
+    unit: OpId,
+    node: NodeId,
+) -> Option<(BigRational, BigRational)> {
+    if let Some(num) = graph.number_of(node) {
+        return num.to_rational().map(|r| (r, BigRational::zero()));
+    }
+    let op = graph.op(node);
+    if op == unit && graph.children(node).is_empty() {
+        return Some((BigRational::zero(), BigRational::one()));
+    }
+    let children = graph.children(node);
+    match op {
+        | core::ADD => {
+            let mut re = BigRational::zero();
+            let mut im = BigRational::zero();
+            for &c in children {
+                let (cr, ci) = gaussian_rational(graph, unit, c)?;
+                re += cr;
+                im += ci;
+            }
+            Some((re, im))
+        },
+        | core::MUL => {
+            let mut re = BigRational::one();
+            let mut im = BigRational::zero();
+            for &c in children {
+                let (cr, ci) = gaussian_rational(graph, unit, c)?;
+                let nr = &re * &cr - &im * &ci;
+                let ni = &re * &ci + &im * &cr;
+                re = nr;
+                im = ni;
+            }
+            Some((re, im))
+        },
+        | core::POW => {
+            let &[base, exp] = children else {
+                return None;
+            };
+            let n = graph.number_of(exp).and_then(Number::to_i64)?;
+            if n.unsigned_abs() > MAX_POWER {
+                return None;
+            }
+            let z = gaussian_rational(graph, unit, base)?;
+            pow_gaussian(z, n)
+        },
+        | _ => None,
+    }
+}
+
+fn pow_gaussian(
+    (mut re, mut im): (BigRational, BigRational),
+    n: i64,
+) -> Option<(BigRational, BigRational)> {
+    if n == 0 {
+        return Some((BigRational::one(), BigRational::zero()));
+    }
+    if n < 0 {
+        let norm2 = &re * &re + &im * &im;
+        if norm2.is_zero() {
+            return None;
+        }
+        re /= &norm2;
+        im = -im / norm2;
+    }
+    let mut exp = n.unsigned_abs();
+    let mut acc_re = BigRational::one();
+    let mut acc_im = BigRational::zero();
+    while exp > 0 {
+        if exp & 1 == 1 {
+            let nr = &acc_re * &re - &acc_im * &im;
+            let ni = &acc_re * &im + &acc_im * &re;
+            acc_re = nr;
+            acc_im = ni;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            let nr = &re * &re - &im * &im;
+            let ni = BigRational::from_integer(BigInt::from(2)) * &re * &im;
+            re = nr;
+            im = ni;
+        }
+    }
+    Some((acc_re, acc_im))
+}
+
+/// `I^n` and `(a + b*I)^n` for integer `n`.
 struct UnitPower {
     unit: OpId,
 }
 
 impl Kernel for UnitPower {
     fn ops(&self) -> Vec<OpId> {
-        vec![core::POW]
+        vec![core::POW, core::MUL]
     }
 
     fn reduce(
@@ -853,26 +1019,88 @@ impl Kernel for UnitPower {
         node: NodeId,
     ) -> Outcome {
         let graph = &mut *cx.graph;
+        if graph.op(node) == core::MUL {
+            if graph.children(node).iter().any(|&c| {
+                graph.op(c) == self.unit || graph.op(c) == core::ADD || graph.op(c) == core::POW
+            }) && let Some((re, im)) = gaussian_rational(graph, self.unit, node)
+            {
+                let out = if im.is_zero() {
+                    graph.num(Number::rat(re))
+                } else {
+                    let re_node = graph.num(Number::rat(re));
+                    let im_node = graph.num(Number::rat(im));
+                    build::complex(graph, self.unit, re_node, im_node)
+                };
+                if !graph.same(out, node) {
+                    return Outcome::Pinned(out);
+                }
+            }
+            return Outcome::Pass;
+        }
         let &[base, exponent] = graph.children(node) else {
             return Outcome::Pass;
         };
-        if !graph
-            .enodes(graph.find(base))
-            .any(|n| graph.op(n) == self.unit)
+        if let Some(base_r) = graph.number_of(base).and_then(Number::to_rational)
+            && base_r < BigRational::zero()
+            && let Some(r) = graph.number_of(exponent).and_then(Number::to_rational)
+            && *r.denom() == BigInt::from(2)
+            && let Some(n) = r.numer().to_i64()
         {
-            return Outcome::Pass;
+            let i = graph.node(self.unit, &[]);
+            if base_r == BigRational::from_integer(BigInt::from(-1)) {
+                // Pinned: `(-1)^(3/2)` and `-I` cost the same, and the power must not win.
+                return Outcome::Pinned(match n.rem_euclid(4) {
+                    | 1 => i,
+                    | 3 => neg(graph, i),
+                    | _ => return Outcome::Pass,
+                });
+            }
+            if n == 1 {
+                let pos = -base_r;
+                let (numer_root, denom_root) = (pos.numer().sqrt(), pos.denom().sqrt());
+                if &(&numer_root * &numer_root) == pos.numer()
+                    && &(&denom_root * &denom_root) == pos.denom()
+                {
+                    let mag = graph.num(Number::rat(BigRational::new(numer_root, denom_root)));
+                    return Outcome::Pinned(if pos == BigRational::one() {
+                        i
+                    } else {
+                        graph.node(core::MUL, &[mag, i])
+                    });
+                }
+                let pos_node = graph.num(Number::rat(pos));
+                let half = graph.num(Number::rat(r));
+                let root = graph.node(core::POW, &[pos_node, half]);
+                return Outcome::Pinned(graph.node(core::MUL, &[i, root]));
+            }
         }
         let Some(n) = graph.number_of(exponent).and_then(Number::to_i64) else {
             return Outcome::Pass;
         };
-        let i = graph.node(self.unit, &[]);
-        // Pinned: `I^3` and `-I` cost the same, and the power must not win.
-        Outcome::Pinned(match n.rem_euclid(4) {
-            | 0 => graph.int(1),
-            | 1 => i,
-            | 2 => graph.int(-1),
-            | _ => neg(graph, i),
-        })
+        if graph
+            .enodes(graph.find(base))
+            .any(|en| graph.op(en) == self.unit)
+        {
+            let i = graph.node(self.unit, &[]);
+            // Pinned: `I^3` and `-I` cost the same, and the power must not win.
+            return Outcome::Pinned(match n.rem_euclid(4) {
+                | 0 => graph.int(1),
+                | 1 => i,
+                | 2 => graph.int(-1),
+                | _ => neg(graph, i),
+            });
+        }
+        if n != 0
+            && n.unsigned_abs() <= MAX_POWER
+            && let Some(z) = gaussian_rational(graph, self.unit, base)
+            && !z.1.is_zero()
+            && let Some((re, im)) = pow_gaussian(z, n)
+        {
+            let re_node = graph.num(Number::rat(re));
+            let im_node = graph.num(Number::rat(im));
+            return Outcome::Pinned(build::complex(graph, self.unit, re_node, im_node));
+        }
+        Outcome::Pass
     }
 
     fn revisit(&self) -> bool {
@@ -1128,6 +1356,14 @@ mod tests {
         assert_eq!(run("abs(3 + 4*I)"), "5");
         assert_eq!(run("arg(I)"), "1/2*pi");
         assert_eq!(run("arg(-2)"), "pi");
+        // #199: complex binomial powers, division, and sqrt of negative numbers
+        assert_eq!(run("(1 + I)^2"), "2*I");
+        assert_eq!(run("(2 + I)^2"), "4*I + 3");
+        assert_eq!(run("1/(1 + I)"), "1/2 - 1/2*I");
+        assert_eq!(run("(1 + I)/(1 - I)"), "I");
+        assert_eq!(run("sqrt(-1)"), "I");
+        assert_eq!(run("(-1)^(3/2)"), "-I");
+        assert_eq!(run("sqrt(-4)"), "2*I");
     }
 
     #[test]

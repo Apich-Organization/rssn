@@ -1729,6 +1729,38 @@ pub fn hurwitz_zeta(
         return -bernoulli_poly(n + 1, q) / f64::from(n + 1);
     }
 
+    // For s < -4.0, Euler-Maclaurin suffers catastrophic cancellation.
+    // Use Hurwitz's formula on q0 in (0, 1], then shift back to q:
+    // zeta(s, q0) = 2 * Gamma(1 - s) / (2*pi)^(1 - s) * sum_{n>=1} sin(2*pi*n*q0 + pi*s/2) / n^(1 - s).
+    if s < -4.0 {
+        let shift = if q > 1.0 {
+            (q - 1.0).ceil() as usize
+        } else {
+            0
+        };
+        let q0 = q - (shift as f64);
+        let one_minus_s = 1.0 - s;
+        let phase_s = std::f64::consts::FRAC_PI_2 * (s - 4.0 * (s / 4.0).floor());
+        let (sin_s, cos_s) = phase_s.sin_cos();
+        let mut series = 0.0;
+        for n in 1..=2000_usize {
+            let nf = n as f64;
+            let (sin_q, cos_q) = (std::f64::consts::TAU * nf * q0).sin_cos();
+            let term = (sin_q * cos_s + cos_q * sin_s) * nf.powf(-one_minus_s);
+            series += term;
+            if n > 4 && term.abs() < 1e-16 * series.abs().max(1e-300) {
+                break;
+            }
+        }
+        let log_pref = std::f64::consts::LN_2 + ln_gamma(one_minus_s)
+            - one_minus_s * std::f64::consts::TAU.ln();
+        let mut val = log_pref.exp() * series;
+        for j in 0..shift {
+            val -= (q0 + (j as f64)).powf(-s);
+        }
+        return val;
+    }
+
     // For other cases, use Euler-Maclaurin summation.
     // Choose M such that M + q >= 15.0
     let m = if q >= 15.0 {
@@ -1787,9 +1819,13 @@ pub fn hurwitz_zeta(
     sum + term1 + term2 + correction
 }
 
-/// Computes the polygamma function ψ^(n)(z) for real z > 0 and integer n >= 0.
-/// The 0-th polygamma is the digamma function.
+/// Computes the polygamma function ψ^(n)(z) for real z (not a non-positive
+/// integer) and integer n >= 0. The 0-th polygamma is the digamma function.
 #[must_use]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact comparison for pole check at non-positive integers"
+)]
 pub fn polygamma_numerical(
     n: u32,
     z: f64,
@@ -1798,7 +1834,7 @@ pub fn polygamma_numerical(
         return digamma_numerical(z);
     }
 
-    if z <= 0.0 {
+    if z <= 0.0 && z == z.round() {
         return f64::NAN;
     }
 
@@ -1808,7 +1844,14 @@ pub fn polygamma_numerical(
         1.0
     };
     let n_fact = factorial(u64::from(n));
-    factor * n_fact * hurwitz_zeta(f64::from(n + 1), z)
+    let mut z_pos = z;
+    let mut acc = 0.0;
+    let exp = -(i32::try_from(n + 1).unwrap_or(i32::MAX));
+    while z_pos <= 0.0 {
+        acc += z_pos.powi(exp);
+        z_pos += 1.0;
+    }
+    factor * n_fact * (hurwitz_zeta(f64::from(n + 1), z_pos) + acc)
 }
 
 // ============================================================================
@@ -2391,6 +2434,11 @@ pub fn bessel_i(
         return bessel_i1(x);
     }
     let order = if is_integer_order(nu) {
+        if x.is_finite()
+            && let Some(n) = num_traits::ToPrimitive::to_i32(&nu)
+        {
+            return crate::kernels::special_ext::bessel_in(n, x);
+        }
         nu.abs()
     } else {
         nu
@@ -2727,6 +2775,25 @@ mod arbitrary_order_bessel_tests {
         // Parity for negative arguments and orders.
         assert!((bessel_j(3.0, -2.0) + bessel_j(3.0, 2.0)).abs() < 1e-15);
         assert!((bessel_j(-3.0, 2.0) + bessel_j(3.0, 2.0)).abs() < 1e-14);
+        // Large integer orders where x << n must not suffer quadrature cancellation (#438).
+        for &(n, x) in &[
+            (10, 0.5),
+            (10, 1.0),
+            (20, 0.5),
+            (20, 5.0),
+            (50, 0.5),
+            (50, 50.0),
+        ] {
+            let got = bessel_i(f64::from(n), x);
+            let want = crate::kernels::special_ext::bessel_in(n, x);
+            assert!(got > 0.0, "I_{n}({x}) must be positive, got {got}");
+            assert!(
+                (got - want).abs() <= 1e-14 * want,
+                "I_{n}({x}): got {got}, want {want}"
+            );
+        }
+        assert!((bessel_i(10.0, 0.5) - 2.643_041_925_881_278_4e-13).abs() < 1e-26);
+        assert!((bessel_i(20.0, 0.5) - 3.749_453_848_079_02e-31).abs() < 1e-44);
     }
 
     #[test]

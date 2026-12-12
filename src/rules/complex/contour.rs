@@ -272,7 +272,8 @@ impl ContourExt {
     ) -> Option<NodeId> {
         let contour_op = cx.graph.ops().lookup("contour_integral")?;
         let circle_op = cx.graph.ops().lookup("circle")?;
-        let f_best = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let f_best = super::canonicalize_arith(cx.graph, best_f);
         let z_sym = cx.graph.interner_mut().fresh_symbol("zc");
         let z = cx.graph.symbol_node(z_sym);
         let i_unit = build::call(cx.graph, self.ops.unit, &[]);

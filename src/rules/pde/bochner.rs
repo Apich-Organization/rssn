@@ -308,6 +308,19 @@ pub(super) fn solve(
         scaled(cx, a_poly[2]),
     );
     let (bh0, bh1) = (scaled(cx, b_poly[0]), scaled(cx, b_poly[1]));
+    let order = if is_zero_number(cx.graph, a2) {
+        u32::from(!is_zero_number(cx.graph, a1))
+    } else {
+        2
+    };
+    let mut items = time_items(cx, p, conditions, Some(time_index), order, n)?;
+    if !p.homogeneous(cx.graph) {
+        items.push(Item {
+            role: Role::Source,
+            h: p.source,
+            special: None,
+        });
+    }
     let mut modes = Vec::new();
     for degree in 0..=MAX_DEGREE {
         let lambda = {
@@ -367,11 +380,6 @@ pub(super) fn solve(
         };
         modes.push((mode, eigen, norm));
     }
-    let order = if is_zero_number(cx.graph, a2) {
-        u32::from(!is_zero_number(cx.graph, a1))
-    } else {
-        2
-    };
     let time = Time {
         var: p.vars[time_index],
         order,
@@ -388,14 +396,6 @@ pub(super) fn solve(
             modes,
         },
     }];
-    let mut items = time_items(cx, p, conditions, Some(time_index), order, n)?;
-    if !p.homogeneous(cx.graph) {
-        items.push(Item {
-            role: Role::Source,
-            h: p.source,
-            special: None,
-        });
-    }
     let engine = Engine {
         axes,
         time: Some(time),

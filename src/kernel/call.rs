@@ -386,7 +386,13 @@ impl fmt::Display for OpError {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         match self {
-            | Self::UnknownOp(key) => write!(f, "unknown operator `{key}`"),
+            | Self::UnknownOp(key) => {
+                if key.rule_set.is_empty() {
+                    write!(f, "unknown operator `{}`", key.name)
+                } else {
+                    write!(f, "unknown operator `{key}`")
+                }
+            },
             | Self::Arity { expected, got } => {
                 write!(f, "operator takes {expected} arguments, got {got}")
             },
@@ -496,4 +502,29 @@ pub trait Kernel {
         &mut self,
         plugin: Box<dyn crate::kernel::plugin::Plugin>,
     ) -> Result<crate::kernel::plugin::PluginId, crate::kernel::plugin::PluginError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpError;
+    use crate::kernel::signature::ArityInfo;
+    use crate::kernel::signature::OpKey;
+
+    #[test]
+    fn unknown_op_display_omits_leading_dot_when_rule_set_is_empty() {
+        let bare = OpError::UnknownOp(OpKey::new("", "nosuchop", None));
+        assert_eq!(bare.to_string(), "unknown operator `nosuchop`");
+
+        let qualified = OpError::UnknownOp(OpKey::new("core", "nosuchop", None));
+        assert_eq!(qualified.to_string(), "unknown operator `core.nosuchop`");
+    }
+
+    #[test]
+    fn arity_error_display_reports_expected_and_got() {
+        let err = OpError::Arity {
+            expected: ArityInfo::fixed(2),
+            got: 1,
+        };
+        assert_eq!(err.to_string(), "operator takes 2 arguments, got 1");
+    }
 }

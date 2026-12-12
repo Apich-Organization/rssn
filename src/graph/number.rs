@@ -292,13 +292,30 @@ impl Number {
         &self,
         exp: &Self,
     ) -> Option<Self> {
+        const MAX_EXACT_POW_BITS: u64 = 1_048_576;
         if let (Some(base), Some(e)) = (self.to_rational(), exp.to_i64()) {
-            let mag = u32::try_from(e.unsigned_abs()).ok()?;
-            // Refuse to build astronomically large exact powers.
-            if mag > 4096 {
-                return None;
+            if base.is_zero() {
+                return match e.cmp(&0) {
+                    | Ordering::Less => None,
+                    | Ordering::Equal => Some(Self::from(1)),
+                    | Ordering::Greater => Some(Self::from(0)),
+                };
             }
-            if e < 0 && base.is_zero() {
+            if base.is_one() {
+                return Some(Self::from(1));
+            }
+            if *base.denom() == BigInt::from(1) && *base.numer() == BigInt::from(-1) {
+                return Some(Self::from(if e.unsigned_abs().is_multiple_of(2) {
+                    1
+                } else {
+                    -1
+                }));
+            }
+            let mag = u32::try_from(e.unsigned_abs()).ok()?;
+            let base_bits = base.numer().bits().max(base.denom().bits()).max(1);
+            // Guard against unbounded bignum allocation while permitting large
+            // exact powers such as `2^4097` or `10^5000`.
+            if base_bits.saturating_mul(u64::from(mag)) > MAX_EXACT_POW_BITS {
                 return None;
             }
             let p = num_traits::pow(base, mag as usize);
@@ -310,7 +327,13 @@ impl Number {
         if self.is_exact() && exp.is_exact() {
             return None;
         }
-        Some(Self::Float(self.to_f64().powf(exp.to_f64())))
+        let b = self.to_f64();
+        let e = exp.to_f64();
+        let res = b.powf(e);
+        if res.is_nan() && !b.is_nan() && !e.is_nan() {
+            return None;
+        }
+        Some(Self::Float(res))
     }
 
     /// Total order used for canonical sorting: by value, exact before float
@@ -344,14 +367,16 @@ fn exact_root(
     }
     let q = exp.denom().to_u32().filter(|&q| q <= 64)?;
     let p = exp.numer().to_i64()?;
-    let mag = u32::try_from(p.unsigned_abs())
-        .ok()
-        .filter(|&m| m <= 4096)?;
+    let mag = u32::try_from(p.unsigned_abs()).ok()?;
     let root = |n: &BigInt| {
         let r = n.nth_root(q);
         (num_traits::pow(r.clone(), q as usize) == *n).then_some(r)
     };
     let rooted = BigRational::new(root(base.numer())?, root(base.denom())?);
+    let rooted_bits = rooted.numer().bits().max(rooted.denom().bits()).max(1);
+    if rooted_bits.saturating_mul(u64::from(mag)) > 1_048_576 {
+        return None;
+    }
     let powered = num_traits::pow(rooted, mag as usize);
     Some(Number::rat(if p < 0 {
         powered.recip()
@@ -407,6 +432,17 @@ mod tests {
         assert_eq!(
             Number::from(4.0).pow(&Number::from(0.5)),
             Some(Number::from(2.0))
+        );
+        // Negative float base with fractional exponent must not degrade to NaN.
+        assert_eq!(Number::from(-2.0).pow(&Number::from(0.5)), None);
+        // Large exact integer powers above 4096 still evaluate.
+        let p4097 = two.pow(&Number::from(4097));
+        assert!(p4097.is_some());
+        assert_eq!(
+            p4097
+                .and_then(|n| n.to_rational())
+                .map(|r| r.numer().bits()),
+            Some(4098)
         );
     }
 

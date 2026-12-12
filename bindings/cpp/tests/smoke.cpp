@@ -10,7 +10,9 @@
 //   -o smoke
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -145,6 +147,48 @@ int main() {
   expect(foreign_batch_rejected,
          "a batch rejects term handles from other sessions");
 
+  // #349: compute_json, compute_bincode, dimension, eval reject foreign terms.
+  const auto rejects_invalid_arg = [](auto operation) {
+    try {
+      operation();
+      return false;
+    } catch (const Error &error) {
+      return error.status() == Status::InvalidArgument;
+    }
+  };
+  expect(rejects_invalid_arg([&] { (void)session.compute_json(foreign); }),
+         "compute_json rejects term from another session");
+  expect(rejects_invalid_arg([&] { (void)session.compute_bincode(foreign); }),
+         "compute_bincode rejects term from another session");
+  expect(rejects_invalid_arg([&] { (void)session.dimension(foreign); }),
+         "dimension rejects term from another session");
+  expect(rejects_invalid_arg([&] { (void)session.eval(foreign); }),
+         "eval rejects term from another session");
+
+  // #346 & #350: leading numeric literal and list(0, 0) in non-default session.
+  expect((2 * x).session() == session.raw(),
+         "2 * x prefers the non-default session");
+  expect(session.compute(pow(2, x)).text == "2^x",
+         "session.compute(pow(2, x)) succeeds");
+  {
+    const Term y = session.sym("y");
+    const Answer taylor =
+        session.compute(mtaylor(sin(x + y), list(x, y), list(0, 0), 3));
+    expect(!taylor.text.empty(),
+           "mtaylor with list(0, 0) in explicit session succeeds");
+  }
+
+  // #412: unsigned integers above INT64_MAX throw InvalidArgument instead of
+  // wrapping.
+  expect(Term(std::uint64_t{42}).text() == "42",
+         "Term(uint64_t) within int64 range succeeds");
+  expect(rejects_invalid_arg([] {
+           (void)Term(static_cast<std::uint64_t>(
+                          std::numeric_limits<std::int64_t>::max()) +
+                      1ULL);
+         }),
+         "Term(uint64_t) above INT64_MAX throws InvalidArgument");
+
   // Failures carry a status code.
   bool raised = false;
   try {
@@ -170,6 +214,23 @@ int main() {
       raised = true;
     }
     expect(raised, "a native handle has no term form");
+
+    // #354: cloning an opaque handle is rejected; cloning value payloads works.
+    expect(rejects_invalid_arg([&] { (void)backend.clone(); }),
+           "cloning an opaque handle throws InvalidArgument");
+    expect(std::abs(session.value(1.5).clone().as_f64() - 1.5) < 1e-12,
+           "cloning a float value preserves its value");
+
+    // #407: free value_* constructors track session liveness.
+    Value kept;
+    {
+      Session temp;
+      kept = value_numbers(temp.raw(), {1.0, 2.0});
+      expect(kept.valid() && kept.liveness() != nullptr,
+             "value_numbers carries session liveness");
+    }
+    expect(!kept.valid(), "value_numbers becomes invalid after session ends");
+    kept.close();
 
     const Value tape = session.call_value("num_ad_tape_new", 16LL);
     const Value x0 = session.call_value("num_ad_tape_var", tape, 1.5);
@@ -218,6 +279,48 @@ int main() {
          "diff takes two arguments");
   expect(op_spec("definitely_not_an_operator") == nullptr,
          "an unknown name is not registered");
+
+  // #348: all 17 operator aliases resolve via op_spec().
+  const char *aliases[] = {
+      "airy_ai",    "airy_ai_prime", "airy_bi",     "airy_bi_prime",
+      "anger_j",    "bessel_i",      "bessel_j",    "bessel_k",
+      "bessel_y",   "chebyshev_t",   "chebyshev_u", "erfc_inv",
+      "fresnel_c",  "fresnel_s",     "lambert_w",   "lambert_w_m1",
+      "weber_e",
+  };
+  bool all_aliases_found = true;
+  for (const char *alias : aliases) {
+    if (op_spec(alias) == nullptr) {
+      all_aliases_found = false;
+      break;
+    }
+  }
+  expect(all_aliases_found, "all 17 operator aliases resolve in op_spec");
+
+  // #351: nullptr guards on lookup and array overloads.
+  expect(op_spec(nullptr) == nullptr, "op_spec(nullptr) returns nullptr");
+  expect(find_unit(nullptr) == nullptr, "find_unit(nullptr) returns nullptr");
+  expect(lookup_unit(nullptr) == nullptr, "lookup_unit(nullptr) returns nullptr");
+  expect(lookup_constant(nullptr) == nullptr,
+         "lookup_constant(nullptr) returns nullptr");
+  expect(lookup_scenario(nullptr) == nullptr,
+         "lookup_scenario(nullptr) returns nullptr");
+  const auto rejects_null_arg = [](auto operation) {
+    try {
+      operation();
+      return false;
+    } catch (const Error &error) {
+      return error.status() == Status::NullArgument;
+    }
+  };
+  expect(rejects_null_arg(
+             [&] { (void)session.apply("add", nullptr, 2); }),
+         "Session::apply rejects null array with count > 0");
+  expect(rejects_null_arg([] { (void)apply("add", nullptr, 2); }),
+         "free apply rejects null array with count > 0");
+  expect(rejects_null_arg(
+             [&] { (void)session.call_values("add", nullptr, 2); }),
+         "Session::call_values rejects null array with count > 0");
 
   // A simulation, and its catalog.
   expect(lookup_scenario("ising") != nullptr,

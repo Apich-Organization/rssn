@@ -177,6 +177,13 @@ def _bind(lib: ctypes.CDLL) -> None:
     proto("rssn_config_bind", status, ptr, c_char_p, double)
     proto("rssn_config_assume", status, ptr, c_char_p, c_uint8)
     proto("rssn_config_budget", status, ptr, size, size)
+    proto("rssn_config_time_limit_ms", status, ptr, ctypes.c_uint64)
+    proto("rssn_cancel_token_new", ptr)
+    proto("rssn_cancel_token_free", None, ptr)
+    proto("rssn_cancel_token_cancel", None, ptr)
+    proto("rssn_cancel_token_reset", None, ptr)
+    proto("rssn_cancel_token_is_cancelled", c_bool, ptr)
+    proto("rssn_config_cancel_token", status, ptr, ptr)
     proto("rssn_config_dimension_mode", status, ptr, c_uint8)
     proto("rssn_config_bypass_dimensions", status, ptr)
     proto("rssn_config_dimension", status, ptr, c_char_p, c_char_p)
@@ -367,13 +374,26 @@ def c_string(text: str) -> bytes:
     return text.encode("utf-8")
 
 
-def take_tensor(tensor: RssnTensor):
-    """Copy a native f64 tensor into host-owned storage, then release it."""
+def take_tensor(tensor: RssnTensor, *, as_numpy: bool | None = None):
+    """Copy a native f64 tensor into host-owned storage, then release it.
+
+    When `as_numpy` is `False`, always return a nested Python `list` (or a
+    `float` for a 0-d scalar). When `as_numpy` is `True`, always return a
+    `numpy.ndarray` (raising `ImportError` if NumPy is not installed). When
+    `None`, use NumPy when importable and nested lists otherwise.
+    """
     try:
         shape = tuple(tensor.shape[i] for i in range(tensor.rank))
-        try:
+        if as_numpy is False:
+            np = None
+        elif as_numpy is True:
             import numpy as np
-        except ImportError:
+        else:
+            try:
+                import numpy as np
+            except ImportError:
+                np = None
+        if np is None:
             data = tensor.data[:tensor.len] if tensor.len else []
             if not shape:
                 return data[0]

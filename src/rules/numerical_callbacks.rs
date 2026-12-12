@@ -181,7 +181,7 @@ impl EvalDyn for Integrate {
                 "quadrature tolerances must be nonnegative and not both zero".into(),
             ));
         }
-        let panels = common::positive_budget(&args[4], 4, "quadrature panel budget")?;
+        let panels = common::nonnegative_budget(&args[4], 4, "quadrature panel budget")?;
         let evaluate = |x: f64| {
             callback
                 .evaluate(&[dimensional_float(x, domain.clone())], |value| {
@@ -232,4 +232,81 @@ fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
 #[must_use]
 pub fn numerical_callback() -> RuleSet {
     RuleSet::new("numerical_callback", install)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::Session;
+    use crate::kernel::NativeCallback;
+    use crate::kernel::call::CallCtx;
+    use crate::kernel::signature::Signature;
+    use crate::kernel::signature::TypeExpr;
+    use crate::kernel::value::Value;
+    use num_bigint::BigInt;
+    use std::sync::Arc;
+
+    #[test]
+    fn num_integrate_accepts_zero_max_panels_and_semi_infinite_reports_callback_error() {
+        let session = Session::new();
+        let mut ctx = CallCtx::new();
+        let fn_sig = Signature::new(vec![TypeExpr::Float], TypeExpr::Float);
+        let sin_cb = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let Value::Float(x) = args[0] else {
+                        unreachable!();
+                    };
+                    Ok(Value::Float(x.sin()))
+                },
+                fn_sig.clone(),
+            )))
+            .unwrap();
+        // Issue #371: max_panels = 0 evaluates the first panel and returns.
+        let out = session
+            .call_value(
+                "num_integrate",
+                &[
+                    Value::Float(0.0),
+                    Value::Float(std::f64::consts::PI),
+                    Value::Float(1e-12),
+                    Value::Float(1e-12),
+                    Value::Int(BigInt::from(0)),
+                    Value::Function(sin_cb),
+                ],
+                &ctx,
+            )
+            .expect("max_panels = 0 should evaluate first panel");
+        assert!(matches!(out, Value::Record(_)));
+
+        // Issue #372: non-finite callback return in num_integrate_semi_infinite
+        // must not blame "argument 3".
+        let exp_cb = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let Value::Float(x) = args[0] else {
+                        unreachable!();
+                    };
+                    Ok(Value::Float(x.exp()))
+                },
+                fn_sig,
+            )))
+            .unwrap();
+        let err = session
+            .call_value(
+                "num_integrate_semi_infinite",
+                &[
+                    Value::Float(0.0),
+                    Value::Float(1e-12),
+                    Value::Int(BigInt::from(400)),
+                    Value::Function(exp_cb),
+                ],
+                &ctx,
+            )
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("callback return value"),
+            "unexpected error: {msg}"
+        );
+    }
 }

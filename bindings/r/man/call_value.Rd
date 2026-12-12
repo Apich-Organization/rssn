@@ -17,6 +17,7 @@
 \alias{print.rssn_value}
 \alias{format.rssn_value}
 \alias{as.character.rssn_value}
+\alias{as.double.rssn_value}
 \alias{as.numeric.rssn_value}
 \alias{length.rssn_value}
 \alias{[[.rssn_value}
@@ -51,6 +52,8 @@ value_count(session = NULL)
 VALUE_KINDS
 
 \method{close}{rssn_value}(con, ...)
+
+\method{as.double}{rssn_value}(x, ...)
 
 \method{as.numeric}{rssn_value}(x, ...)
 

@@ -50,7 +50,7 @@ crate::kernels::special::bessel_y0	num_bessel_y0	numerical_special	Dimensionless
 crate::kernels::special::bessel_y1	num_bessel_y1	numerical_special	Dimensionless	finite	Bessel Y of order one.
 crate::kernels::special::bessel_i0	num_bessel_i0	numerical_special	Dimensionless	finite	Modified Bessel I of order zero.
 crate::kernels::special::bessel_i1	num_bessel_i1	numerical_special	Dimensionless	finite	Modified Bessel I of order one.
-crate::kernels::special::sinc	num_sinc	numerical_special	Dimensionless	finite	Unnormalised sinc, sin(x)/x.
+crate::kernels::special::sinc	num_sinc	numerical_special	Dimensionless	finite	Normalised sinc, sin(pi*x)/(pi*x).
 crate::kernels::special::sigmoid	num_sigmoid	numerical_special	Dimensionless	finite	Logistic sigmoid.
 crate::kernels::special::softplus	num_softplus	numerical_special	Dimensionless	finite	Softplus function.
 crate::kernels::special::airy_ai	num_airy_ai	numerical_special	Dimensionless	finite	Airy Ai function.

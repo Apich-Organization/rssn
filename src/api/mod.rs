@@ -215,6 +215,7 @@ pub struct Config {
     dimension_terms: Vec<(String, crate::kernel::signature::DimExpr)>,
     base_dimensions: Vec<String>,
     bypass_dimensions: bool,
+    cancel_token: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn standard_rule_sets() -> &'static Arc<Vec<RuleSet>> {
@@ -255,6 +256,7 @@ impl Config {
             dimension_terms: Vec::new(),
             base_dimensions: Vec::new(),
             bypass_dimensions: false,
+            cancel_token: None,
         }
     }
 
@@ -637,6 +639,28 @@ impl Config {
         self.budget = budget;
         self
     }
+
+    /// Sets the wall-clock time limit on the search budget (`None` clears it).
+    #[must_use]
+    pub const fn time_limit(
+        mut self,
+        limit: Option<std::time::Duration>,
+    ) -> Self {
+        self.budget.time_limit = limit;
+        self
+    }
+
+    /// Installs a cooperative cancellation token for computations using this
+    /// configuration. Setting the token's flag from another thread interrupts
+    /// the computation with [`ComputeError::Cancelled`].
+    #[must_use]
+    pub fn cancel_token(
+        mut self,
+        token: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Self {
+        self.cancel_token = token;
+        self
+    }
 }
 
 /// Why a computation could not produce an answer.
@@ -657,6 +681,15 @@ pub enum ComputeError {
     Parse(ParseError),
     /// An operator name is not registered.
     UnknownOperator(String),
+    /// A registered operator was called with an unsupported number of arguments.
+    Arity {
+        /// The operator's name.
+        op: String,
+        /// The expected arity description.
+        expected: String,
+        /// The number of arguments supplied.
+        got: usize,
+    },
     /// A numeric answer was requested but the term could not be evaluated;
     /// carries the best symbolic form that was reached.
     NotNumeric(String),
@@ -683,6 +716,12 @@ impl fmt::Display for ComputeError {
             | Self::Rule(e) => write!(f, "{e}"),
             | Self::Parse(e) => write!(f, "{e}"),
             | Self::UnknownOperator(name) => write!(f, "unknown operator `{name}`"),
+            | Self::Arity { op, expected, got } => {
+                write!(
+                    f,
+                    "operator `{op}` cannot take {got} arguments (expected {expected})"
+                )
+            },
             | Self::NotNumeric(term) => {
                 write!(f, "no numeric value could be determined for `{term}`")
             },
@@ -1138,26 +1177,22 @@ impl Session {
             term.check_owner(self)?;
         }
         let mut inner = self.inner.borrow_mut();
-        let unknown = || ComputeError::UnknownOperator(op.to_owned());
-        let id = inner.graph.ops().lookup(op).ok_or_else(unknown)?;
+        let id = inner
+            .graph
+            .ops()
+            .lookup(op)
+            .ok_or_else(|| ComputeError::UnknownOperator(op.to_owned()))?;
         let mut stack = [NodeId::NONE; 8];
-        if args.len() <= 8 {
+        let node = if args.len() <= 8 {
             for (slot, t) in stack[..args.len()].iter_mut().zip(args) {
                 *slot = t.node;
             }
-            inner
-                .graph
-                .try_node(id, &stack[..args.len()])
-                .map(|n| self.term(n))
-                .ok_or_else(unknown)
+            call_op_node(&mut inner.graph, op, id, &stack[..args.len()])?
         } else {
             let nodes: Vec<NodeId> = args.iter().map(|t| t.node).collect();
-            inner
-                .graph
-                .try_node(id, &nodes)
-                .map(|n| self.term(n))
-                .ok_or_else(unknown)
-        }
+            call_op_node(&mut inner.graph, op, id, &nodes)?
+        };
+        Ok(self.term(node))
     }
 
     /// Applies the operator named `op` to raw term handles, avoiding
@@ -1168,10 +1203,13 @@ impl Session {
         ids: &[u32],
     ) -> Result<u32, ComputeError> {
         let mut inner = self.inner.borrow_mut();
-        let unknown = || ComputeError::UnknownOperator(op.to_owned());
-        let id = inner.graph.ops().lookup(op).ok_or_else(unknown)?;
+        let id = inner
+            .graph
+            .ops()
+            .lookup(op)
+            .ok_or_else(|| ComputeError::UnknownOperator(op.to_owned()))?;
         let mut stack = [NodeId::NONE; 8];
-        if ids.len() <= 8 {
+        let node = if ids.len() <= 8 {
             let graph_len = inner.graph.len();
             for (slot, &raw) in stack[..ids.len()].iter_mut().zip(ids) {
                 let node = NodeId::from_raw(raw);
@@ -1180,11 +1218,7 @@ impl Session {
                 }
                 *slot = node;
             }
-            inner
-                .graph
-                .try_node(id, &stack[..ids.len()])
-                .map(|n| self.term(n).id())
-                .ok_or_else(unknown)
+            call_op_node(&mut inner.graph, op, id, &stack[..ids.len()])?
         } else {
             let graph_len = inner.graph.len();
             let mut nodes = Vec::with_capacity(ids.len());
@@ -1195,12 +1229,9 @@ impl Session {
                 }
                 nodes.push(node);
             }
-            inner
-                .graph
-                .try_node(id, &nodes)
-                .map(|n| self.term(n).id())
-                .ok_or_else(unknown)
-        }
+            call_op_node(&mut inner.graph, op, id, &nodes)?
+        };
+        Ok(self.term(node).id())
     }
 
     /// Interpret a concrete term in the exact-real theory. A typed caller
@@ -1610,6 +1641,10 @@ impl Session {
         term: Term<'_>,
         config: &Config,
     ) -> Result<cache::StoredAnswer, ComputeError> {
+        let _cancel_guard = config
+            .cancel_token
+            .as_ref()
+            .map(|token| crate::cancellation::install(Arc::clone(token)));
         crate::cancellation::checkpoint().map_err(|_| ComputeError::Cancelled)?;
         term.check_owner(self)?;
         config.check_symbolic_scope()?;
@@ -1671,6 +1706,10 @@ impl Session {
         terms: &[Term<'s>],
         config: &Config,
     ) -> Vec<Result<Answer<'s>, ComputeError>> {
+        let _cancel_guard = config
+            .cancel_token
+            .as_ref()
+            .map(|token| crate::cancellation::install(Arc::clone(token)));
         if let [term] = terms {
             return vec![self.compute(*term, config)];
         }
@@ -1870,6 +1909,161 @@ struct Job {
     capture_lemmas: bool,
 }
 
+enum NumericResult {
+    Scalar(crate::graph::Ball),
+    List(Vec<NumericResult>),
+}
+
+fn is_ode_or_pde_solver(
+    graph: &Graph,
+    node: NodeId,
+) -> bool {
+    let name = graph.ops().get(graph.op(node)).name.as_ref();
+    name == "dsolve"
+        || name.starts_with("dsolve_")
+        || name.starts_with("ode_")
+        || name.starts_with("pde_")
+}
+
+fn is_opaque_apply_chain(
+    graph: &Graph,
+    node: NodeId,
+    depth: u8,
+) -> bool {
+    if graph.op(node) == core::APPLY {
+        return true;
+    }
+    if depth == 0
+        || !graph
+            .ops()
+            .get(graph.op(node))
+            .flags
+            .has(crate::graph::OpFlags::OPAQUE_ON_APPLY)
+    {
+        return false;
+    }
+    graph
+        .children(node)
+        .first()
+        .is_some_and(|&child| is_opaque_apply_chain(graph, child, depth - 1))
+}
+
+fn collect_opaque_apply_nodes(
+    graph: &Graph,
+    root: NodeId,
+) -> std::collections::HashSet<NodeId> {
+    let mut allowed = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![(root, false)];
+    while let Some((node, under_opaque)) = stack.pop() {
+        if !seen.insert((node, under_opaque)) {
+            continue;
+        }
+        let op = graph.op(node);
+        if op == core::APPLY {
+            if under_opaque {
+                allowed.insert(node);
+            }
+            continue;
+        }
+        let opaque = graph
+            .ops()
+            .get(op)
+            .flags
+            .has(crate::graph::OpFlags::OPAQUE_ON_APPLY);
+        let children = graph.children(node);
+        for (idx, &child) in children.iter().enumerate() {
+            let child_under_opaque = under_opaque || (opaque && idx == 0);
+            stack.push((child, child_under_opaque));
+        }
+    }
+    allowed
+}
+
+fn contains_unregistered_operator(
+    graph: &Graph,
+    root: NodeId,
+    best: NodeId,
+) -> bool {
+    let allow_eq_lhs_apply = is_ode_or_pde_solver(graph, root);
+    let allowed_applies = collect_opaque_apply_nodes(graph, root);
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![best];
+    while let Some(node) = stack.pop() {
+        if !seen.insert(node) {
+            continue;
+        }
+        let op = graph.op(node);
+        if op == core::APPLY {
+            if allowed_applies.contains(&node) {
+                continue;
+            }
+            return true;
+        }
+        let children = graph.children(node);
+        let skip_first = (graph
+            .ops()
+            .get(op)
+            .flags
+            .has(crate::graph::OpFlags::OPAQUE_ON_APPLY)
+            && children
+                .first()
+                .is_some_and(|&child| is_opaque_apply_chain(graph, child, 8)))
+            || (allow_eq_lhs_apply
+                && op == core::EQ
+                && children
+                    .first()
+                    .is_some_and(|&child| graph.op(child) == core::APPLY));
+        for (idx, &child) in children.iter().enumerate() {
+            if !(skip_first && idx == 0) {
+                stack.push(child);
+            }
+        }
+    }
+    false
+}
+
+fn eval_numeric_list(
+    graph: &Graph,
+    node: NodeId,
+    env: &Env,
+) -> Option<NumericResult> {
+    if graph.op(node) != core::LIST {
+        return None;
+    }
+    let mut items = Vec::with_capacity(graph.children(node).len());
+    for &child in graph.children(node) {
+        if let Some(ball) = graph
+            .eval(child, env)
+            .map(crate::graph::Ball::exact)
+            .or_else(|| graph.approx(graph.find(child)))
+        {
+            items.push(NumericResult::Scalar(ball));
+        } else if graph.op(child) == core::LIST {
+            items.push(eval_numeric_list(graph, child, env)?);
+        } else {
+            return None;
+        }
+    }
+    Some(NumericResult::List(items))
+}
+
+fn store_numeric_result(
+    store: &mut Graph,
+    result: &NumericResult,
+) -> NodeId {
+    match result {
+        | NumericResult::Scalar(ball) => store.float(ball.mid),
+        | NumericResult::List(items) => {
+            let children: Vec<NodeId> = items
+                .iter()
+                .map(|item| store_numeric_result(store, item))
+                .collect();
+            store.node(core::LIST, &children)
+        },
+    }
+}
+
 /// A request after the search: the answer is chosen but not yet copied back
 /// into the store.
 struct Done {
@@ -1878,7 +2072,7 @@ struct Done {
     failure: Option<ComputeError>,
     best: NodeId,
     reduced: bool,
-    numeric: Option<crate::graph::Ball>,
+    numeric: Option<NumericResult>,
     dimension: Option<crate::graph::Dimension>,
     diagnostics: Vec<crate::graph::DimError>,
     scope_support: Option<crate::graph::EqualitySupport>,
@@ -1890,6 +2084,38 @@ struct Done {
 const LEMMAS_PER_RUN: usize = 64;
 /// Most nodes walked looking for heavy sub-requests.
 const LEMMA_WALK: usize = 4096;
+
+fn first_domain_error(
+    graph: &Graph,
+    root: NodeId,
+    select_under: Option<&Env>,
+) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if seen.len() >= LEMMA_WALK || !seen.insert(node) {
+            continue;
+        }
+        if let Some(message) = graph.class_domain_error(node) {
+            return Some(message.to_owned());
+        }
+        let flags = graph.ops().get(graph.op(node)).flags;
+        let children = graph.children(node);
+        if let Some(env) = select_under
+            && flags.has(crate::graph::op::OpFlags::DEFER_BRANCHES)
+        {
+            if env.numeric
+                && let Some(arm) = graph.numeric_branch(node, env)
+            {
+                stack.push(arm);
+            }
+            stack.extend(children.first().copied());
+        } else {
+            stack.extend(children.iter().rev().copied());
+        }
+    }
+    None
+}
 
 /// The heavy operator nodes of the concrete term `root`, in discovery order.
 fn heavy_subterms(
@@ -2130,7 +2356,6 @@ fn run_job(
             }
         }
         let closed = extractor.build(&mut graph, root);
-        let reduced = closed.is_some();
         let best = match closed {
             | Some(node) => node,
             | None => {
@@ -2139,6 +2364,7 @@ fn run_job(
                     .unwrap_or(root)
             },
         };
+        let reduced = closed.is_some() && !contains_unregistered_operator(&graph, root, best);
         (best, reduced)
     };
     let mut diagnostics = dim_errors;
@@ -2195,20 +2421,24 @@ fn run_job(
         Some(answer.dimension)
     };
     if failure.is_none()
-        && !reduced
         && graph.has_domain_errors()
-        && let Some(message) = heavy_subterms(&graph, best, Some(&env))
-            .into_iter()
-            .find_map(|node| graph.class_domain_error(node).map(str::to_owned))
+        && let Some(message) = first_domain_error(&graph, best, Some(&env))
     {
         failure = Some(ComputeError::Domain(message));
     }
     let numeric = if failure.is_none() && matches!(config.target, Target::Numeric { .. }) {
         // Prefer evaluating the chosen term; fall back to the kernel witness.
-        graph
+        if let Some(ball) = graph
             .eval(best, &env)
             .map(crate::graph::Ball::exact)
             .or(witness)
+        {
+            Some(NumericResult::Scalar(ball))
+        } else if graph.op(best) == core::LIST {
+            eval_numeric_list(&graph, best, &env)
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -2276,14 +2506,18 @@ fn finish(
             })
         },
         | Target::Numeric { .. } => {
-            let Some(ball) = numeric else {
+            let Some(result) = numeric else {
                 return Err(ComputeError::NotNumeric(graph.display(best)));
             };
-            let node = store.float(ball.mid);
+            let node = store_numeric_result(store, &result);
+            let (value, error) = match result {
+                | NumericResult::Scalar(ball) => (Some(ball.mid), Some(ball.rad)),
+                | NumericResult::List(_) => (None, None),
+            };
             Ok(cache::StoredAnswer {
                 node,
-                value: Some(ball.mid),
-                error: Some(ball.rad),
+                value,
+                error,
                 reduced,
                 dimension,
                 diagnostics,
@@ -2495,6 +2729,36 @@ impl<'s> Term<'s> {
             env.bind(inner.graph.interner_mut().symbol(name), *value);
         }
         inner.graph.eval(self.node, &env)
+    }
+
+    /// Returns the names of unregistered operator heads (uninterpreted `apply(sym, ...)` calls)
+    /// present in this term, in traversal order without duplicates.
+    #[must_use]
+    pub fn unknown_operators(&self) -> Vec<String> {
+        let inner = self.session.inner.borrow();
+        let graph = &inner.graph;
+        let mut out = Vec::new();
+        let mut seen_names = std::collections::HashSet::new();
+        let mut seen_nodes = std::collections::HashSet::new();
+        let mut stack = vec![self.node];
+        while let Some(node) = stack.pop() {
+            if !seen_nodes.insert(node) {
+                continue;
+            }
+            let children = graph.children(node);
+            if graph.op(node) == crate::graph::op::core::APPLY
+                && let Some(&head) = children.first()
+                && graph.op(head) == crate::graph::op::core::SYM
+                && let Some(sym) = graph.as_symbol(head)
+            {
+                let name = graph.interner().symbol_name(sym);
+                if seen_names.insert(name.to_owned()) {
+                    out.push(name.to_owned());
+                }
+            }
+            stack.extend(children.iter().copied().rev());
+        }
+        out
     }
 
     /// Evaluates the term numerically at complex bindings, without running rules.
@@ -3409,4 +3673,189 @@ mod tests {
         assert!(neither.verify(), "the hash must match the contents");
         assert_ne!(half.manifest_hash, tenths.manifest_hash);
     }
+
+    #[test]
+    fn wrong_arity_reports_arity_error_not_unknown_operator() {
+        let s = Session::new();
+        let x = s.sym("x");
+        let err = match s.call("gcd", &[x]) {
+            | Ok(_) => panic!("gcd with 1 argument must fail"),
+            | Err(err) => err,
+        };
+        assert!(
+            matches!(err, ComputeError::Arity { ref op, got: 1, .. } if op == "gcd"),
+            "unexpected error: {err:?}"
+        );
+        assert!(err.to_string().contains("cannot take 1 arguments"));
+    }
+
+    #[test]
+    fn lit_accepts_single_literal_and_rejects_wrong_arity() {
+        let s = Session::new();
+        let five = s.int(5);
+        let built = s.call("lit", &[five]).expect("lit(5) should succeed");
+        assert_eq!(built.to_string(), "5");
+        assert!(matches!(
+            s.call("lit", &[]),
+            Err(ComputeError::Arity { got: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn unknown_operators_detects_unregistered_apply_head() {
+        let s = Session::new();
+        let req = s.parse("simplfy(sqrt(12))").expect("parse");
+        let ans = s.compute(req, &Config::new()).expect("compute");
+        assert_eq!(ans.term.unknown_operators(), vec!["simplfy".to_owned()]);
+        let valid = s.parse("sqrt(12)").expect("parse");
+        let valid_ans = s.compute(valid, &Config::new()).expect("compute");
+        assert!(valid_ans.term.unknown_operators().is_empty());
+    }
+
+    #[test]
+    fn numeric_target_accepts_list_of_numeric_elements_for_odeint_system() {
+        let s = Session::new();
+        let req = s
+            .parse("odeint(list(v, -u), list(u, v), t, 0, list(1, 0), pi/2)")
+            .expect("parse");
+        let cfg = Config::new().numeric(1e-10);
+        let ans = s.compute(req, &cfg).expect("odeint system should succeed");
+        assert!(ans.value.is_none());
+        let (shape, data) = ans.term.as_tensor().expect("result should be a list");
+        assert_eq!(shape, vec![2]);
+        assert!(data[0].abs() < 1e-8, "expected ~0, got {}", data[0]);
+        assert!(
+            (data[1] + 1.0).abs() < 1e-8,
+            "expected ~-1, got {}",
+            data[1]
+        );
+
+        // Non-numeric list elements must still be rejected with NotNumeric.
+        let sym_list = s.parse("list(x, 1)").expect("parse");
+        assert!(matches!(
+            s.compute(sym_list, &cfg),
+            Err(ComputeError::NotNumeric(_))
+        ));
+    }
+
+    #[test]
+    fn numeric_target_accepts_list_answers_for_solve_and_linalg() {
+        let s = Session::new();
+        let cfg = Config::new().numeric(1e-12);
+        for expr in [
+            "solve(x^2 - 4, x)",
+            "solve(x^2 - 2, x)",
+            "solve(x^5 - x - 1, x)",
+            "eigenvals(list(list(2, 0), list(0, 3)))",
+            "qr(list(list(1.0, 2.0), list(3.0, 4.0)))",
+            "lu(list(list(1.0, 2.0), list(3.0, 4.0)))",
+            "svd(list(list(1.0, 2.0), list(3.0, 4.0)))",
+        ] {
+            let req = s.parse(expr).expect("parse");
+            let ans = s
+                .compute(req, &cfg)
+                .unwrap_or_else(|e| panic!("numeric compute `{expr}` failed: {e}"));
+            assert!(ans.value.is_none(), "`{expr}` is a list, not a scalar");
+            assert!(ans.reduced, "`{expr}` should be reduced");
+        }
+    }
+
+    #[test]
+    fn reduced_flag_reflects_unevaluated_and_unknown_operators() {
+        let s = Session::new();
+        let cfg = Config::new();
+        for expr in [
+            "nonexistent_op(1)",
+            "1 + nonexistent_op(1)",
+            "simplfy(sqrt(12))",
+            "factorint(0)",
+            "solve(0, x)",
+        ] {
+            let req = s.parse(expr).expect("parse");
+            let ans = s.compute(req, &cfg).expect("compute");
+            assert!(
+                !ans.reduced,
+                "expected reduced=false for `{expr}`, got true (term: {})",
+                ans.term
+            );
+        }
+        for expr in [
+            "1 + 1",
+            "x + x",
+            "factorint(-12)",
+            "diff(f(x), x)",
+            "dsolve(diff(y(x), x) = y(x), y(x))",
+        ] {
+            let req = s.parse(expr).expect("parse");
+            let ans = s.compute(req, &cfg).expect("compute");
+            assert!(
+                ans.reduced,
+                "expected reduced=true for `{expr}`, got false (term: {})",
+                ans.term
+            );
+        }
+    }
+
+    #[test]
+    fn config_cancel_token_and_time_limit_work() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::Ordering;
+
+        let s = Session::new();
+        let token = Arc::new(AtomicBool::new(true));
+        let cfg = Config::new().cancel_token(Some(Arc::clone(&token)));
+        let req = s.parse("1 + 1").expect("parse");
+        assert_eq!(s.compute(req, &cfg).err(), Some(ComputeError::Cancelled));
+
+        token.store(false, Ordering::Relaxed);
+        let ans = s.compute(req, &cfg).expect("uncancelled should succeed");
+        assert_eq!(ans.value, Some(2.0));
+
+        let timed_cfg = Config::new().time_limit(Some(std::time::Duration::from_millis(50)));
+        let timed_ans = s
+            .compute(req, &timed_cfg)
+            .expect("trivial compute finishes");
+        assert_eq!(timed_ans.value, Some(2.0));
+    }
+}
+
+fn call_op_node(
+    graph: &mut Graph,
+    op: &str,
+    id: crate::graph::OpId,
+    nodes: &[NodeId],
+) -> Result<NodeId, ComputeError> {
+    if id == crate::graph::op::core::LIT || id == crate::graph::op::core::SYM {
+        if nodes.len() != 1 {
+            return Err(ComputeError::Arity {
+                op: op.to_owned(),
+                expected: "1".to_owned(),
+                got: nodes.len(),
+            });
+        }
+        let expected_op = id;
+        if graph.op(nodes[0]) == expected_op {
+            return Ok(nodes[0]);
+        }
+        return Err(ComputeError::Domain(format!(
+            "`{op}` requires a {} argument",
+            if id == crate::graph::op::core::LIT {
+                "literal"
+            } else {
+                "symbol"
+            }
+        )));
+    }
+    graph.try_node(id, nodes).ok_or_else(|| {
+        let arity = graph.ops().get(id).arity;
+        let expected = match arity {
+            | crate::graph::Arity::Fixed(k) => k.to_string(),
+            | crate::graph::Arity::Variadic => "0..".to_owned(),
+        };
+        ComputeError::Arity {
+            op: op.to_owned(),
+            expected,
+            got: nodes.len(),
+        }
+    })
 }

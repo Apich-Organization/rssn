@@ -45,6 +45,18 @@ def defaults(name: str) -> dict[str, Any]:
 
 def run(name: str, parameters: dict[str, Any] | None = None) -> dict:
     """Run the scenario `name` and return its JSON result as a dict."""
+    if parameters is not None:
+        if not isinstance(parameters, dict):
+            raise TypeError(f"parameters must be a dict or None, got {type(parameters).__name__}")
+        known = params(name)
+        if known:
+            unknown = sorted(key for key in parameters if key not in known)
+            if unknown:
+                raise RssnError(
+                    Status.SIMULATION,
+                    f"simulation: invalid parameters: unknown field(s) {', '.join(repr(k) for k in unknown)} "
+                    f"for scenario `{name}`; known: {', '.join(sorted(known))}",
+                )
     payload = "{}" if parameters is None else json.dumps(parameters)
     pointer = ctypes.c_void_p()
     code = _ffi.library().rssn_sim_run(

@@ -19,7 +19,6 @@ use super::Graph;
 use super::NodeId;
 use super::deduction::VaryingArguments;
 use super::id::FastMap;
-use super::id::FastSet;
 use super::op::OpFlags;
 
 const MAX_REPLAY_STEPS: usize = 65_536;
@@ -65,7 +64,6 @@ impl EqualitySupport {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Level {
     RuleApplication,
@@ -102,7 +100,7 @@ pub(super) struct ProofTrace {
     justifications: Vec<Justification>,
     congruence_dedup: FastMap<(u8, Vec<(NodeId, NodeId)>), JustificationId>,
     judgment_dedup: FastMap<(u8, JudgmentId), JustificationId>,
-    edge_dedup: FastSet<(NodeId, NodeId, JustificationId)>,
+    edge_dedup: FastMap<(NodeId, NodeId, JustificationId), usize>,
     edges: Vec<Edge>,
     adjacent: FastMap<NodeId, Vec<usize>>,
     proposed: FastMap<(NodeId, NodeId), Proposed>,
@@ -159,9 +157,12 @@ impl ProofTrace {
         if left == right {
             return;
         }
+        let is_congruence = matches!(reason, Justification::Congruence { .. });
         let reason_id = self.intern_justification(reason);
         let dedup_key = (left.min(right), left.max(right), reason_id);
-        if !self.edge_dedup.insert(dedup_key) {
+        if let Some(&prev_len) = self.edge_dedup.get(&dedup_key)
+            && (!is_congruence || prev_len == self.edges.len())
+        {
             return;
         }
         let edge = self.edges.len();
@@ -172,6 +173,7 @@ impl ProofTrace {
             right,
             reason: reason_id,
         });
+        self.edge_dedup.insert(dedup_key, self.edges.len());
     }
 
     fn explain(

@@ -198,9 +198,7 @@ fn order(
     graph: &Graph,
     n: NodeId,
 ) -> Option<usize> {
-    usize::try_from(graph.number_of(n)?.to_i64()?)
-        .ok()
-        .filter(|&n| n <= 40)
+    usize::try_from(graph.number_of(n)?.to_i64()?).ok()
 }
 
 fn taylor(
@@ -212,7 +210,23 @@ fn taylor(
         return None;
     };
     let n = order(cx.graph, n)?;
+    let a = super::normalize_inf_bound(cx.graph, a, Some(x), ops.infinity);
     let a = best(cx.graph, a)?;
+    if cx.graph.op(a) == ops.infinity {
+        return at_infinity(cx, f, x, n);
+    }
+    if cx
+        .graph
+        .eval(a, &Env::numeric(0.0))
+        .is_some_and(|v| v == f64::NEG_INFINITY)
+    {
+        let minus_one = cx.graph.int(-1);
+        let neg_x = cx.graph.node(core::MUL, &[minus_one, x]);
+        let flipped = cx.graph.substitute(f, x, neg_x);
+        let res = at_infinity(cx, flipped, x, n)?;
+        let back = cx.graph.substitute(res, x, neg_x);
+        return Some(cx.simplify(back));
+    }
     let order_i = i64::try_from(n).ok()?;
     if let Some((valuation, coefficients)) = laurent_expansion(cx, f, x, a, order_i) {
         // A Taylor series has no negative powers.
@@ -225,6 +239,112 @@ fn taylor(
     Some(power_series(cx.graph, &coefficients, x, a, 0))
 }
 
+/// Computes the Stirling asymptotic series for `gamma(x)` or `factorial(x)` as
+/// `x -> oo` through `1/x^n`.
+fn stirling_asymptotic(
+    cx: &mut Cx<'_>,
+    f: NodeId,
+    x: NodeId,
+    n: usize,
+) -> Option<NodeId> {
+    let gamma_op = cx.graph.ops().lookup("gamma");
+    let factorial_op = cx.graph.ops().lookup("factorial");
+    let op = cx.graph.op(f);
+    let kids = cx.graph.children(f);
+    let (is_gamma, is_factorial) = if kids == [x] {
+        (Some(op) == gamma_op, Some(op) == factorial_op)
+    } else if op == core::APPLY
+        && let &[head, arg] = kids
+        && arg == x
+    {
+        let name = cx
+            .graph
+            .symbol_of(head)
+            .map(|s| cx.graph.interner().symbol_name(s));
+        (name == Some("gamma"), name == Some("factorial"))
+    } else {
+        (false, false)
+    };
+    if !is_gamma && !is_factorial {
+        return None;
+    }
+    let pi_op = cx.graph.ops().lookup("pi")?;
+    let e_op = cx.graph.ops().lookup("E")?;
+    // Even Bernoulli numbers B_{2k} for k = 1..=20 via Akiyama-Tanigawa or recurrence:
+    // sum_{j=0}^{m} C(m+1, j) B_j = 0 for m >= 1.
+    let max_m = n.max(1) + 1;
+    let mut bern = vec![BigRational::zero(); max_m + 1];
+    bern[0] = BigRational::one();
+    for m in 1..=max_m {
+        let mut s = BigRational::zero();
+        let mut binom = BigInt::from(1);
+        for j in 0..m {
+            s += &bern[j] * BigRational::from_integer(binom.clone());
+            binom = binom * BigInt::from(m + 1 - j) / BigInt::from(j + 1);
+        }
+        bern[m] = -s / BigRational::from_integer(BigInt::from(m + 1));
+    }
+    // Log-Stirling polynomial L(u) = sum_{k>=1} B_{2k} / (2k * (2k-1)) * u^{2k-1}
+    let mut log_coeffs = vec![BigRational::zero(); n + 1];
+    let mut k = 1_usize;
+    while 2 * k - 1 <= n {
+        let deg = 2 * k - 1;
+        let denom = BigInt::from(2 * k) * BigInt::from(2 * k - 1);
+        log_coeffs[deg] = &bern[2 * k] / BigRational::from_integer(denom);
+        k += 1;
+    }
+    // Exponentiate L(u) up to degree n: S(u) = exp(L(u)), S_0 = 1,
+    // m * S_m = sum_{j=1..=m} j * L_j * S_{m-j}.
+    let mut s_coeffs = vec![BigRational::zero(); n + 1];
+    s_coeffs[0] = BigRational::one();
+    for m in 1..=n {
+        let mut acc = BigRational::zero();
+        for j in 1..=m {
+            if !log_coeffs[j].is_zero() {
+                acc +=
+                    BigRational::from_integer(BigInt::from(j)) * &log_coeffs[j] * &s_coeffs[m - j];
+            }
+        }
+        s_coeffs[m] = acc / BigRational::from_integer(BigInt::from(m));
+    }
+
+    let graph = &mut *cx.graph;
+    let two = graph.int(2);
+    let pi = graph.node(pi_op, &[]);
+    let e_const = graph.node(e_op, &[]);
+    let two_pi = graph.node(core::MUL, &[two, pi]);
+    let minus_one = graph.int(-1);
+    let rad_arg = if is_gamma {
+        let inv_x = graph.node(core::POW, &[x, minus_one]);
+        graph.node(core::MUL, &[two_pi, inv_x])
+    } else {
+        graph.node(core::MUL, &[two_pi, x])
+    };
+    let half = graph.num(Number::fraction(1, 2)?);
+    let prefactor = graph.node(core::POW, &[rad_arg, half]);
+    let inv_e = graph.node(core::POW, &[e_const, minus_one]);
+    let x_over_e = graph.node(core::MUL, &[x, inv_e]);
+    let pow_x = graph.node(core::POW, &[x_over_e, x]);
+
+    let mut poly_terms = Vec::new();
+    for (m, c) in s_coeffs.into_iter().enumerate() {
+        if c.is_zero() {
+            continue;
+        }
+        let c_node = graph.num(Number::rat(c));
+        if m == 0 {
+            poly_terms.push(c_node);
+        } else {
+            let exp = graph.int(-i64::try_from(m).ok()?);
+            let x_neg = graph.node(core::POW, &[x, exp]);
+            poly_terms.push(graph.node(core::MUL, &[c_node, x_neg]));
+        }
+    }
+    let series_poly = graph.node(core::ADD, &poly_terms);
+    let result = graph.node(core::MUL, &[prefactor, pow_x, series_poly]);
+    Some(cx.simplify(result))
+}
+
 /// The expansion of `f` in powers of `1/x` as `x → ∞`, through
 /// `x^(-n)`: `f(1/t)` is expanded about `t = 0` (a positive `t`, so
 /// `sqrt(t^2) = t`) and `t = 1/x` substituted back.
@@ -234,6 +354,9 @@ fn at_infinity(
     x: NodeId,
     n: usize,
 ) -> Option<NodeId> {
+    if let Some(stirling) = stirling_asymptotic(cx, f, x, n) {
+        return Some(stirling);
+    }
     let fresh = cx.graph.interner_mut().fresh_symbol("t");
     cx.graph.assume(fresh, crate::graph::Facts::POSITIVE);
     let t = cx.graph.symbol_node(fresh);
@@ -242,11 +365,26 @@ fn at_infinity(
     let substituted = cx.graph.substitute(f, x, inverse_t);
     let g = cx.simplify(substituted);
     let zero = cx.graph.int(0);
-    let (valuation, coefficients) = laurent_expansion(cx, g, t, zero, i64::try_from(n).ok()?)?;
-    let series = power_series(cx.graph, &coefficients, t, zero, valuation);
-    let inverse_x = cx.graph.node(core::POW, &[x, minus_one]);
-    let back = cx.graph.substitute(series, t, inverse_x);
-    Some(cx.simplify(back))
+    if let Some((valuation, coefficients)) =
+        laurent_expansion(cx, g, t, zero, i64::try_from(n).ok()?)
+    {
+        let series = power_series(cx.graph, &coefficients, t, zero, valuation);
+        let inverse_x = cx.graph.node(core::POW, &[x, minus_one]);
+        let back = cx.graph.substitute(series, t, inverse_x);
+        return Some(cx.simplify(back));
+    }
+    // Half-integer / Puiseux fallback (`x = t^(-2)`): handles `sqrt(x+1) - sqrt(x)` etc.
+    let minus_two = cx.graph.int(-2);
+    let inv_t2 = cx.graph.node(core::POW, &[t, minus_two]);
+    let sub2 = cx.graph.substitute(f, x, inv_t2);
+    let g2 = cx.simplify(sub2);
+    let order2 = i64::try_from(n.saturating_mul(2)).ok()?;
+    let (valuation2, coefficients2) = laurent_expansion(cx, g2, t, zero, order2)?;
+    let series2 = power_series(cx.graph, &coefficients2, t, zero, valuation2);
+    let minus_half = cx.graph.num(Number::fraction(-1, 2)?);
+    let inv_sqrt_x = cx.graph.node(core::POW, &[x, minus_half]);
+    let back2 = cx.graph.substitute(series2, t, inv_sqrt_x);
+    Some(cx.simplify(back2))
 }
 
 fn laurent(
@@ -1203,14 +1341,55 @@ fn literal_range(
     (b.saturating_sub(a) <= 10_000).then_some((a, b))
 }
 
+/// Whether `bound` is a finite non-integer constant/literal (invalid as a
+/// discrete sum or product bound).
+fn is_non_integer_bound(
+    graph: &Graph,
+    bound: NodeId,
+    infinity: Option<OpId>,
+) -> bool {
+    if infinity.is_some_and(|oo| graph.op(bound) == oo) {
+        return false;
+    }
+    if let Some(n) = graph.number_of(bound) {
+        return match n {
+            | Number::Int(_) => false,
+            | Number::Rat(r) => !r.is_integer(),
+            | Number::Float(v) => v.is_finite() && (v - v.round()).abs() > 1e-12,
+        };
+    }
+    if graph.free_symbols(graph.find(bound)).is_empty()
+        && let Some(v) = graph.eval(bound, &Env::numeric(0.0))
+        && v.is_finite()
+        && (v - v.round()).abs() > 1e-12
+    {
+        return true;
+    }
+    false
+}
+
 fn sum(
     cx: &mut Cx<'_>,
     args: &[NodeId],
 ) -> Option<NodeId> {
-    let &[f, k, lower, upper] = args else {
+    let &[f, k, raw_lower, raw_upper] = args else {
         return None;
     };
+    let infinity = cx.graph.ops().lookup("oo");
+    let (lower, upper) = if let Some(oo) = infinity {
+        (
+            super::normalize_inf_bound(cx.graph, raw_lower, Some(k), oo),
+            super::normalize_inf_bound(cx.graph, raw_upper, Some(k), oo),
+        )
+    } else {
+        (raw_lower, raw_upper)
+    };
     let (lower, upper) = (best(cx.graph, lower)?, best(cx.graph, upper)?);
+    if is_non_integer_bound(cx.graph, lower, infinity)
+        || is_non_integer_bound(cx.graph, upper, infinity)
+    {
+        return None;
+    }
     if let Some((a, b)) = literal_range(cx.graph, lower, upper) {
         let body = best(cx.graph, f)?;
         let terms: Vec<NodeId> = (a..=b)
@@ -1317,10 +1496,24 @@ fn product(
     cx: &mut Cx<'_>,
     args: &[NodeId],
 ) -> Option<NodeId> {
-    let &[f, k, lower, upper] = args else {
+    let &[f, k, raw_lower, raw_upper] = args else {
         return None;
     };
+    let infinity = cx.graph.ops().lookup("oo");
+    let (lower, upper) = if let Some(oo) = infinity {
+        (
+            super::normalize_inf_bound(cx.graph, raw_lower, Some(k), oo),
+            super::normalize_inf_bound(cx.graph, raw_upper, Some(k), oo),
+        )
+    } else {
+        (raw_lower, raw_upper)
+    };
     let (lower, upper) = (best(cx.graph, lower)?, best(cx.graph, upper)?);
+    if is_non_integer_bound(cx.graph, lower, infinity)
+        || is_non_integer_bound(cx.graph, upper, infinity)
+    {
+        return None;
+    }
     let body = best(cx.graph, f)?;
     let graph = &mut *cx.graph;
     if let Some((a, b)) = literal_range(graph, lower, upper) {
@@ -1509,11 +1702,15 @@ fn convergence(
         {
             return Some(false);
         }
-        if depth < 2 {
+        if depth < 4 {
             let graph = &mut *cx.graph;
             let two = graph.int(2);
             let power = graph.node(core::POW, &[two, k]);
             let at_power = graph.substitute(magnitude, k, power);
+            let ln_power = graph.node(ln, &[power]);
+            let ln_two = graph.node(ln, &[two]);
+            let k_ln_two = graph.node(core::MUL, &[k, ln_two]);
+            let at_power = graph.replace_subterm(at_power, ln_power, k_ln_two);
             let condensed = graph.node(core::MUL, &[power, at_power]);
             return convergence(cx, ops, condensed, k, depth.saturating_add(1));
         }
@@ -1702,6 +1899,11 @@ impl Kernel for NumericSum {
         let (Some(a), Some(b)) = (bound(graph, lower), bound(graph, upper)) else {
             return Outcome::Pass;
         };
+        if (a.is_finite() && (a - a.round()).abs() > 1e-12)
+            || (b.is_finite() && (b - b.round()).abs() > 1e-12)
+        {
+            return Outcome::Pass;
+        }
         let mut inputs = vec![symbol];
         let mut values = vec![0.0];
         for &(s, v) in cx.env.bindings() {

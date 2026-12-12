@@ -226,10 +226,21 @@ fn refine_simpson(
     fb: f64,
     whole: f64,
     tolerance: f64,
+    depth: usize,
     limit: usize,
     budget: &mut usize,
+    error_acc: &mut f64,
+    converged: &mut bool,
 ) -> f64 {
+    const MIN_SUBDIVISION_DEPTH: usize = 4;
+
     if limit == 0 || *budget == 0 || !whole.is_finite() {
+        *converged = false;
+        if !whole.is_finite() {
+            *error_acc = f64::INFINITY;
+        } else {
+            *error_acc += tolerance.max(f64::MIN_POSITIVE);
+        }
         return whole;
     }
     *budget -= 1;
@@ -244,8 +255,11 @@ fn refine_simpson(
             [fa, fm, fb],
             whole,
             tolerance / 2.0,
+            depth,
             limit - 1,
             budget,
+            error_acc,
+            converged,
         );
     }
 
@@ -269,10 +283,13 @@ fn refine_simpson(
     };
     let sum = left_estimate + right_estimate;
     if !sum.is_finite() {
+        *converged = false;
+        *error_acc = f64::INFINITY;
         return sum;
     }
     let correction = (sum - whole) / 15.0;
-    if correction.abs() <= tolerance {
+    if depth >= MIN_SUBDIVISION_DEPTH && correction.abs() <= tolerance {
+        *error_acc += correction.abs();
         return sum + correction;
     }
 
@@ -287,8 +304,11 @@ fn refine_simpson(
         fm,
         left_estimate,
         next_tolerance,
+        depth + 1,
         limit - 1,
         budget,
+        error_acc,
+        converged,
     ) + refine_simpson(
         f,
         mid,
@@ -299,20 +319,30 @@ fn refine_simpson(
         fb,
         right_estimate,
         next_tolerance,
+        depth + 1,
         limit - 1,
         budget,
+        error_acc,
+        converged,
     )
 }
 
 #[cold]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "solver/kernel signature matches mathematical parameterization"
+)]
 fn refine_simpson_at_resolution(
     f: &impl Fn(f64) -> f64,
     bounds: [f64; 3],
     values: [f64; 3],
     whole: f64,
     tolerance: f64,
+    depth: usize,
     limit: usize,
     budget: &mut usize,
+    error_acc: &mut f64,
+    converged: &mut bool,
 ) -> f64 {
     let [a, mid, b] = bounds;
     let [fa, fm, fb] = values;
@@ -353,8 +383,11 @@ fn refine_simpson_at_resolution(
                 fb,
                 right_estimate,
                 tolerance,
+                depth + 1,
                 limit,
                 budget,
+                error_acc,
+                converged,
             )
     } else {
         let fl = f(left);
@@ -369,8 +402,11 @@ fn refine_simpson_at_resolution(
             fm,
             left_estimate,
             tolerance,
+            depth + 1,
             limit,
             budget,
+            error_acc,
+            converged,
         ) + (b - mid) * f64::midpoint(fm, fb)
     }
 }
@@ -406,30 +442,42 @@ pub fn adaptive_quadrature<F>(
 where
     F: Fn(f64) -> f64,
 {
+    adaptive_quadrature_with_error(f, range, tolerance).0
+}
+
+/// Adaptive Simpson's rule returning `(value, error_estimate, converged)`.
+pub fn adaptive_quadrature_with_error<F>(
+    f: F,
+    range: (f64, f64),
+    tolerance: f64,
+) -> (f64, f64, bool)
+where
+    F: Fn(f64) -> f64,
+{
     let (a, b) = range;
 
     if !a.is_finite() || !b.is_finite() || tolerance.is_nan() {
-        return f64::NAN;
+        return (f64::NAN, f64::NAN, false);
     }
 
     if crate::kernels::exact_eq(a, b) {
-        return 0.0;
+        return (0.0, 0.0, true);
     }
 
     let mid = f64::midpoint(a, b);
     if crate::kernels::exact_eq(a, mid) || crate::kernels::exact_eq(mid, b) {
         let (fa, fb) = (f(a), f(b));
         return if fa.is_finite() && fb.is_finite() {
-            (b - a) * f64::midpoint(fa, fb)
+            ((b - a) * f64::midpoint(fa, fb), 0.0, true)
         } else {
-            f64::NAN
+            (f64::NAN, f64::NAN, false)
         };
     }
     let fm = f(mid);
     let (fa, fb) = (f(a), f(b));
 
     if fa.is_nan() || fb.is_nan() || fm.is_nan() {
-        return f64::NAN;
+        return (f64::NAN, f64::NAN, false);
     }
 
     if !fa.is_finite() || !fb.is_finite() {
@@ -437,7 +485,8 @@ where
         // Simpson would evaluate the pole itself. The double-exponential rule
         // never samples the endpoints and converges for algebraic and
         // logarithmic singularities.
-        return crate::kernels::quadrature::tanh_sinh(&f, a, b, tolerance.max(1e-14)).value;
+        let r = crate::kernels::quadrature::tanh_sinh(&f, a, b, tolerance.max(1e-14));
+        return (r.value, r.error, r.converged);
     }
 
     let initial = simpson_panel_estimate(a, b, fa, fm, fb);
@@ -445,8 +494,9 @@ where
     // The tolerance floor and panel budget bound work even for zero tolerance
     // or a non-integrable singularity.
     let tolerance = tolerance.max(1e-15 * initial.abs());
-
-    refine_simpson(
+    let mut error_acc = 0.0;
+    let mut converged = true;
+    let value = refine_simpson(
         &f,
         a,
         mid,
@@ -456,9 +506,17 @@ where
         fb,
         initial,
         tolerance,
+        0,
         60,
         &mut 50_000,
-    )
+        &mut error_acc,
+        &mut converged,
+    );
+    if !value.is_finite() {
+        converged = false;
+        error_acc = f64::INFINITY;
+    }
+    (value, error_acc, converged)
 }
 
 /// # Romberg Integration
@@ -872,5 +930,33 @@ mod gauss_kronrod_tests {
         assert_ne!(initial.value, 0.0);
         assert_eq!(refined.value, initial.value);
         assert_eq!(refined.error, f64::INFINITY);
+    }
+
+    #[test]
+    fn adaptive_quadrature_handles_oscillatory_and_narrow_peak() {
+        // Issue #417 Case A: sin(50x) on [0, 1]
+        let exact_osc = (1.0 - 50.0_f64.cos()) / 50.0;
+        let (val_osc, err_osc, conv_osc) =
+            adaptive_quadrature_with_error(|x| (50.0 * x).sin(), (0.0, 1.0), 1e-6);
+        assert!(conv_osc);
+        assert!(err_osc <= 1e-6, "err_osc={err_osc}");
+        assert!(
+            (val_osc - exact_osc).abs() < 1e-6,
+            "val_osc={val_osc} vs {exact_osc}"
+        );
+
+        // Issue #417 Case B: narrow Lorentzian peak at x = 0.3
+        let exact_peak = 1e-4 * (0.7_f64.atan2(1e-4) - (-0.3_f64).atan2(1e-4));
+        let (val_peak, err_peak, conv_peak) = adaptive_quadrature_with_error(
+            |x| 1.0 / (1.0 + ((x - 0.3) / 1e-4).powi(2)),
+            (0.0, 1.0),
+            1e-6,
+        );
+        assert!(conv_peak);
+        assert!(err_peak <= 1e-6, "err_peak={err_peak}");
+        assert!(
+            (val_peak - exact_peak).abs() < 1e-6,
+            "val_peak={val_peak} vs {exact_peak}"
+        );
     }
 }

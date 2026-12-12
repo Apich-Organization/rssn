@@ -103,6 +103,23 @@ impl<'a, 'ctx> CallbackRun<'a, 'ctx> {
     }
 }
 
+pub(super) fn nonnegative_budget(
+    value: &Value,
+    index: usize,
+    label: &str,
+) -> Result<usize, OpError> {
+    let Value::Int(number) = value else {
+        return Err(OpError::Type {
+            expected: Box::new(TypeExpr::Int),
+            got: Box::new(value.type_expr()),
+            arg: index,
+        });
+    };
+    number
+        .to_usize()
+        .ok_or_else(|| OpError::Domain(format!("{label} must be nonnegative and fit usize")))
+}
+
 pub(super) fn positive_budget(
     value: &Value,
     index: usize,

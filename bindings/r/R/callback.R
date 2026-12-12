@@ -95,8 +95,8 @@ parse_signature <- function(text) {
         rank <- rank + 1L
         name <- trimws(substr(name, 1L, nchar(name) - 2L))
     }
-    base <- .SIGNATURE_SCALARS[[tolower(name)]]
-    if (is.null(base)) {
+    base <- unname(.SIGNATURE_SCALARS[tolower(name)])
+    if (is.na(base)) {
         stop(sprintf("unknown type '%s' in a callback signature; use one of %s, or append []",
                      name, paste(unique(.SIGNATURE_SCALARS), collapse = ", ")))
     }
@@ -159,10 +159,11 @@ rssn_callback <- function(function_, session = NULL, signature = NULL, op = NULL
             -1L
         })
     }
+    session_ptr <- .rssn_session_ptr(session)
     if (!is.null(signature)) {
-        .Call(C_rssn_callback_new, session$ptr, parse_signature(signature), closure)
+        .Call(C_rssn_callback_new, session_ptr, parse_signature(signature), closure)
     } else if (!is.null(op)) {
-        .Call(C_rssn_callback_new_for, session$ptr, as.character(op), as.integer(index) - 1L,
+        .Call(C_rssn_callback_new_for, session_ptr, as.character(op), as.integer(index) - 1L,
               closure)
     } else {
         stop("a callback needs a signature, or an operator and an argument position")
@@ -230,7 +231,7 @@ close.rssn_callback <- function(con, ...) {
 callback_signatures <- function(op, index, session = NULL) {
     session <- session %||% default_session()
     if (index < 1L) stop("argument positions count from one")
-    text <- .Call(C_rssn_callback_signatures, session$ptr, as.character(op),
+    text <- .Call(C_rssn_callback_signatures, .rssn_session_ptr(session), as.character(op),
                   as.integer(index) - 1L)
     decoded <- json_decode(text)
     if (is.list(decoded) && length(decoded) == 0L) return(list())
@@ -244,5 +245,5 @@ callback_signatures <- function(op, index, session = NULL) {
 #' @export
 callback_count <- function(session = NULL) {
     session <- session %||% default_session()
-    .Call(C_rssn_callback_count, session$ptr)
+    .Call(C_rssn_callback_count, .rssn_session_ptr(session))
 }

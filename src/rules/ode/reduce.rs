@@ -100,6 +100,14 @@ pub(super) fn explicit_rhs(
     answer: NodeId,
     unknown: NodeId,
 ) -> Option<NodeId> {
+    if graph.op(answer) == core::LIST {
+        for &branch in graph.children(answer) {
+            if let Some(rhs) = explicit_rhs(graph, branch, unknown) {
+                return Some(rhs);
+            }
+        }
+        return None;
+    }
     match *graph.children(answer) {
         | [lhs, rhs] if graph.op(answer) == core::EQ && lhs == unknown => Some(rhs),
         | _ => None,

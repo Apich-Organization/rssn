@@ -3,7 +3,7 @@
 # It covers what the simulation entry point needs: objects, arrays, strings,
 # numbers, booleans and null. Encoding accepts `AbstractDict`, `AbstractVector`,
 # `Tuple`, `AbstractString`, `Integer`, `AbstractFloat`, `Bool` and `Nothing`;
-# decoding returns `Dict{String, Any}`, `Vector{Any}`, `String`, `Int64`,
+# decoding returns `Dict{String, Any}`, `Vector{Any}`, `String`, `Int64`, `BigInt`,
 # `Float64`, `Bool` and `nothing`.
 
 const _JSON_ESCAPES = Dict(
@@ -219,7 +219,13 @@ function _json_number(state)
     literal = state.text[start:(state.index - 1)]
     isempty(literal) && throw(ArgumentError("expected a value at byte $start"))
     if occursin('.', literal) || occursin('e', literal) || occursin('E', literal)
-        return parse(Float64, literal)
+        parsed = tryparse(Float64, literal)
+        parsed === nothing && throw(ArgumentError("invalid number $(repr(literal)) at byte $start"))
+        return parsed
     end
-    return parse(Int64, literal)
+    parsed = tryparse(Int64, literal)
+    parsed !== nothing && return parsed
+    big_val = tryparse(BigInt, literal)
+    big_val !== nothing && return big_val
+    throw(ArgumentError("invalid number $(repr(literal)) at byte $start"))
 end

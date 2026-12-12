@@ -112,24 +112,42 @@ pub(super) fn vector(
             "argument {index} must be a vector of the expected length with consistent storage"
         )));
     }
-    let actual = vector_dimension(&ctx.value_type(value)?, length)?;
-    if canonical(&actual)? != canonical(dimension)? {
-        return Err(OpError::Type {
-            expected: Box::new(tensor_type(1, dimension.clone())),
-            got: Box::new(ctx.value_type(value)?),
-            arg: index,
-        });
-    }
+    let check_elements_dim = match &tensor.elem {
+        | TypeExpr::Dyn(rep) => {
+            if let Some(dim) = &rep.dim {
+                if canonical(dim)? != canonical(dimension)? {
+                    return Err(OpError::Type {
+                        expected: Box::new(tensor_type(1, dimension.clone())),
+                        got: Box::new(ctx.value_type(value)?),
+                        arg: index,
+                    });
+                }
+            }
+            true
+        },
+        | _ => {
+            let actual = vector_dimension(&ctx.value_type(value)?, length)?;
+            if canonical(&actual)? != canonical(dimension)? {
+                return Err(OpError::Type {
+                    expected: Box::new(tensor_type(1, dimension.clone())),
+                    got: Box::new(ctx.value_type(value)?),
+                    arg: index,
+                });
+            }
+            false
+        },
+    };
     tensor
         .data
         .iter()
         .map(|value| {
+            let number = numeric(value, index)?;
             // Bare coherent coefficients use the declared tensor element schema;
             // an explicit per-element unit may never contradict that schema.
-            if matches!(value, Value::Dyn(_) | Value::Quantity(_)) {
+            if check_elements_dim || matches!(value, Value::Dyn(_) | Value::Quantity(_)) {
                 check_dimension(ctx, value, dimension, index)?;
             }
-            numeric(value, index)
+            Ok(number)
         })
         .collect()
 }

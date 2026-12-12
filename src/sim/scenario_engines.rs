@@ -128,7 +128,7 @@ fn bc_set(name: &str) -> Result<FaceBcs, String> {
 // ------------------------------------------------------------------ continuum
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct PoissonReq {
     dim: usize,
     n: usize,
@@ -188,7 +188,7 @@ fn poisson_multigrid(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct HeatReq {
     dim: usize,
     n: usize,
@@ -300,7 +300,7 @@ fn heat_nd(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct WaveReq {
     dim: usize,
     n: usize,
@@ -346,7 +346,7 @@ fn wave_nd(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct EulerReq {
     dim: usize,
     n: usize,
@@ -434,7 +434,7 @@ fn euler_fv(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct DgReq {
     law: String,
     ne: usize,
@@ -475,7 +475,8 @@ fn dg_conservation(params: &str) -> Result<Value, String> {
         DgBc::Periodic,
     ];
     let out = [DgBc::Outflow, DgBc::Outflow, DgBc::Outflow, DgBc::Outflow];
-    let lim = r.limiter.then_some(DgLimiter {
+    let use_limiter = r.limiter || r.law == "euler";
+    let lim = use_limiter.then_some(DgLimiter {
         tvb_m: Some(20.0),
         positivity: true,
     });
@@ -527,11 +528,19 @@ fn dg_conservation(params: &str) -> Result<Value, String> {
         },
         | _ => None,
     };
-    Ok(json!({ "x": x, "u": u, "l2_error": error, "integral": s.integral(0), "steps": s.steps }))
+    let integral = s.integral(0);
+    if !integral.is_finite()
+        || error.is_some_and(|e| !e.is_finite())
+        || x.iter().any(|v| !v.is_finite())
+        || u.iter().any(|v| !v.is_finite())
+    {
+        return Err("dg_conservation produced non-finite state".into());
+    }
+    Ok(json!({ "x": x, "u": u, "l2_error": error, "integral": integral, "steps": s.steps }))
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct AcousticsReq {
     dim: usize,
     n: usize,
@@ -581,7 +590,7 @@ fn acoustics_pml(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct YeeReq {
     dim: usize,
     n: usize,
@@ -646,7 +655,7 @@ fn yee_fdtd(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct NsReq {
     case: String,
     dim: usize,
@@ -745,7 +754,7 @@ fn navier_stokes_mac(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct SplitReq {
     dim: usize,
     n: usize,
@@ -776,6 +785,15 @@ fn split_step(params: &str) -> Result<Value, String> {
     use num_complex::Complex;
     let r: SplitReq = parse(params)?;
     check_dim(r.dim, 1, 3)?;
+    if !r.len.is_finite() || r.len <= 0.0 {
+        return Err("len must be finite and positive".into());
+    }
+    if !r.dt.is_finite() || r.dt <= 0.0 {
+        return Err("dt must be finite and positive".into());
+    }
+    if !r.g.is_finite() {
+        return Err("g must be finite".into());
+    }
     let s = SplitStep::centered(&vec![r.n; r.dim], &vec![r.len; r.dim], 1.0)?;
     let d = r.dim;
     let v = move |_t: f64, x: [f64; 3]| 0.5 * (0..d).map(|a| x[a] * x[a]).sum::<f64>();
@@ -805,11 +823,19 @@ fn split_step(params: &str) -> Result<Value, String> {
     let line: Vec<f64> = (0..r.n)
         .map(|i| psi[i + r.n * (j + r.n * k)].norm_sqr())
         .collect();
-    Ok(json!({ "energy": energy, "mu": mu, "norm": s.norm2(&psi), "density_line": line }))
+    let norm = s.norm2(&psi);
+    if !energy.is_finite()
+        || !mu.is_finite()
+        || !norm.is_finite()
+        || line.iter().any(|v| !v.is_finite())
+    {
+        return Err("split_step produced non-finite observables".into());
+    }
+    Ok(json!({ "energy": energy, "mu": mu, "norm": norm, "density_line": line }))
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct FemReq {
     dim: usize,
     degree: usize,
@@ -856,7 +882,7 @@ fn fem_simplex(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct ElasticReq {
     dim: usize,
     degree: usize,
@@ -940,7 +966,7 @@ fn elasticity_fem(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct BemReq {
     subdivisions: usize,
     problem: String,
@@ -1030,7 +1056,7 @@ fn bem_laplace(params: &str) -> Result<Value, String> {
 // ------------------------------------------------------------------ particles
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct SphReq {
     t_end: f64,
     grad_h: bool,
@@ -1087,7 +1113,7 @@ fn sph(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct DpdReq {
     dim: usize,
     box_len: f64,
@@ -1117,6 +1143,15 @@ fn dpd(params: &str) -> Result<Value, String> {
     use crate::sim::dpd::DpdParams;
     let r: DpdReq = parse(params)?;
     check_dim(r.dim, 2, 3)?;
+    if !r.dt.is_finite() || r.dt <= 0.0 {
+        return Err("dt must be finite and positive".into());
+    }
+    if !r.box_len.is_finite() || r.box_len <= 0.0 {
+        return Err("box_len must be finite and positive".into());
+    }
+    if !r.density.is_finite() || r.density <= 0.0 {
+        return Err("density must be finite and positive".into());
+    }
     let n = (r.density * r.box_len.powi(r.dim as i32)).round() as usize;
     let p = DpdParams {
         dim: r.dim,
@@ -1129,13 +1164,18 @@ fn dpd(params: &str) -> Result<Value, String> {
     };
     let mut d = Dpd::new(n, p, r.seed)?;
     d.run(r.dt, r.steps);
+    let (temperature, pressure, momentum) = (d.temperature(), d.pressure(), d.momentum());
+    if !temperature.is_finite() || !pressure.is_finite() || momentum.iter().any(|v| !v.is_finite())
+    {
+        return Err("dpd produced non-finite observables".into());
+    }
     Ok(
-        json!({ "particles": n, "temperature": d.temperature(), "pressure": d.pressure(), "momentum": d.momentum() }),
+        json!({ "particles": n, "temperature": temperature, "pressure": pressure, "momentum": momentum }),
     )
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct MdReq {
     dim: usize,
     cells: usize,
@@ -1171,6 +1211,18 @@ fn md_run<const D: usize>(r: &MdReq) -> Result<Value, String> {
     use crate::sim::md_engine::SimBox;
     use crate::sim::md_engine::Thermostat;
     use crate::sim::md_engine::lattice_cubic;
+    if r.cells == 0 {
+        return Err("cells must be at least 1".into());
+    }
+    if !r.temperature.is_finite() || r.temperature < 0.0 {
+        return Err("temperature must be finite and non-negative".into());
+    }
+    if !r.density.is_finite() || r.density <= 0.0 {
+        return Err("density must be finite and positive".into());
+    }
+    if !r.dt.is_finite() || r.dt <= 0.0 {
+        return Err("dt must be finite and positive".into());
+    }
     let spacing = (1.0 / r.density).powf(1.0 / D as f64);
     let len = spacing * r.cells as f64;
     let mut sys = MdSystem::new(
@@ -1194,12 +1246,17 @@ fn md_run<const D: usize>(r: &MdReq) -> Result<Value, String> {
     };
     let e0 = sim.total_energy();
     sim.run(r.steps)?;
+    let (temperature, total_energy, pressure) =
+        (sim.temperature(), sim.total_energy(), sim.pressure());
+    if !temperature.is_finite() || !total_energy.is_finite() || !pressure.is_finite() {
+        return Err("md_lj produced non-finite observables".into());
+    }
     Ok(json!({
         "particles": sim.sys.n(),
-        "temperature": sim.temperature(),
-        "total_energy": sim.total_energy(),
-        "energy_drift": (sim.total_energy() - e0) / e0.abs().max(1e-12),
-        "pressure": sim.pressure(),
+        "temperature": temperature,
+        "total_energy": total_energy,
+        "energy_drift": (total_energy - e0) / e0.abs().max(1e-12),
+        "pressure": pressure,
     }))
 }
 
@@ -1214,7 +1271,7 @@ fn md_lj(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct SpinReq {
     dim: usize,
     n: usize,
@@ -1277,6 +1334,7 @@ fn spin_model(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 struct NbodyReq {
     positions: Vec<[f64; 3]>,
     masses: Vec<f64>,
@@ -1306,7 +1364,7 @@ fn nbody_gravity(params: &str) -> Result<Value, String> {
 }
 
 #[derive(Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct KerrReq {
     mass: f64,
     spin: f64,
@@ -1352,4 +1410,57 @@ fn kerr_geodesic(params: &str) -> Result<Value, String> {
         "energy": g.energy,
         "angular_momentum": g.lz,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run;
+
+    #[test]
+    fn dg_euler_succeeds_with_default_limiter() {
+        for params in [
+            r#"{"law": "euler", "ne": 40, "p": 2, "t_end": 0.2}"#,
+            r#"{"law": "euler", "ne": 10, "p": 1, "t_end": 0.2}"#,
+        ] {
+            let out = run("dg_conservation", params)
+                .unwrap_or_else(|| panic!("dg_conservation missing"))
+                .unwrap_or_else(|e| panic!("dg_conservation failed for {params}: {e}"));
+            assert!(out["integral"].as_f64().is_some_and(f64::is_finite));
+            assert!(out["l2_error"].as_f64().is_some_and(f64::is_finite));
+        }
+    }
+
+    #[test]
+    fn invalid_parameters_return_errors_not_nan_nulls() {
+        assert!(
+            run(
+                "split_step",
+                Some(r#"{"dim": 1, "n": 64, "len": 0.0, "mode": "evolve", "steps": 10}"#).unwrap()
+            )
+            .unwrap()
+            .is_err()
+        );
+        assert!(
+            run(
+                "md_lj",
+                r#"{"dim": 3, "cells": 4, "temperature": -1.0, "steps": 10}"#
+            )
+            .unwrap()
+            .is_err()
+        );
+        assert!(
+            run(
+                "dpd",
+                r#"{"dim": 3, "box_len": 4.5, "steps": 10, "dt": 0.0}"#
+            )
+            .unwrap()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let err = run("wave_nd", r#"{"nn": 21}"#).unwrap().unwrap_err();
+        assert!(err.contains("unknown field"), "{err}");
+    }
 }

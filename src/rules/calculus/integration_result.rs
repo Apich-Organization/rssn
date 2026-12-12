@@ -199,8 +199,7 @@ pub struct IntegrationCertificate(ObstructionEvidence);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CompactWitness {
     degree: usize,
-    variable: NodeId,
-    input: NodeId,
+    symbol: Option<crate::graph::SymbolId>,
     fingerprint: u64,
 }
 
@@ -213,8 +212,7 @@ impl CompactWitness {
     ) -> Self {
         Self {
             degree,
-            variable: x,
-            input,
+            symbol: graph.symbol_of(x),
             fingerprint: structural_fingerprint(graph, input, x),
         }
     }
@@ -225,8 +223,9 @@ impl CompactWitness {
         input: NodeId,
         x: NodeId,
     ) -> bool {
-        self.variable == x
-            && (self.input == input || structural_fingerprint(graph, input, x) == self.fingerprint)
+        self.symbol.is_some()
+            && self.symbol == graph.symbol_of(x)
+            && structural_fingerprint(graph, input, x) == self.fingerprint
     }
 }
 
@@ -243,6 +242,7 @@ fn structural_fingerprint(
 ) -> u64 {
     use std::hash::Hash as _;
     use std::hash::Hasher as _;
+    let x_sym = graph.symbol_of(x);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let mut stack = vec![node];
     let mut seen = std::collections::HashSet::new();
@@ -250,9 +250,11 @@ fn structural_fingerprint(
         if !seen.insert(cur) || seen.len() > 256 {
             continue;
         }
-        (cur == x).hash(&mut h);
+        let cur_sym = graph.symbol_of(cur);
+        (cur_sym.is_some() && cur_sym == x_sym).hash(&mut h);
+        cur_sym.hash(&mut h);
         graph.op(cur).hash(&mut h);
-        if let Some(num) = graph.number_of(cur) {
+        if let Some(num) = graph.as_number(cur) {
             format!("{num:?}").hash(&mut h);
         }
         for &child in graph.children(cur) {
@@ -384,7 +386,17 @@ impl IntegrationCertificate {
             },
             | Evidence::AlgebraicDifferential(witness) => {
                 match witness {
-                    | AlgebraicDifferentialWitness::Trager(proof) => proof.check(cx, input, x),
+                    | AlgebraicDifferentialWitness::Trager(proof) => {
+                        proof.check(cx, input, x)
+                            || functions(cx).is_some_and(|functions| {
+                                matches!(
+                                    risch::analyze_quadratic_curve(cx, functions, input, x),
+                                    Some(trager::TragerDecision::ProvenObstruction(p))
+                                        if p.degree == proof.degree
+                                            && p.radicand_display == proof.radicand_display
+                                )
+                            })
+                    },
                     | AlgebraicDifferentialWitness::Explicit(w) => {
                         functions(cx).is_some() && w.check(cx.graph, input, x)
                     },

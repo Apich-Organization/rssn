@@ -84,6 +84,9 @@ pub enum Guard {
     NonNegative(u32),
     /// `real(?a)`: `?a` is certainly a real number.
     Real(u32),
+    /// `finite(?a)`: `?a` is not known to be infinite, undefined (`NaN`), or
+    /// a division by zero (`0^negative`).
+    Finite(u32),
     /// `same(?a, ?b)`: both are known equal.
     Same(u32, u32),
     /// `holds(?a)`: `?a` is a proposition merged into the canonical `True` e-class.
@@ -111,6 +114,7 @@ impl fmt::Debug for Guard {
             | Self::Negative(a) => write!(f, "negative(?{a})"),
             | Self::NonNegative(a) => write!(f, "nonnegative(?{a})"),
             | Self::Real(a) => write!(f, "real(?{a})"),
+            | Self::Finite(a) => write!(f, "finite(?{a})"),
             | Self::Same(a, b) => write!(f, "same(?{a}, ?{b})"),
             | Self::Holds(a) => write!(f, "holds(?{a})"),
             | Self::Prop(p) => write!(f, "prop({p:?})"),
@@ -170,6 +174,7 @@ impl Guard {
             | Self::Negative(slot) => exact(*slot, Relation::Lt),
             | Self::NonNegative(slot) => exact(*slot, Relation::Ge),
             | Self::Real(slot) if positive => graph.guard_support(get(*slot)?, None),
+            | Self::Finite(slot) if positive => structural(is_finite_class(graph, get(*slot)?)),
             | Self::FreeOf(a, x) => {
                 structural(!graph.contains_free(get(*a)?, graph.as_symbol(get(*x)?)?))
             },
@@ -234,6 +239,7 @@ impl Guard {
                 })
             },
             | Self::Real(a) => get(*a).is_some_and(|a| graph.facts(a).has(Facts::REAL)),
+            | Self::Finite(a) => get(*a).is_some_and(|a| is_finite_class(graph, a)),
             | Self::Same(a, b) => {
                 match (get(*a), get(*b)) {
                     | (Some(a), Some(b)) => {
@@ -278,11 +284,63 @@ impl Guard {
             | Self::Not(inner) => inner.holds(graph, subst),
             | Self::FreeOf(..)
             | Self::Real(_)
+            | Self::Finite(_)
             | Self::Same(..)
             | Self::Prop(_)
             | Self::Custom(_) => false,
         }
     }
+}
+
+/// Whether `root` is free of infinities (`oo`, non-finite floats), `NaN`, and
+/// zero-base negative powers (`0^negative`) within its arithmetic spine.
+pub(crate) fn is_finite_class(
+    graph: &Graph,
+    root: NodeId,
+) -> bool {
+    let oo = graph.ops().lookup("oo");
+    let mut stack = vec![graph.find(root)];
+    let mut seen = super::id::FastSet::default();
+    while let Some(class) = stack.pop() {
+        if !seen.insert(class) {
+            continue;
+        }
+        if seen.len() > 64 {
+            break;
+        }
+        for member in graph.enodes(class) {
+            if let Some(super::number::Number::Float(f)) = graph.as_number(member)
+                && !f.is_finite()
+            {
+                return false;
+            }
+            let op = graph.op(member);
+            if Some(op) == oo || op == super::op::core::LIST {
+                return false;
+            }
+            let kids = graph.children(member);
+            if op == super::op::core::POW
+                && let [base, exp] = kids
+            {
+                if graph
+                    .number_of(*base)
+                    .is_some_and(super::number::Number::is_zero)
+                    && graph
+                        .number_of(*exp)
+                        .is_some_and(super::number::Number::is_negative)
+                {
+                    return false;
+                }
+                stack.push(graph.find(*base));
+                stack.push(graph.find(*exp));
+            } else if op == super::op::core::ADD || op == super::op::core::MUL {
+                for &kid in kids {
+                    stack.push(graph.find(kid));
+                }
+            }
+        }
+    }
+    true
 }
 
 fn cograph_cmp_true(
@@ -297,7 +355,7 @@ fn cograph_cmp_true(
     if true_node.is_none() {
         return false;
     }
-    graph.enodes(graph.find(true_node)).any(|member| {
+    graph.ring_enodes(graph.find(true_node)).any(|member| {
         if graph.op(member) != t {
             return false;
         }
@@ -317,7 +375,7 @@ fn cograph_eq_true(
     if true_node.is_none() {
         return false;
     }
-    graph.enodes(graph.find(true_node)).any(|member| {
+    graph.ring_enodes(graph.find(true_node)).any(|member| {
         if graph.op(member) != super::op::core::EQ {
             return false;
         }
@@ -337,7 +395,7 @@ fn cograph_pat_true(
     if true_node.is_none() {
         return false;
     }
-    pat_matches_class(graph, pat, graph.find(true_node), subst)
+    pat_matches_class(graph, pat, graph.find(true_node), subst, true)
 }
 
 fn pat_matches_class(
@@ -345,6 +403,7 @@ fn pat_matches_class(
     pat: &Pat,
     class: super::id::ClassId,
     subst: &[NodeId],
+    use_ring: bool,
 ) -> bool {
     match pat {
         | Pat::Var(v) => {
@@ -360,15 +419,20 @@ fn pat_matches_class(
                 .any(|m| graph.as_number(m).is_some_and(|n| n == num))
         },
         | Pat::Node(op, sub_pats) => {
-            graph.enodes(class).any(|m| {
+            let matches_member = |m: NodeId| {
                 graph.op(m) == *op
                     && graph.children(m).len() == sub_pats.len()
                     && graph
                         .children(m)
                         .iter()
                         .zip(sub_pats)
-                        .all(|(&c, p)| pat_matches_class(graph, p, graph.find(c), subst))
-            })
+                        .all(|(&c, p)| pat_matches_class(graph, p, graph.find(c), subst, false))
+            };
+            if use_ring {
+                graph.ring_enodes(class).any(matches_member)
+            } else {
+                graph.enodes(class).any(matches_member)
+            }
         },
     }
 }
@@ -1368,6 +1432,7 @@ fn parse_guard(parser: &mut Parser<'_>) -> Result<Guard, ParseError> {
         | ("negative", [a]) => Ok(Guard::Negative(*a)),
         | ("nonnegative", [a]) => Ok(Guard::NonNegative(*a)),
         | ("real", [a]) => Ok(Guard::Real(*a)),
+        | ("finite", [a]) => Ok(Guard::Finite(*a)),
         | ("holds", [a]) => Ok(Guard::Holds(*a)),
         | _ => Err(fail(parser, "unknown guard or wrong number of arguments")),
     }

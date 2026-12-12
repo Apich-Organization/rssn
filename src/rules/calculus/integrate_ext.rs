@@ -674,6 +674,13 @@ impl Integrator<'_, '_> {
         let a_1_t2 = self.mul(&[a, one_plus_t2]);
         let integrand = self.div(integrand_g, a_1_t2);
         let integrand = self.cx.simplify(integrand);
+        if self
+            .cx
+            .graph
+            .depends_on(self.cx.graph.find(integrand), c_sym)
+        {
+            return None;
+        }
         let prim = super::antiderivative(self.cx, self.f, integrand, t)?;
         Some(self.cx.graph.substitute(prim, t, tan_u))
     }

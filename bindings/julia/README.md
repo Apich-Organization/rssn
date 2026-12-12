@@ -45,12 +45,12 @@ Or develop the local checkout into an environment:
 using Pkg; Pkg.develop(path = "bindings/julia"); using RSSN
 ```
 
-Without `RSSN_LIB` the package looks in `lib/` and at the extracted
-distribution root when running from its `bindings/julia` project. It also
-searches a source checkout's Bazel FFI output directories, including
-`bazel-bin/ffi_distribution/ffi`, `bazel-bin/ffi_distribution_portable/ffi` and
-`bazel-bin/ffi_dev/ffi`, then its Cargo output directories and the platform
-loader path. `RSSN.libpath()` reports what it bound
+Without `RSSN_LIB` the package looks in `lib/`, then resolves the declared
+`Artifacts.toml` binary, then looks at the extracted distribution root when
+running from its `bindings/julia` project. It also searches a source checkout's
+Bazel FFI output directories, including `bazel-bin/ffi_distribution/ffi`,
+`bazel-bin/ffi_distribution_portable/ffi` and `bazel-bin/ffi_dev/ffi`, then its
+Cargo output directories and the platform loader path. `RSSN.libpath()` reports what it bound
 and `RSSN.set_library!(path)` accepts a file or directory before you create
 sessions.
 

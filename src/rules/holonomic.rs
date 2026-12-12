@@ -114,7 +114,7 @@ fn to_rat(
         };
         let e = integer(graph, *exponent)?;
         let magnitude = e.unsigned_abs();
-        if magnitude > 4096 {
+        if magnitude > 4000 {
             return None;
         }
         let base = to_rat(graph, *base, x)?;
@@ -313,7 +313,7 @@ impl Holonomic {
             | (Kind::Series, [f, x, k]) => {
                 let k = best(graph, *k)?;
                 let k = usize::try_from(integer(graph, k)?).ok()?;
-                if k > limits.max_terms {
+                if k > limits.max_terms.min(4_000) {
                     return None;
                 }
                 let (f, x, symbol) = Self::read_input(graph, *f, *x)?;

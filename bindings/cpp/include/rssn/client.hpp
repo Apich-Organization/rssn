@@ -28,12 +28,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -173,6 +176,49 @@ inline void check(RssnStatus code) {
     message = last_error();
   }
   throw Error(hint, std::move(message));
+}
+
+struct SessionRegistry {
+  std::mutex mutex;
+  std::unordered_map<RssnSession *, std::weak_ptr<const bool>> entries;
+};
+
+inline SessionRegistry &session_registry() {
+  static auto *registry = new SessionRegistry();
+  return *registry;
+}
+
+inline void
+register_session_liveness(RssnSession *session,
+                          const std::shared_ptr<const bool> &alive) {
+  if (session == nullptr || !alive) {
+    return;
+  }
+  auto &registry = session_registry();
+  std::lock_guard<std::mutex> lock(registry.mutex);
+  registry.entries[session] = alive;
+}
+
+inline void unregister_session_liveness(RssnSession *session) noexcept {
+  if (session == nullptr) {
+    return;
+  }
+  auto &registry = session_registry();
+  std::lock_guard<std::mutex> lock(registry.mutex);
+  registry.entries.erase(session);
+}
+
+inline std::shared_ptr<const bool> session_liveness(RssnSession *session) {
+  if (session == nullptr) {
+    return {};
+  }
+  auto &registry = session_registry();
+  std::lock_guard<std::mutex> lock(registry.mutex);
+  const auto it = registry.entries.find(session);
+  if (it == registry.entries.end()) {
+    return {};
+  }
+  return it->second.lock();
 }
 
 } // namespace detail
@@ -450,6 +496,7 @@ public:
     if (pointer_ == nullptr) {
       detail::fail(Status::Rule);
     }
+    detail::register_session_liveness(pointer_, alive_);
   }
 
   ~Session() { release(); }
@@ -548,6 +595,10 @@ public:
   /// The compute record (`RssnComputeRecord`) as JSON text.
   std::string compute_json(const Term &term,
                            const Config *config = nullptr) const {
+    if (term.valid() && term.session() != pointer_) {
+      detail::fail(Status::InvalidArgument,
+                   "the request belongs to another session");
+    }
     char *out = nullptr;
     detail::check(rssn_compute_json(pointer_, term.handle(),
                                     config == nullptr ? nullptr : config->raw(),
@@ -558,6 +609,10 @@ public:
   /// The compute record in the deterministic `bincode-next` wire format.
   std::vector<std::uint8_t>
   compute_bincode(const Term &term, const Config *config = nullptr) const {
+    if (term.valid() && term.session() != pointer_) {
+      detail::fail(Status::InvalidArgument,
+                   "the request belongs to another session");
+    }
     std::uint8_t *data = nullptr;
     std::size_t length = 0;
     detail::check(rssn_compute_bincode(
@@ -571,6 +626,10 @@ public:
   /// The inferred dimension of `term` as text (`""` when none).
   std::string dimension(const Term &term,
                         const Config *config = nullptr) const {
+    if (term.valid() && term.session() != pointer_) {
+      detail::fail(Status::InvalidArgument,
+                   "the request belongs to another session");
+    }
     char *out = nullptr;
     detail::check(rssn_dimension(pointer_, term.handle(),
                                  config == nullptr ? nullptr : config->raw(),
@@ -582,6 +641,10 @@ public:
   double
   eval(const Term &term,
        const std::vector<std::pair<std::string, double>> &bindings = {}) const {
+    if (term.valid() && term.session() != pointer_) {
+      detail::fail(Status::InvalidArgument,
+                   "the request belongs to another session");
+    }
     return term.eval(bindings);
   }
 
@@ -703,6 +766,7 @@ private:
     if (alive_) {
       *alive_ = false;
     }
+    detail::unregister_session_liveness(pointer_);
     if (pointer_ != nullptr) {
       rssn_session_free(pointer_);
       pointer_ = nullptr;
@@ -732,6 +796,20 @@ template <class Number,
                            int>>
 Term::Term(Number value) : session_(default_session().raw()) {
   if constexpr (std::is_integral_v<Number>) {
+    if constexpr (std::numeric_limits<Number>::digits >
+                  std::numeric_limits<std::int64_t>::digits) {
+      if (value > static_cast<Number>(std::numeric_limits<std::int64_t>::max())) {
+        detail::fail(Status::InvalidArgument,
+                     "integer exceeds the value ABI's signed 64-bit range");
+      }
+      if constexpr (std::is_signed_v<Number>) {
+        if (value <
+            static_cast<Number>(std::numeric_limits<std::int64_t>::min())) {
+          detail::fail(Status::InvalidArgument,
+                       "integer exceeds the value ABI's signed 64-bit range");
+        }
+      }
+    }
     handle_ = rssn_term_int(session_, static_cast<long long>(value));
   } else {
     handle_ = rssn_term_float(session_, static_cast<double>(value));
@@ -758,6 +836,9 @@ namespace detail {
 /// literal was built in the default session and is re-created in `x`'s.
 inline Term apply_in(SessionHandle session, const char *op, const Term *args,
                      std::size_t count) {
+  if (count > 0 && args == nullptr) {
+    detail::fail(Status::NullArgument, "null term argument array");
+  }
   std::vector<std::uint32_t> handles(count);
   for (std::size_t index = 0; index < count; ++index) {
     if (!args[index].valid()) {
@@ -786,17 +867,28 @@ inline Term apply_in(SessionHandle session, const char *op, const Term *args,
 
 } // namespace detail
 
-/// Apply `op` in the first valid term's session, or in the default session.
+/// Apply `op` in the first non-default valid term's session, or in the
+/// default session.
 inline Term apply(const char *op, const Term *args, std::size_t count) {
+  if (count > 0 && args == nullptr) {
+    detail::fail(Status::NullArgument, "null term argument array");
+  }
+  const SessionHandle fallback = default_session().raw();
   SessionHandle session = nullptr;
   for (std::size_t index = 0; index < count; ++index) {
     if (args[index].valid()) {
-      session = args[index].session();
-      break;
+      const SessionHandle candidate = args[index].session();
+      if (candidate != fallback) {
+        session = candidate;
+        break;
+      }
+      if (session == nullptr) {
+        session = candidate;
+      }
     }
   }
   if (session == nullptr) {
-    session = default_session().raw();
+    session = fallback;
   }
   return detail::apply_in(session, op, args, count);
 }

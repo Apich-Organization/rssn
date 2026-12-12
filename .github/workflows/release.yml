@@ -246,7 +246,11 @@ jobs:
           RUSTFLAGS: '-C target-cpu=generic'
         run: |
           python .github/scripts/verify-target.py "$RUST_TARGET"
-          cargo rustc --locked --target "$RUST_TARGET" --profile ffi --all-features --lib --crate-type staticlib,cdylib
+          extra_rustc_args=()
+          if [[ "$RUST_TARGET" == *-apple-darwin ]]; then
+            extra_rustc_args=(-- -C link-arg=-Wl,-install_name,@rpath/librssn.dylib)
+          fi
+          cargo rustc --locked --target "$RUST_TARGET" --profile ffi --all-features --lib --crate-type staticlib,cdylib "${extra_rustc_args[@]}"
           python .github/scripts/package-sdk.py "$RUST_TARGET" "$DIST_NAME" "$CARGO_TARGET_DIR/$RUST_TARGET/ffi" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

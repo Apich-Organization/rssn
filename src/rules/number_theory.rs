@@ -251,9 +251,12 @@ impl Kernel for ExactLists {
 pub(crate) fn exact(
     i: &mut Installer<'_>,
     set: &str,
-    desc: OpDescriptor,
+    mut desc: OpDescriptor,
     run: Run,
 ) -> Result<(), RuleError> {
+    if desc.eval.is_none() {
+        desc.flags = desc.flags.with(crate::graph::OpFlags::HEAVY);
+    }
     let name = format!("{set}/{}", desc.name);
     let op = i.op(desc)?;
     i.kernel(&name, Tier::Normalize, Exact { op, run });
@@ -264,9 +267,12 @@ pub(crate) fn exact(
 pub(crate) fn exact_lists(
     i: &mut Installer<'_>,
     set: &str,
-    desc: OpDescriptor,
+    mut desc: OpDescriptor,
     run: ListRun,
 ) -> Result<(), RuleError> {
+    if desc.eval.is_none() {
+        desc.flags = desc.flags.with(crate::graph::OpFlags::HEAVY);
+    }
     let name = format!("{set}/{}", desc.name);
     let op = i.op(desc)?;
     i.kernel(&name, Tier::Normalize, ExactLists { op, run });
@@ -1362,8 +1368,8 @@ pub(crate) fn residual(
 const MAX_PERIOD: usize = 200_000;
 /// Most partial quotients or convergents produced by one request.
 const MAX_TERMS: u64 = 10_000;
-/// Largest limit of the prime sieve (9592 primes).
-const MAX_SIEVE: u64 = 100_000;
+/// Largest limit of the prime sieve.
+const MAX_SIEVE: u64 = 1_000_000;
 
 /// `sqrt(n) = [a0; period, period, ...]` for a positive non-square `n`.
 fn sqrt_expansion(n: &BigInt) -> Option<(BigInt, Vec<BigInt>)> {
@@ -1544,14 +1550,14 @@ fn convergents(
     let graph = &mut *cx.graph;
     let Some(k) = int_of(graph, k)
         .and_then(|k| k.to_u64())
-        .filter(|&k| k < MAX_TERMS)
+        .filter(|&k| k <= MAX_TERMS)
     else {
         return Outcome::Pass;
     };
     let Some(expansion) = expansion(graph, x, true) else {
         return Outcome::Pass;
     };
-    let count = usize::try_from(k + 1).unwrap_or(0);
+    let count = usize::try_from(k).unwrap_or(0);
     let mut nodes = Vec::new();
     for (h, k) in convergent_pairs(&expansion.terms(count)) {
         nodes.push(graph.num(Number::rat(BigRational::new(h, k))));
@@ -1889,6 +1895,9 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             let [n] = a else {
                 return None;
             };
+            if n.is_negative() {
+                return Some(Value::Int(BigInt::zero()));
+            }
             let mut phi = BigInt::one();
             for (p, e) in factor_big(n)? {
                 phi *= (&p - 1) * p.pow(e - 1);
@@ -1900,13 +1909,17 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         set,
         unary("divisor_count").doc(
-            "`divisor_count(n)`: number of positive divisors `tau(n)` of positive integer `n`.",
+            "`divisor_count(n)`: number of positive divisors `tau(n)` of integer `n` (`divisor_count(0) = 0`).",
         ),
         |a| {
             let [n] = a else {
                 return None;
             };
-            let count = factor_big(n)?
+            if n.is_zero() {
+                return Some(Value::Int(BigInt::zero()));
+            }
+            let abs_n = if n.is_negative() { -n } else { n.clone() };
+            let count = factor_big(&abs_n)?
                 .iter()
                 .fold(BigInt::one(), |acc, &(_, e)| acc * (e + 1));
             Some(Value::Int(count))
@@ -1934,15 +1947,24 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         set,
         unary("factorint")
-            .doc("`factorint(n)`: prime factorization of `n` as `list(list(p, e), ...)`."),
+            .doc("`factorint(n)`: prime factorization of nonzero integer `n` as `list(list(p, e), ...)` (with `list(-1, 1)` for negative `n`)."),
         |a| {
             let [n] = a else {
                 return None;
             };
-            let rows = factor_big(n)?
-                .into_iter()
-                .map(|(p, e)| vec![p, BigInt::from(e)])
-                .collect();
+            if n.is_zero() {
+                return None;
+            }
+            let mut rows = Vec::new();
+            let abs_n = if n.is_negative() {
+                rows.push(vec![BigInt::from(-1), BigInt::one()]);
+                -n
+            } else {
+                n.clone()
+            };
+            for (p, e) in factor_big(&abs_n)? {
+                rows.push(vec![p, BigInt::from(e)]);
+            }
             Some(Value::Nested(rows))
         },
     )?;
@@ -1975,7 +1997,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     exact_lists(
         i,
         set,
-        binary("crt").doc("`crt(remainders, moduli)` returns the least nonnegative solution for nonempty equal-length lists and positive pairwise coprime moduli. Large systems can use a product and remainder tree on the active CPU pool."),
+        binary("crt").doc("`crt(remainders, moduli)` returns the least nonnegative scalar solution for nonempty equal-length lists and positive pairwise coprime moduli (use `crt_general` for `list(first, period)` and non-coprime moduli)."),
         |args| crt_solution(args, true).map(|(first, _)| Value::Int(first)),
     )?;
     let integer_vector = |shape| {
@@ -2016,10 +2038,13 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     exact(
         i,
         set,
-        unary("primes").doc("`primes(n)`: list of all prime numbers `<= n`."),
+        unary("primes").doc("`primes(n)`: list of all prime numbers `<= n` (`n <= 1000000`; negative limits yield `list()`)."),
         |a| {
             match a {
                 | [n] => {
+                    if n.is_negative() {
+                        return Some(Value::Flat(Vec::new()));
+                    }
                     let limit = usize::try_from(n.to_u64().filter(|&v| v <= MAX_SIEVE)?).ok()?;
                     let primes = crate::kernels::number_theory::primes_sieve(limit);
                     Some(Value::Flat(primes.into_iter().map(BigInt::from).collect()))
@@ -2038,7 +2063,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     procedure(
         i,
         set,
-        binary("convergents").doc(
+        binary("convergents").flags(OpFlags::HEAVY).doc(
             "`convergents(x, n)`: first `n` continued-fraction convergents `p_k / q_k` of `x`.",
         ),
         Tier::Normalize,
@@ -2050,7 +2075,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         binary("diophantine")
             .flags(OpFlags::HEAVY)
             .cost(100)
-            .doc("`diophantine(eq, vars)`: integer solutions to Diophantine equation `eq` in variables `vars`."),
+            .doc("`diophantine(eq, vars)`: integer solutions to Diophantine equation `eq` in variables `vars` (supports 2-variable linear, Pell, and 3-variable Pythagorean equations; other forms stay unevaluated)."),
         Tier::Reduce,
         diophantine,
     )?;
@@ -2082,7 +2107,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ("primes", DimRule::List),
             ("cfrac", DimRule::List),
             ("convergents", DimRule::List),
-            ("diophantine", DimRule::NonMetric),
+            ("diophantine", DimRule::Container),
             ("legendre_symbol", DimRule::Dimensionless),
             ("kronecker_symbol", DimRule::Dimensionless),
             ("sqrtmod", DimRule::Dimensionless),
@@ -2145,6 +2170,12 @@ mod tests {
         simplify(&[number_theory()], src)
     }
 
+    fn unreduced(src: &str) -> String {
+        let (text, reduced) = reduce_with(&[number_theory()], src, &[]);
+        assert!(!reduced, "`{src}` should remain unreduced, got `{text}`");
+        text
+    }
+
     #[test]
     fn gcd_and_lcm() {
         assert_eq!(s("gcd(12, 18)"), "6");
@@ -2178,12 +2209,12 @@ mod tests {
         assert_eq!(s("powmod(-2, 3, 7)"), "6");
         assert_eq!(s("powmod(5, 0, 7)"), "1");
         assert_eq!(s("powmod(5, 3, 1)"), "0");
-        assert_eq!(s("powmod(5, -1, 7)"), "powmod(5, -1, 7)");
+        assert_eq!(unreduced("powmod(5, -1, 7)"), "powmod(5, -1, 7)");
         assert_eq!(s("invmod(3, 7)"), "5");
         assert_eq!(s("invmod(-3, 7)"), "2");
         assert_eq!(s("invmod(10, 17)"), "12");
-        assert_eq!(s("invmod(4, 8)"), "invmod(4, 8)");
-        assert_eq!(s("invmod(3, 0)"), "invmod(3, 0)");
+        assert_eq!(unreduced("invmod(4, 8)"), "invmod(4, 8)");
+        assert_eq!(unreduced("invmod(3, 0)"), "invmod(3, 0)");
         assert_eq!(s("invmod(5, 1)"), "0");
     }
 
@@ -2277,7 +2308,7 @@ mod tests {
         assert_eq!(s("totient(36)"), "12");
         assert_eq!(s("totient(97)"), "96");
         assert_eq!(s("totient(1000000)"), "400000");
-        assert_eq!(s("totient(0)"), "totient(0)");
+        assert_eq!(unreduced("totient(0)"), "totient(0)");
         assert_eq!(s("divisor_count(1)"), "1");
         assert_eq!(s("divisor_count(12)"), "6");
         assert_eq!(s("divisor_count(360)"), "24");
@@ -2296,8 +2327,16 @@ mod tests {
         );
         assert_eq!(s("factorint(1)"), "list()");
         assert_eq!(s("factorint(97)"), "list(list(97, 1))");
-        assert_eq!(s("factorint(0)"), "factorint(0)");
-        assert_eq!(s("factorint(-6)"), "factorint(-6)");
+        assert_eq!(unreduced("factorint(0)"), "factorint(0)");
+        assert_eq!(
+            s("factorint(-6)"),
+            "list(list(-1, 1), list(2, 1), list(3, 1))"
+        );
+        assert_eq!(
+            s("factorint(-12)"),
+            "list(list(-1, 1), list(2, 2), list(3, 1))"
+        );
+        assert_eq!(s("totient(-12)"), "0");
         // 600851475143 is Project Euler's classic.
         assert_eq!(
             s("factorint(600851475143)"),
@@ -2382,8 +2421,8 @@ mod tests {
         assert_eq!(s("jacobi(6, 9)"), "0");
         assert_eq!(s("jacobi(-1, 7)"), "-1");
         assert_eq!(s("jacobi(1001, 9907)"), "-1");
-        assert_eq!(s("jacobi(2, 8)"), "jacobi(2, 8)");
-        assert_eq!(s("jacobi(2, -7)"), "jacobi(2, -7)");
+        assert_eq!(unreduced("jacobi(2, 8)"), "jacobi(2, 8)");
+        assert_eq!(unreduced("jacobi(2, -7)"), "jacobi(2, -7)");
     }
 
     #[test]
@@ -2393,12 +2432,15 @@ mod tests {
         assert_eq!(s("crt(list(-1, 0), list(5, 3))"), "9");
         assert_eq!(s("crt(list(5), list(7))"), "5");
         assert_eq!(
-            s("crt(list(1, 1), list(4, 6))"),
+            unreduced("crt(list(1, 1), list(4, 6))"),
             "crt(list(1, 1), list(4, 6))"
         );
-        assert_eq!(s("crt(list(1), list(3, 5))"), "crt(list(1), list(3, 5))");
         assert_eq!(
-            s("crt(list(1, x), list(3, 5))"),
+            unreduced("crt(list(1), list(3, 5))"),
+            "crt(list(1), list(3, 5))"
+        );
+        assert_eq!(
+            unreduced("crt(list(1, x), list(3, 5))"),
             "crt(list(1, x), list(3, 5))"
         );
     }
@@ -2435,17 +2477,17 @@ mod tests {
     #[test]
     fn symbolic_arguments_stay() {
         let sets = [number_theory()];
-        for (src, expected) in [
-            ("gcd(x, 6)", "gcd(6, x)"),
-            ("lcm(x, 6)", "lcm(6, x)"),
-            ("mod(x, 6)", "mod(x, 6)"),
-            ("powmod(2, x, 7)", "powmod(2, x, 7)"),
-            ("isprime(n)", "isprime(n)"),
-            ("factorint(n)", "factorint(n)"),
-            ("egcd(a, 4)", "egcd(a, 4)"),
+        for (src, expected, expect_reduced) in [
+            ("gcd(x, 6)", "gcd(6, x)", true),
+            ("lcm(x, 6)", "lcm(6, x)", true),
+            ("mod(x, 6)", "mod(x, 6)", true),
+            ("powmod(2, x, 7)", "powmod(2, x, 7)", false),
+            ("isprime(n)", "isprime(n)", false),
+            ("factorint(n)", "factorint(n)", false),
+            ("egcd(a, 4)", "egcd(a, 4)", false),
         ] {
             let (text, reduced) = reduce_with(&sets, src, &[]);
-            assert!(reduced);
+            assert_eq!(reduced, expect_reduced, "`{src}` reduced mismatch");
             assert_eq!(text, expected);
         }
     }
@@ -2538,11 +2580,11 @@ mod tests {
             }
         }
         // Squares and non-positive numbers have no non-trivial solution.
-        assert_eq!(s("pell(4)"), "pell(4)");
-        assert_eq!(s("pell(1)"), "pell(1)");
-        assert_eq!(s("pell(0)"), "pell(0)");
-        assert_eq!(s("pell(-3)"), "pell(-3)");
-        assert_eq!(s("pell(n)"), "pell(n)");
+        assert_eq!(unreduced("pell(4)"), "pell(4)");
+        assert_eq!(unreduced("pell(1)"), "pell(1)");
+        assert_eq!(unreduced("pell(0)"), "pell(0)");
+        assert_eq!(unreduced("pell(-3)"), "pell(-3)");
+        assert_eq!(unreduced("pell(n)"), "pell(n)");
     }
 
     #[test]
@@ -2577,22 +2619,26 @@ mod tests {
 
     #[test]
     fn convergents_of_expansions() {
-        assert_eq!(s("convergents(415/93, 3)"), "list(4, 9/2, 58/13, 415/93)");
+        assert_eq!(s("convergents(415/93, 3)"), "list(4, 9/2, 58/13)");
         // The list ends with the expansion of a rational.
         assert_eq!(s("convergents(415/93, 10)"), "list(4, 9/2, 58/13, 415/93)");
         assert_eq!(
             s("convergents(2^(1/2), 5)"),
-            "list(1, 3/2, 7/5, 17/12, 41/29, 99/70)"
+            "list(1, 3/2, 7/5, 17/12, 41/29)"
         );
         assert_eq!(
             s("convergents(list(1, 2, 2, 2), 10)"),
             "list(1, 3/2, 7/5, 17/12)"
         );
-        assert_eq!(s("convergents(list(3, 7, 15, 1), 1)"), "list(3, 22/7)");
-        assert_eq!(s("convergents(x, 3)"), "convergents(x, 3)");
-        assert_eq!(s("convergents(2^(1/2), -1)"), "convergents(2^(1/2), -1)");
+        assert_eq!(s("convergents(list(3, 7, 15, 1), 1)"), "list(3)");
+        assert_eq!(s("convergents(355/113, 0)"), "list()");
+        assert_eq!(unreduced("convergents(x, 3)"), "convergents(x, 3)");
+        assert_eq!(
+            unreduced("convergents(2^(1/2), -1)"),
+            "convergents(2^(1/2), -1)"
+        );
         // Convergents of sqrt(n) approximate it; the pairs of `pell` appear.
-        let c = items(&s("convergents(7^(1/2), 20)"));
+        let c = items(&s("convergents(7^(1/2), 22)"));
         assert!(c.iter().any(|t| t == "8/3"));
         for t in &c {
             let value = eval(&[number_theory()], t, &[]);
@@ -2611,10 +2657,11 @@ mod tests {
         assert_eq!(s("primes(30)"), "list(2, 3, 5, 7, 11, 13, 17, 19, 23, 29)");
         assert_eq!(s("primes(2)"), "list(2)");
         assert_eq!(s("primes(1)"), "list()");
-        assert_eq!(s("primes(-5)"), "primes(-5)");
+        assert_eq!(s("primes(-5)"), "list()");
         assert_eq!(items(&s("primes(100000)")).len(), 9592);
-        assert_eq!(s("primes(1000000000)"), "primes(1000000000)");
-        assert_eq!(s("primes(n)"), "primes(n)");
+        assert_eq!(items(&s("primes(100003)")).len(), 9593);
+        assert_eq!(unreduced("primes(1000000000)"), "primes(1000000000)");
+        assert_eq!(unreduced("primes(n)"), "primes(n)");
         // Agrees with the primality kernel.
         for p in integers(&s("primes(200)")) {
             assert_eq!(s(&format!("isprime({p})")), "true");
@@ -2921,10 +2968,18 @@ fn dlog(
     None
 }
 
-/// Divisors, ascending.
+/// Divisors, ascending (positive divisors of `n`; empty for `0`).
 fn divisors(n: &BigInt) -> Option<Vec<BigInt>> {
+    if n.is_zero() {
+        return Some(Vec::new());
+    }
+    let abs_n = if n.is_negative() {
+        -n
+    } else {
+        n.clone()
+    };
     let mut out = vec![BigInt::one()];
-    for (p, e) in factor(n)? {
+    for (p, e) in factor(&abs_n)? {
         let current = out.clone();
         let mut power = BigInt::one();
         for _ in 1..=e {
@@ -3068,10 +3123,11 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         binary("legendre_symbol")
-            .doc("`legendre_symbol(a, p)`: Legendre symbol `(a / p)` for odd prime `p`."),
+            .doc("`legendre_symbol(a, p)`: Legendre symbol `(a / p)`, returning `0` if `p < 3`, `p` is composite, or `p` divides `a`."),
         |a| {
             match a {
                 | [x, p] if *p > big(2) && is_prime(p) => jacobi(x, p).and_then(int),
+                | [_, _] => int(0),
                 | _ => None,
             }
         },
@@ -3147,7 +3203,7 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         unary("primitive_root").doc(
-            "`primitive_root(n)`: smallest primitive root modulo `n`, if `(Z/nZ)^*` is cyclic.",
+            "`primitive_root(n)`: smallest primitive root modulo `n` if `(Z/nZ)^*` is cyclic, otherwise stays unevaluated.",
         ),
         |a| {
             match a {
@@ -3172,9 +3228,12 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         unary("mobius")
-            .doc("`mobius(n)`: Möbius function `mu(n)` (`0` if not squarefree, `(-1)^omega(n)` otherwise)."),
+            .doc("`mobius(n)`: Möbius function `mu(n)` (`0` for `n <= 0` or non-squarefree, `(-1)^omega(n)` otherwise)."),
         |a| {
             let [n] = a else { return None };
+            if !n.is_positive() {
+                return int(0);
+            }
             let primes = factor_big(n)?;
             if primes.iter().any(|&(_, e)| e > 1) {
                 return int(0);
@@ -3244,9 +3303,17 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
             .doc("`sigma(n, k)`: sum of `k`-th powers of positive divisors `sigma_k(n)` of `n`."),
         |a| {
             let [n, k] = a else { return None };
+            if n.is_zero() {
+                return Some(Value::Int(BigInt::zero()));
+            }
+            let abs_n = if n.is_negative() {
+                -n
+            } else {
+                n.clone()
+            };
             let k = k.to_u32().filter(|&k| k <= 64)?;
             let mut total = BigInt::one();
-            for (p, e) in factor_big(n)? {
+            for (p, e) in factor_big(&abs_n)? {
                 let q = p.pow(k);
                 total *= (0..=e).fold(BigInt::zero(), |acc, j| acc + q.pow(j));
             }
@@ -3353,10 +3420,13 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         unary("prime_pi")
-            .doc("`prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n`."),
+            .doc("`prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n` (`n <= 1000000`; `0` for `n < 2`)."),
         |a| {
             let [n] = a else { return None };
-            let limit = usize::try_from(n.to_u64().filter(|&v| v <= MAX_TABLE)?).ok()?;
+            if *n < big(2) {
+                return Some(Value::Int(BigInt::zero()));
+            }
+            let limit = usize::try_from(n.to_u64().filter(|&v| v <= MAX_SIEVE)?).ok()?;
             count(crate::kernels::number_theory::primes_sieve(limit).len())
         },
     )?;
@@ -3448,6 +3518,12 @@ mod ext_tests {
         simplify(&[number_theory()], src)
     }
 
+    fn unreduced(src: &str) -> String {
+        let (text, reduced) = crate::rules::testing::reduce_with(&[number_theory()], src, &[]);
+        assert!(!reduced, "`{src}` should remain unreduced, got `{text}`");
+        text
+    }
+
     #[test]
     fn legendre_kronecker_and_sqrtmod() {
         assert_eq!(s("legendre_symbol(2, 7)"), "1");
@@ -3459,7 +3535,7 @@ mod ext_tests {
         assert_eq!(s("sqrtmod(10, 13)"), "6");
         assert_eq!(s("sqrtmod(13, 17)"), "8");
         assert_eq!(s("mod(sqrtmod(2, 1000000007)^2, 1000000007)"), "2");
-        assert_eq!(s("sqrtmod(3, 7)"), "sqrtmod(3, 7)");
+        assert_eq!(unreduced("sqrtmod(3, 7)"), "sqrtmod(3, 7)");
         assert_eq!(s("quadratic_residues(11)"), "list(1, 3, 4, 5, 9)");
     }
 
@@ -3473,15 +3549,15 @@ mod ext_tests {
         assert_eq!(s("primitive_root(7)"), "3");
         assert_eq!(s("primitive_root(25)"), "2");
         assert_eq!(s("primitive_root(14)"), "3");
-        assert_eq!(s("primitive_root(8)"), "primitive_root(8)");
+        assert_eq!(unreduced("primitive_root(8)"), "primitive_root(8)");
     }
 
     #[test]
     fn discrete_logarithm() {
         assert_eq!(s("dlog(3, 13, 17)"), "4");
         assert_eq!(s("powmod(2, dlog(2, 1234, 10007), 10007)"), "1234");
-        assert_eq!(s("dlog(2, 3, 7)"), "dlog(2, 3, 7)");
-        assert_eq!(s("dlog(4, 8, 12)"), "dlog(4, 8, 12)");
+        assert_eq!(unreduced("dlog(2, 3, 7)"), "dlog(2, 3, 7)");
+        assert_eq!(unreduced("dlog(4, 8, 12)"), "dlog(4, 8, 12)");
     }
 
     #[test]
@@ -3502,6 +3578,24 @@ mod ext_tests {
         assert_eq!(s("perfect_power(10)"), "list(10, 1)");
         assert_eq!(s("prevprime(100)"), "97");
         assert_eq!(s("prime_pi(100)"), "25");
+        assert_eq!(s("prime_pi(100003)"), "9593");
+        assert_eq!(s("prime_pi(-10)"), "0");
+        assert_eq!(s("legendre_symbol(2, 15)"), "0");
+        assert_eq!(s("legendre_symbol(1, 2)"), "0");
+        assert_eq!(s("mobius(0)"), "0");
+        assert_eq!(s("mobius(-5)"), "0");
+        assert_eq!(s("divisors(0)"), "list()");
+        assert_eq!(s("divisors(-12)"), "list(1, 2, 3, 4, 6, 12)");
+        assert_eq!(s("divisor_count(0)"), "0");
+        assert_eq!(s("sigma(-6, 1)"), "12");
+        let session = crate::api::Session::new();
+        let dio_term = session
+            .parse("diophantine(x + y - 5, list(x, y))")
+            .expect("diophantine should parse");
+        let dio = session
+            .compute(dio_term, &crate::api::Config::default())
+            .expect("diophantine should compute");
+        assert!(dio.diagnostics.is_empty(), "{:?}", dio.diagnostics);
         assert_eq!(s("nth_prime(10)"), "29");
     }
 
@@ -3510,7 +3604,7 @@ mod ext_tests {
         assert_eq!(s("two_squares(5)"), "list(1, 2)");
         assert_eq!(s("two_squares(10)"), "list(1, 3)");
         assert_eq!(s("two_squares(13)"), "list(2, 3)");
-        assert_eq!(s("two_squares(3)"), "two_squares(3)");
+        assert_eq!(unreduced("two_squares(3)"), "two_squares(3)");
         assert_eq!(s("lincong(6, 4, 10)"), "list(4, 5)");
         assert_eq!(s("lincong(2, 1, 4)"), "list()");
         assert_eq!(s("binomial_mod(10, 3, 7)"), "1");

@@ -1461,6 +1461,12 @@ mod tests {
         simplify(&[combinatorics()], src)
     }
 
+    fn unreduced(src: &str) -> String {
+        let (text, reduced) = reduce_with(&[combinatorics()], src, &[]);
+        assert!(!reduced, "`{src}` should remain unreduced, got `{text}`");
+        text
+    }
+
     fn value(src: &str) -> BigInt {
         s(src)
             .parse()
@@ -1480,7 +1486,7 @@ mod tests {
         assert_eq!(s("double_factorial(7)"), "105");
         assert_eq!(s("double_factorial(8)"), "384");
         assert_eq!(s("double_factorial(10)"), "3840");
-        assert_eq!(s("double_factorial(-3)"), "double_factorial(-3)");
+        assert_eq!(unreduced("double_factorial(-3)"), "double_factorial(-3)");
     }
 
     #[test]
@@ -1507,7 +1513,10 @@ mod tests {
         assert_eq!(s("multinomial(list())"), "1");
         assert_eq!(s("multinomial(list(5))"), "1");
         assert_eq!(s("multinomial(list(1, 1, 1, 1))"), "24");
-        assert_eq!(s("multinomial(list(2, -1))"), "multinomial(list(2, -1))");
+        assert_eq!(
+            unreduced("multinomial(list(2, -1))"),
+            "multinomial(list(2, -1))"
+        );
     }
 
     #[test]
@@ -1523,7 +1532,7 @@ mod tests {
         assert_eq!(s("falling(5, 3)"), "60");
         assert_eq!(s("falling(-1, 3)"), "-6");
         assert_eq!(s("falling(3, 5)"), "0");
-        assert_eq!(s("falling(5, -1)"), "falling(5, -1)");
+        assert_eq!(unreduced("falling(5, -1)"), "falling(5, -1)");
     }
 
     #[test]
@@ -1561,10 +1570,10 @@ mod tests {
         assert_eq!(s("partitions(50)"), "204226");
         assert_eq!(s("partitions(100)"), "190569292");
         assert_eq!(s("derangements(10)"), "1334961");
-        assert_eq!(s("catalan(-1)"), "catalan(-1)");
-        assert_eq!(s("fibonacci(-1)"), "fibonacci(-1)");
-        assert_eq!(s("bell(-1)"), "bell(-1)");
-        assert_eq!(s("partitions(-1)"), "partitions(-1)");
+        assert_eq!(unreduced("catalan(-1)"), "catalan(-1)");
+        assert_eq!(unreduced("fibonacci(-1)"), "fibonacci(-1)");
+        assert_eq!(unreduced("bell(-1)"), "bell(-1)");
+        assert_eq!(unreduced("partitions(-1)"), "partitions(-1)");
     }
 
     #[test]
@@ -1582,7 +1591,7 @@ mod tests {
         assert_eq!(s("stirling2(6, 3)"), "90");
         assert_eq!(s("stirling2(10, 3)"), "9330");
         assert_eq!(s("stirling2(3, 5)"), "0");
-        assert_eq!(s("stirling2(5, -1)"), "stirling2(5, -1)");
+        assert_eq!(unreduced("stirling2(5, -1)"), "stirling2(5, -1)");
     }
 
     #[test]
@@ -1597,16 +1606,16 @@ mod tests {
     #[test]
     fn symbolic_arguments_stay() {
         let sets = [combinatorics()];
-        for (src, expected) in [
-            ("factorial(n)", "factorial(n)"),
-            ("binomial(n, 2)", "binomial(n, 2)"),
-            ("fibonacci(n)", "fibonacci(n)"),
-            ("stirling2(3, k)", "stirling2(3, k)"),
-            ("multinomial(list(a, 2))", "multinomial(list(a, 2))"),
-            ("harmonic(n)", "harmonic(n)"),
+        for (src, expected, expect_reduced) in [
+            ("factorial(n)", "factorial(n)", true),
+            ("binomial(n, 2)", "binomial(n, 2)", true),
+            ("fibonacci(n)", "fibonacci(n)", false),
+            ("stirling2(3, k)", "stirling2(3, k)", false),
+            ("multinomial(list(a, 2))", "multinomial(list(a, 2))", false),
+            ("harmonic(n)", "harmonic(n)", true),
         ] {
             let (text, reduced) = reduce_with(&sets, src, &[]);
-            assert!(reduced);
+            assert_eq!(reduced, expect_reduced, "`{src}` reduced mismatch");
             assert_eq!(text, expected);
         }
     }

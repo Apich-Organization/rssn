@@ -167,7 +167,7 @@ impl VarNames {
 /// Recursive-descent parser for the infix term syntax.
 ///
 /// ```text
-/// expr  := sum ('=' sum)?
+/// expr  := sum (('=' | '==') sum)?
 /// sum   := term (('+' | '-') term)*
 /// term  := unary (('*' | '/') unary)*
 /// unary := '-' unary | power
@@ -373,7 +373,10 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         // `=>` and `<=>` belong to the rule syntax, not to the term.
         if self.rest().starts_with('=') && !self.rest().starts_with("=>") {
-            self.eat("=");
+            // `==` is the source-language spelling of the same equation.
+            if !self.eat("==") {
+                self.eat("=");
+            }
             let rhs = self.sum()?;
             return Ok(Pat::Node(core::EQ, vec![lhs, rhs]));
         }
@@ -456,6 +459,15 @@ impl<'a> Parser<'a> {
                     | None => self.err("expected a variable name after `?`"),
                 }
             },
+            | Some('∞') => {
+                self.eat("∞");
+                match self.graph.ops().lookup("oo") {
+                    | Some(op) if self.graph.ops().get(op).arity == Arity::Fixed(0) => {
+                        Ok(Pat::Node(op, Vec::new()))
+                    },
+                    | _ => Ok(Pat::Exact(self.graph.sym("∞"))),
+                }
+            },
             | Some(_) => {
                 let start = self.pos;
                 let Some(mut name) = self.ident() else {
@@ -480,7 +492,15 @@ impl<'a> Parser<'a> {
                     }
                     self.call(name, args, start)
                 } else {
-                    match self.graph.ops().lookup(name) {
+                    let op = self.graph.ops().lookup(name).or_else(|| {
+                        let alias = match name {
+                            | "π" => "pi",
+                            | "inf" | "infinity" | "∞" => "oo",
+                            | _ => return None,
+                        };
+                        self.graph.ops().lookup(alias)
+                    });
+                    match op {
                         | Some(op) if self.graph.ops().get(op).arity == Arity::Fixed(0) => {
                             Ok(Pat::Node(op, Vec::new()))
                         },
@@ -1428,5 +1448,21 @@ mod tests {
         let p = pat(&mut g, &mut vars, "demo/soft(-?x)");
         assert_eq!(vars.len(), 1);
         let _ = p;
+    }
+
+    #[test]
+    fn unicode_pi_and_inf_aliases_parse_as_constants() {
+        let mut g = setup();
+        for name in ["pi", "oo"] {
+            assert!(
+                g.ops_mut()
+                    .register(OpDescriptor::new(name, Arity::Fixed(0)))
+                    .is_ok()
+            );
+        }
+        assert_eq!(g.parse("π").ok(), g.parse("pi").ok());
+        assert_eq!(g.parse("inf").ok(), g.parse("oo").ok());
+        assert_eq!(g.parse("infinity").ok(), g.parse("oo").ok());
+        assert_eq!(g.parse("∞").ok(), g.parse("oo").ok());
     }
 }

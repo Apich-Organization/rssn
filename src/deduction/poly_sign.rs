@@ -8,7 +8,13 @@ use num_traits::Signed;
 use num_traits::Zero;
 
 use crate::rules::solve::qe_cad;
+pub use crate::rules::solve::qe_cad::CadCertificate;
+pub use crate::rules::solve::qe_cad::CadCoordinate;
+pub use crate::rules::solve::qe_cad::CadDecision;
 use crate::rules::solve::qe_cad::CadLimits;
+pub use crate::rules::solve::qe_cad::CadProjectionKind;
+pub use crate::rules::solve::qe_cad::CadQuantifier;
+pub use crate::rules::solve::qe_cad::CadSamplePoint;
 use crate::rules::solve::qe_poly::MPoly;
 
 use super::ProofDiagnostic;
@@ -310,9 +316,11 @@ pub fn prove_poly_sign(
     }
 
     let limits = CadLimits::default();
-    let Some(raw_cells) = qe_cad::cells(&polys, vars, &limits) else {
+    let Some((raw_cells, _, _)) =
+        qe_cad::cells_with_fallback(&polys, vars, CadProjectionKind::McCallum, &limits)
+    else {
         return Err(ProofDiagnostic::new(goal)
-            .with_attempted_all(["PolySignChecker::sos", "qe_cad::cells"])
+            .with_attempted_all(["PolySignChecker::sos", "qe_cad::cells_with_fallback"])
             .with_budget_exhausted(true));
     };
 
@@ -374,4 +382,90 @@ pub fn prove_sparse_poly_sign(
         .map(|(raw, rel)| (build_poly(raw), *rel))
         .collect();
     prove_poly_sign(&poly, vars, &built_assumptions, target)
+}
+
+/// Builds and independently verifies a full graph-independent [`CadCertificate`]
+/// proving `poly <target> 0` under `assumptions` over `R^vars`.
+///
+/// # Errors
+/// Returns a structured [`ProofDiagnostic`] if the decomposition exceeds budgets,
+/// verification fails, or a counterexample cell is found.
+pub fn certify_poly_sign(
+    poly: &MPoly,
+    vars: usize,
+    assumptions: &[(MPoly, Relation)],
+    target: Relation,
+) -> Result<CadCertificate, ProofDiagnostic> {
+    let goal = format!("{poly:?} {target:?} 0");
+    let mut polys = Vec::with_capacity(1 + assumptions.len());
+    polys.push(poly.clone());
+    let mut rels = Vec::with_capacity(assumptions.len());
+    for (ap, ar) in assumptions {
+        polys.push(ap.clone());
+        rels.push(*ar);
+    }
+    let Some(cert) = qe_cad::certify_decide(&polys, vars, CadQuantifier::Forall, &|signs| {
+        let assumptions_hold = rels
+            .iter()
+            .enumerate()
+            .all(|(i, rel)| sign_satisfies(signs[i + 1], *rel));
+        !assumptions_hold || sign_satisfies(signs[0], target)
+    }) else {
+        return Err(ProofDiagnostic::new(goal)
+            .with_attempted("qe_cad::certify_decide")
+            .with_budget_exhausted(true));
+    };
+    if let Err(err) = cert.verify() {
+        return Err(ProofDiagnostic::new(goal)
+            .with_attempted("CadCertificate::verify")
+            .with_counterexample(err));
+    }
+    if cert.decision != CadDecision::Forall {
+        let cx = cert
+            .cells
+            .iter()
+            .find(|c| !c.satisfies_formula)
+            .map_or_else(
+                || "counterexample cell".to_string(),
+                |c| format!("cell signs {:?}", c.signs),
+            );
+        return Err(ProofDiagnostic::new(goal)
+            .with_attempted("certify_poly_sign")
+            .with_counterexample(cx));
+    }
+    Ok(cert)
+}
+
+#[cfg(test)]
+mod tests {
+    use num_bigint::BigInt;
+
+    use super::*;
+
+    fn int_poly_const(n: i64) -> MPoly {
+        MPoly::constant(Rational::from_integer(BigInt::from(n)))
+    }
+
+    #[test]
+    fn certify_poly_sign_proves_valid_and_rejects_counterexample() {
+        let x = MPoly::variable(0);
+        let y = MPoly::variable(1);
+        // x^2 + y^2 + 1 > 0 everywhere in R^2
+        let pos = x
+            .pow(2, 100)
+            .unwrap_or_default()
+            .add(&y.pow(2, 100).unwrap_or_default())
+            .add(&int_poly_const(1));
+        let cert = certify_poly_sign(&pos, 2, &[], Relation::Gt).expect("valid sign cert");
+        assert_eq!(cert.decision, CadDecision::Forall);
+        assert!(cert.verify().is_ok());
+
+        // x^2 + y^2 - 1 > 0 fails at (0, 0)
+        let circle = x
+            .pow(2, 100)
+            .unwrap_or_default()
+            .add(&y.pow(2, 100).unwrap_or_default())
+            .sub(&int_poly_const(1));
+        assert!(certify_poly_sign(&circle, 2, &[], Relation::Gt).is_err());
+    }
 }

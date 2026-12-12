@@ -1444,7 +1444,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "barycentric",
         Arity::Fixed(4),
         barycentric,
-        "Computes numeric barycentric coordinates `list(u, v, w)` of point `p` with respect to triangle `(a, b, c)`.",
+        "Computes numeric barycentric coordinates `list(u, v, w)` for `barycentric(p, a, b, c)` (query point `p` first, followed by triangle vertices `a`, `b`, `c`).",
     )?;
     Ok(())
 }
@@ -1876,6 +1876,10 @@ mod tests {
         close(
             &s("barycentric(list(1, 0, 0), list(0, 0, 0), list(1, 0, 0), list(0, 1, 0))"),
             &[0.0, 1.0, 0.0],
+        );
+        close(
+            &s("barycentric(list(1, 1), list(0, 0), list(2, 0), list(0, 2))"),
+            &[0.0, 0.5, 0.5],
         );
     }
 

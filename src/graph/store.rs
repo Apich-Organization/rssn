@@ -915,13 +915,18 @@ impl Graph {
         self.domain_errors.insert(node, message);
     }
 
-    /// Clears any recorded domain error for `node`.
+    /// Clears any recorded domain error for `node` and its equivalence class.
     #[allow(clippy::single_call_fn, reason = "factored helper for readability")]
     pub(crate) fn clear_domain_error(
         &mut self,
         node: NodeId,
     ) {
         self.domain_errors.remove(&node);
+        let class = self.find(node);
+        let members: Vec<NodeId> = self.members(class).collect();
+        for member in members {
+            self.domain_errors.remove(&member);
+        }
     }
 
     /// Whether any node in the graph recorded a domain error.
@@ -1070,6 +1075,21 @@ impl Graph {
         }
     }
 
+    /// Iterates every non-redundant e-node in `class`, even when the class
+    /// contains a leaf (used by proposition co-graph and property propagation).
+    pub(crate) fn ring_enodes(
+        &self,
+        class: ClassId,
+    ) -> impl Iterator<Item = NodeId> + '_ {
+        let root = NodeId(self.find(NodeId(class.0)).0);
+        Enodes {
+            graph: self,
+            leaf: None,
+            next: Some(root),
+            start: root,
+        }
+    }
+
     /// Whether `id` is currently an e-node of its class (see
     /// [`Graph::enodes`]).
     #[must_use]
@@ -1146,7 +1166,15 @@ impl Graph {
     ) -> Option<Ball> {
         let root = self.find(NodeId(class.0));
         if let Some(n) = self.class_number(root) {
-            return Some(Ball::exact(n.to_f64()));
+            let value = n.to_f64();
+            // An exact number outside the binary64 range has no honest
+            // witness: `inf` would let `atan2(10^400, 2*10^400)` read as
+            // `atan2(inf, inf)`. Such classes are left to rewrites that
+            // rescale them back into range.
+            if value.is_finite() || !n.is_exact() {
+                return Some(Ball::exact(value));
+            }
+            return self.c(root).approx;
         }
         self.c(root).approx
     }

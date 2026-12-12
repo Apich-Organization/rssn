@@ -471,6 +471,11 @@ impl<C: Clone + std::fmt::Debug + Eq + 'static> Problem<C> {
                         Ok(LinearDecision::Found(coords))
                     },
                     | None => {
+                        let witness_prime = witness_prime.or_else(|| {
+                            sparse_exact::word_primes()
+                                .take(2)
+                                .find(|&prime| modular_rank(&self.matrix, prime) == Some(columns))
+                        });
                         Ok(LinearDecision::Empty(ZeroSpace {
                             columns,
                             witness_prime,

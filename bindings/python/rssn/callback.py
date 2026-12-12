@@ -193,12 +193,17 @@ def _to_python(value: Value) -> Any:
     return value.json()
 
 
-def from_python(session: "Session", value: Any) -> int:
-    """A cell id holding `value`, which the caller then owns."""
+def _result_value(session: "Session", value: Any) -> Value:
+    """An owned `Value` holding `value`."""
     result = Value.of(session, value)
     if isinstance(value, (Value, Callback)):
         result = result.clone()
-    return result.detach()
+    return result
+
+
+def from_python(session: "Session", value: Any) -> int:
+    """A cell id holding `value`, which the caller then owns."""
+    return _result_value(session, value).detach()
 
 
 class Callback:
@@ -218,7 +223,15 @@ class Callback:
         index: which argument of `op` the callback fills.
     """
 
-    __slots__ = ("_session", "_value", "_function", "_thunk")
+    __slots__ = (
+        "_session",
+        "_value",
+        "_function",
+        "_thunk",
+        "_last_result",
+        "_extra_results",
+        "_depth",
+    )
 
     def __init__(
         self,
@@ -234,6 +247,9 @@ class Callback:
         self._session = session
         self._function = function
         self._value: Value | None = None
+        self._last_result: Value | None = None
+        self._extra_results: list[Value] = []
+        self._depth = 0
         # ctypes needs the thunk object itself to stay alive for as long as the
         # engine may call it.
         self._thunk = _ffi.RssnCallbackFn(self._invoke)
@@ -284,8 +300,18 @@ class Callback:
             raise RuntimeError("this Callback has been closed")
         return self._value
 
+    def _release_results(self) -> None:
+        if self._last_result is not None:
+            self._last_result.close()
+            self._last_result = None
+        if self._extra_results:
+            for item in self._extra_results:
+                item.close()
+            self._extra_results.clear()
+
     def close(self) -> None:
         """Retire the callback and release its cell."""
+        self._release_results()
         if self._value is not None:
             cell = self._value.detach()
             if cell and self._session._ptr:
@@ -310,10 +336,17 @@ class Callback:
 
     # -- the C side -------------------------------------------------------
     def _invoke(self, _user, session_ptr, args, count, out) -> int:
+        if self._depth == 0:
+            self._release_results()
+        self._depth += 1
         try:
             values = [to_python(self._session, args[index]) for index in range(count)]
-            cell = from_python(self._session, self._function(*values))
-            out[0] = cell
+            result = _result_value(self._session, self._function(*values))
+            if self._depth == 1 and self._last_result is None:
+                self._last_result = result
+            else:
+                self._extra_results.append(result)
+            out[0] = result.cell
             return 0
         except BaseException as error:  # noqa: BLE001 - the boundary must not unwind
             message = f"{type(error).__name__}: {error}"
@@ -322,6 +355,8 @@ class Callback:
             except Exception:
                 pass
             return FAILED
+        finally:
+            self._depth -= 1
 
 
 def callback_signatures(session: "Session", op: str, index: int) -> list[dict]:

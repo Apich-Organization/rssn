@@ -104,6 +104,7 @@ use super::calculus::calculus;
 use super::calculus::partials;
 use super::combinatorics::choose;
 use super::elementary::elementary;
+use super::logic::logic;
 use super::number_theory::attach_dimensions;
 use super::number_theory::factor as prime_factors;
 use super::number_theory::procedure;
@@ -126,6 +127,7 @@ pub fn stats() -> RuleSet {
     RuleSet::new("stats", install)
         .needs(elementary())
         .needs(calculus())
+        .needs(logic())
         .needs(special())
 }
 
@@ -629,36 +631,54 @@ fn moment(
     central_moment(g, xs, k, xs.len())
 }
 
-/// `m_k m_2^(-k/2)`, the standardised moment.
-fn standardised(
-    g: &mut Graph,
-    xs: &[NodeId],
-    k: i64,
-) -> Option<NodeId> {
-    if xs.is_empty() {
-        return None;
-    }
-    let m2 = central_moment(g, xs, 2, xs.len())?;
-    if is_zero_number(g, m2) {
-        return None;
-    }
-    let mk = central_moment(g, xs, k, xs.len())?;
-    let power = pow_node(g, m2, &Number::fraction(-k, 2)?);
-    Some(product_node(g, &[mk, power]))
-}
-
 fn skewness(
     g: &mut Graph,
     xs: &[NodeId],
 ) -> Option<NodeId> {
-    standardised(g, xs, 3)
+    let n = xs.len();
+    if n < 3 {
+        return Some(g.float(f64::NAN));
+    }
+    let m2 = central_moment(g, xs, 2, n)?;
+    if is_zero_number(g, m2) {
+        return Some(g.int(0));
+    }
+    let m3 = central_moment(g, xs, 3, n)?;
+    let m2_pow = pow_node(g, m2, &Number::fraction(-3, 2)?);
+    let g1 = product_node(g, &[m3, m2_pow]);
+    let ni = i64::try_from(n).ok()?;
+    let n_prod = g.num(Number::from(ni * (ni - 1)));
+    let sqrt_factor = pow_node(g, n_prod, &Number::fraction(1, 2)?);
+    let corrected = product_node(g, &[sqrt_factor, g1]);
+    Some(scale(g, corrected, &Number::fraction(1, ni - 2)?))
 }
 
 fn kurtosis(
     g: &mut Graph,
     xs: &[NodeId],
 ) -> Option<NodeId> {
-    standardised(g, xs, 4)
+    let n = xs.len();
+    if n < 4 {
+        return Some(g.float(f64::NAN));
+    }
+    let m2 = central_moment(g, xs, 2, n)?;
+    if is_zero_number(g, m2) {
+        return Some(g.int(0));
+    }
+    let m4 = central_moment(g, xs, 4, n)?;
+    let m2_inv2 = pow_node(g, m2, &Number::from(-2));
+    let ratio = product_node(g, &[m4, m2_inv2]);
+    let three = g.int(3);
+    let g2 = difference(g, ratio, three);
+    let ni = i64::try_from(n).ok()?;
+    let scaled_g2 = scale(g, g2, &Number::from(ni + 1));
+    let six = g.int(6);
+    let inner = sum_node(g, &[scaled_g2, six]);
+    Some(scale(
+        g,
+        inner,
+        &Number::fraction(ni - 1, (ni - 2) * (ni - 3))?,
+    ))
 }
 
 /// The `p`-quantile of sorted numbers by linear interpolation between
@@ -703,7 +723,12 @@ fn percentile(
     xs: &[NodeId],
     p: NodeId,
 ) -> Option<NodeId> {
-    let p = g.number_of(p)?.mul(&Number::fraction(1, 100)?);
+    let p_num = g.number_of(p)?;
+    let p_val = p_num.to_f64();
+    if !(0.0..=100.0).contains(&p_val) {
+        return Some(g.float(f64::NAN));
+    }
+    let p = p_num.mul(&Number::fraction(1, 100)?);
     let sorted = sorted_numbers(g, xs)?;
     quantile_of(g, &sorted, &p)
 }
@@ -871,7 +896,7 @@ const FAMILIES: [Family; 10] = [
         name: "uniform",
         doc: "`uniform(a, b)`: continuous uniform distribution on the interval `[a, b]`.",
         params: 2,
-        pdf: "heaviside(?x - ?a) * heaviside(?b - ?x) / (?b - ?a)",
+        pdf: "ite(and(ge(?x, ?a), le(?x, ?b)), 1 / (?b - ?a), 0)",
         cdf: "(?x - ?a) / (?b - ?a) * heaviside(?x - ?a) * heaviside(?b - ?x) + heaviside(?x - ?b)",
         mean: "(?a + ?b) / 2",
         variance: "(?b - ?a)^2 / 12",
@@ -882,7 +907,7 @@ const FAMILIES: [Family; 10] = [
         name: "exponential",
         doc: "`exponential(rate)`: exponential distribution with rate parameter `rate`.",
         params: 1,
-        pdf: "?a * exp(-?a * ?x) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), ?a * exp(-?a * ?x), 0)",
         cdf: "(1 - exp(-?a * ?x)) * heaviside(?x)",
         mean: "1 / ?a",
         variance: "1 / ?a^2",
@@ -905,7 +930,7 @@ const FAMILIES: [Family; 10] = [
         doc: "`binomial_dist(n, p)`: binomial distribution with `n` trials and success probability `p`.",
         params: 2,
         pdf: "gamma(?a + 1) / (gamma(?x + 1) * gamma(?a - ?x + 1)) * ?b^?x * (1 - ?b)^(?a - ?x)",
-        cdf: "beta_reg(?a - ?x, ?x + 1, 1 - ?b)",
+        cdf: "beta_reg(?a - floor(?x), floor(?x) + 1, 1 - ?b) * heaviside(?x + 1/2)",
         mean: "?a * ?b",
         variance: "?a * ?b * (1 - ?b)",
         mgf: Some("(1 - ?b + ?b * exp(?x))^?a"),
@@ -916,7 +941,7 @@ const FAMILIES: [Family; 10] = [
         doc: "`poisson(rate)`: Poisson distribution with rate (mean) parameter `rate`.",
         params: 1,
         pdf: "?a^?x * exp(-?a) / gamma(?x + 1)",
-        cdf: "1 - gamma_lr(?x + 1, ?a)",
+        cdf: "(1 - gamma_lr(floor(?x) + 1, ?a)) * heaviside(?x + 1/2)",
         mean: "?a",
         variance: "?a",
         mgf: Some("exp(?a * (exp(?x) - 1))"),
@@ -926,7 +951,7 @@ const FAMILIES: [Family; 10] = [
         name: "gamma_dist",
         doc: "`gamma_dist(shape, rate)`: gamma distribution with shape parameter `shape` and rate parameter `rate`.",
         params: 2,
-        pdf: "?b^?a * abs(?x)^(?a - 1) * exp(-?b * ?x) / gamma(?a) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), ?b^?a * abs(?x)^(?a - 1) * exp(-?b * ?x) / gamma(?a), 0)",
         cdf: "gamma_lr(?a, ?b * ?x)",
         mean: "?a / ?b",
         variance: "?a / ?b^2",
@@ -937,7 +962,7 @@ const FAMILIES: [Family; 10] = [
         name: "beta_dist",
         doc: "`beta_dist(a, b)`: beta distribution with shape parameters `a` and `b`.",
         params: 2,
-        pdf: "abs(?x)^(?a - 1) * abs(1 - ?x)^(?b - 1) / beta(?a, ?b) * heaviside(?x) * heaviside(1 - ?x)",
+        pdf: "ite(and(ge(?x, 0), le(?x, 1)), abs(?x)^(?a - 1) * abs(1 - ?x)^(?b - 1) / beta(?a, ?b), 0)",
         cdf: "beta_reg(?a, ?b, ?x)",
         mean: "?a / (?a + ?b)",
         variance: "?a * ?b / ((?a + ?b)^2 * (?a + ?b + 1))",
@@ -965,7 +990,7 @@ const FAMILIES: [Family; 10] = [
         name: "chi_squared",
         doc: "`chi_squared(k)`: chi-squared distribution with `k` degrees of freedom.",
         params: 1,
-        pdf: "abs(?x)^(?a / 2 - 1) * exp(-?x / 2) / (2^(?a / 2) * gamma(?a / 2)) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), abs(?x)^(?a / 2 - 1) * exp(-?x / 2) / (2^(?a / 2) * gamma(?a / 2)), 0)",
         cdf: "gamma_lr(?a / 2, ?x / 2)",
         mean: "?a",
         variance: "2 * ?a",
@@ -1061,7 +1086,19 @@ fn discrete_sum(
     params: &[NodeId],
     k: NodeId,
 ) -> Option<NodeId> {
-    let k = g.number_of(k).and_then(Number::to_i64)?;
+    let k = match g.number_of(k)? {
+        | Number::Int(i) => i.to_i64()?,
+        | Number::Rat(r) => r.floor().to_integer().to_i64()?,
+        | Number::Float(f) if f.is_finite() => {
+            let fl = f.floor();
+            if fl >= i64::MIN as f64 && fl <= i64::MAX as f64 {
+                fl as i64
+            } else {
+                return None;
+            }
+        },
+        | Number::Float(_) => return None,
+    };
     match (name, params) {
         | ("binomial_dist", &[n, p]) => {
             let n = g
@@ -1246,6 +1283,28 @@ fn distribution_request(
         return Outcome::Pass;
     };
     let x = extra.first().copied().unwrap_or(first);
+    if matches!(request, Request::Pdf)
+        && family.name == "uniform"
+        && let (Some(a_num), Some(b_num), Some(x_num)) = (
+            g.number_of(params[0]),
+            g.number_of(params[1]),
+            g.number_of(x),
+        )
+        && a_num.total_cmp(b_num).is_lt()
+    {
+        if x_num.total_cmp(a_num).is_lt() || x_num.total_cmp(b_num).is_gt() {
+            return Outcome::Equal(g.int(0));
+        }
+        let width = difference(g, params[1], params[0]);
+        return Outcome::Equal(pow_node(g, width, &Number::from(-1)));
+    }
+    if matches!(request, Request::Pdf)
+        && family.name == "binomial_dist"
+        && let (Some(n_num), Some(k_num)) = (g.number_of(params[0]), g.number_of(x))
+        && (k_num.to_f64() < 0.0 || k_num.total_cmp(n_num).is_gt())
+    {
+        return Outcome::Equal(g.int(0));
+    }
     let text = match request {
         | Request::Pdf => Some(family.pdf),
         | Request::Cdf => {
@@ -1623,7 +1682,9 @@ fn anova(
     }
     let mut views: Vec<&mut [f64]> = data.iter_mut().map(Vec::as_mut_slice).collect();
     let (f, p) = num::one_way_anova(&mut views);
-    float_pair(g, f, p)
+    let f_node = g.float(f);
+    let p_node = g.float(p);
+    Outcome::Equal(list_node(g, &[f_node, p_node]))
 }
 
 /// The half-width `quantile * scale` of an interval around the mean of
@@ -2300,10 +2361,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     )?;
 
     // Regularised incomplete gamma and beta functions for the cdfs.
-    i.op(binary("gamma_lr")
+    let gamma_lr = i.op(binary("gamma_lr")
         .eval(gamma_lr_eval)
         .doc("`gamma_lr(a, x)`: regularized lower incomplete gamma function `P(a, x) = gamma(a, x) / Gamma(a)`."))?;
-    i.op(ternary("beta_reg")
+    let beta_reg = i.op(ternary("beta_reg")
         .eval(beta_reg_eval)
         .doc("`beta_reg(a, b, x)`: regularized incomplete beta function `I_x(a, b) = B(x; a, b) / B(a, b)`."))?;
     // Only the derivative in the last argument is known; `?c` and `?d` name
@@ -2323,6 +2384,42 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "stats/beta-reg-1: beta_reg(?a, ?b, 1) => 1 if positive(?a), positive(?b)",
         ],
     )?;
+    i.kernel(
+        "stats/gamma_lr",
+        Tier::Normalize,
+        Wrapped {
+            op: gamma_lr,
+            run: |cx: &mut Cx<'_>, args: &[NodeId]| {
+                let &[a, x] = args else {
+                    return Outcome::Pass;
+                };
+                let (Some(av), Some(xv)) = (f64_of(cx.graph, a), f64_of(cx.graph, x)) else {
+                    return Outcome::Pass;
+                };
+                Outcome::Equal(cx.graph.float(gamma_lr_eval(&[av, xv])))
+            },
+        },
+    );
+    i.kernel(
+        "stats/beta_reg",
+        Tier::Normalize,
+        Wrapped {
+            op: beta_reg,
+            run: |cx: &mut Cx<'_>, args: &[NodeId]| {
+                let &[a, b, x] = args else {
+                    return Outcome::Pass;
+                };
+                let (Some(av), Some(bv), Some(xv)) = (
+                    f64_of(cx.graph, a),
+                    f64_of(cx.graph, b),
+                    f64_of(cx.graph, x),
+                ) else {
+                    return Outcome::Pass;
+                };
+                Outcome::Equal(cx.graph.float(beta_reg_eval(&[av, bv, xv])))
+            },
+        },
+    );
 
     // Descriptive statistics.
     let lists: [(&str, &str, ListFn); 17] = [
@@ -2354,17 +2451,17 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         ),
         (
             "mode",
-            "`mode(xs)`: most frequent value (mode) of list `xs`.",
+            "`mode(xs)`: unique most frequent value (mode) of list `xs` (remains unevaluated if there is no unique mode).",
             mode,
         ),
         (
             "skewness",
-            "`skewness(xs)`: Pearson skewness `m3 / m2^(3/2)` of list `xs`.",
+            "`skewness(xs)`: adjusted Fisher-Pearson sample skewness `G1 = sqrt(n(n-1))/(n-2) * m3 / m2^(3/2)` of list `xs` (`NaN` for `n < 3`, `0` for constant data).",
             skewness,
         ),
         (
             "kurtosis",
-            "`kurtosis(xs)`: Pearson kurtosis `m4 / m2^2` of list `xs`.",
+            "`kurtosis(xs)`: unbiased sample excess kurtosis `G2 = (n-1)/((n-2)(n-3)) * ((n+1)*(m4/m2^2 - 3) + 6)` of list `xs` (`NaN` for `n < 4`, `0` for constant data).",
             kurtosis,
         ),
         (
@@ -2985,8 +3082,12 @@ mod tests {
         assert_eq!(s("moment(list(1, 2, 3, 4), 3)"), "0");
         assert_eq!(s("moment(list(1, 2, 3, 4), 4)"), "41/16");
         assert_eq!(s("skewness(list(1, 2, 3, 4))"), "0");
-        assert_eq!(s("kurtosis(list(1, 2, 3, 4))"), "41/25");
-        // Skewness of (1, 2, 10) from its definition.
+        assert_eq!(s("kurtosis(list(1, 2, 3, 4))"), "-6/5");
+        assert_eq!(s("skewness(list(5, 5, 5, 5))"), "0");
+        assert_eq!(s("kurtosis(list(5, 5, 5, 5))"), "0");
+        assert!(value("skewness(list(1, 2))").is_nan());
+        assert!(value("kurtosis(list(1, 2, 3))").is_nan());
+        // Skewness of (1, 2, 10) from its G1 definition.
         let (m, n) = (13.0_f64 / 3.0, 3.0);
         let m2 = ([1.0, 2.0, 10.0]
             .iter()
@@ -3000,7 +3101,7 @@ mod tests {
             / n;
         close(
             value("skewness(list(1, 2, 10))"),
-            m3 / m2.powf(1.5),
+            (6.0_f64).sqrt() * m3 / m2.powf(1.5),
             1e-13,
             "skewness",
         );
@@ -3045,7 +3146,6 @@ mod tests {
             "mode(list(1, 2, 3))",
             "covariance(list(1, 2), list(1, 2, 3))",
             "correlation(list(1, 2, 3), list(4, 4, 4))",
-            "skewness(list(2, 2, 2))",
             "moment(list(1, 2), -1)",
             "moment(list(1, 2), k)",
             "quantile(list(1, 2, 3), 3/2)",
@@ -3250,7 +3350,7 @@ mod tests {
                     .map(|x| (x - 7.0 / 3.0).powi(3))
                     .sum::<f64>()
                     / 3.0;
-                m3 / (14.0_f64 / 9.0).powf(1.5)
+                (6.0_f64).sqrt() * m3 / (14.0_f64 / 9.0).powf(1.5)
             },
             1e-13,
             "skewness",
@@ -3862,7 +3962,7 @@ mod tests {
     }
 
     /// The two numbers of a `list(statistic, p_value)` result.
-    fn pair(
+    pub(super) fn pair(
         src: &str,
         bindings: &[(&str, f64)],
     ) -> (f64, f64) {
@@ -4585,8 +4685,8 @@ const FAMILIES_EXT: [Family; 11] = [
         name: "lognormal",
         doc: "`lognormal(mu, sigma)`: log-normal distribution with underlying normal mean `mu` and standard deviation `sigma`.",
         params: 2,
-        pdf: "exp(-(ln(abs(?x)) - ?a)^2 / (2 * ?b^2)) / (abs(?x) * ?b * (2 * pi)^(1/2)) * heaviside(?x)",
-        cdf: "1/2 * erfc((?a - ln(abs(?x))) / (?b * 2^(1/2))) * heaviside(?x)",
+        pdf: "ite(gt(?x, 0), exp(-(ln(abs(?x)) - ?a)^2 / (2 * ?b^2)) / (abs(?x) * ?b * (2 * pi)^(1/2)), 0)",
+        cdf: "ite(gt(?x, 0), 1/2 * erfc((?a - ln(abs(?x))) / (?b * 2^(1/2))), 0)",
         mean: "exp(?a + ?b^2 / 2)",
         variance: "(exp(?b^2) - 1) * exp(2 * ?a + ?b^2)",
         mgf: None,
@@ -4596,7 +4696,7 @@ const FAMILIES_EXT: [Family; 11] = [
         name: "weibull",
         doc: "`weibull(shape, scale)`: Weibull distribution with shape parameter `shape` and scale parameter `scale`.",
         params: 2,
-        pdf: "?a / ?b * (abs(?x) / ?b)^(?a - 1) * exp(-(abs(?x) / ?b)^?a) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), ?a / ?b * (abs(?x) / ?b)^(?a - 1) * exp(-(abs(?x) / ?b)^?a), 0)",
         cdf: "(1 - exp(-(abs(?x) / ?b)^?a)) * heaviside(?x)",
         mean: "?b * gamma(1 + 1 / ?a)",
         variance: "?b^2 * (gamma(1 + 2 / ?a) - gamma(1 + 1 / ?a)^2)",
@@ -4623,24 +4723,28 @@ const FAMILIES_EXT: [Family; 11] = [
         mean: "?a * (1 - ?b) / ?b",
         variance: "?a * (1 - ?b) / ?b^2",
         mgf: Some("(?b / (1 - (1 - ?b) * exp(?x)))^?a"),
-        entropy: None,
+        entropy: Some(
+            "lgamma(?a / 2) + lgamma(?b / 2) - lgamma((?a + ?b) / 2) + (1 - ?a / 2) * digamma(?a / 2) - (1 + ?b / 2) * digamma(?b / 2) + (?a + ?b) / 2 * digamma((?a + ?b) / 2) + ln(?b / ?a)",
+        ),
     },
     Family {
         name: "f_dist",
         doc: "`f_dist(d1, d2)`: Fisher-Snedecor F-distribution with degrees of freedom `d1` and `d2`.",
         params: 2,
-        pdf: "((?a * abs(?x))^?a * ?b^?b / (?a * abs(?x) + ?b)^(?a + ?b))^(1/2) / (abs(?x) * beta(?a / 2, ?b / 2)) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), (?a^?a * ?b^?b)^(1/2) * abs(?x)^(?a / 2 - 1) / ((?a * abs(?x) + ?b)^((?a + ?b) / 2) * beta(?a / 2, ?b / 2)), 0)",
         cdf: "beta_reg(?a / 2, ?b / 2, ?a * ?x / (?a * ?x + ?b)) * heaviside(?x)",
         mean: "?b / (?b - 2)",
         variance: "2 * ?b^2 * (?a + ?b - 2) / (?a * (?b - 2)^2 * (?b - 4))",
         mgf: None,
-        entropy: None,
+        entropy: Some(
+            "lgamma(?a / 2) + lgamma(?b / 2) - lgamma((?a + ?b) / 2) + (1 - ?a / 2) * digamma(?a / 2) - (1 + ?b / 2) * digamma(?b / 2) + (?a + ?b) / 2 * digamma((?a + ?b) / 2) + ln(?b / ?a)",
+        ),
     },
     Family {
         name: "pareto",
         doc: "`pareto(scale, shape)`: Pareto distribution with minimum scale `scale` and shape parameter `shape`.",
         params: 2,
-        pdf: "?b * ?a^?b / abs(?x)^(?b + 1) * heaviside(?x - ?a)",
+        pdf: "ite(ge(?x, ?a), ?b * ?a^?b / abs(?x)^(?b + 1), 0)",
         cdf: "(1 - (?a / abs(?x))^?b) * heaviside(?x - ?a)",
         mean: "?b * ?a / (?b - 1)",
         variance: "?a^2 * ?b / ((?b - 1)^2 * (?b - 2))",
@@ -4651,7 +4755,7 @@ const FAMILIES_EXT: [Family; 11] = [
         name: "rayleigh",
         doc: "`rayleigh(sigma)`: Rayleigh distribution with scale parameter `sigma`.",
         params: 1,
-        pdf: "?x / ?a^2 * exp(-?x^2 / (2 * ?a^2)) * heaviside(?x)",
+        pdf: "ite(ge(?x, 0), ?x / ?a^2 * exp(-?x^2 / (2 * ?a^2)), 0)",
         cdf: "(1 - exp(-?x^2 / (2 * ?a^2))) * heaviside(?x)",
         mean: "?a * (pi / 2)^(1/2)",
         variance: "(4 - pi) / 2 * ?a^2",
@@ -4874,8 +4978,12 @@ const EXTRAS: [Extra; 21] = [
     extra(
         "weibull",
         None,
-        None,
-        None,
+        Some(
+            "(gamma(1 + 3 / ?a) - 3 * gamma(1 + 1 / ?a) * gamma(1 + 2 / ?a) + 2 * gamma(1 + 1 / ?a)^3) / (gamma(1 + 2 / ?a) - gamma(1 + 1 / ?a)^2)^(3/2)",
+        ),
+        Some(
+            "(gamma(1 + 4 / ?a) - 4 * gamma(1 + 1 / ?a) * gamma(1 + 3 / ?a) + 6 * gamma(1 + 1 / ?a)^2 * gamma(1 + 2 / ?a) - 3 * gamma(1 + 1 / ?a)^4) / (gamma(1 + 2 / ?a) - gamma(1 + 1 / ?a)^2)^2 - 3",
+        ),
         Some("?b * ln(2)^(1 / ?a)"),
         Some("?b * ((?a - 1) / ?a)^(1 / ?a)"),
         Some("?b * (-ln(1 - ?x))^(1 / ?a)"),
@@ -4895,10 +5003,20 @@ const EXTRAS: [Extra; 21] = [
         Some("(2 - ?b) / (?a * (1 - ?b))^(1/2)"),
         Some("6 / ?a + ?b^2 / (?a * (1 - ?b))"),
         None,
-        None,
+        Some("floor((?a - 1) * (1 - ?b) / ?b)"),
         None,
     ),
-    extra("f_dist", None, None, None, None, None, None),
+    extra(
+        "f_dist",
+        None,
+        Some("(2 * ?a + ?b - 2) * (8 * (?b - 4))^(1/2) / ((?b - 6) * (?a * (?a + ?b - 2))^(1/2))"),
+        Some(
+            "12 * (?a * (5 * ?b - 22) * (?a + ?b - 2) + (?b - 4) * (?b - 2)^2) / (?a * (?b - 6) * (?b - 8) * (?a + ?b - 2))",
+        ),
+        None,
+        Some("((?a - 2) / ?a) * (?b / (?b + 2))"),
+        None,
+    ),
     extra(
         "pareto",
         None,
@@ -4992,6 +5110,21 @@ fn family_template(
 }
 
 fn heaviside_free(text: &str) -> String {
+    if let Some(inner) = text.strip_prefix("ite(").and_then(|s| s.strip_suffix(')')) {
+        let mut depth = 0_i32;
+        let mut commas = Vec::new();
+        for (i, ch) in inner.char_indices() {
+            match ch {
+                | '(' => depth += 1,
+                | ')' => depth -= 1,
+                | ',' if depth == 0 => commas.push(i),
+                | _ => {},
+            }
+        }
+        if commas.len() == 2 && inner[commas[1] + 1..].trim() == "0" {
+            return inner[commas[0] + 1..commas[1]].trim().to_owned();
+        }
+    }
     let mut out = text.to_owned();
     while let Some(start) = out.find("heaviside(") {
         let bytes = out.as_bytes();
@@ -5186,8 +5319,17 @@ fn expectation_of(
     cx: &mut Cx<'_>,
     args: &[NodeId],
 ) -> Option<NodeId> {
-    let &[g, x, dist] = args else { return None };
-    let (name, params) = distribution(cx.graph, dist)?;
+    let &[first, x, third] = args else {
+        return None;
+    };
+    let (g, dist, name, params) = if let Some((name, params)) = distribution(cx.graph, third) {
+        (first, third, name, params)
+    } else if let Some((name, params)) = distribution(cx.graph, first) {
+        (third, first, name, params)
+    } else {
+        return None;
+    };
+    let _ = dist;
     let family = family_of(&name)?;
     let (lo, hi, discrete) = support(cx.graph, &name, &params)?;
     let density = family_template(cx.graph, &heaviside_free(family.pdf), &params, x)?;
@@ -5382,11 +5524,20 @@ fn integer(
     node: NodeId,
     cap: i64,
 ) -> Option<u64> {
-    let v = graph
-        .number_of(node)
-        .and_then(Number::to_i64)
-        .filter(|&v| (0..=cap).contains(&v))?;
-    u64::try_from(v).ok()
+    match graph.number_of(node)? {
+        | Number::Float(f) if f.is_finite() && f.fract() == 0.0 => {
+            let v = *f;
+            if (0.0..=cap as f64).contains(&v) {
+                Some(v as u64)
+            } else {
+                None
+            }
+        },
+        | n => {
+            let v = n.to_i64().filter(|&v| (0..=cap).contains(&v))?;
+            u64::try_from(v).ok()
+        },
+    }
 }
 
 fn binomial_test(
@@ -5398,7 +5549,33 @@ fn binomial_test(
     if k > n {
         return None;
     }
-    let p = cx.graph.number_of(p0).and_then(Number::to_rational)?;
+    let p = match cx.graph.number_of(p0)? {
+        | Number::Int(i) => BigRational::from_integer(i.clone()),
+        | Number::Rat(r) => r.clone(),
+        | Number::Float(f) => {
+            let f = *f;
+            if !(f > 0.0 && f < 1.0) {
+                return None;
+            }
+            if let Some(r) = BigRational::from_float(f)
+                && (n <= 50 || r.denom().bits() <= 16)
+            {
+                r
+            } else {
+                let dist = Distribution::Binomial { n, p: f };
+                let observed = dist.pdf(k as f64);
+                let tol = 1.0 + 1e-12;
+                let mut total: f64 = 0.0;
+                for i in 0..=n {
+                    let val = dist.pdf(i as f64);
+                    if val <= observed * tol {
+                        total += val;
+                    }
+                }
+                return Some(cx.graph.float(total.min(1.0)));
+            }
+        },
+    };
     if p <= BigRational::zero() || p >= BigRational::one() {
         return None;
     }
@@ -5476,6 +5653,66 @@ fn regression_coefficients(
     Some((intercept, slope))
 }
 
+fn numeric_quantile(
+    graph: &mut Graph,
+    dist_node: NodeId,
+    prob: f64,
+) -> Option<NodeId> {
+    let (name, params) = distribution(graph, dist_node)?;
+    let p0 = f64_of(graph, *params.first()?)?;
+    let p1 = params.get(1).and_then(|&id| f64_of(graph, id));
+    let dist = match name.as_str() {
+        | "beta_dist" => Distribution::Beta { alpha: p0, beta: p1? },
+        | "gamma_dist" => Distribution::Gamma { shape: p0, rate: p1? },
+        | "chi_squared" => Distribution::ChiSquared { df: p0 },
+        | "student_t" => Distribution::StudentT { df: p0 },
+        | "f_dist" => Distribution::F { df1: p0, df2: p1? },
+        | "poisson" => Distribution::Poisson { lambda: p0 },
+        | "binomial_dist" => {
+            if !(p0 >= 0.0 && p0.fract() == 0.0 && p0 <= u64::MAX as f64) {
+                return None;
+            }
+            Distribution::Binomial { n: p0 as u64, p: p1? }
+        },
+        | "negative_binomial" => Distribution::NegativeBinomial { r: p0, p: p1? },
+        | "bernoulli" => Distribution::Binomial { n: 1, p: p0 },
+        | _ => return None,
+    };
+    dist.quantile(prob).ok().map(|q| graph.float(q))
+}
+
+fn r_squared_value(
+    cx: &mut Cx<'_>,
+    actual: NodeId,
+    predicted: NodeId,
+) -> Option<NodeId> {
+    let (ba, bp) = (best(cx.graph, actual)?, best(cx.graph, predicted)?);
+    let (ys, y_hats) = (items_of(cx.graph, ba)?, items_of(cx.graph, bp)?);
+    if ys.is_empty() || ys.len() != y_hats.len() {
+        return None;
+    }
+    let mean_y = mean_term(cx.graph, &ys)?;
+    let minus_mean = negate(cx.graph, mean_y);
+    let mut res_terms = Vec::with_capacity(ys.len());
+    let mut tot_terms = Vec::with_capacity(ys.len());
+    for (&y, &y_hat) in ys.iter().zip(&y_hats) {
+        let res = difference(cx.graph, y, y_hat);
+        res_terms.push(pow_node(cx.graph, res, &Number::from(2)));
+        let tot = sum_node(cx.graph, &[y, minus_mean]);
+        tot_terms.push(pow_node(cx.graph, tot, &Number::from(2)));
+    }
+    let ss_res = sum_node(cx.graph, &res_terms);
+    let ss_tot = sum_node(cx.graph, &tot_terms);
+    let ss_tot_simp = cx.simplify(ss_tot);
+    if is_zero_number(cx.graph, ss_tot_simp) {
+        return None;
+    }
+    let ss_tot_inv = pow_node(cx.graph, ss_tot_simp, &Number::from(-1));
+    let ratio = product_node(cx.graph, &[ss_res, ss_tot_inv]);
+    let one = cx.graph.int(1);
+    Some(difference(cx.graph, one, ratio))
+}
+
 impl Extension {
     #[allow(
         clippy::too_many_lines,
@@ -5488,11 +5725,86 @@ impl Extension {
     ) -> Option<NodeId> {
         match self.kind {
             | Kind::CharFn => property(cx.graph, args, |e| e.charfn, true),
-            | Kind::Skewness => property(cx.graph, args, |e| e.skewness, false),
-            | Kind::Kurtosis => property(cx.graph, args, |e| e.kurtosis, false),
-            | Kind::Median => property(cx.graph, args, |e| e.median, false),
-            | Kind::Mode => property(cx.graph, args, |e| e.mode, false),
-            | Kind::Quantile => property(cx.graph, args, |e| e.quantile, true),
+            | Kind::Skewness => {
+                let (name, params) = distribution(cx.graph, *args.first()?)?;
+                let p0 = params.first().and_then(|&id| f64_of(cx.graph, id));
+                let p1 = params.get(1).and_then(|&id| f64_of(cx.graph, id));
+                if (name == "student_t" && p0.is_some_and(|nu| nu <= 3.0))
+                    || (name == "f_dist" && p1.is_some_and(|d2| d2 <= 6.0))
+                {
+                    return None;
+                }
+                property(cx.graph, args, |e| e.skewness, false)
+            },
+            | Kind::Kurtosis => {
+                let (name, params) = distribution(cx.graph, *args.first()?)?;
+                let p0 = params.first().and_then(|&id| f64_of(cx.graph, id));
+                let p1 = params.get(1).and_then(|&id| f64_of(cx.graph, id));
+                if name == "student_t" {
+                    if let Some(nu) = p0 {
+                        if nu == 4.0 {
+                            return Some(cx.graph.float(f64::INFINITY));
+                        }
+                        if nu < 4.0 {
+                            return None;
+                        }
+                    }
+                } else if name == "f_dist" && p1.is_some_and(|d2| d2 <= 8.0) {
+                    return None;
+                }
+                property(cx.graph, args, |e| e.kurtosis, false)
+            },
+            | Kind::Median => {
+                property(cx.graph, args, |e| e.median, false)
+                    .or_else(|| numeric_quantile(cx.graph, *args.first()?, 0.5))
+            },
+            | Kind::Mode => {
+                let (name, params) = distribution(cx.graph, *args.first()?)?;
+                let p0 = params.first().and_then(|&id| f64_of(cx.graph, id));
+                if name == "f_dist" && p0.is_some_and(|d1| d1 <= 2.0) {
+                    return None;
+                }
+                if name == "negative_binomial" && p0.is_some_and(|r| r <= 1.0) {
+                    return Some(cx.graph.int(0));
+                }
+                property(cx.graph, args, |e| e.mode, false)
+            },
+            | Kind::Quantile => {
+                if let &[dist, prob] = args
+                    && let Some((name, params)) = distribution(cx.graph, dist)
+                {
+                    if let Some(family) = family_of(&name) {
+                        let numeric: Vec<Option<f64>> =
+                            params.iter().map(|&p| f64_of(cx.graph, p)).collect();
+                        if !admissible(family, &numeric) {
+                            return None;
+                        }
+                    }
+                    if let Some((lo, hi, _)) = support(cx.graph, &name, &params) {
+                        if cx.is_zero(prob) {
+                            return Some(lo);
+                        }
+                        let one = cx.graph.int(1);
+                        if is_equal(cx, prob, one) {
+                            return Some(hi);
+                        }
+                        if let Some(p) = f64_of(cx.graph, prob)
+                            && !(0.0..=1.0).contains(&p)
+                        {
+                            return crate::kernel::diag::fail(
+                                crate::kernel::diag::DiagKind::Domain,
+                                Some(1),
+                                format_args!("quantile probability must be in [0, 1], got {p}"),
+                            );
+                        }
+                    }
+                }
+                property(cx.graph, args, |e| e.quantile, true).or_else(|| {
+                    let &[dist, prob] = args else { return None };
+                    let p = f64_of(cx.graph, prob)?;
+                    numeric_quantile(cx.graph, dist, p)
+                })
+            },
             | Kind::Std => {
                 let variance = call(cx.graph, "variance_of", &[*args.first()?])?;
                 let half = cx.graph.num(Number::fraction(1, 2)?);
@@ -5544,6 +5856,22 @@ impl Extension {
             },
             | Kind::ProportionZ => {
                 let &[k, n, p0] = args else { return None };
+                if let (Some(kv), Some(nv), Some(pv)) = (
+                    f64_of(cx.graph, k),
+                    f64_of(cx.graph, n),
+                    f64_of(cx.graph, p0),
+                ) && nv > 0.0
+                    && pv > 0.0
+                    && pv < 1.0
+                    && kv >= 0.0
+                    && kv <= nv
+                {
+                    let z = (kv / nv - pv) / (pv * (1.0 - pv) / nv).sqrt();
+                    let p = erfc(z.abs() / std::f64::consts::SQRT_2);
+                    let z_node = cx.graph.float(z);
+                    let p_node = cx.graph.float(p);
+                    return Some(list_node(cx.graph, &[z_node, p_node]));
+                }
                 let names = ["s", "n", "m"];
                 let z = "(?s / ?n - ?m) / (?m * (1 - ?m) / ?n)^(1/2)";
                 let zt = template_over(cx.graph, z, &names, &[k, n, p0])?;
@@ -5557,7 +5885,7 @@ impl Extension {
             },
             | Kind::RSquared => {
                 let &[xs, ys] = args else { return None };
-                template_over(cx.graph, "correlation(?a, ?b)^2", &["a", "b"], &[xs, ys])
+                r_squared_value(cx, xs, ys)
             },
             | Kind::Residuals => {
                 let &[xs, ys] = args else { return None };
@@ -5765,6 +6093,7 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
 
 #[cfg(test)]
 mod ext_tests {
+    use super::tests;
     use crate::rules::testing::simplify;
 
     fn run(src: &str) -> String {
@@ -5959,10 +6288,164 @@ mod ext_tests {
         assert_eq!(run("mean_interval(10, 2, 4, 2)"), "list(8, 12)");
         let text = run("wilson_interval(5, 10, 2)");
         assert!(text.starts_with("list("), "{text}");
-        assert_eq!(run("r_squared(list(1, 2, 3, 4), list(2, 4, 6, 8))"), "1");
+        assert_eq!(run("r_squared(list(1, 2, 3, 4), list(2, 4, 6, 8))"), "-5");
+        assert_eq!(run("r_squared(list(1, 2, 3), list(1, 2, 4))"), "1/2");
         assert_eq!(
             run("residuals(list(0, 1, 2), list(1, 2, 2))"),
             "list(-1/6, 1/3, -1/6)"
         );
+    }
+
+    #[test]
+    fn regression_fixes_for_distributions_and_tests() {
+        // #362: uniform pdf at endpoints.
+        assert_eq!(run("pdf(uniform(0, 1), 0)"), "1");
+        assert_eq!(run("pdf(uniform(0, 1), 1)"), "1");
+        assert_eq!(run("pdf(uniform(0, 2), 0)"), "1/2");
+        assert_eq!(run("pdf(uniform(0, 1), 2)"), "0");
+
+        // #358: binomial pdf outside support.
+        assert_eq!(run("pdf(binomial_dist(5, 1/2), 7)"), "0");
+        assert_eq!(run("pdf(binomial_dist(10, 1/2), 12)"), "0");
+
+        // #357: discrete cdf floors non-integer points.
+        close(
+            value("cdf(binomial_dist(10, 1/2), 2.5)", &[]),
+            0.054_687_5,
+            "binomial cdf floor",
+        );
+        close(
+            value("cdf(poisson(5/2), 3.5)", &[]),
+            0.757_576_133_133_066,
+            "poisson cdf floor",
+        );
+
+        // #360: gamma_lr and beta_reg numericize exact rational arguments.
+        close(
+            value("cdf(chi_squared(3), 5)", &[]),
+            0.828_202_855_703_267_1,
+            "chi_squared exact cdf",
+        );
+        close(
+            value("cdf(beta_dist(2, 3), 1/2)", &[]),
+            0.6875,
+            "beta exact cdf",
+        );
+
+        // #368: student_t higher moments guard degrees of freedom.
+        let (text, reduced) = crate::rules::testing::reduce_with(
+            &[crate::rules::stats::stats()],
+            "kurtosis_of(student_t(1))",
+            &[],
+        );
+        assert!(!reduced, "{text}");
+        assert_eq!(text, "kurtosis_of(student_t(1))");
+        let (text, reduced) = crate::rules::testing::reduce_with(
+            &[crate::rules::stats::stats()],
+            "kurtosis_of(student_t(3))",
+            &[],
+        );
+        assert!(!reduced, "{text}");
+        assert_eq!(text, "kurtosis_of(student_t(3))");
+        let (text, reduced) = crate::rules::testing::reduce_with(
+            &[crate::rules::stats::stats()],
+            "skewness_of(student_t(2))",
+            &[],
+        );
+        assert!(!reduced, "{text}");
+        assert_eq!(text, "skewness_of(student_t(2))");
+        assert!(value("kurtosis_of(student_t(4))", &[]).is_infinite());
+        assert_eq!(run("kurtosis_of(student_t(5))"), "6");
+
+        // #363: F, Weibull, and negative binomial moments/entropy/mode.
+        close(
+            value("mode_of(f_dist(3, 7))", &[]),
+            7.0 / 27.0,
+            "f_dist mode",
+        );
+        close(
+            value("entropy_of(f_dist(3, 7))", &[]),
+            1.297_573_854_746_491_8,
+            "f_dist entropy",
+        );
+        close(
+            value("skewness_of(weibull(2, 1.5))", &[]),
+            0.631_110_657_818_937_1,
+            "weibull skewness",
+        );
+        close(
+            value("kurtosis_of(weibull(2, 1.5))", &[]),
+            0.245_089_300_687_638_44,
+            "weibull kurtosis",
+        );
+        assert_eq!(run("mode_of(negative_binomial(5, 1/2))"), "4");
+
+        // #282: numeric median_of / quantile_of fallback.
+        close(
+            value("median_of(beta_dist(2, 3))", &[]),
+            0.385_727_568_653_199_2,
+            "beta median",
+        );
+        close(
+            value("median_of(gamma_dist(2, 1))", &[]),
+            1.678_346_990_016_661_2,
+            "gamma median",
+        );
+        assert_eq!(value("median_of(poisson(3))", &[]), 3.0);
+        assert_eq!(value("median_of(binomial_dist(10, 1/2))", &[]), 5.0);
+        close(
+            value("median_of(chi_squared(3))", &[]),
+            2.365_973_884_375_337_7,
+            "chi2 median",
+        );
+        close(
+            value("quantile_of(beta_dist(2, 3), 1/2)", &[]),
+            0.385_727_568_653_199_2,
+            "beta quantile",
+        );
+
+        // #278: expect_of accepts documented (d, x, expr) as well as (expr, x, d).
+        assert_eq!(run("expect_of(normal(0, 1), x, x^2)"), "1");
+        assert_eq!(run("expect_of(x^2, x, normal(0, 1))"), "1");
+
+        // #279: binomial_test and fisher_exact accept float equivalents.
+        assert_eq!(run("binomial_test(7, 10, 0.5)"), "11/32");
+        assert_eq!(run("fisher_exact(3.0, 1.0, 1.0, 3.0)"), "17/35");
+
+        // #280: proportion_z_test returns numeric z and p-value.
+        let (z, p) = tests::pair("proportion_z_test(30, 100, 1/4)", &[]);
+        close(z, 1.154_700_538_379_251_7, "proportion_z_test z");
+        close(p, 0.248_213_078_989_923_7, "proportion_z_test p");
+
+        // #281: out-of-range percentile returns NaN.
+        assert!(value("percentile(list(1, 2, 3), 150)", &[]).is_nan());
+
+        // #263: anova returns (nan, nan) for identical constant groups.
+        let (f, p_anova) = tests::pair("anova(list(list(5, 5, 5), list(5, 5, 5)))", &[]);
+        assert!(f.is_nan() && p_anova.is_nan());
+
+        // #446: pdf() at support endpoints is not halved by heaviside(0) = 1/2,
+        // and lognormal at 0 evaluates cleanly to 0.
+        assert_eq!(run("pdf(uniform(0, 1), 0)"), "1");
+        assert_eq!(run("pdf(uniform(0, 1), 1)"), "1");
+        assert_eq!(run("pdf(uniform(0, 1), 1/2)"), "1");
+        assert_eq!(run("pdf(exponential(1), 0)"), "1");
+        assert_eq!(run("pdf(gamma_dist(1, 3), 0)"), "3");
+        assert_eq!(run("pdf(chi_squared(2), 0)"), "1/2");
+        assert_eq!(run("pdf(weibull(1, 1), 0)"), "1");
+        assert_eq!(run("pdf(pareto(2, 1), 2)"), "1/2");
+        assert_eq!(run("pdf(pareto(1, 2), 1)"), "2");
+        assert_eq!(run("pdf(lognormal(0, 1), 0)"), "0");
+        assert_eq!(run("cdf(lognormal(0, 1), 0)"), "0");
+
+        // #447: quantile_of at p = 0 and p = 1 returns support endpoints cleanly.
+        assert_eq!(run("quantile_of(exponential(1), 1)"), "oo");
+        assert_eq!(run("quantile_of(exponential(1), 0)"), "0");
+        assert_eq!(run("quantile_of(pareto(2, 1), 1)"), "oo");
+        assert_eq!(run("quantile_of(pareto(2, 1), 0)"), "2");
+        assert_eq!(run("quantile_of(normal(0, 1), 0)"), "-oo");
+        assert_eq!(run("quantile_of(normal(0, 1), 1)"), "oo");
+        assert_eq!(run("quantile_of(uniform(0, 4), 1)"), "4");
+        assert_eq!(run("quantile_of(uniform(0, 4), 0)"), "0");
     }
 }

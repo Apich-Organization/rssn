@@ -451,5 +451,120 @@ expect(identical(default_session(), default_session()), "the default session is 
 with_session(session, expect(identical(default_session(), session), "with_session installs it"))
 expect(!identical(default_session(), session), "and restores the previous one")
 
+# -- regression tests for R binding issues ----------------------------------
+(function() {
+    s <- rssn_session()
+    on.exit(close(s))
+
+    # #304: NA string arguments rejected in C bridge
+    expect_error(parse_term(NA_character_, s), "a string argument is NA", "parse_term(NA) errors")
+    expect_error(sym(NA_character_, s), "a string argument is NA", "sym(NA) errors")
+    expect_error(op_apply(NA_character_, sym("x", s)), "a string argument is NA", "op_apply(NA) errors")
+
+    # #306: length() of scalar rssn_value returns 1L
+    expect_equal(length(value_new(1.5, s)), 1L, "length(float value) is 1L")
+    expect_equal(length(value_new(3L, s)), 1L, "length(int value) is 1L")
+    expect_equal(length(value_new("x", s)), 1L, "length(string value) is 1L")
+    expect_equal(length(value_new(TRUE, s)), 1L, "length(bool value) is 1L")
+
+    # #308: constant_get() documented display name
+    expect_equal(constant_value(constant_get("speed of light in vacuum")), 299792458,
+                 "constant_get('speed of light in vacuum') works")
+
+    # #313: Complex group and atan2 on rssn_term
+    x <- sym("x", s)
+    expect_equal(term_text(Im(x)), "im(x)", "Im(term) builds im(x)")
+    expect_equal(term_text(Re(x)), "re(x)", "Re(term) builds re(x)")
+    expect_equal(term_text(Arg(x)), "arg(x)", "Arg(term) builds arg(x)")
+    expect_equal(term_text(Conj(x)), "conj(x)", "Conj(term) builds conj(x)")
+    expect_equal(term_text(Mod(x)), "abs(x)", "Mod(term) builds abs(x)")
+    expect_equal(term_text(atan2(x, 1)), "atan2(x, 1)", "atan2(term, 1) builds atan2")
+
+    # #320 & #398: as.numeric() and as.double() on rssn_value and rssn_term
+    v_num <- value_new(1.5, s)
+    expect_equal(as.numeric(v_num), 1.5, "as.numeric(rssn_value) returns value_float")
+    expect_equal(as.double(v_num), 1.5, "as.double(rssn_value) returns value_float")
+    t_num <- parse_term("2 + 3", s)
+    expect_equal(as.numeric(t_num), 5, "as.numeric(rssn_term) returns to_float")
+    expect_equal(as.double(t_num), 5, "as.double(rssn_term) returns to_float")
+    expect_error(as.numeric(x), "no numeric value", "as.numeric(symbolic term) errors")
+
+    # #334: value_tensor() supports logical, character, and complex vectors
+    expect_equal(value_tensor(value_new(c(TRUE, FALSE), s)), array(c(TRUE, FALSE), dim = 2L),
+                 "value_tensor logical")
+    expect_equal(value_tensor(value_new(c("a", "bb"), s)), array(c("a", "bb"), dim = 2L),
+                 "value_tensor character")
+    expect_equal(value_tensor(value_new(c(1+1i, 2+2i), s)), array(c(1+1i, 2+2i), dim = 2L),
+                 "value_tensor complex")
+
+    # #356: eval_term() binds variable named t / te / ter / term
+    expect_equal(eval_term(parse_term("sin(t) + t^2", s), t = 0), 0, "eval_term binds t")
+    expect_equal(eval_term(parse_term("term + 1", s), term = 2), 3, "eval_term binds term")
+
+    # #366: value_text() of a term value prints expression, not term#id
+    vt <- value_new(parse_term("x^2 + 1", s), s)
+    expect_equal(value_text(vt), "x^2 + 1", "value_text(term value) prints expression")
+
+    # #369: cfg_bind() rejects rssn_term and multi-element values
+    cfg <- rssn_config()
+    expect_error(cfg_bind(cfg, "x", parse_term("2", s)), "single number", "cfg_bind rejects term")
+    expect_error(cfg_bind(cfg, "x", c(1, 2)), "single number", "cfg_bind rejects vector")
+    close(cfg)
+
+    # #382: length-1 numeric vector works as rank-1 tensor in call_value()
+    ivp <- call_value("num_ode_dopri5", 0, 1, c(1), 1e-6, 1e-6, 0.1, 1000,
+                      function(t, y) -y, session = s)
+    expect(inherits(ivp, "rssn_value"), "1D IVP accepts length-1 numeric vector")
+    close(ivp)
+
+    # #394: 17th simultaneously-live callback does not overwrite slot 0
+    cbs <- lapply(1:17, function(k) {
+        force(k)
+        rssn_callback(function(u) u * u - k, session = s, signature = "(float) -> float")
+    })
+    r1 <- call_value("num_brent", 0, 10, 1e-12, 200, cbs[[1L]], session = s)
+    r17 <- call_value("num_brent", 0, 10, 1e-12, 200, cbs[[17L]], session = s)
+    expect(abs(value_float(r1[[1L]]) - 1.0) < 1e-9, "1st of 17 live callbacks evaluates f[[1]]")
+    expect(abs(value_float(r17[[1L]]) - sqrt(17)) < 1e-9, "17th of 17 live callbacks evaluates f[[17]]")
+    close(r1); close(r17)
+    for (cb in cbs) close(cb)
+
+    # #395: compute_all() and compute_all_bincode() accept a bare rssn_term
+    expect_equal(compute_all(x^2)[[1L]]$text, "x^2", "compute_all(bare term) works")
+    expect(is.raw(compute_all_bincode(x^2)), "compute_all_bincode(bare term) works")
+
+    # #396: unknown Ops, Math, and callback signature type emit intended errors
+    expect_error(x %% x, "has no rssn operator", "unsupported Ops emits operator error")
+    expect_error(log10(x), "has no rssn operator", "unsupported Math emits operator error")
+    expect_error(parse_signature("(widget) -> float"), "unknown type 'widget'",
+                 "unknown callback type emits type error")
+
+    # #397: term constructors reject multi-element arguments
+    expect_error(term(c(TRUE, FALSE), s), "scalar", "term(logical(2)) errors")
+    expect_error(sym(c("x", "y"), s), "scalar", "sym(character(2)) errors")
+    expect_error(parse_term(c("x+1", "y"), s), "scalar", "parse_term(character(2)) errors")
+    expect_error(int_term(c(1, 2), s), "scalar", "int_term(numeric(2)) errors")
+    expect_error(real_term(c(1, 2), s), "scalar", "real_term(numeric(2)) errors")
+    expect_error(rational(c(1, 2), 3, s), "scalar", "rational(numeric(2)) errors")
+
+    # #409: [[.rssn_value guards character on non-record and multi-element indices
+    v_list <- value_new(list(10L, 20L), s)
+    expect_error(v_list[["a"]], "requires a record", "character index on non-record errors")
+    expect_error(v_list[[c(1, 2)]], "single integer", "multi-element index errors")
+    expect_error(v_list[[NA_integer_]], "single integer", "NA index errors")
+})()
+
+# #355: operations on a closed session raise a closed-session diagnostic
+(function() {
+    s <- rssn_session()
+    x <- sym("x", s)
+    v <- value_new(c(1, 2, 3), s)
+    close(s)
+    expect_error(format(x), "session has been closed", "format(term) after close(session)")
+    expect_error(compute(x), "session has been closed", "compute(term) after close(session)")
+    expect_error(value_kind(v), "session has been closed", "value_kind(v) after close(session)")
+    expect_error(value_count(s), "session has been closed", "value_count(s) after close(session)")
+})()
+
 cat(sprintf("%d/%d checks pass\n", checks - failures, checks))
 if (failures > 0L) quit(status = 1L)

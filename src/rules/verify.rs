@@ -210,10 +210,12 @@ fn vanishes(
         let mut env = Env::numeric(0.0);
         for &s in &symbols {
             let k = f64::from(s.raw() % 13);
-            env.bind(
-                s,
-                0.31 + 0.47 * f64::from(sample) - 0.09 * k + 0.013 * k * k,
-            );
+            let sign = if (sample + (s.raw() % 7)) % 2 == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+            env.bind(s, sign * (0.31 + 0.47 * f64::from(sample / 2) + 0.017 * k));
         }
         graph.eval(simplified, &env).filter(|v| v.is_finite())
     };
@@ -308,8 +310,30 @@ fn definite(
     let symbol = cx.graph.symbol_of(x)?;
     let f = best(cx.graph, f)?;
     let env = Env::numeric(0.0);
-    let (a, b) = (cx.graph.eval(a, &env)?, cx.graph.eval(b, &env)?);
+    let (a_num, b_num) = (cx.graph.eval(a, &env)?, cx.graph.eval(b, &env)?);
     let claimed = cx.graph.eval(value, &env)?;
+    let (lo, hi) = if a_num <= b_num {
+        (a_num, b_num)
+    } else {
+        (b_num, a_num)
+    };
+    if super::calculus::has_interior_singularity(cx.graph, f, symbol, lo, hi) {
+        if let Some(defint_op) = cx.graph.ops().lookup("defint") {
+            let req = cx.graph.node(defint_op, &[f, x, a, b]);
+            let res = cx.simplify(req);
+            if let Some(sym_val) = cx.graph.eval(res, &env)
+                && sym_val.is_infinite()
+            {
+                return Some(
+                    claimed.is_infinite()
+                        && sym_val.is_sign_positive() == claimed.is_sign_positive(),
+                );
+            }
+        }
+        if claimed.is_finite() {
+            return Some(false);
+        }
+    }
     let graph = &*cx.graph;
     let q = gauss_kronrod_any(
         |t| {
@@ -317,15 +341,20 @@ fn definite(
             env.bind(symbol, t);
             graph.eval(f, &env).unwrap_or(f64::NAN)
         },
-        a,
-        b,
+        a_num,
+        b_num,
         1e-11,
         2_000,
     );
-    if !q.value.is_finite() {
-        return None;
+    if q.value.is_finite() {
+        return Some((q.value - claimed).abs() <= 1e-7 * claimed.abs().max(1.0) + q.error);
     }
-    Some((q.value - claimed).abs() <= 1e-7 * claimed.abs().max(1.0) + q.error)
+    if q.value.is_infinite() {
+        return Some(
+            claimed.is_infinite() && q.value.is_sign_positive() == claimed.is_sign_positive(),
+        );
+    }
+    None
 }
 
 fn ode(
@@ -467,11 +496,17 @@ mod tests {
         assert_eq!(run("verify_integral(x*cos(x), x, x*sin(x))"), "false");
         assert_eq!(run("verify_derivative(sin(x)^2, x, sin(2*x))"), "true");
         assert_eq!(run("verify_derivative(sin(x)^2, x, cos(x)^2)"), "false");
+        assert_eq!(run("verify_derivative(abs(x), x, 1)"), "false");
         assert_eq!(
             run("verify_definite_integral(exp(-x^2), x, -oo, oo, pi^(1/2))"),
             "true"
         );
         assert_eq!(run("verify_definite_integral(x, x, 0, 1, 1)"), "false");
+        assert_eq!(
+            run("verify_definite_integral(1/x^2, x, -1, 1, -2)"),
+            "false"
+        );
+        assert_eq!(run("verify_definite_integral(1/x, x, -1, 1, 0)"), "false");
         assert_eq!(run("verify_limit(sin(x)/x, x, 0, 1)"), "true");
         assert_eq!(run("verify_limit(sin(x)/x, x, 0, 2)"), "false");
         assert_eq!(run("verify_limit((1 + 1/x)^x, x, oo, E)"), "true");

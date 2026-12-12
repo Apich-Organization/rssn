@@ -207,6 +207,9 @@ inline constexpr const char *kUnitAliases[][2] = {
 
 /// The unit with this canonical name, or nullptr.
 inline const UnitDef *find_unit(const char *name) {
+  if (name == nullptr) {
+    return nullptr;
+  }
   for (const UnitDef &unit : kUnits) {
     if (std::strcmp(unit.name, name) == 0)
       return &unit;
@@ -216,6 +219,9 @@ inline const UnitDef *find_unit(const char *name) {
 
 /// The unit with this name or alias, or nullptr.
 inline const UnitDef *lookup_unit(const char *name) {
+  if (name == nullptr) {
+    return nullptr;
+  }
   if (const UnitDef *unit = find_unit(name))
     return unit;
   for (const auto &alias : kUnitAliases) {

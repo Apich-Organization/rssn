@@ -212,11 +212,14 @@ mod tests {
         // The calculus rule-set tests cover requests without a numeric value.
         // The complex coordinate test checks each element of the two
         // structured results because this sampler compares scalar values.
+        // `exact_ite` requires an exact-real proposition rather than random
+        // floating-point samples.
         let exempt = [
             "calculus/ftc",
             "calculus/defint-empty",
             "complex/to-polar",
             "complex/to-sphere",
+            "logic/neg-exact-ite",
         ];
         let untested: Vec<&str> = verdicts
             .iter()

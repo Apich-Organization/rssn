@@ -28,6 +28,7 @@ pub type Elements = Vec<[usize; 4]>;
 
 /// Parameters for the linear elasticity simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ElasticityParameters {
     /// The nodes of the mesh.
     pub nodes: Nodes,

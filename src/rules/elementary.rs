@@ -5,14 +5,21 @@
 //! term. Structure-changing identities (angle addition, double angles) are
 //! in the exploring tier.
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::One;
+use num_traits::Zero;
+
 use crate::deduction::AnalyticOperator;
 use crate::graph::AnalyticPrimitive;
 use crate::graph::Arity;
 use crate::graph::Cx;
 use crate::graph::DimRule;
 use crate::graph::Facts;
+use crate::graph::Graph;
 use crate::graph::Kernel;
 use crate::graph::NodeId;
+use crate::graph::Number;
 use crate::graph::OnReals;
 use crate::graph::OpDescriptor;
 use crate::graph::OpId;
@@ -334,7 +341,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .set_attr(euler, OnReals(Facts::POSITIVE));
     // `E` is a pure number: no unit is attached to a transcendental constant.
     i.dim(euler, DimRule::Dimensionless);
-    i.op(OpDescriptor::new("atan2", Arity::Fixed(2))
+    let atan2 = i.op(OpDescriptor::new("atan2", Arity::Fixed(2))
         .eval(|a| {
             match a {
                 | [y, x] => y.atan2(*x),
@@ -342,6 +349,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             }
         })
         .doc("`atan2(y, x)`: two-argument arctangent of `(y, x)`, giving the angle in `(-pi, pi]` from the positive x-axis."))?;
+    i.kernel(
+        "elementary/atan2-rescale",
+        Tier::Normalize,
+        Atan2Rescale { atan2 },
+    );
     // log(b, x): the logarithm of x to base b.
     let log = i.op(OpDescriptor::new("log", Arity::Fixed(2))
         .eval(|a| {
@@ -369,6 +381,27 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         Tier::Normalize,
         ParityKernel { ops: with_parity },
     );
+    if let (Some(exp), Some(ln), Some(atan), Some(tanh), Some(abs), Some(pi)) = (
+        i.graph().ops().lookup("exp"),
+        i.graph().ops().lookup("ln"),
+        i.graph().ops().lookup("atan"),
+        i.graph().ops().lookup("tanh"),
+        i.graph().ops().lookup("abs"),
+        i.graph().ops().lookup("pi"),
+    ) {
+        i.kernel(
+            "elementary/infinity",
+            Tier::Normalize,
+            InfinityElementary {
+                exp,
+                ln,
+                atan,
+                tanh,
+                abs,
+                pi,
+            },
+        );
+    }
 
     i.rewrites(
         Tier::Normalize,
@@ -702,6 +735,152 @@ impl Kernel for PythagorasInSums {
     }
 }
 
+/// Evaluates elementary functions at `oo` and `-oo`.
+struct InfinityElementary {
+    exp: OpId,
+    ln: OpId,
+    atan: OpId,
+    tanh: OpId,
+    abs: OpId,
+    pi: OpId,
+}
+
+impl InfinityElementary {
+    fn signed_oo(
+        graph: &Graph,
+        oo: OpId,
+        node: NodeId,
+    ) -> Option<bool> {
+        if graph.op(node) == oo {
+            return Some(true);
+        }
+        if graph.op(node) == core::MUL
+            && let [a, b] = graph.children(node)
+        {
+            let is_neg_one = |n| graph.number_of(n).is_some_and(|v| *v == Number::from(-1));
+            if (is_neg_one(*a) && graph.op(*b) == oo) || (is_neg_one(*b) && graph.op(*a) == oo) {
+                return Some(false);
+            }
+        }
+        None
+    }
+}
+
+impl Kernel for InfinityElementary {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.exp, self.ln, self.atan, self.tanh, self.abs]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let Some(oo) = cx.graph.ops().lookup("oo") else {
+            return Outcome::Pass;
+        };
+        let &[arg] = cx.graph.children(node) else {
+            return Outcome::Pass;
+        };
+        let Some(positive) = Self::signed_oo(cx.graph, oo, arg) else {
+            return Outcome::Pass;
+        };
+        let op = cx.graph.op(node);
+        let graph = &mut *cx.graph;
+        let oo_node = graph.node(oo, &[]);
+        if op == self.exp {
+            return Outcome::Equal(if positive {
+                oo_node
+            } else {
+                graph.int(0)
+            });
+        }
+        if op == self.ln && positive {
+            return Outcome::Equal(oo_node);
+        }
+        if op == self.abs {
+            return Outcome::Equal(oo_node);
+        }
+        if op == self.tanh {
+            return Outcome::Equal(graph.int(if positive { 1 } else { -1 }));
+        }
+        if op == self.atan {
+            let pi_node = graph.node(self.pi, &[]);
+            let half = graph.num(
+                crate::graph::Number::fraction(if positive { 1 } else { -1 }, 2)
+                    .unwrap_or_else(|| 0.into()),
+            );
+            return Outcome::Equal(graph.node(core::MUL, &[half, pi_node]));
+        }
+        Outcome::Pass
+    }
+}
+
+/// Finds coprime positive integers `(m, n)` with `a^m = b^n` for `a, b > 1`.
+fn integer_power_ratio(
+    a: &BigInt,
+    b: &BigInt,
+) -> Option<(BigInt, BigInt)> {
+    if a == b {
+        return Some((BigInt::one(), BigInt::one()));
+    }
+    if a < b {
+        if !(b % a).is_zero() {
+            return None;
+        }
+        let (m, n) = integer_power_ratio(a, &(b / a))?;
+        Some((m + &n, n))
+    } else {
+        if !(a % b).is_zero() {
+            return None;
+        }
+        let (m, n) = integer_power_ratio(&(a / b), b)?;
+        Some((m.clone(), m + n))
+    }
+}
+
+/// Returns the exact rational `k` such that `base^k = arg`, if one exists.
+fn exact_rational_log(
+    base: &BigRational,
+    arg: &BigRational,
+) -> Option<BigRational> {
+    if base <= &BigRational::zero() || base.is_one() || arg <= &BigRational::zero() {
+        return None;
+    }
+    if arg.is_one() {
+        return Some(BigRational::zero());
+    }
+    let mut sign = 1_i8;
+    let b = if base < &BigRational::one() {
+        sign = -sign;
+        base.recip()
+    } else {
+        base.clone()
+    };
+    let x = if arg < &BigRational::one() {
+        sign = -sign;
+        arg.recip()
+    } else {
+        arg.clone()
+    };
+    let (pb, qb) = (b.numer(), b.denom());
+    let (px, qx) = (x.numer(), x.denom());
+    let ratio = if qb.is_one() && qx.is_one() {
+        let (m, n) = integer_power_ratio(pb, px)?;
+        BigRational::new(m, n)
+    } else if !qb.is_one() && !qx.is_one() {
+        let (m1, n1) = integer_power_ratio(pb, px)?;
+        let (m2, n2) = integer_power_ratio(qb, qx)?;
+        if m1 != m2 || n1 != n2 {
+            return None;
+        }
+        BigRational::new(m1, n1)
+    } else {
+        return None;
+    };
+    Some(if sign < 0 { -ratio } else { ratio })
+}
+
 struct ExactLog {
     log: OpId,
 }
@@ -720,34 +899,87 @@ impl Kernel for ExactLog {
         let &[base, argument] = graph.children(node) else {
             return Outcome::Pass;
         };
-        let (Some(b), Some(x)) = (
-            graph.number_of(base).and_then(crate::graph::Number::to_i64),
-            graph
-                .number_of(argument)
-                .and_then(crate::graph::Number::to_i64),
-        ) else {
+        let Some(b_rat) = graph.number_of(base).and_then(Number::to_rational) else {
             return Outcome::Pass;
         };
-        if b < 2 || x < 1 {
+        if b_rat <= BigRational::zero() || b_rat.is_one() {
             return Outcome::Pass;
         }
-        let (mut power, mut exponent) = (1_i64, 0_i64);
-        while power < x {
-            let Some(next) = power.checked_mul(b) else {
-                return Outcome::Pass;
+        if let Some(x_rat) = graph.number_of(argument).and_then(Number::to_rational) {
+            return match exact_rational_log(&b_rat, &x_rat) {
+                | Some(k) => Outcome::Equal(graph.num(Number::rat(k))),
+                | None => Outcome::Pass,
             };
-            power = next;
-            exponent += 1;
         }
-        if power == x {
-            Outcome::Equal(graph.int(exponent))
-        } else {
-            Outcome::Pass
+        if graph.op(argument) == core::POW
+            && let &[arg_base, arg_exp] = graph.children(argument)
+            && let Some(a_rat) = graph.number_of(arg_base).and_then(Number::to_rational)
+            && let Some(r) = exact_rational_log(&b_rat, &a_rat)
+        {
+            if let Some(e_rat) = graph.number_of(arg_exp).and_then(Number::to_rational) {
+                return Outcome::Equal(graph.num(Number::rat(r * e_rat)));
+            }
         }
+        Outcome::Pass
     }
 }
 
 /// Moves a minus sign out of odd functions and drops it inside even ones.
+/// `atan2(y, x) = atan2(y / m, x / m)` for exact `y`, `x` and `m > 0`.
+///
+/// Exact arguments far outside the binary64 range would overflow or
+/// underflow to `inf`/`0` when the term is evaluated numerically, which
+/// loses the angle. Dividing both by the larger magnitude is an exact
+/// identity and brings the pair into `[-1, 1]`, so numeric evaluation stays
+/// accurate.
+struct Atan2Rescale {
+    atan2: OpId,
+}
+
+impl Kernel for Atan2Rescale {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.atan2]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let graph = &mut *cx.graph;
+        let &[y, x] = graph.children(node) else {
+            return Outcome::Pass;
+        };
+        let (Some(y_exact), Some(x_exact)) = (
+            graph.as_number(y).and_then(Number::to_rational),
+            graph.as_number(x).and_then(Number::to_rational),
+        ) else {
+            return Outcome::Pass;
+        };
+        let magnitude = if y_exact.numer().magnitude() * x_exact.denom().magnitude()
+            >= x_exact.numer().magnitude() * y_exact.denom().magnitude()
+        {
+            y_exact.clone()
+        } else {
+            x_exact.clone()
+        };
+        let magnitude = BigRational::new(
+            BigInt::from(magnitude.numer().magnitude().clone()),
+            BigInt::from(magnitude.denom().magnitude().clone()),
+        );
+        if magnitude.is_zero() {
+            return Outcome::Pass;
+        }
+        let exponent = i64::try_from(magnitude.numer().bits()).unwrap_or(i64::MAX)
+            - i64::try_from(magnitude.denom().bits()).unwrap_or(i64::MAX);
+        if exponent.abs() <= 1_000 {
+            return Outcome::Pass;
+        }
+        let scaled_y = graph.num(Number::rat(y_exact / &magnitude));
+        let scaled_x = graph.num(Number::rat(x_exact / &magnitude));
+        Outcome::Equal(graph.node(self.atan2, &[scaled_y, scaled_x]))
+    }
+}
 struct ParityKernel {
     ops: Vec<OpId>,
 }
@@ -787,8 +1019,16 @@ impl Kernel for ParityKernel {
                 let negated = graph
                     .as_number(factors[index])
                     .map_or_else(|| 0.into(), super::super::graph::number::Number::neg);
-                flipped[index] = graph.num(negated);
-                graph.node(core::MUL, &flipped)
+                if negated.is_one() && flipped.len() > 1 {
+                    flipped.remove(index);
+                } else {
+                    flipped[index] = graph.num(negated);
+                }
+                if flipped.len() == 1 {
+                    flipped[0]
+                } else {
+                    graph.node(core::MUL, &flipped)
+                }
             } else {
                 return Outcome::Pass;
             };
@@ -984,5 +1224,48 @@ mod tests {
         assert!((evaluate("exp(1)") - std::f64::consts::E).abs() < 1e-15);
         assert!((evaluate("sqrt(2)^2") - 2.0).abs() < 1e-15);
         assert_eq!(simplify("sin(0.5)"), format!("{}", 0.5_f64.sin()));
+    }
+
+    #[test]
+    fn abs_of_negative_zero_is_positive_zero() {
+        let mut g = Graph::new();
+        let engine = Engine::install(&mut g, &[elementary()]).unwrap_or_else(|e| panic!("{e}"));
+        let abs_op = g.ops().lookup("abs").unwrap_or(OpId::NONE);
+        let neg_zero = g.float(-0.0);
+        let root = g.node(abs_op, &[neg_zero]);
+        engine.run(
+            &mut g,
+            &[root],
+            &Env::symbolic(),
+            &Saturate,
+            &Budget::default(),
+        );
+        let best = Extractor::new(&g, &[root], &ClosedForm)
+            .build(&mut g, root)
+            .unwrap_or(root);
+        let val = g
+            .as_number(best)
+            .map(crate::graph::Number::to_f64)
+            .unwrap_or(f64::NAN);
+        assert!(val == 0.0 && val.is_sign_positive(), "got {val:?}");
+    }
+
+    #[test]
+    fn exact_log_handles_rationals_reciprocals_and_powers() {
+        // #442: log(b, x) must reduce whenever x = b^k for rational k.
+        assert_eq!(simplify("log(2, 8)"), "3");
+        assert_eq!(simplify("log(8, 2)"), "1/3");
+        assert_eq!(simplify("log(4, 2)"), "1/2");
+        assert_eq!(simplify("log(2, 1/8)"), "-3");
+        assert_eq!(simplify("log(2, 1/2)"), "-1");
+        assert_eq!(simplify("log(4, 8)"), "3/2");
+        assert_eq!(simplify("log(3, 1/81)"), "-4");
+        assert_eq!(simplify("log(2, 2^(1/2))"), "1/2");
+        assert_eq!(simplify("log(4, 8^(1/2))"), "3/4");
+        assert_eq!(simplify("log(4/9, 8/27)"), "3/2");
+        assert_eq!(simplify("log(1/2, 8)"), "-3");
+        assert_eq!(simplify("log(2, 1)"), "0");
+        // Irrational logs stay unevaluated.
+        assert_eq!(simplify("log(2, 6)"), "log(2, 6)");
     }
 }

@@ -761,7 +761,7 @@ impl OpTable {
             },
         );
         let builtins = [
-            OpDescriptor::new("lit", Arity::Fixed(0))
+            OpDescriptor::new("lit", Arity::Fixed(1))
                 .flags(OpFlags::LEAF)
                 .cost(1)
                 .doc("A literal leaf: a number, a truth value, a string or a blob.")
@@ -775,7 +775,7 @@ impl OpTable {
                 )),
             // A symbol costs more than a number and an operator together,
             // so that `2*x` beats `x + x` and `x^2` beats `x*x`.
-            OpDescriptor::new("sym", Arity::Fixed(0))
+            OpDescriptor::new("sym", Arity::Fixed(1))
                 .flags(OpFlags::LEAF)
                 .cost(3)
                 .doc("A symbol leaf.")

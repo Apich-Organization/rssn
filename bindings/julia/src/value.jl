@@ -62,7 +62,7 @@ function Base.close(value::Value)
 end
 
 Base.show(io::IO, value::Value) =
-    print(io, "Value(", value.cell == 0 ? "closed" : kind(value), ")")
+    print(io, "Value(", (value.cell == 0 || !isopen(value.session)) ? "closed" : kind(value), ")")
 
 """
     value(session, x) -> Value
@@ -78,29 +78,30 @@ end
 function value(session::Session, x::Term)
     x.session === session || throw(ArgumentError("term belongs to another session"))
     out = Ref{UInt32}(0)
-    _check(value_new_term(session.ptr, x.handle, out))
+    _check(value_new_term(_require_open(session), x.handle, out))
     return Value(session, out[])
 end
 
 function value(session::Session, x::Bool)
     out = Ref{UInt32}(0)
-    _check(value_new_bool(session.ptr, x, out))
+    _check(value_new_bool(_require_open(session), x, out))
     return Value(session, out[])
 end
 
 function value(session::Session, x::Integer)
+    ptr = _require_open(session)
     out = Ref{UInt32}(0)
     if typemin(Int64) <= x <= typemax(Int64)
-        _check(value_new_int(session.ptr, x, out))
+        _check(value_new_int(ptr, x, out))
     else
-        _check(value_new_int_decimal(session.ptr, string(x), out))
+        _check(value_new_int_decimal(ptr, string(x), out))
     end
     return Value(session, out[])
 end
 
 function value(session::Session, x::Complex)
     out = Ref{UInt32}(0)
-    _check(value_new_complex(session.ptr, real(x), imag(x), out))
+    _check(value_new_complex(_require_open(session), real(x), imag(x), out))
     return Value(session, out[])
 end
 
@@ -108,13 +109,13 @@ value(session::Session, x::Rational) = call_value(session, "divide", numerator(x
 
 function value(session::Session, x::Real)
     out = Ref{UInt32}(0)
-    _check(value_new_float(session.ptr, x, out))
+    _check(value_new_float(_require_open(session), x, out))
     return Value(session, out[])
 end
 
 function value(session::Session, x::AbstractString)
     out = Ref{UInt32}(0)
-    _check(value_new_text(session.ptr, x, out))
+    _check(value_new_text(_require_open(session), x, out))
     return Value(session, out[])
 end
 
@@ -258,6 +259,7 @@ Call the exact overload identified by a key from [`op_info`](@ref). Pass a
 registered `Callback` as the value for a function parameter.
 """
 function call_key(session::Session, key::AbstractDict, args...)
+    ptr = _require_open(session)
     rule_set = get(key, "rule_set", nothing)
     name = get(key, "name", nothing)
     if !(rule_set isa AbstractString && !isempty(rule_set) &&
@@ -273,14 +275,15 @@ function call_key(session::Session, key::AbstractDict, args...)
     members = Value[value(session, argument) for argument in args]
     cells = UInt32[member.cell for member in members]
     out = Ref{UInt32}(0)
-    GC.@preserve members _check(value_call_key(session.ptr, rule_set, name, digest, cells, out))
+    GC.@preserve members _check(value_call_key(ptr, rule_set, name, digest, cells, out))
     return Value(session, out[])
 end
 
 function _invoke_value(session::Session, op::AbstractString, members::Vector{Value})
+    ptr = _require_open(session)
     cells = UInt32[member.cell for member in members]
     out = Ref{UInt32}(0)
-    GC.@preserve members _check(value_call(session.ptr, op, cells, out))
+    GC.@preserve members _check(value_call(ptr, op, cells, out))
     return Value(session, out[])
 end
 
@@ -302,8 +305,9 @@ that answers a number or a vector, say); the declared ones are tried in order
 and the first the engine accepts wins.
 """
 function _call_with_callbacks(session::Session, op::AbstractString, args)
+    _require_open(session)
     positions = findall(argument -> argument isa Function, args)
-    options = [callback_signatures(session, op, index) for index in positions]
+    options = [callback_signatures(session, op, index - 1) for index in positions]
     for option in options
         isempty(option) && (push!(option, nothing))
     end
@@ -321,7 +325,7 @@ function _call_with_callbacks(session::Session, op::AbstractString, args)
                     slot = findfirst(==(position), positions)
                     declared = combination[slot]
                     callback = declared === nothing ?
-                               Callback(session, argument; op = op, index = position) :
+                               Callback(session, argument; op = op, index = position - 1) :
                                Callback(session, argument; signature = declared)
                     push!(callbacks, callback)
                     push!(members, callback.value)
@@ -360,7 +364,7 @@ end
 """The kind of a value: `"float"`, `"tensor"`, `"opaque"`, ..."""
 function kind(value::Value)
     out = Ref{UInt8}(0)
-    _check(value_kind(value.session.ptr, value.cell, out))
+    _check(value_kind(_require_open(value.session), value.cell, out))
     code = Int(out[])
     return code < length(VALUE_KINDS) ? VALUE_KINDS[code + 1] : "kind$code"
 end
@@ -368,28 +372,28 @@ end
 """The numeric value of a value."""
 function value(number::Value)
     out = Ref{Cdouble}(0.0)
-    _check(value_to_f64(number.session.ptr, number.cell, out))
+    _check(value_to_f64(_require_open(number.session), number.cell, out))
     return out[]
 end
 
 """The text of a string or symbol value, or any value's display form."""
 function text(value::Value)
     out = Ref{Ptr{UInt8}}(C_NULL)
-    _check(value_to_text(value.session.ptr, value.cell, out))
+    _check(value_to_text(_require_open(value.session), value.cell, out))
     return take_string(out[])
 end
 
 """The value in its `serde` JSON form, decoded."""
 function json(value::Value)
     out = Ref{Ptr{UInt8}}(C_NULL)
-    _check(value_json(value.session.ptr, value.cell, out))
+    _check(value_json(_require_open(value.session), value.cell, out))
     return json_decode(take_string(out[]))
 end
 
 """The value as a term, when it has a graph form."""
 function term(value::Value)
     out = Ref{UInt32}(0)
-    _check(value_to_term(value.session.ptr, value.cell, out))
+    _check(value_to_term(_require_open(value.session), value.cell, out))
     return Term(value.session, out[])
 end
 
@@ -461,4 +465,4 @@ function Base.iterate(value::Value, state::Int = 1)
 end
 
 """The number of live value cells of `session`; a diagnostic for leak hunting."""
-value_count(session::Session) = Int(value_count(session.ptr))
+value_count(session::Session) = Int(value_count(_require_open(session)))

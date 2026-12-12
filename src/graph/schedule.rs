@@ -404,6 +404,7 @@ fn local_guard(guard: &super::rule::Guard) -> bool {
         | Guard::Negative(_)
         | Guard::NonNegative(_)
         | Guard::Real(_)
+        | Guard::Finite(_)
         | Guard::Holds(_)
         | Guard::Prop(_)
         | Guard::Custom(_) => false,
@@ -1089,7 +1090,8 @@ impl Engine {
 
             // Tier 0: reduce heavy operators to a local fixpoint.
             for _ in 0..budget.reduce_rounds {
-                let changed = self.apply_tier(
+                let unions_before = graph.union_count();
+                let mut changed = self.apply_tier(
                     graph,
                     roots,
                     env,
@@ -1105,7 +1107,16 @@ impl Engine {
                     stop = Stop::Cancelled;
                     break 'run;
                 }
+                if budget
+                    .time_limit
+                    .is_some_and(|limit| start.elapsed() >= limit)
+                {
+                    graph.rebuild();
+                    stop = Stop::Time;
+                    break 'run;
+                }
                 graph.rebuild();
+                changed |= graph.union_count() != unions_before;
                 progress |= changed;
                 if !changed {
                     break;
@@ -1853,7 +1864,7 @@ fn propagate_props(
         let is_true_class = graph.is_true(rep);
         let is_false_class = graph.is_false(rep);
 
-        for enode in graph.enodes(class) {
+        for enode in graph.ring_enodes(class) {
             let op = graph.op(enode);
             let kids = graph.children(enode);
             if op == eq_op && kids.len() == 2 {

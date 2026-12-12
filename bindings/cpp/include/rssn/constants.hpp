@@ -109,6 +109,9 @@ inline constexpr ConstantDef kConstants[] = {
 
 /// The constant with this display name or symbol, or nullptr.
 inline const ConstantDef *lookup_constant(const char *name) {
+  if (name == nullptr) {
+    return nullptr;
+  }
   for (const ConstantDef &constant : kConstants) {
     if (std::strcmp(constant.name, name) == 0)
       return &constant;

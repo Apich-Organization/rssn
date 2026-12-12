@@ -20,6 +20,7 @@ use crate::kernels::par::for_chunks_mut;
 
 /// Parameters for the FDTD simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FdtdParameters {
     /// The width of the simulation grid.
     pub width: usize,

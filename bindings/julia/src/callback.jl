@@ -136,6 +136,7 @@ that operator's declaration.
 """
 function Callback(session::Session, function_::Function; signature = nothing,
                   op::Union{Nothing, AbstractString} = nothing, index::Integer = 0)
+    ptr = _require_open(session)
     id = (_NEXT_CALLBACK[] += 1)
     _CALLBACKS[id] = (session, function_)
     out = Ref{UInt32}(0)
@@ -144,9 +145,9 @@ function Callback(session::Session, function_::Function; signature = nothing,
         if signature !== nothing
             text = signature isa AbstractString ? parse_signature(signature) :
                    json_encode(signature)
-            _check(callback_new(session.ptr, text, pointer, Ptr{Cvoid}(id), out))
+            _check(callback_new(ptr, text, pointer, Ptr{Cvoid}(id), out))
         elseif op !== nothing
-            _check(callback_new_for(session.ptr, op, index, pointer, Ptr{Cvoid}(id), out))
+            _check(callback_new_for(ptr, op, index, pointer, Ptr{Cvoid}(id), out))
         else
             throw(ArgumentError("a Callback needs a signature, or an operator and an index"))
         end
@@ -224,13 +225,13 @@ Base.show(io::IO, callback::Callback) =
 """
     callback_signatures(session, op, index) -> Vector
 
-The signatures `op` declares for a callback at argument `index` (Julia counts
-from one). Each element is the JSON object [`Callback`](@ref) accepts.
+The signatures `op` declares for a callback at 0-based argument `index`.
+Each element is the JSON object [`Callback`](@ref) accepts.
 """
 function callback_signatures(session::Session, op::AbstractString, index::Integer)
-    index >= 1 || throw(ArgumentError("Julia argument positions start at 1"))
+    index >= 0 || throw(ArgumentError("argument index must be non-negative"))
     out = Ref{Ptr{UInt8}}(C_NULL)
-    _check(callback_signatures(session.ptr, op, index - 1, out))
+    _check(callback_signatures(_require_open(session), op, index, out))
     listed = json_decode(take_string(out[]))
     return listed isa AbstractVector ? listed : Any[]
 end
@@ -286,7 +287,7 @@ function to_julia(wrapped::Value)
     end
     if kind_ == "variant"
         out = Ref{Ptr{UInt8}}(C_NULL)
-        _check(value_tag(session.ptr, wrapped.cell, out))
+        _check(value_tag(_require_open(session), wrapped.cell, out))
         tag = take_string(out[])
         return (tag, Any[to_julia(element) for element in wrapped])
     end

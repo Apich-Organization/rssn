@@ -391,6 +391,39 @@ fn base_cost(
     if op == super::op::core::LIT && graph.as_number(node).is_some_and(|n| !n.is_integer()) {
         cost = cost.saturating_add(1);
     }
+    if let &[arg] = graph.children(node)
+        && matches!(
+            graph.ops().get(op).name.as_ref(),
+            "sin"
+                | "cos"
+                | "tan"
+                | "cot"
+                | "sec"
+                | "csc"
+                | "sinh"
+                | "cosh"
+                | "tanh"
+                | "coth"
+                | "sech"
+                | "csch"
+                | "asin"
+                | "atan"
+                | "asinh"
+                | "atanh"
+                | "abs"
+        )
+        && (graph
+            .as_number(arg)
+            .is_some_and(super::number::Number::is_negative)
+            || (graph.op(arg) == super::op::core::MUL
+                && graph.children(arg).iter().any(|&c| {
+                    graph
+                        .as_number(c)
+                        .is_some_and(super::number::Number::is_negative)
+                })))
+    {
+        cost = cost.saturating_add(1);
+    }
     if (op == super::op::core::ADD || op == super::op::core::MUL)
         && graph.children(node).iter().any(|&c| {
             graph

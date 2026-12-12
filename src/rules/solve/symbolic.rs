@@ -30,6 +30,9 @@ use crate::graph::Graph;
 use crate::graph::NodeId;
 use crate::graph::Number;
 use crate::graph::op::core;
+use crate::kernel::diag;
+use crate::kernel::diag::Diag;
+use crate::kernel::diag::DiagKind;
 use crate::rules::poly::multifactor;
 use crate::rules::poly::repr::Gens;
 use crate::rules::poly::repr::Limits;
@@ -157,9 +160,16 @@ fn irreducible(
         .collect();
     match degree {
         | 1 => {
-            let minus_one = graph.int(-1);
-            let inverse = reciprocal(graph, *terms.get(1)?);
-            out.push(product(graph, &[minus_one, *terms.first()?, inverse]));
+            if let Some(c) = coefficients.get(1)?.as_constant()
+                && let Some(inv) = c.recip()
+            {
+                let scaled = coefficients.first()?.scale(&inv.neg());
+                out.push(to_term(graph, gens, &scaled));
+            } else {
+                let neg_c0 = to_term(graph, gens, &coefficients.first()?.neg());
+                let inverse = reciprocal(graph, *terms.get(1)?);
+                out.push(product(graph, &[neg_c0, inverse]));
+            }
         },
         | 2 => out.extend(quadratic(graph, gens, coefficients)?),
         | 3 => out.extend(cubic(graph, gens, coefficients)?),
@@ -189,6 +199,13 @@ fn quadratic(
         .as_constant()
         .is_some_and(|d| d.to_f64() < 0.0)
     {
+        diag::report(
+            Diag::new(
+                DiagKind::Domain,
+                "non-real roots were omitted because `solve` searches over the reals; use `solve_complex` for all complex roots",
+            )
+            .in_op("solve"),
+        );
         return Some(Vec::new());
     }
     let discriminant = to_term(graph, gens, &discriminant_poly);

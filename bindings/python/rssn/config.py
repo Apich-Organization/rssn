@@ -8,7 +8,7 @@ from enum import IntEnum, IntFlag
 from . import _ffi
 from .errors import check
 
-__all__ = ["Assumption", "Config", "DimensionMode"]
+__all__ = ["Assumption", "CancelToken", "Config", "DimensionMode"]
 
 
 class Assumption(IntFlag):
@@ -74,13 +74,14 @@ class Config:
     released by :meth:`close`, by the context manager, or when it is collected.
     """
 
-    __slots__ = ("_ptr",)
+    __slots__ = ("_ptr", "_target_explicit")
 
     def __init__(self) -> None:
         pointer = _ffi.library().rssn_config_new()
         if not pointer:
             raise MemoryError(f"rssn_config_new failed: {_ffi.last_error()}")
         self._ptr = pointer
+        self._target_explicit = False
 
     # -- lifetime ---------------------------------------------------------
     @property
@@ -110,21 +111,30 @@ class Config:
     def symbolic(self) -> "Config":
         """Ask for a closed form (the default)."""
         check(_ffi.library().rssn_config_symbolic(ctypes.c_void_p(self.ptr)))
+        self._target_explicit = True
         return self
 
     def numeric(self, tolerance: float) -> "Config":
         """Ask for a numeric answer within `tolerance`."""
         check(_ffi.library().rssn_config_numeric(ctypes.c_void_p(self.ptr), float(tolerance)))
+        self._target_explicit = True
         return self
 
     # -- environment ------------------------------------------------------
     def bind(self, name: str, value: float) -> "Config":
-        """Bind the symbol `name` to `value` for numeric evaluation."""
+        """Bind the symbol `name` to `value` for numeric evaluation.
+
+        If neither :meth:`numeric` nor :meth:`symbolic` has been called on this
+        configuration yet, numeric evaluation with tolerance ``1e-12`` is
+        enabled automatically.
+        """
         check(
             _ffi.library().rssn_config_bind(
                 ctypes.c_void_p(self.ptr), _ffi.c_string(name), float(value)
             )
         )
+        if not self._target_explicit:
+            check(_ffi.library().rssn_config_numeric(ctypes.c_void_p(self.ptr), 1e-12))
         return self
 
     def bind_all(self, bindings: dict[str, float]) -> "Config":
@@ -146,6 +156,25 @@ class Config:
         check(
             _ffi.library().rssn_config_budget(
                 ctypes.c_void_p(self.ptr), ctypes.c_size_t(max_iterations), ctypes.c_size_t(max_nodes)
+            )
+        )
+        return self
+
+    def time_limit_ms(self, ms: int) -> "Config":
+        """Set the wall-clock time limit in milliseconds; zero clears it."""
+        check(
+            _ffi.library().rssn_config_time_limit_ms(
+                ctypes.c_void_p(self.ptr), ctypes.c_uint64(ms)
+            )
+        )
+        return self
+
+    def cancel_token(self, token: "CancelToken | None") -> "Config":
+        """Attach a cooperative cancellation token (or ``None`` to clear it)."""
+        ptr = ctypes.c_void_p(token.ptr) if token is not None else ctypes.c_void_p(0)
+        check(
+            _ffi.library().rssn_config_cancel_token(
+                ctypes.c_void_p(self.ptr), ptr
             )
         )
         return self
@@ -196,3 +225,48 @@ class Config:
 
     def __repr__(self) -> str:
         return f"<Config {'closed' if not self._ptr else hex(self._ptr)}>"
+
+
+class CancelToken:
+    """Thread-safe cooperative cancellation token for :class:`Config`."""
+
+    def __init__(self) -> None:
+        self._ptr: int = _ffi.library().rssn_cancel_token_new()
+        if not self._ptr:
+            raise MemoryError("rssn_cancel_token_new returned null")
+
+    def close(self) -> None:
+        if self._ptr:
+            _ffi.library().rssn_cancel_token_free(ctypes.c_void_p(self._ptr))
+            self._ptr = 0
+
+    def __del__(self) -> None:
+        self.close()
+
+    def __enter__(self) -> "CancelToken":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @property
+    def ptr(self) -> int:
+        if not self._ptr:
+            raise ValueError("CancelToken is closed")
+        return self._ptr
+
+    def cancel(self) -> None:
+        """Signal cancellation (safe to call from another thread)."""
+        _ffi.library().rssn_cancel_token_cancel(ctypes.c_void_p(self.ptr))
+
+    def reset(self) -> None:
+        """Clear the cancellation flag so the token can be reused."""
+        _ffi.library().rssn_cancel_token_reset(ctypes.c_void_p(self.ptr))
+
+    @property
+    def is_cancelled(self) -> bool:
+        """Whether :meth:`cancel` has been called since creation or last :meth:`reset`."""
+        return bool(_ffi.library().rssn_cancel_token_is_cancelled(ctypes.c_void_p(self.ptr)))
+
+    def __repr__(self) -> str:
+        return f"<CancelToken {'closed' if not self._ptr else hex(self._ptr)}>"

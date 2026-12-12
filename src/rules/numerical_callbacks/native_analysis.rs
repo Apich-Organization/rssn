@@ -179,7 +179,10 @@ impl EvalDyn for Scalar {
                 let (v, e, _) = q::gk_panel(&f, p[0], p[1], rule(k[0])?);
                 Ok((v, Some(e), None))
             },
-            | 6 => Ok((i::adaptive_quadrature(f, (p[0], p[1]), p[2]), None, None)),
+            | 6 => {
+                let (v, err, conv) = i::adaptive_quadrature_with_error(f, (p[0], p[1]), p[2]);
+                Ok((v, Some(err), Some(conv)))
+            },
             | 7 => {
                 let r = i::gauss_kronrod(f, p[0], p[1], p[2], k[0]);
                 Ok((r.value, Some(r.error), Some(r.error <= p[2])))
@@ -207,18 +210,38 @@ impl EvalDyn for Scalar {
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 15 => {
-                s::solve_root(f, p[0], p[1], k[0])
-                    .map(|v| (v, None, Some(true)))
+                s::solve_root(&f, p[0], p[1], k[0])
+                    .and_then(|v| {
+                        let res = f(v).abs();
+                        if !res.is_finite() || res > p[1].max(f64::from_bits(1)) {
+                            Err("Failed to find numerical root".to_string())
+                        } else {
+                            Ok((v, None, Some(true)))
+                        }
+                    })
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 16 => {
-                s::solve_root_bisection(f, (p[0], p[1]), p[2], k[0])
-                    .map(|v| (v, None, Some(true)))
+                s::solve_root_bisection(&f, (p[0], p[1]), p[2], k[0])
+                    .map(|v| {
+                        let residual = f(v).abs();
+                        let final_width = (p[1] - p[0]).abs() * 0.5_f64.powi(k[0].min(1074) as i32);
+                        let converged = residual.is_finite()
+                            && (residual <= p[2].max(f64::from_bits(1)) || final_width <= p[2]);
+                        (v, None, Some(converged))
+                    })
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 17 => {
-                s::solve_root_newton(f, g, p[0], p[1], k[0])
-                    .map(|v| (v, None, Some(true)))
+                s::solve_root_newton(&f, g, p[0], p[1], k[0])
+                    .and_then(|v| {
+                        let res = f(v).abs();
+                        if !res.is_finite() || res > p[1].max(f64::from_bits(1)) {
+                            Err("Failed to find numerical root".to_string())
+                        } else {
+                            Ok((v, None, Some(true)))
+                        }
+                    })
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 18 => {
@@ -603,4 +626,176 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::Session;
+    use crate::kernel::NativeCallback;
+    use crate::kernel::call::CallCtx;
+    use crate::kernel::signature::DimExpr;
+    use crate::kernel::signature::RepExpr;
+    use crate::kernel::signature::Signature;
+    use crate::kernel::signature::TypeExpr;
+    use crate::kernel::value::TensorValue;
+    use crate::kernel::value::Value;
+    use num_bigint::BigInt;
+    use std::sync::Arc;
+
+    #[test]
+    fn mixed_int_float_parameter_vector_and_bisection_convergence_and_adaptive_error() {
+        let session = Session::new();
+        let mut ctx = CallCtx::new();
+        let fn_sig = Signature::new(vec![TypeExpr::Float], TypeExpr::Float);
+        let sin_cb = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let Value::Float(x) = args[0] else {
+                        unreachable!();
+                    };
+                    Ok(Value::Float((50.0 * x).sin()))
+                },
+                fn_sig.clone(),
+            )))
+            .unwrap();
+        // Issue #419: mixed Int + Float tensor has Dyn(term, None) elem type.
+        let params = Value::Tensor(TensorValue {
+            shape: vec![3],
+            elem: TypeExpr::Dyn(RepExpr {
+                repr: "term".into(),
+                dim: None,
+            }),
+            data: vec![
+                Value::Int(BigInt::from(0)),
+                Value::Float(1.0),
+                Value::Float(1e-6),
+            ],
+        });
+        let controls = Value::Tensor(TensorValue {
+            shape: vec![0],
+            elem: TypeExpr::Int,
+            data: vec![],
+        });
+        let out = session
+            .call_value(
+                "num_analysis_integrate_adaptive_scaled",
+                &[
+                    params,
+                    controls,
+                    Value::Float(1.0),
+                    Value::Float(1.0),
+                    Value::Int(BigInt::from(200_000)),
+                    Value::Function(sin_cb),
+                ],
+                &ctx,
+            )
+            .expect("mixed int/float parameter vector should succeed");
+        let Value::Record(rec) = out else {
+            panic!("expected record");
+        };
+        let mut converged = None;
+        let mut error = None;
+        for (k, v) in &rec.fields {
+            if k == "converged" {
+                if let Value::Variant(var) = v {
+                    if var.tag == "Some" {
+                        if let Some(Value::Bool(b)) = var.payload.first() {
+                            converged = Some(*b);
+                        }
+                    }
+                }
+            } else if k == "error" {
+                if let Value::Variant(var) = v {
+                    if var.tag == "Some" {
+                        error = var.payload.first().cloned();
+                    }
+                }
+            }
+        }
+        assert_eq!(converged, Some(true));
+        assert!(error.is_some());
+
+        // Issue #283: bisection with max_iter=0 and residual > tol must report converged=false.
+        let line_cb = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let Value::Float(x) = args[0] else {
+                        unreachable!();
+                    };
+                    Ok(Value::Float(x - 3.5))
+                },
+                fn_sig.clone(),
+            )))
+            .unwrap();
+        let bisect_out = session
+            .call_value(
+                "num_analysis_solve_root_bisection_scaled",
+                &[
+                    Value::Tensor(TensorValue {
+                        shape: vec![3],
+                        elem: TypeExpr::Float,
+                        data: vec![Value::Float(0.0), Value::Float(4.0), Value::Float(1e-12)],
+                    }),
+                    Value::Tensor(TensorValue {
+                        shape: vec![1],
+                        elem: TypeExpr::Int,
+                        data: vec![Value::Int(BigInt::from(0))],
+                    }),
+                    Value::Float(1.0),
+                    Value::Float(1.0),
+                    Value::Int(BigInt::from(100_000)),
+                    Value::Function(line_cb),
+                ],
+                &ctx,
+            )
+            .expect("bisection should return record");
+        let Value::Record(brec) = bisect_out else {
+            panic!("expected record");
+        };
+        let conv_field = brec
+            .fields
+            .iter()
+            .find(|(k, _)| k == "converged")
+            .map(|(_, v)| v.clone());
+        let Some(Value::Variant(var)) = conv_field else {
+            panic!("expected variant");
+        };
+        assert_eq!(var.tag, "Some");
+        assert_eq!(var.payload, vec![Value::Bool(false)]);
+
+        // Issue #404: 1/x near pole must not return a non-root with residual 500.
+        let pole_cb = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let Value::Float(x) = args[0] else {
+                        unreachable!();
+                    };
+                    Ok(Value::Float(1.0 / x))
+                },
+                fn_sig,
+            )))
+            .unwrap();
+        let pole_err = session.call_value(
+            "num_analysis_solve_root_scaled",
+            &[
+                Value::Tensor(TensorValue {
+                    shape: vec![2],
+                    elem: TypeExpr::Float,
+                    data: vec![Value::Float(0.001), Value::Float(1e-6)],
+                }),
+                Value::Tensor(TensorValue {
+                    shape: vec![1],
+                    elem: TypeExpr::Int,
+                    data: vec![Value::Int(BigInt::from(10))],
+                }),
+                Value::Float(1.0),
+                Value::Float(1.0),
+                Value::Int(BigInt::from(100_000)),
+                Value::Function(pole_cb),
+            ],
+            &ctx,
+        );
+        assert!(pole_err.is_err(), "1/x has no root; expected error");
+        let _ = DimExpr::Dimless;
+    }
 }

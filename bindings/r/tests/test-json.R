@@ -50,5 +50,26 @@ object <- setNames(list(1L), literal)
 check("escaped backslash before u0000 in key", identical(json_decode(json_encode(object)), object))
 check("Unicode backslash before u0000", identical(json_decode('"\\u005Cu0000"'), literal))
 check("mixed escapes", identical(json_decode('"a\\n\\u00e9\\\\nb"'), "a\n\u00e9\\nb"))
+
+# #302: escaped backslash before escape letters stays literal
+BS <- intToUtf8(92)
+check("escaped backslash before n", identical(json_decode(paste0('{"s":"a', BS, BS, 'nb"}'))$s, paste0("a", BS, "nb")))
+check("escaped backslash before u0041", identical(json_decode(paste0('{"s":"', BS, BS, 'u0041"}'))$s, paste0(BS, "u0041")))
+
+# #303: UTF-16 surrogate pairs decode to a single non-BMP code point, lone surrogates error
+check("surrogate pair", identical(json_decode(paste0('{"s":"', BS, 'ud83d', BS, 'ude00"}'))$s, intToUtf8(0x1F600L)))
+check("lone high surrogate rejected", grepl("surrogate", decode_error(paste0('"', BS, 'ud83d"')), fixed = TRUE))
+check("lone low surrogate rejected", grepl("surrogate", decode_error(paste0('"', BS, 'ude00"')), fixed = TRUE))
+
+# #307: control characters below U+0020 are escaped in json_encode()
+ctrl <- paste0("a", intToUtf8(1L), intToUtf8(31L), "b")
+check("control chars escaped", identical(json_encode(ctrl), '"a\\u0001\\u001fb"'))
+check("control chars round-trip", identical(json_decode(json_encode(ctrl)), ctrl))
+
+# #361: empty objects and empty-string keys round-trip as objects, not arrays
+check("empty object encode round-trip", identical(json_encode(json_decode("{}")), "{}"))
+check("nested empty object round-trip", identical(json_encode(json_decode('{"a":{}}')), '{"a":{}}'))
+check("empty-string key round-trip", identical(json_encode(json_decode('{"":1}')), '{"":1}'))
+
 cat("all json checks pass
 ")

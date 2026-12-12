@@ -15,10 +15,13 @@
 \alias{as.character.rssn_term}
 \alias{format.rssn_term}
 \alias{print.rssn_term}
+\alias{as.double.rssn_term}
 \alias{as.numeric.rssn_term}
 \alias{Ops.rssn_term}
 \alias{Math.rssn_term}
+\alias{Complex.rssn_term}
 \alias{Summary.rssn_term}
+\alias{atan2}
 \title{Terms: the nodes of a session's expression graph}
 \usage{
 sym(symbol, session = NULL)
@@ -49,20 +52,27 @@ to_float(term, tolerance = 1e-12)
 
 \method{as.character}{rssn_term}(x, ...)
 
+\method{as.double}{rssn_term}(x, ...)
+
 \method{as.numeric}{rssn_term}(x, ...)
 
 \method{Ops}{rssn_term}(e1, e2)
 
 \method{Math}{rssn_term}(x, ...)
 
+\method{Complex}{rssn_term}(z)
+
 \method{Summary}{rssn_term}(..., na.rm = FALSE)
+
+atan2(y, x)
 }
 \arguments{
   \item{symbol}{The symbol's name.}
   \item{source}{Infix text such as \code{"diff(sin(x)^2, x)"}.}
   \item{value}{A number.}
   \item{numerator, denominator}{Integers; a zero denominator is an error.}
-  \item{x, term}{A \code{rssn_term}.}
+  \item{x, term, z}{A \code{rssn_term}.}
+  \item{y}{Numeric value or \code{rssn_term}.}
   \item{e1, e2}{The operands of a binary operator.}
   \item{session}{The session to build the term in; the default session when
     omitted.}

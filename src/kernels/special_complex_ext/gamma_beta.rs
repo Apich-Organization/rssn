@@ -310,10 +310,16 @@ pub fn upper_incomplete_gamma_complex(
     a: Complex64,
     z: Complex64,
 ) -> Complex64 {
+    if !a.re.is_finite() || !a.im.is_finite() || !z.re.is_finite() || !z.im.is_finite() {
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
     if z == ZERO {
         return gamma_complex(a);
     }
     if is_nonpos_int(a) {
+        if -a.re > 1024.0 {
+            return ((a - ONE) * z.ln() - z).exp() / (z - a);
+        }
         let n_neg = (-a.re).round() as i32;
         // Compute Gamma(0, z) = E_1(z)
         let mut g = if z.re < 0.0 && z.norm() < 22.0 {
@@ -381,6 +387,9 @@ pub fn upper_incomplete_gamma_complex(
         for k in 1..=n_neg {
             let s = Complex64::new(-f64::from(k), 0.0);
             g = (g - (s * z.ln()).exp() * exp_neg_z) / s;
+            if !g.re.is_finite() || !g.im.is_finite() {
+                break;
+            }
         }
         return g;
     }

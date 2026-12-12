@@ -727,7 +727,7 @@ fn output_terms(
 
 /// One expansion term written in the request's variable order, for comparing
 /// two runs that processed the variables differently.
-type CanonicalTerm = (Vec<BigRational>, ClassId);
+type CanonicalTerm = (Vec<BigRational>, ClassId, Option<Number>);
 
 /// Rewrites the terms of a run with variable order `permutation` into the
 /// request's variable order and sorts them.
@@ -746,9 +746,13 @@ fn canonical_terms(
             let slot = exponents.get_mut(original)?;
             *slot = BigRational::new(BigInt::from(k), denominator.clone());
         }
-        out.push((exponents, graph.find(term.coefficient)));
+        out.push((
+            exponents,
+            graph.find(term.coefficient),
+            graph.number_of(term.coefficient).cloned(),
+        ));
     }
-    out.sort_by(|(a, _), (b, _)| a.cmp(b));
+    out.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
     Some(out)
 }
 
@@ -760,20 +764,23 @@ fn canonical_terms(
 /// function has no Laurent/Puiseux expansion with a monomial factor at the
 /// point and the request must stay unevaluated.
 fn same_expansion(
-    graph: &Graph,
+    _graph: &Graph,
     first: &[Term],
     first_order: &[usize],
     second: &[Term],
     second_order: &[usize],
     divisor: i64,
 ) -> bool {
-    let Some(a) = canonical_terms(graph, first, first_order, divisor) else {
+    let Some(a) = canonical_terms(_graph, first, first_order, divisor) else {
         return false;
     };
-    let Some(b) = canonical_terms(graph, second, second_order, divisor) else {
+    let Some(b) = canonical_terms(_graph, second, second_order, divisor) else {
         return false;
     };
-    a == b
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|((ea, ca, na), (eb, cb, nb))| {
+            ea == eb && (*ca == *cb || (na.is_some() && na == nb))
+        })
 }
 
 /// Expands `body` with the variables taken in `permutation` order (indices

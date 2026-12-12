@@ -237,6 +237,9 @@ use crate::graph::Tier;
 use crate::graph::VarNames;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
+use crate::kernel::diag;
+use crate::kernel::diag::Diag;
+use crate::kernel::diag::DiagKind;
 use crate::kernel::result::Condition;
 use crate::kernel::result::ConditionKind;
 use crate::kernels::polynomial::Polynomial;
@@ -339,7 +342,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let solve_op = i.op(OpDescriptor::new("solve", Arity::Fixed(2))
         .flags(OpFlags::HEAVY)
         .cost(100)
-        .doc("`solve(eq_or_system, var_or_vars)`: symbolically solves an equation, inequality, or system for `var_or_vars`."))?;
+        .doc("`solve(eq_or_system, var_or_vars)`: symbolically solves an equation, inequality, or system for real values of `var_or_vars` (use `solve_complex` for all complex roots)."))?;
     let general_op = i.op(OpDescriptor::new("solve_general", Arity::Fixed(2))
         .flags(OpFlags::HEAVY)
         .cost(100)
@@ -1366,6 +1369,13 @@ fn rational_polynomial_roots(
             | [c, b, a] => {
                 let discriminant = b * b - BigInt::from(4) * a * c;
                 if discriminant.is_negative() {
+                    diag::report(
+                        Diag::new(
+                            DiagKind::Domain,
+                            "non-real roots were omitted because `solve` searches over the reals; use `solve_complex` for all complex roots",
+                        )
+                        .in_op("solve"),
+                    );
                     continue;
                 }
                 // (-b ± sqrt(D)) / (2a), with the square part of D pulled out.
@@ -1422,7 +1432,15 @@ fn rational_polynomial_roots(
                 let approx = Number::rat(value.abs()).to_f64().powf(1.0 / n as f64);
                 let minus_one = graph.int(-1);
                 match (n % 2 == 0, value.is_negative()) {
-                    | (true, true) => {},
+                    | (true, true) => {
+                        diag::report(
+                            Diag::new(
+                                DiagKind::Domain,
+                                "non-real roots were omitted because `solve` searches over the reals; use `solve_complex` for all complex roots",
+                            )
+                            .in_op("solve"),
+                        );
+                    },
                     | (true, false) => {
                         roots.push((-approx, product(graph, &[minus_one, root])));
                         roots.push((approx, root));
@@ -1632,28 +1650,52 @@ pub(super) fn back_substitute(
         graph.depends_on(class, last_symbol)
             && !earlier_symbols.iter().any(|&s| graph.depends_on(class, s))
     };
-    let univariate = basis.iter().copied().find(|&b| only_last(graph, b))?;
-    let mut out = Vec::new();
-    for value in solve_for(graph, univariate, last, 0)? {
-        let mut remaining = Vec::new();
-        for &b in basis {
-            if only_last(graph, b) {
-                continue;
-            }
-            let substituted = graph.substitute(b, last, value);
-            // Expand to see whether the equation has become trivial.
-            let mut gens = Gens::default();
-            let poly = from_term(graph, &mut gens, substituted, Limits::default())?;
-            if !poly.is_zero() {
-                remaining.push(to_term(graph, &gens, &poly));
-            }
-        }
-        for mut partial in back_substitute(graph, &remaining, earlier)? {
-            partial.push(value);
-            out.push(partial);
-        }
+    let mut univariates: Vec<NodeId> = basis
+        .iter()
+        .copied()
+        .filter(|&b| only_last(graph, b))
+        .collect();
+    if univariates.is_empty() {
+        return None;
     }
-    Some(out)
+    univariates.sort_by_key(|&u| {
+        let mut gens = Gens::default();
+        let var_gen = gens.index(graph, last);
+        let deg = from_term(graph, &mut gens, u, Limits::default())
+            .map_or(u32::MAX, |p| p.degree_in(var_gen));
+        (deg, graph.display(u).len())
+    });
+    let mut out = Vec::new();
+    let mut any_solved = false;
+    for univariate in univariates {
+        let Some(values) = solve_for(graph, univariate, last, 0) else {
+            continue;
+        };
+        any_solved = true;
+        for value in values {
+            let mut remaining = Vec::new();
+            for &b in basis {
+                if only_last(graph, b) {
+                    continue;
+                }
+                let substituted = graph.substitute(b, last, value);
+                // Expand to see whether the equation has become trivial.
+                let mut gens = Gens::default();
+                let poly = from_term(graph, &mut gens, substituted, Limits::default())?;
+                if !poly.is_zero() {
+                    remaining.push(to_term(graph, &gens, &poly));
+                }
+            }
+            if let Some(partials) = back_substitute(graph, &remaining, earlier) {
+                for mut partial in partials {
+                    partial.push(value);
+                    out.push(partial);
+                }
+            }
+        }
+        break;
+    }
+    any_solved.then_some(out)
 }
 
 struct Symbolic {
@@ -1705,7 +1747,21 @@ impl Kernel for Symbolic {
         // Not pinned: the solutions are ordinary terms and should be
         // simplified like any others.
         match solutions {
-            | Some(list) => Outcome::Equal(graph.node(core::LIST, &list)),
+            | Some(mut list) => {
+                if cx.env.depth == 0 {
+                    for item in &mut list {
+                        if cx.graph.op(*item) == core::LIST {
+                            let elems = cx.graph.children(*item).to_vec();
+                            let simplified: Vec<NodeId> =
+                                elems.into_iter().map(|e| cx.simplify(e)).collect();
+                            *item = cx.graph.node(core::LIST, &simplified);
+                        } else {
+                            *item = cx.simplify(*item);
+                        }
+                    }
+                }
+                Outcome::Equal(cx.graph.node(core::LIST, &list))
+            },
             | None => Outcome::Pass,
         }
     }
@@ -2483,7 +2539,7 @@ mod tests {
         // A singular system has a line of solutions, given with a free unknown.
         assert_eq!(
             run("solve(list(x + y = 1, 2*x + 2*y = 2), list(x, y))"),
-            "list(list(-(y - 1), y))"
+            "list(list(1 - y, y))"
         );
     }
 
@@ -2650,7 +2706,7 @@ mod tests {
         let run = |src: &str| simplify(&rules, src);
         assert_eq!(
             run("solve(list(x + y = 1), list(x, y))"),
-            "list(list(-(y - 1), y))"
+            "list(list(1 - y, y))"
         );
         assert_eq!(
             run("solve(list(x + y + z = 1, x - y = 0), list(x, y, z))"),
@@ -2739,5 +2795,37 @@ mod tests {
         ));
         assert_eq!(root.len(), 2);
         assert!((root[0] * root[1] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn regression_solve_issues() {
+        // #339: solve() returns solutions in canonical simplified form.
+        assert_eq!(run("solve(x + y - 3, x)"), "list(3 - y)");
+
+        // #225: solve() on a factored system returns all branches, not just one.
+        let (branched_text, _) = reduce_with(
+            &[crate::rules::poly::poly(), solve()],
+            "solve(list(x*(y + 2*x^2), 1 + 2*x^2 - 3*y^2), list(x, y))",
+            &[],
+        );
+        let mut g = Graph::new();
+        let node = g.parse(&branched_text).expect("parse");
+        assert_eq!(g.op(node), core::LIST);
+        assert_eq!(
+            g.children(node).len(),
+            4,
+            "expected all 4 real critical points, got {branched_text}"
+        );
+
+        // #204: solve() documents real-only search and emits a Domain diagnostic when non-real roots are omitted.
+        let (complex_out, diags) =
+            crate::kernel::diag::capture_all(|| run("solve(x^2 + 1 = 0, x)"));
+        assert_eq!(complex_out, "list()");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.kind == crate::kernel::diag::DiagKind::Domain && d.op == "solve"),
+            "expected Domain diagnostic for omitted complex roots, got {diags:?}"
+        );
     }
 }

@@ -99,9 +99,12 @@ pub fn physics() -> RuleSet {
 }
 
 /// `(name, value)` of the physical constants, SI units.
-const CONSTANTS: [(&str, f64); 14] = [
+const CONSTANTS: [(&str, f64); 15] = [
     ("c_0", crate::constant::SPEED_OF_LIGHT),
-    ("hbar", crate::constant::REDUCED_PLANCK_CONSTANT),
+    (
+        "hbar",
+        crate::constant::PLANCK_CONSTANT / (2.0 * std::f64::consts::PI),
+    ),
     ("h_planck", crate::constant::PLANCK_CONSTANT),
     ("k_B", crate::constant::BOLTZMANN_CONSTANT),
     ("epsilon_0", crate::constant::VACUUM_ELECTRIC_PERMITTIVITY),
@@ -114,6 +117,7 @@ const CONSTANTS: [(&str, f64); 14] = [
     ("R_gas", crate::constant::MOLAR_GAS_CONSTANT),
     ("sigma_SB", crate::constant::STEFAN_BOLTZMANN_CONSTANT),
     ("a_0", crate::constant::BOHR_RADIUS),
+    ("b_wien", 2.897_771_955e-3),
 ];
 
 /// The value of a physical constant by name.
@@ -248,6 +252,7 @@ fn constant_dimension(
         },
         | "sigma_SB" => &[("Mass", 1), ("Time", -3), ("Temperature", -4)],
         | "a_0" => &[("Length", 1)],
+        | "b_wien" => &[("Length", 1), ("Temperature", 1)],
         | _ => return DimTerm::any(),
     };
     dim_bases(ctx, factors)
@@ -676,7 +681,8 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "N_A",
         "R_gas",
         "sigma_SB",
-        "a_0"
+        "a_0",
+        "b_wien"
     )
     .into_iter()
     .zip([
@@ -694,6 +700,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "`R_gas`: molar gas constant `N_A * k_B` in J/(mol*K).",
         "`sigma_SB`: Stefan-Boltzmann constant in W/(m^2*K^4).",
         "`a_0`: Bohr radius in m.",
+        "`b_wien`: Wien's displacement constant in m*K.",
     ]) {
         let op = i.op(OpDescriptor::new(name, Arity::Fixed(0)).eval(eval).doc(doc))?;
         i.graph().ops_mut().set_attr(op, OnReals(Facts::POSITIVE));
@@ -721,7 +728,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "geodesic_acceleration",
             2,
             Request::GeodesicAcceleration,
-            "`geodesic_acceleration(metric, coords)`: geodesic equation acceleration vector `-Gamma^mu_{alpha beta} u^alpha u^beta` for `metric` and `coords`.",
+            "`geodesic_acceleration(christoffel, velocity)`: geodesic equation acceleration vector `-Gamma^mu_{alpha beta} u^alpha u^beta` for Christoffel symbols `christoffel` and velocity vector `velocity` (use `metric_geodesic_acceleration(g, vars, v)` to compute directly from a metric).",
         ),
         (
             "schwarzschild_metric",
@@ -821,6 +828,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ("R_gas", DimRule::Custom(constant_dimension_rule)),
             ("sigma_SB", DimRule::Custom(constant_dimension_rule)),
             ("a_0", DimRule::Custom(constant_dimension_rule)),
+            ("b_wien", DimRule::Custom(constant_dimension_rule)),
             // ----------------------------------------------------------
             // Kernels
             // ----------------------------------------------------------
@@ -1523,7 +1531,7 @@ const SOLID_STATE: [(&str, &str); 14] = [
         "`debye_frequency(v, n)`: Debye cutoff frequency `v (6 pi^2 n)^(1/3)` for sound speed `v` and atomic density `n`.",
     ),
     (
-        "einstein_heat_capacity(N, TE, T) := 3 * N * k_B * (TE / T)^2 * exp(TE / T) / (exp(TE / T) - 1)^2",
+        "einstein_heat_capacity(N, TE, T) := 3 * N * k_B * (TE / T)^2 * exp(-TE / T) / (1 - exp(-TE / T))^2",
         "`einstein_heat_capacity(N, TE, T)`: Einstein model heat capacity at temperature `T` with Einstein temperature `TE`.",
     ),
     (
@@ -1622,7 +1630,7 @@ const THERMODYNAMICS: [(&str, &str); 21] = [
         "`stefan_boltzmann_law(T)`: blackbody total emissive power `sigma_SB T^4`.",
     ),
     (
-        "wien_peak_wavelength(T) := 2.897771955e-3 / T",
+        "wien_peak_wavelength(T) := b_wien / T",
         "`wien_peak_wavelength(T)`: Wien's displacement peak wavelength `b / T` in meters.",
     ),
     (
@@ -2278,11 +2286,15 @@ mod tests {
     ) {
         let (left, right) = (run(a), run(b));
         if left != right {
-            assert_eq!(
-                run(&format!("({left}) - ({right})")),
-                "0",
-                "{a} = {left} != {b} = {right}"
-            );
+            let diff = run(&format!("({left}) - ({right})"));
+            let is_zero = diff == "0"
+                || (diff.starts_with("list(")
+                    && diff
+                        .replace("list(", "")
+                        .replace([')', ',', ' '], "")
+                        .chars()
+                        .all(|c| c == '0'));
+            assert!(is_zero, "{a} = {left} != {b} = {right} (diff = {diff})");
         }
     }
 
@@ -2295,7 +2307,9 @@ mod tests {
         assert_eq!(run("mass_energy_equivalence(m)"), "m*c_0^2");
         let e = value("mass_energy_equivalence(1)");
         assert!((e - 299_792_458.0_f64.powi(2)).abs() / e < 1e-12);
-        assert!((eval(&[physics()], "hbar * 2 * pi / h_planck", &[]) - 1.0).abs() < 1e-9);
+        assert!((eval(&[physics()], "hbar * 2 * pi / h_planck", &[]) - 1.0).abs() < 1e-15);
+        assert_eq!(value("einstein_heat_capacity(1, 300, 0.1)"), 0.0);
+        assert_eq!(value("einstein_heat_capacity(1, 300, 0.3)"), 0.0);
     }
 
     #[test]

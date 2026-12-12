@@ -1634,8 +1634,10 @@ mod tests {
         let d = run("det(exp_map(list(list(a, b), list(c, -a))))");
         let v = eval(&[lie()], &d, &[("a", 0.3), ("b", 0.2), ("c", -0.4)]);
         assert!((v - 1.0).abs() < 1e-12, "{d}");
-        // not closed-form: left unreduced
-        assert!(!reduce_with(&[lie()], "exp_map(list(list(0, 1, 0, 0), list(0, 0, 1, 0), list(0, 0, 0, 1), list(1, 0, 0, 0)))", &[]).1);
+        // 4x4 cyclic shift (lambda^4 - 1 = 0) reduces in closed form
+        assert!(reduce_with(&[lie()], "exp_map(list(list(0, 1, 0, 0), list(0, 0, 1, 0), list(0, 0, 0, 1), list(1, 0, 0, 0)))", &[]).1);
+        // not closed-form (unsolvable quintic companion matrix lambda^5 - lambda - 1 = 0): left unreduced
+        assert!(!reduce_with(&[lie()], "exp_map(list(list(0, 0, 0, 0, 1), list(1, 0, 0, 0, 1), list(0, 1, 0, 0, 0), list(0, 0, 1, 0, 0), list(0, 0, 0, 1, 0)))", &[]).1);
     }
 
     #[test]

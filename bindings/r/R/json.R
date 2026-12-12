@@ -227,7 +227,39 @@ json_encode <- function(value, auto_unbox = TRUE) {
     if (any(unicode)) {
         code <- strtoi(substring(escape[unicode], 2L), 16L)
         if (any(code == 0L)) stop("U+0000 is not representable in an R string")
-        replacement[unicode] <- intToUtf8(code, multiple = TRUE)
+        unicode_idx <- which(unicode)
+        is_surrogate <- code >= 0xD800L & code <= 0xDFFFL
+        if (any(is_surrogate)) {
+            handled <- logical(length(unicode_idx))
+            for (k in seq_along(unicode_idx)) {
+                if (handled[[k]]) next
+                c1 <- code[[k]]
+                if (c1 >= 0xD800L && c1 <= 0xDBFFL) {
+                    if (k < length(unicode_idx)) {
+                        i1 <- unicode_idx[[k]]
+                        i2 <- unicode_idx[[k + 1L]]
+                        c2 <- code[[k + 1L]]
+                        if (i2 == i1 + 1L && start[[i2]] == end[[i1]] + 1L &&
+                                c2 >= 0xDC00L && c2 <= 0xDFFFL) {
+                            combined <- 0x10000L + (c1 - 0xD800L) * 0x400L + (c2 - 0xDC00L)
+                            replacement[[i1]] <- intToUtf8(combined)
+                            replacement[[i2]] <- ""
+                            handled[[k]] <- TRUE
+                            handled[[k + 1L]] <- TRUE
+                            next
+                        }
+                    }
+                    stop("lone UTF-16 surrogate in JSON string")
+                } else if (c1 >= 0xDC00L && c1 <= 0xDFFFL) {
+                    stop("lone UTF-16 surrogate in JSON string")
+                } else {
+                    replacement[[unicode_idx[[k]]]] <- intToUtf8(c1)
+                    handled[[k]] <- TRUE
+                }
+            }
+        } else {
+            replacement[unicode] <- intToUtf8(code, multiple = TRUE)
+        }
     }
 
     before <- substring(token, c(1L, end[-length(end)] + 1L), start - 1L)
@@ -293,7 +325,7 @@ json_encode <- function(value, auto_unbox = TRUE) {
     }
     if (is.list(value)) {
         names <- names(value)
-        if (!is.null(names) && any(nzchar(names))) {
+        if (!is.null(names)) {
             fields <- vapply(seq_along(value), function(index) {
                 paste0(.json_quote(names[[index]]), ":", .json_write(value[[index]], auto_unbox))
             }, character(1))
@@ -330,5 +362,13 @@ json_encode <- function(value, auto_unbox = TRUE) {
     text <- gsub("\t", "\\t", text, fixed = TRUE)
     text <- gsub("\b", "\\b", text, fixed = TRUE)
     text <- gsub("\f", "\\f", text, fixed = TRUE)
+    if (any(grepl("[\\x01-\\x1f]", text, perl = TRUE))) {
+        for (code in c(1L:7L, 11L, 14L:31L)) {
+            ch <- intToUtf8(code)
+            if (any(grepl(ch, text, fixed = TRUE))) {
+                text <- gsub(ch, sprintf("\\u%04x", code), text, fixed = TRUE)
+            }
+        }
+    }
     paste0("\"", text, "\"")
 }

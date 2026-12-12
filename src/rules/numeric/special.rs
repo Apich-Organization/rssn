@@ -33,8 +33,6 @@ use crate::kernels::special_ext;
 
 /// Largest real or imaginary part of an argument.
 const MAX_PART: f64 = 1.0e6;
-/// Largest modulus the Bessel functions accept.
-const MAX_BESSEL: f64 = 1.0e3;
 /// Largest order magnitude of a Bessel function.
 const MAX_ORDER: f64 = 100.0;
 
@@ -79,15 +77,26 @@ fn digamma_complex(a: &[Data]) -> Option<Data> {
 fn lambert_w_complex(a: &[Data]) -> Option<Data> {
     let z = point(a, 0)?;
     let k = scalar(a, 2)?;
-    (k.fract() == 0.0 && k.abs() <= 50.0).then_some(())?;
+    require(
+        k.fract() == 0.0 && k.abs() <= 50.0,
+        Some(2),
+        DiagKind::Domain,
+        format_args!("Lambert W branch k must be an integer with |k| <= 50"),
+    )?;
     pair(special_complex::lambert_w_complex(z, k as i32))
 }
 
 /// Order and argument of a Bessel function.
 fn bessel_arguments(a: &[Data]) -> Option<(f64, Complex64)> {
     let nu = scalar(a, 0)?;
+    require(
+        nu.abs() <= MAX_ORDER,
+        Some(0),
+        DiagKind::Domain,
+        format_args!("Bessel order magnitude must not exceed {MAX_ORDER}"),
+    )?;
     let z = point(a, 1)?;
-    (nu.abs() <= MAX_ORDER && z.norm() <= MAX_BESSEL).then_some((nu, z))
+    Some((nu, z))
 }
 
 fn bessel_j_complex(a: &[Data]) -> Option<Data> {
@@ -105,7 +114,14 @@ fn bessel_i_complex(a: &[Data]) -> Option<Data> {
 const MAX_ERF: f64 = 1.0e3;
 
 fn erf_argument(a: &[Data]) -> Option<Complex64> {
-    point(a, 0).filter(|z| z.norm() <= MAX_ERF)
+    let z = point(a, 0)?;
+    require(
+        z.norm() <= MAX_ERF,
+        Some(0),
+        DiagKind::Domain,
+        format_args!("complex error/Fresnel argument modulus must not exceed {MAX_ERF:e}"),
+    )?;
+    Some(z)
 }
 
 fn erf_complex(a: &[Data]) -> Option<Data> {
@@ -130,9 +146,12 @@ fn rgamma_complex(a: &[Data]) -> Option<Data> {
 
 fn polygamma_complex(a: &[Data]) -> Option<Data> {
     let n = scalar(a, 0)?;
-    if n < 0.0 || n.fract() != 0.0 || n > 20.0 {
-        return None;
-    }
+    require(
+        (0.0..=20.0).contains(&n) && n.fract() == 0.0,
+        Some(0),
+        DiagKind::Domain,
+        format_args!("polygamma order must be an integer in [0, 20]"),
+    )?;
     pair(ext::polygamma_complex(n as u32, point(a, 1)?))
 }
 
@@ -811,4 +830,38 @@ reviewed_entries! {
         "modular_lambda_complex", "ss", modular_lambda_complex_op, special_complex_ext::elliptic_modular::modular_lambda_complex,
         "`modular_lambda_complex(re, im)`: `list(re, im)` of `lambda(tau)`."
     ),
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::ComputeError;
+    use crate::api::Config;
+    use crate::api::Session;
+
+    #[test]
+    fn bessel_j_complex_evaluates_beyond_1000_and_reports_order_domain_error() {
+        let s = Session::new();
+        let cfg = Config::new().numeric(1e-25);
+        let term = s.parse("bessel_j_complex(0, 2000, 0)").unwrap();
+        let ans = s.compute(term, &cfg).unwrap();
+        assert!(
+            ans.reduced,
+            "expected bessel_j_complex(0, 2000, 0) to reduce"
+        );
+        let real_term = s.parse("besselj(0, 2000)").unwrap();
+        let real_ans = s.compute(real_term, &cfg).unwrap();
+        let expected = real_ans.value.unwrap();
+        let (_shape, vals) = ans.term.as_tensor().unwrap();
+        assert!(
+            (vals[0] - expected).abs() < 1e-12 && vals[1].abs() < 1e-12,
+            "got {vals:?}, expected [{expected}, 0]"
+        );
+
+        let bad = s.parse("bessel_j_complex(200, 1, 0)").unwrap();
+        let err = s.compute(bad, &cfg).unwrap_err();
+        assert!(
+            matches!(err, ComputeError::Domain(_)),
+            "expected Domain error for |nu| > 100, got {err:?}"
+        );
+    }
 }

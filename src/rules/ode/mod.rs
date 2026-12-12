@@ -163,7 +163,7 @@
 //! | `ode_frobenius(eq, y(x), x0, n)` | `list(y(x) = C1 y1 + C2 y2, exponents, recurrence)` for a homogeneous linear second-order equation at rational `x0` or `oo`, with order `n` up to 60. The exponent list contains indicial roots at ordinary and regular singular points and formal exponent pairs at irregular points. The recurrence is an equation when available and an empty list otherwise. |
 //! | `ode_asymptotic(eq, y(x), x0, n, x1, k)` | `list(re, im, error)` for the `k`-th Newton-polygon formal solution at `x1` (`x0` rational or `oo`, `k` starts at zero). The error estimate is the magnitude of the first omitted term, or the final supplied term if all are used, scaled by the solution's prefactor. |
 //! | `ode_borel(eq, y(x), x0, n, x1, k)` | `list(re, im, error, stokes)`: the same formal solution summed by Borel–Padé resummation (Padé approximant of the Borel transform, Laplace integral along the ray of `x1`; when a Borel singularity lies near the ray, the median of the two lateral sums, `stokes = 1`) |
-//! | `ode_series(eq, y(x), x0, n)` | the power-series solution about `x0` to order `n` |
+//! | `ode_series(eq, y(x), x0, n)` | the power-series solution about `x0` to order `n` (up to 60) |
 //! | `rsolve_z(eq, y(n), conditions?)` | a linear recurrence solved by the z transform |
 //! | `ode_classify(eq, y(x))` | the list of classes the equation belongs to |
 //! | `ode_symmetries(eq, y(x))` | Lie point symmetries `list(ξ, η)` (polynomial ansatz) |
@@ -254,7 +254,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let series = i.op(OpDescriptor::new("ode_series", Arity::Fixed(4))
         .flags(OpFlags::HEAVY)
         .cost(100)
-        .doc("`ode_series(ode, y, x0, order)`: computes a power-series solution `y(x) = ...` of `ode` about `x0` up to `order`."))?;
+        .doc("`ode_series(ode, y, x0, order)`: computes a power-series solution `y(x) = ...` of `ode` about `x0` up to `order` (up to 60)."))?;
     // `ode_series` returns the equation `y(x) = series`.
     i.dim(series, DimRule::NonMetric);
     let rsolve = i.op(OpDescriptor::new("rsolve_z", Arity::Variadic)
@@ -872,21 +872,29 @@ fn implicit(
     let y = *problem.stand.first()?;
     let relation = cx.simplify(relation);
     if let Some(solutions) = solve_for(cx.graph, relation, y, 0) {
-        // The first branch that really solves the equation (a branch of a
-        // multivalued inverse may only hold on part of the domain).
+        // Collect every branch that really solves the equation (a branch of a
+        // multivalued inverse may only hold on part of the domain, and a
+        // square-root solution has both `+` and `-` branches).
         let lambert: Vec<OpId> = ["lambertw", "lambertw_m1"]
             .iter()
             .filter_map(|n| cx.graph.ops().lookup(n))
             .collect();
+        let mut branches = Vec::new();
         for solution in solutions {
             // A Lambert-W branch says less than the relation itself.
             if lambert.iter().any(|&op| occurs_op(cx.graph, solution, op)) {
                 continue;
             }
             let answer = explicit(cx, problem, solution);
-            if verified(cx, problem, answer) {
-                return Some(answer);
+            if verified(cx, problem, answer) && !branches.contains(&answer) {
+                branches.push(answer);
             }
+        }
+        if branches.len() == 1 {
+            return Some(branches[0]);
+        }
+        if branches.len() > 1 {
+            return Some(cx.graph.node(core::LIST, &branches));
         }
     }
     let in_function = cx.graph.substitute(relation, y, problem.y_of_x);
@@ -1383,7 +1391,11 @@ fn linear_higher_order(
         *coefficients.get_mut(k)? = linear;
         rest = constant;
     }
-    if problem.stand.iter().any(|&s| occurs(cx.graph, rest, s)) {
+    if problem
+        .stand
+        .iter()
+        .any(|&s| occurs(cx.graph, rest, s) || coefficients.iter().any(|&c| occurs(cx.graph, c, s)))
+    {
         return None;
     }
     let forcing = neg(cx.graph, rest);
@@ -1480,9 +1492,41 @@ fn symbolic_constant_basis(
                 return None;
             }
             let half = cx.graph.num(Number::fraction(1, 2)?);
-            let root = cx.graph.node(core::POW, &[discriminant, half]);
             let minus_b = neg(cx.graph, b);
             let two_a = mul(cx.graph, &[two, a]);
+            let neg_disc_raw = neg(cx.graph, discriminant);
+            let neg_disc = cx.simplify(neg_disc_raw);
+            if cx
+                .graph
+                .facts(discriminant)
+                .has(crate::graph::Facts::NEGATIVE)
+                || cx.graph.facts(neg_disc).has(crate::graph::Facts::POSITIVE)
+            {
+                if let (Some(cos_op), Some(sin_op)) =
+                    (cx.graph.ops().lookup("cos"), cx.graph.ops().lookup("sin"))
+                {
+                    let beta_num = cx.graph.node(core::POW, &[neg_disc, half]);
+                    let alpha_raw = div(cx.graph, minus_b, two_a);
+                    let alpha = cx.simplify(alpha_raw);
+                    let beta_raw = div(cx.graph, beta_num, two_a);
+                    let beta = cx.simplify(beta_raw);
+                    let bx = mul(cx.graph, &[beta, x]);
+                    let env = if cx.is_zero(alpha) {
+                        None
+                    } else {
+                        let ax = mul(cx.graph, &[alpha, x]);
+                        Some(cx.graph.node(exp, &[ax]))
+                    };
+                    let cos_bx = cx.graph.node(cos_op, &[bx]);
+                    let sin_bx = cx.graph.node(sin_op, &[bx]);
+                    let (b1, b2) = match env {
+                        | Some(e) => (mul(cx.graph, &[e, cos_bx]), mul(cx.graph, &[e, sin_bx])),
+                        | None => (cos_bx, sin_bx),
+                    };
+                    return Some(vec![cx.simplify(b1), cx.simplify(b2)]);
+                }
+            }
+            let root = cx.graph.node(core::POW, &[discriminant, half]);
             let mut out = Vec::new();
             for sign in [-1, 1] {
                 let s = cx.graph.int(sign);
@@ -1657,10 +1701,13 @@ fn variation_core(
             let wronskian = sub(cx.graph, first, second);
             let wronskian = expanded(cx, wronskian);
             // y_p = -y1 ∫ y2 r / W + y2 ∫ y1 r / W
-            let inverse = inv(cx.graph, wronskian);
-            let u1 = mul(cx.graph, &[y2, normalised, inverse]);
+            // Simplify r / W once so the Wronskian's symbolic reciprocal is not
+            // re-expanded and re-cancelled across every integrand on the same graph.
+            let factor = div(cx.graph, normalised, wronskian);
+            let factor = cx.simplify(factor);
+            let u1 = mul(cx.graph, &[y2, factor]);
             let u1 = cx.simplify(u1);
-            let u2 = mul(cx.graph, &[y1, normalised, inverse]);
+            let u2 = mul(cx.graph, &[y1, factor]);
             let u2 = cx.simplify(u2);
             let (i1, i2) = (
                 integral_of(cx, u1, x, inert)?,
@@ -1692,7 +1739,8 @@ fn variation_core(
             if cx.is_zero(wronskian) {
                 return None;
             }
-            let inverse = inv(cx.graph, wronskian);
+            let factor = div(cx.graph, normalised, wronskian);
+            let factor = cx.simplify(factor);
             let mut terms = Vec::with_capacity(n);
             for (i, &yi) in basis.iter().enumerate() {
                 let minor: Vec<Vec<NodeId>> = rows[..n - 1]
@@ -1711,7 +1759,7 @@ fn variation_core(
                 } else {
                     -1
                 });
-                let ui = mul(cx.graph, &[sign, cofactor, normalised, inverse]);
+                let ui = mul(cx.graph, &[sign, cofactor, factor]);
                 let ui = cx.simplify(ui);
                 let ui = crate::rules::poly::expand_form(cx.graph, ui).unwrap_or(ui);
                 let ui = cx.simplify(ui);
@@ -1774,9 +1822,30 @@ fn verified(
     problem: &Problem,
     answer: NodeId,
 ) -> bool {
+    verified_with_trust(cx, problem, answer, problem.trusted)
+}
+
+fn verified_with_trust(
+    cx: &mut Cx<'_>,
+    problem: &Problem,
+    answer: NodeId,
+    trust_family: bool,
+) -> bool {
     let graph = &mut *cx.graph;
-    if problem.trusted {
-        return true;
+    if graph.op(answer) == core::LIST {
+        let items = graph.children(answer).to_vec();
+        let all_explicit = !items.is_empty()
+            && items.iter().all(|&item| {
+                graph.op(item) == core::EQ
+                    && matches!(*graph.children(item), [lhs, _] if lhs == problem.y_of_x)
+            });
+        return if all_explicit {
+            items
+                .into_iter()
+                .all(|item| verified_with_trust(cx, problem, item, trust_family))
+        } else {
+            true
+        };
     }
     let &[lhs, solution] = graph.children(answer) else {
         return true;
@@ -1785,22 +1854,34 @@ fn verified(
         // An implicit relation: not checked here.
         return true;
     }
+    if problem.stand.iter().any(|&s| occurs(graph, solution, s)) {
+        return false;
+    }
+    if trust_family {
+        return true;
+    }
     // Derivatives of the solution, then the equation with everything
-    // substituted.
-    let mut residual = problem.expr;
+    // substituted (highest-order derivatives first so substituting `y(x)`
+    // does not rewrite `diff(y(x), x)` before `diff(y(x), x)` is replaced).
+    let mut derivs = Vec::with_capacity(problem.stand.len());
     let mut current = solution;
-    for (k, &stand) in problem.stand.iter().enumerate() {
+    for k in 0..problem.stand.len() {
         if k > 0 {
             let Some(next) = derivative(graph, current, problem.x) else {
                 return true;
             };
             current = next;
         }
-        residual = graph.substitute(residual, stand, current);
+        derivs.push(current);
+    }
+    let mut residual = problem.expr;
+    for (&stand, &deriv) in problem.stand.iter().zip(&derivs).rev() {
+        residual = graph.substitute(residual, stand, deriv);
     }
     let symbols: Vec<SymbolId> = graph.free_symbols(graph.find(residual)).to_vec();
-    for point in [0.41, 0.83, 1.37] {
+    for point in [0.05, 0.41, 0.83, 1.37] {
         let mut env = Env::numeric(0.0);
+        let mut cmap = std::collections::HashMap::with_capacity(symbols.len());
         for &symbol in &symbols {
             let value = if symbol == problem.x_symbol {
                 point
@@ -1808,12 +1889,130 @@ fn verified(
                 0.6 + 0.17 * f64::from(symbol.raw() % 5)
             };
             env.bind(symbol, value);
+            cmap.insert(symbol, num_complex::Complex64::new(value, 0.0));
         }
-        if let Some(value) = graph.eval(residual, &env) {
-            // Points where the residual cannot be evaluated say nothing.
-            if value.is_finite() && value.abs() > 1e-6 {
+        if let Some(value) = graph.eval(residual, &env)
+            && value.is_finite()
+        {
+            if value.abs() > 1e-6 {
                 return false;
             }
+        } else if let Some(value) = graph.eval_complex(residual, &cmap)
+            && value.is_finite()
+            && value.norm() > 1e-6
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn particular_is_valid(
+    cx: &mut Cx<'_>,
+    problem: &Problem,
+    result: NodeId,
+    equations: &[NodeId],
+    constants: &[NodeId],
+    values: &[NodeId],
+) -> bool {
+    let answer = explicit(cx, problem, result);
+    if !verified_with_trust(cx, problem, answer, false) {
+        return false;
+    }
+    let &[_, simplified_result] = cx.graph.children(answer) else {
+        return false;
+    };
+    let has_integral = cx
+        .graph
+        .ops()
+        .lookup("integral")
+        .is_some_and(|op| occurs_op(cx.graph, simplified_result, op));
+    if !has_integral {
+        let free = cx
+            .graph
+            .free_symbols(cx.graph.find(simplified_result))
+            .to_vec();
+        if free.iter().all(|&s| s == problem.x_symbol) {
+            let any_finite = [0.41, 0.83, 1.37].into_iter().any(|point| {
+                let mut cmap = std::collections::HashMap::new();
+                cmap.insert(problem.x_symbol, num_complex::Complex64::new(point, 0.0));
+                cx.graph
+                    .eval_complex(simplified_result, &cmap)
+                    .is_some_and(|z| z.is_finite())
+            });
+            if !any_finite {
+                return false;
+            }
+        }
+    }
+    for &eq in equations {
+        let mut sub_eq = eq;
+        for (&constant, &value) in constants.iter().zip(values) {
+            sub_eq = cx.graph.substitute(sub_eq, constant, value);
+        }
+        let sub_eq = cx.simplify(sub_eq);
+        if cx.is_zero(sub_eq) {
+            continue;
+        }
+        let syms = cx.graph.free_symbols(cx.graph.find(sub_eq)).to_vec();
+        if syms.is_empty() {
+            let ok = cx
+                .graph
+                .eval_complex(sub_eq, &std::collections::HashMap::new())
+                .is_some_and(|z| z.is_finite() && z.norm() <= 1e-6);
+            if !ok {
+                return false;
+            }
+        } else {
+            for point in [0.6, 1.1] {
+                let mut cmap = std::collections::HashMap::with_capacity(syms.len());
+                for &s in &syms {
+                    let v = if s == problem.x_symbol {
+                        point
+                    } else {
+                        0.6 + 0.17 * f64::from(s.raw() % 5)
+                    };
+                    cmap.insert(s, num_complex::Complex64::new(v, 0.0));
+                }
+                if let Some(z) = cx.graph.eval_complex(sub_eq, &cmap)
+                    && z.is_finite()
+                    && z.norm() > 1e-6
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Checks that `expr` evaluates to a finite complex value for generic non-zero
+/// assignments to any remaining free symbols (integration constants / parameters),
+/// rejecting initial/boundary conditions at singular points such as `C1/0` or `ln(0)`.
+fn is_finite_at_generic_constants(
+    graph: &Graph,
+    expr: NodeId,
+) -> bool {
+    let syms = graph.free_symbols(graph.find(expr)).to_vec();
+    for offset in [0.73_f64, -0.89_f64] {
+        let mut cmap = std::collections::HashMap::with_capacity(syms.len());
+        for (idx, &s) in syms.iter().enumerate() {
+            let step = f64::from(u32::try_from(idx % 7).unwrap_or(0));
+            let v = if offset >= 0.0 {
+                offset + 0.19 * step
+            } else {
+                offset - 0.17 * step
+            };
+            cmap.insert(s, num_complex::Complex64::new(v, 0.0));
+        }
+        if graph
+            .eval_complex(expr, &cmap)
+            .is_some_and(|z| !z.is_finite())
+        {
+            return false;
+        }
+        if syms.is_empty() {
+            break;
         }
     }
     true
@@ -1829,6 +2028,28 @@ fn apply_conditions(
     answer: NodeId,
     conditions: NodeId,
 ) -> Option<NodeId> {
+    if cx.graph.op(answer) == core::LIST {
+        let branches = cx.graph.children(answer).to_vec();
+        let mut valid = Vec::new();
+        for branch in branches {
+            if let Some(applied) = apply_conditions(cx, problem, branch, conditions) {
+                if cx.graph.op(applied) == core::LIST {
+                    for item in cx.graph.children(applied).to_vec() {
+                        if !valid.contains(&item) {
+                            valid.push(item);
+                        }
+                    }
+                } else if !valid.contains(&applied) {
+                    valid.push(applied);
+                }
+            }
+        }
+        return match valid.len() {
+            | 0 => None,
+            | 1 => Some(valid[0]),
+            | _ => Some(cx.graph.node(core::LIST, &valid)),
+        };
+    }
     let graph = &mut *cx.graph;
     let &[lhs, solution] = graph.children(answer) else {
         return None;
@@ -1839,6 +2060,7 @@ fn apply_conditions(
     let function = *graph.children(problem.y_of_x).first()?;
     let diff = graph.ops().lookup("diff")?;
     let mut equations = Vec::new();
+    let mut at_points = Vec::new();
     let mut last_point = None;
     for condition in graph.children(conditions).to_vec() {
         let &[target, value] = graph.children(condition) else {
@@ -1869,6 +2091,7 @@ fn apply_conditions(
             expression = derivative(graph, expression, problem.x)?;
         }
         let at_point = graph.substitute(expression, problem.x, point);
+        at_points.push(at_point);
         equations.push(sub(graph, at_point, value));
     }
     let constants: Vec<NodeId> = (1..=problem.constants)
@@ -1877,23 +2100,171 @@ fn apply_conditions(
     if equations.len() != constants.len() {
         return None;
     }
-    let simplified: Vec<NodeId> = equations.into_iter().map(|e| cx.simplify(e)).collect();
-    let values = match solve_linear(cx.graph, &simplified, &constants) {
-        | Some(values) => values,
-        | None => {
-            // One constant entering non-linearly.
-            let (&equation, &constant) = (simplified.first()?, constants.first()?);
-            if constants.len() != 1 {
+    for at_point in at_points {
+        let simplified_at = cx.simplify(at_point);
+        if !is_finite_at_generic_constants(cx.graph, simplified_at) {
+            return None;
+        }
+    }
+    let simplified: Vec<NodeId> = equations.iter().map(|&e| cx.simplify(e)).collect();
+    if let Some(values) = solve_linear(cx.graph, &simplified, &constants) {
+        let mut result = solution;
+        for (&constant, &value) in constants.iter().zip(&values) {
+            result = cx.graph.substitute(result, constant, value);
+        }
+        if !particular_is_valid(cx, problem, result, &simplified, &constants, &values) {
+            return None;
+        }
+        return Some(explicit(cx, problem, result));
+    }
+    // One constant entering non-linearly: try every root and keep only those
+    // that satisfy both the ODE and the initial/boundary conditions.
+    if constants.len() != 1 {
+        return None;
+    }
+    let (&equation, &constant) = (simplified.first()?, constants.first()?);
+    let roots = solve_for(cx.graph, equation, constant, 0)?;
+    let mut valid = Vec::new();
+    for val in roots {
+        let result = cx.graph.substitute(solution, constant, val);
+        if particular_is_valid(cx, problem, result, &simplified, &[constant], &[val]) {
+            let candidate = explicit(cx, problem, result);
+            if !valid.contains(&candidate) {
+                valid.push(candidate);
+            }
+        }
+    }
+    match valid.len() {
+        | 0 => None,
+        | 1 => Some(valid[0]),
+        | _ => Some(cx.graph.node(core::LIST, &valid)),
+    }
+}
+
+fn apply_system_conditions(
+    cx: &mut Cx<'_>,
+    unknown: NodeId,
+    answer: NodeId,
+    conditions: NodeId,
+) -> Option<NodeId> {
+    if cx.graph.op(unknown) != core::LIST
+        || cx.graph.op(answer) != core::LIST
+        || cx.graph.op(conditions) != core::LIST
+    {
+        return None;
+    }
+    let unknowns = cx.graph.children(unknown).to_vec();
+    let answers = cx.graph.children(answer).to_vec();
+    if unknowns.is_empty() || unknowns.len() != answers.len() {
+        return None;
+    }
+    let first_u = *unknowns.first()?;
+    if cx.graph.op(first_u) != core::APPLY {
+        return None;
+    }
+    let x = *cx.graph.children(first_u).get(1)?;
+    let mut comp_funcs = Vec::with_capacity(unknowns.len());
+    let mut comp_rhss = Vec::with_capacity(answers.len());
+    for (&u, &ans) in unknowns.iter().zip(&answers) {
+        if cx.graph.op(u) != core::APPLY || cx.graph.children(u).get(1).copied() != Some(x) {
+            return None;
+        }
+        let &[lhs, rhs] = cx.graph.children(ans) else {
+            return None;
+        };
+        if cx.graph.op(ans) != core::EQ || lhs != u {
+            return None;
+        }
+        comp_funcs.push(*cx.graph.children(u).first()?);
+        comp_rhss.push(rhs);
+    }
+    let diff = cx.graph.ops().lookup("diff")?;
+    let mut equations = Vec::new();
+    let mut at_points = Vec::new();
+    let mut last_point = None;
+    for condition in cx.graph.children(conditions).to_vec() {
+        let &[target, value] = cx.graph.children(condition) else {
+            return None;
+        };
+        if cx.graph.op(condition) != core::EQ {
+            return None;
+        }
+        let (comp_idx, order, point) = match *cx.graph.children(target) {
+            | [f, a] if cx.graph.op(target) == core::APPLY => {
+                let idx = comp_funcs.iter().position(|&cf| cf == f)?;
+                (idx, 0, a)
+            },
+            | _ => {
+                let mut order = 0;
+                let mut inner = target;
+                while cx.graph.op(inner) == diff {
+                    inner = *cx.graph.children(inner).first()?;
+                    order += 1;
+                }
+                if order == 0 {
+                    return None;
+                }
+                let idx = unknowns.iter().position(|&u| u == inner)?;
+                (idx, order, last_point?)
+            },
+        };
+        last_point = Some(point);
+        let mut expr = comp_rhss[comp_idx];
+        for _ in 0..order {
+            expr = derivative(cx.graph, expr, x)?;
+        }
+        let at_point = cx.graph.substitute(expr, x, point);
+        at_points.push(at_point);
+        equations.push(sub(cx.graph, at_point, value));
+    }
+    let mut constants = Vec::new();
+    for k in 1..=equations.len().max(unknowns.len() * 4) {
+        let c = cx.graph.sym(&format!("C{k}"));
+        if comp_rhss.iter().any(|&r| occurs(cx.graph, r, c)) {
+            constants.push(c);
+        } else if constants.len() >= equations.len() {
+            break;
+        }
+    }
+    if equations.len() != constants.len() || constants.is_empty() {
+        return None;
+    }
+    for at_point in at_points {
+        let simplified_at = cx.simplify(at_point);
+        if !is_finite_at_generic_constants(cx.graph, simplified_at) {
+            return None;
+        }
+    }
+    let simplified: Vec<NodeId> = equations.iter().map(|&e| cx.simplify(e)).collect();
+    let values = solve_linear(cx.graph, &simplified, &constants)?;
+    for &eq in &simplified {
+        let mut sub_eq = eq;
+        for (&c, &v) in constants.iter().zip(&values) {
+            sub_eq = cx.graph.substitute(sub_eq, c, v);
+        }
+        let sub_eq = cx.simplify(sub_eq);
+        if !cx.is_zero(sub_eq) {
+            let syms = cx.graph.free_symbols(cx.graph.find(sub_eq)).to_vec();
+            if syms.is_empty()
+                && !cx
+                    .graph
+                    .eval_complex(sub_eq, &std::collections::HashMap::new())
+                    .is_some_and(|z| z.is_finite() && z.norm() <= 1e-6)
+            {
                 return None;
             }
-            vec![*solve_for(cx.graph, equation, constant, 0)?.first()?]
-        },
-    };
-    let mut result = solution;
-    for (&constant, &value) in constants.iter().zip(&values) {
-        result = cx.graph.substitute(result, constant, value);
+        }
     }
-    Some(explicit(cx, problem, result))
+    let mut new_answers = Vec::with_capacity(answers.len());
+    for (&u, &rhs) in unknowns.iter().zip(&comp_rhss) {
+        let mut new_rhs = rhs;
+        for (&c, &v) in constants.iter().zip(&values) {
+            new_rhs = cx.graph.substitute(new_rhs, c, v);
+        }
+        let new_rhs = cx.simplify(new_rhs);
+        new_answers.push(cx.graph.node(core::EQ, &[u, new_rhs]));
+    }
+    Some(cx.graph.node(core::LIST, &new_answers))
 }
 
 /// The coefficients of `expr` as a polynomial in the symbol `v` (free of
@@ -2111,9 +2482,18 @@ impl Kernel for Dsolve {
             | _ => return Outcome::Pass,
         };
         if cx.graph.op(unknown) == core::LIST {
-            return systems::solve_system(cx, equation, unknown)
+            let Some(answer) = systems::solve_system(cx, equation, unknown)
                 .or_else(|| nonlinear::solve(cx, equation, unknown, 0))
-                .map_or(Outcome::Pass, Outcome::Pinned);
+            else {
+                return Outcome::Pass;
+            };
+            return match conditions {
+                | None => Outcome::Pinned(answer),
+                | Some(conditions) => {
+                    apply_system_conditions(cx, unknown, answer, conditions)
+                        .map_or(Outcome::Pass, Outcome::Pinned)
+                },
+            };
         }
         let Some((problem, answer)) = solve_equation(cx, equation, unknown, 0) else {
             // Discontinuous forcing: the Laplace transform.
@@ -2544,9 +2924,46 @@ mod tests {
     ) -> String {
         let (answer, reduced) = reduce_with(&[ode()], &format!("dsolve({equation}, y(x))"), &[]);
         assert!(reduced, "{equation} was not solved: {answer}");
-        let solution = answer
-            .strip_prefix("y(x) = ")
-            .unwrap_or_else(|| panic!("implicit answer: {answer}"));
+        let branches: Vec<&str> = if let Some(inner) = answer
+            .strip_prefix("list(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            inner
+                .split(", y(x) = ")
+                .enumerate()
+                .map(|(i, part)| {
+                    if i == 0 {
+                        part.strip_prefix("y(x) = ")
+                            .unwrap_or_else(|| panic!("implicit answer: {answer}"))
+                    } else {
+                        part
+                    }
+                })
+                .collect()
+        } else {
+            vec![
+                answer
+                    .strip_prefix("y(x) = ")
+                    .unwrap_or_else(|| panic!("implicit answer: {answer}")),
+            ]
+        };
+        let mut total_checked = 0_usize;
+        for solution in branches {
+            total_checked += check_branch(equation, order, solution, &answer);
+        }
+        assert!(
+            total_checked > 0,
+            "{equation}: {answer} could not be evaluated anywhere"
+        );
+        answer
+    }
+
+    fn check_branch(
+        equation: &str,
+        order: usize,
+        solution: &str,
+        _answer: &str,
+    ) -> usize {
         let constants = [("C1", 0.8), ("C2", -0.6), ("C3", 0.4)];
         let y = |x: f64| {
             let mut bindings = vec![("x", x)];
@@ -2589,11 +3006,7 @@ mod tests {
                 "{equation}: y = {solution} leaves residual {residual} at {at}"
             );
         }
-        assert!(
-            checked > 0,
-            "{equation}: y = {solution} could not be evaluated anywhere"
-        );
-        answer
+        checked
     }
 
     #[test]
@@ -2885,6 +3298,60 @@ mod tests {
             run("dsolve(diff(y(x), x) = 2*x, y(x), list(y(1) = 5))"),
             "y(x) = x^2 + 4"
         );
+    }
+
+    #[test]
+    fn ode_series_order_up_to_sixty() {
+        let rules = crate::rules::standard();
+        // #450: ode_series reaches order 60 (aligned with ode_frobenius) without i64 factorial overflow.
+        let order_25 = simplify(
+            &rules,
+            "ode_series(diff(diff(y(x), x), x) + y(x) = 0, y(x), 0, 25)",
+        );
+        assert!(
+            !order_25.contains("ode_series(") && order_25.contains("x^25"),
+            "expected degree-25 series, got {order_25}"
+        );
+        let (order_61, reduced) = reduce_with(
+            &rules,
+            "ode_series(diff(diff(y(x), x), x) + y(x) = 0, y(x), 0, 61)",
+            &[],
+        );
+        assert!(
+            !reduced && order_61.starts_with("ode_series("),
+            "expected order 61 to stay unevaluated, got reduced={reduced}, out={order_61}"
+        );
+    }
+
+    #[test]
+    fn singular_initial_conditions_are_rejected() {
+        let rules = crate::rules::standard();
+        // #437: initial conditions at singular points must not yield bogus solutions.
+        for src in [
+            "dsolve(diff(y(x), x) + y(x)/x = 0, y(x), list(y(0) = 1))",
+            "dsolve(diff(y(x), x) + y(x)/(x - 1) = 0, y(x), list(y(1) = 1))",
+            "dsolve(diff(y(x), x) = 1/x, y(x), list(y(0) = 1))",
+            "dsolve(diff(y(x), x) = 1/(x - 1), y(x), list(y(1) = 0))",
+        ] {
+            let (out, reduced) = reduce_with(&rules, src, &[]);
+            assert!(
+                !reduced && out.starts_with("dsolve("),
+                "expected singular IC {src} to stay unevaluated, got reduced={reduced}, out={out}"
+            );
+        }
+    }
+
+    #[test]
+    fn constant_coefficients_exponential_forcing_terminates() {
+        // #441: constant-coefficient ODEs with exponential forcing must terminate.
+        for eq in [
+            "diff(diff(y(x), x), x) - 3*diff(y(x), x) + 2*y(x) = exp(3*x)",
+            "diff(diff(y(x), x), x) - 3*diff(y(x), x) + 2*y(x) = exp(x)",
+            "diff(diff(y(x), x), x) - 3*diff(y(x), x) + 2*y(x) = exp(4*x)",
+            "diff(diff(y(x), x), x) - 2*diff(y(x), x) + y(x) = exp(3*x)",
+        ] {
+            check(eq, 2);
+        }
     }
 
     #[test]
@@ -3276,7 +3743,11 @@ mod tests {
             "dsolve(x^2*(x - 1)^2*diff(diff(y(x), x), x) + (3/16*(x - 1)^2 + 2/9*x^2 - 3/16*x*(x - 1))*y(x), y(x))",
         );
         assert!(
-            answer.contains("root_of") && answer.contains("exp(") && answer.contains("integral("),
+            answer.contains("root_of")
+                && answer.contains("C1")
+                && answer.contains("C2")
+                && ((answer.contains("exp(") && answer.contains("integral("))
+                    || answer.contains("poly_eval(")),
             "{answer}"
         );
     }
@@ -3467,16 +3938,23 @@ mod tests {
         let rules = crate::rules::standard();
         let run = |src: &str| simplify(&rules, src);
         // y = u/x removes the first-derivative term: spherical Bessel.
-        assert_eq!(
-            run("dsolve(x*diff(diff(y(x), x), x) + 2*diff(y(x), x) + x*y(x) = 0, y(x))"),
-            "y(x) = C1*cos(x)/x + C2*sin(x)/x"
+        let bessel = run("dsolve(x*diff(diff(y(x), x), x) + 2*diff(y(x), x) + x*y(x) = 0, y(x))");
+        assert!(
+            bessel == "y(x) = C1*cos(x)/x + C2*sin(x)/x"
+                || bessel == "y(x) = (C1*cos(x) + C2*sin(x))/x",
+            "{bessel}"
         );
         // A polynomial solution and a quadrature for the second (Hermite).
         let hermite = run("dsolve(diff(diff(y(x), x), x) - x*diff(y(x), x) + y(x) = 0, y(x))");
         assert!(
-            hermite.contains("C1*x") && hermite.contains("integral(exp(1/2*x^2)/x^2, x)"),
+            hermite.contains("C1*x")
+                && (hermite.contains("integral(exp(1/2*x^2)/x^2, x)")
+                    || hermite.contains("hyper1f1(1/2, 3/2, 1/2*x^2)")),
             "{hermite}"
         );
+        if hermite.contains("hyper1f1") {
+            check_second_order(&rules, &hermite, |x| (1.0, -x, 1.0), &[0.5, 1.2], 1e-4);
+        }
     }
 
     #[test]
@@ -3576,6 +4054,81 @@ mod tests {
         assert!(
             values[0].abs() < 1e-7 && (values[1] + 1.0).abs() < 1e-7,
             "{text}"
+        );
+    }
+
+    #[test]
+    fn regression_ode_issues_181_246_247_249_253_254() {
+        // #181: Van der Pol equation must remain unevaluated (never return invalid y0#.. exponential).
+        let (vdp, vdp_reduced) = reduce_with(
+            &[ode()],
+            "dsolve(diff(diff(y(x), x), x) - (1 - y(x)^2)*diff(y(x), x) + y(x) = 0, y(x))",
+            &[],
+        );
+        assert!(!vdp_reduced, "Van der Pol should stay unevaluated: {vdp}");
+        assert!(!vdp.contains("y0#"), "internal symbol leaked: {vdp}");
+
+        // #246: Separable sqrt ODEs preserve both branches and select positive branch for positive IC.
+        let pos_sep = run("dsolve(diff(y(x), x) = x/y(x), y(x), list(y(0) = 2))");
+        assert_eq!(pos_sep, "y(x) = (x^2 + 4)^(1/2)");
+        let neg_sep = run("dsolve(diff(y(x), x) = x/y(x), y(x), list(y(0) = -2))");
+        assert_eq!(neg_sep, "y(x) = -(x^2 + 4)^(1/2)");
+        assert_eq!(
+            run("dsolve(diff(y(x), x) = 1/y(x), y(x), list(y(0) = 1))"),
+            "y(x) = (2*x + 1)^(1/2)"
+        );
+
+        // #253: y' = sqrt(y), y(0) = 1 selects positive branch (1 + x/2)^2, not (x/2 - 1)^2.
+        let sqrt_ivp = run("dsolve(diff(y(x), x) = sqrt(y(x)), y(x), list(y(0) = 1))");
+        let sqrt_rhs = sqrt_ivp.strip_prefix("y(x) = ").unwrap_or(&sqrt_ivp);
+        let at_1 = eval(&[ode()], sqrt_rhs, &[("x", 1.0)]);
+        assert!((at_1 - 2.25).abs() < 1e-9, "got {sqrt_ivp} (y(1)={at_1})");
+
+        let bern_ivp = run("dsolve(diff(y(x), x) + y(x) = x*sqrt(y(x)), y(x), list(y(0) = 1))");
+        let bern_rhs = bern_ivp.strip_prefix("y(x) = ").unwrap_or(&bern_ivp);
+        let bern_at_1 = eval(&[ode()], bern_rhs, &[("x", 1.0)]);
+        let expected_bern_at_1 = (-1.0 + 3.0 * (-0.5_f64).exp()).powi(2);
+        assert!(
+            (bern_at_1 - expected_bern_at_1).abs() < 1e-8,
+            "got {bern_ivp} (y(1)={bern_at_1} vs {expected_bern_at_1})"
+        );
+
+        // #247: ODE systems apply initial conditions instead of leaving C1, C2 free.
+        let sys_ivp = run(
+            "dsolve(list(diff(u(t), t) = w(t), diff(w(t), t) = -u(t)), list(u(t), w(t)), list(u(0) = 1, w(0) = 0))",
+        );
+        assert!(
+            !sys_ivp.contains("C1") && !sys_ivp.contains("C2"),
+            "ICs ignored: {sys_ivp}"
+        );
+        assert_eq!(sys_ivp, "list(u(t) = cos(t), w(t) = -sin(t))");
+
+        // #249: Resonant BVP y'' + pi^2*y = 0, y(0) = 0, y(1) = 1 has no solution -> unevaluated.
+        let (bvp, bvp_reduced) = reduce_with(
+            &[ode()],
+            "dsolve(diff(diff(y(x), x), x) + pi^2*y(x) = 0, y(x), list(y(0) = 0, y(1) = 1))",
+            &[],
+        );
+        assert!(!bvp_reduced, "resonant BVP should stay unevaluated: {bvp}");
+
+        // #254: Delayed step forcing combined with nonzero IC via Laplace fallback.
+        let ode_laplace = [ode(), crate::rules::transforms::transforms()];
+        let delayed = simplify(
+            &ode_laplace,
+            "dsolve(diff(y(t), t) + 2*y(t) = heaviside(t - 1), y(t), list(y(0) = 1))",
+        );
+        let delayed_rhs = delayed.strip_prefix("y(t) = ").unwrap_or(&delayed);
+        let y_05 = eval(&ode_laplace, delayed_rhs, &[("t", 0.5)]);
+        let y_20 = eval(&ode_laplace, delayed_rhs, &[("t", 2.0)]);
+        let want_05 = (-1.0_f64).exp();
+        let want_20 = (-4.0_f64).exp() + 0.5 - 0.5 * (-2.0_f64).exp();
+        assert!(
+            (y_05 - want_05).abs() < 1e-9,
+            "t=0.5: {delayed} ({y_05} vs {want_05})"
+        );
+        assert!(
+            (y_20 - want_20).abs() < 1e-9,
+            "t=2.0: {delayed} ({y_20} vs {want_20})"
         );
     }
 }

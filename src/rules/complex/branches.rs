@@ -394,6 +394,29 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             },
         };
         i.graph().ops_mut().set_attr(op, eval);
+        if name == "arg_branch" {
+            let arg_op = i.graph().ops().lookup("arg").ok_or_else(|| {
+                RuleError::Invalid {
+                    rule: "branch/arg-branch".into(),
+                    reason: "missing arg".into(),
+                }
+            })?;
+            let pi_op = i.graph().ops().lookup("pi").ok_or_else(|| {
+                RuleError::Invalid {
+                    rule: "branch/arg-branch".into(),
+                    reason: "missing pi".into(),
+                }
+            })?;
+            i.kernel(
+                "branch/arg-branch-numeric",
+                Tier::Normalize,
+                ArgBranch {
+                    op,
+                    arg: arg_op,
+                    pi: pi_op,
+                },
+            );
+        }
     }
     i.rewrites(
         Tier::Normalize,
@@ -417,6 +440,61 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "branch/atanh: atanh_branch(?z, ?k) => log_branch((1 + ?z) / (1 - ?z), ?k) / 2",
         ],
     )
+}
+
+struct ArgBranch {
+    op: OpId,
+    arg: OpId,
+    pi: OpId,
+}
+
+impl crate::graph::Kernel for ArgBranch {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.op]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut crate::graph::Cx<'_>,
+        node: crate::graph::NodeId,
+    ) -> crate::graph::Outcome {
+        let &[z, theta0] = cx.graph.children(node) else {
+            return crate::graph::Outcome::Pass;
+        };
+        let empty = std::collections::HashMap::new();
+        let Some(z_val) = super::eval_complex(cx.graph, z, &empty) else {
+            return crate::graph::Outcome::Pass;
+        };
+        let Some(t0_val) = super::eval_complex(cx.graph, theta0, &empty) else {
+            return crate::graph::Outcome::Pass;
+        };
+        if z_val.norm() == 0.0
+            || !z_val.is_finite()
+            || !t0_val.is_finite()
+            || t0_val.im.abs() >= 1e-12
+        {
+            return crate::graph::Outcome::Pass;
+        }
+        let phi = z_val.arg();
+        let x = (t0_val.re - phi) / std::f64::consts::TAU;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "x is bounded for finite branch-cut angles"
+        )]
+        let k = if (x - x.round()).abs() < 1e-12 {
+            (x.round() as i64) + 1
+        } else {
+            (x.floor() as i64) + 1
+        };
+        let arg_z = super::build::call(cx.graph, self.arg, &[z]);
+        if k == 0 {
+            return crate::graph::Outcome::Equal(arg_z);
+        }
+        let two_k = cx.graph.int(2 * k);
+        let pi = cx.graph.node(self.pi, &[]);
+        let shift = super::build::mul(cx.graph, &[two_k, pi]);
+        crate::graph::Outcome::Equal(super::build::add(cx.graph, &[arg_z, shift]))
+    }
 }
 
 #[cfg(test)]
@@ -519,5 +597,15 @@ mod tests {
                 assert!((got - want).norm() < 1e-9, "{src}: {got} vs {want}");
             }
         }
+    }
+
+    #[test]
+    fn cut_operators_reduce_off_cut_for_general_theta0() {
+        use crate::rules::testing::simplify;
+        let run = |s: &str| simplify(&[complex()], s);
+        assert_eq!(run("arg_branch(-1, 0)"), "pi");
+        assert_eq!(run("sqrt_cut(-4, 0)"), "2*I");
+        assert_eq!(run("pow_cut(-1, 2, 0)"), "1");
+        assert_eq!(run("log_cut(4, 0)"), "2*I*pi + ln(4)");
     }
 }

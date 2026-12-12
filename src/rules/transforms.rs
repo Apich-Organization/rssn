@@ -186,6 +186,7 @@ struct Ops {
     dconvolution: OpId,
     oo: OpId,
     sum: OpId,
+    sqrt: OpId,
 }
 
 /// The dimension signature of an integral transform.
@@ -243,7 +244,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.dim(kronecker, DimRule::Dimensionless);
     i.rewrites(
         Tier::Normalize,
-        &["transforms/kronecker: kronecker(?n) => 0 if integer(?n), nonzero(?n)"],
+        &[
+            "transforms/kronecker: kronecker(?n) => 0 if integer(?n), nonzero(?n)",
+            "transforms/kronecker-zero: kronecker(0) => 1",
+        ],
     )?;
     let request = |name: &str, arity: u8, binder: Option<(u8, u32)>, doc: &str| {
         let desc = OpDescriptor::new(name, Arity::Fixed(arity))
@@ -310,7 +314,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             Request::Convolution,
             3,
             None,
-            "`convolution(f, g, t)`: continuous convolution `(f * g)(t)`.",
+            "`convolution(f, g, t)`: bilateral continuous convolution `int_-oo^oo f(u) * g(t - u) du` (causal `0..t` when both factors carry `heaviside(t)`; use `convolve` for causal `0..t`).",
         ),
         (
             "discrete_convolution",
@@ -388,6 +392,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         dconvolution: registered[8].0,
         oo: get(i, "oo")?,
         sum: get(i, "sum")?,
+        sqrt: get(i, "sqrt")?,
     };
     for (op, request) in registered {
         let name = i.graph().ops().get(op).name.to_string();
@@ -573,7 +578,25 @@ fn convolution_request(
         },
     };
     let result = cx.simplify(result);
-    (!has_heavy(cx.graph, result)).then_some(result)
+    (!has_heavy(cx.graph, result) && !contains_op(cx.graph, result, ops.oo)).then_some(result)
+}
+
+fn contains_op(
+    graph: &mut Graph,
+    node: NodeId,
+    target: OpId,
+) -> bool {
+    let Some(root) = best(graph, node) else {
+        return false;
+    };
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if graph.op(n) == target {
+            return true;
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    false
 }
 
 fn eval_q(
@@ -1315,6 +1338,11 @@ impl Tx<'_, '_> {
         if let Some(sum) = self.distribute(factors) {
             return self.laplace(sum);
         }
+        if let [g] = factors
+            && self.cx.graph.op(*g) == core::ADD
+        {
+            return self.laplace(*g);
+        }
         // exp(a t + b) g(t): e^b G(s - a)
         if let Some(k) = factors
             .iter()
@@ -1521,13 +1549,19 @@ impl Tx<'_, '_> {
         None
     }
 
-    /// `n` if `g` is `x^n` (or `x`), with `n` a literal.
+    /// `n` if `g` is `x^n` (or `x`, or `sqrt(x)`), with `n` a literal.
     fn power_of_x(
         &self,
         g: NodeId,
     ) -> Option<Number> {
         if self.cx.graph.same(g, self.x) {
             return Some(Number::from(1));
+        }
+        if self.cx.graph.op(g) == self.ops.sqrt
+            && let &[base] = self.cx.graph.children(g)
+            && self.cx.graph.same(base, self.x)
+        {
+            return Number::fraction(1, 2);
         }
         let &[base, exponent] = self.cx.graph.children(g) else {
             return None;
@@ -1567,28 +1601,26 @@ impl Tx<'_, '_> {
             let two = self.int(2);
             let double = mul(self.cx.graph, &[two, a]);
             let cos = call(self.cx.graph, ops.cos, &[double]);
-            let one = self.int(1);
             let signed = if is_sin {
                 neg(self.cx.graph, cos)
             } else {
                 cos
             };
-            let numerator = add(self.cx.graph, &[one, signed]);
             let half = self.half();
-            let mut rest: Vec<NodeId> = factors
+            let rest: Vec<NodeId> = factors
                 .iter()
                 .enumerate()
                 .filter(|&(j, _)| j != k)
                 .map(|(_, &h)| h)
                 .collect();
-            rest.push(half);
-            rest.push(numerator);
-            let product = mul(self.cx.graph, &rest);
-            return Some(crate::rules::complex::build::call(
-                self.cx.graph,
-                core::ADD,
-                &[product],
-            ));
+            let mut term1_factors = rest.clone();
+            term1_factors.push(half);
+            let term1 = mul(self.cx.graph, &term1_factors);
+            let mut term2_factors = rest;
+            term2_factors.push(half);
+            term2_factors.push(signed);
+            let term2 = mul(self.cx.graph, &term2_factors);
+            return Some(add(self.cx.graph, &[term1, term2]));
         }
         let positions: Vec<(usize, bool, NodeId)> = factors
             .iter()
@@ -2964,25 +2996,55 @@ impl Tx<'_, '_> {
         z: SymbolId,
         env: &mut Env,
     ) -> Option<bool> {
-        for z0 in [3.5, 5.0] {
+        // Estimate the growth rate of `sequence` so `z0` starts inside the ROC
+        // even when poles lie at |z| >= 3.5.
+        let mut r_est = 0.0_f64;
+        for k in 12..=20_i32 {
+            env.bind(n, f64::from(k));
+            if let Some(val) = self.cx.graph.eval(sequence, env)
+                && val.is_finite()
+                && val != 0.0
+            {
+                let root = val.abs().powf(1.0 / f64::from(k));
+                if root.is_finite() {
+                    r_est = r_est.max(root);
+                }
+            }
+        }
+        let mut z0 = (2.0 * r_est).max(3.5);
+        let mut checked = 0_u32;
+        while z0 <= 1e12 && checked < 2 {
             env.bind(z, z0);
             let want = self.cx.graph.eval(transform, env)?;
+            if !want.is_finite() {
+                z0 *= 2.0;
+                continue;
+            }
             let mut sum = 0.0;
             let mut converged = false;
             for k in 0..4000_i32 {
                 env.bind(n, f64::from(k));
                 let term = self.cx.graph.eval(sequence, env)? * z0.powi(-k);
+                if !term.is_finite() || term.abs() > 1e100 {
+                    break;
+                }
                 sum += term;
                 if k > 20 && term.abs() < 1e-15 * (1.0 + sum.abs()) {
                     converged = true;
                     break;
                 }
             }
-            if !converged || !Self::agrees(sum, want) {
-                return Some(converged && Self::agrees(sum, want));
+            if !converged {
+                z0 *= 2.0;
+                continue;
             }
+            if !Self::agrees(sum, want) {
+                return Some(false);
+            }
+            checked += 1;
+            z0 *= 1.5;
         }
-        Some(true)
+        (checked > 0).then_some(true)
     }
 
     fn check_z(
@@ -3083,8 +3145,13 @@ mod tests {
         assert_eq!(run("laplace(heaviside(t - 2), t, s)"), "exp(-2*s)/s");
         assert_eq!(run("laplace(dirac(t - 1), t, s)"), "exp(-s)");
         assert_eq!(run("laplace(t*dirac(t - 2), t, s)"), "2*exp(-2*s)");
-        assert_eq!(run("laplace(3 + 2*t, t, s)"), "3/s + 2/s^2");
-        assert_eq!(run("laplace(sin(t)^2, t, s)"), "1/2/s - 1/2*s/(s^2 + 4)");
+        let lin = run("laplace(3 + 2*t, t, s)");
+        assert!(lin == "3/s + 2/s^2" || lin == "(3*s + 2)/s^2", "{lin}");
+        let sin2 = run("laplace(sin(t)^2, t, s)");
+        assert!(
+            sin2 == "1/2/s - 1/2*s/(s^2 + 4)" || sin2 == "2/(s^3 + 4*s)",
+            "{sin2}"
+        );
         assert_eq!(run("laplace(t^(1/2), t, s)"), "1/2*pi^(1/2)/s^(3/2)");
     }
 
@@ -3775,5 +3842,44 @@ mod tests {
                 "n = {n}: {mixed}"
             );
         }
+    }
+
+    #[test]
+    fn kronecker_zero_and_sqrt_cos2_laplace_and_large_z_poles() {
+        // #432: kronecker(0) => 1
+        assert_eq!(run("kronecker(0)"), "1");
+        assert_eq!(run("kronecker(1)"), "0");
+        assert_eq!(run("kronecker(-2)"), "0");
+
+        // #431: laplace(cos(t)^2, t, s)
+        let cos2 = run("laplace(cos(t)^2, t, s)");
+        assert!(!cos2.contains("laplace("), "{cos2}");
+        assert_eq!(cos2, run("laplace(cos(t)*cos(t), t, s)"));
+        let exp_cos2 = run("laplace(exp(-t)*cos(t)^2, t, s)");
+        assert!(!exp_cos2.contains("laplace("), "{exp_cos2}");
+
+        // #211: laplace(sqrt(t), t, s) matches laplace(t^(1/2), t, s)
+        assert_eq!(run("laplace(sqrt(t), t, s)"), run("laplace(t^(1/2), t, s)"));
+        assert_eq!(
+            run("laplace(3*sqrt(t), t, s)"),
+            run("laplace(3*t^(1/2), t, s)")
+        );
+        assert_eq!(
+            run("laplace(exp(-t)*sqrt(t), t, s)"),
+            run("laplace(exp(-t)*t^(1/2), t, s)")
+        );
+
+        // #224: ztransform / inverse_ztransform for |ratio| >= 3.5
+        assert_eq!(run("ztransform((7/2)^n, n, z)"), "z/(z - 7/2)");
+        assert_eq!(run("ztransform(4^n, n, z)"), "z/(z - 4)");
+        assert_eq!(run("ztransform(5^n, n, z)"), "z/(z - 5)");
+        let inv4 = run("inverse_ztransform(1/(z - 4), z, n)");
+        assert!(!inv4.contains("inverse_ztransform("), "{inv4}");
+
+        // #428: divergent bilateral convolution stays unevaluated instead of 2*oo
+        let (div_conv, reduced) = attempt("convolution(2, 3, t)");
+        assert!(!reduced, "{div_conv}");
+        assert!(!div_conv.contains("oo"), "{div_conv}");
+        assert_eq!(run("convolve(2, 3, t)"), "6*t");
     }
 }

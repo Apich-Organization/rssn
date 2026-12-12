@@ -1464,6 +1464,21 @@
           "max": null,
           "elem": "bool"
         }
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {
+          "effects": []
+        },
+        "dim": null,
+        "variadic": {
+          "min": 0,
+          "max": 1,
+          "elem": "bool"
+        }
       }
     ],
     "angerj": [
@@ -34415,6 +34430,21 @@
         "variadic": {
           "min": 0,
           "max": null,
+          "elem": "bool"
+        }
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {
+          "effects": []
+        },
+        "dim": null,
+        "variadic": {
+          "min": 0,
+          "max": 1,
           "elem": "bool"
         }
       }

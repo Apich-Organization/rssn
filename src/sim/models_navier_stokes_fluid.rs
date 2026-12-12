@@ -43,6 +43,7 @@ use crate::sim::physics_mtm::solve_poisson_2d_multigrid;
 
 /// Parameters for the Navier-Stokes simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NavierStokesParameters {
     /// Number of grid points in the x-direction.
     pub nx: usize,

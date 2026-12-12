@@ -33,7 +33,7 @@ from ._ops import *  # noqa: F403 - the operator facade
 from ._ops import BY_CATEGORY, BY_RULE_SET, NAMES, OPS
 from .answer import Answer
 from .callback import Callback, callback_signatures, parse_signature
-from .config import Assumption, Config, DimensionMode
+from .config import Assumption, CancelToken, Config, DimensionMode
 from .docs import op_categories, op_help, op_info, op_names, op_rule_sets, op_search
 from .errors import RssnError, Status
 from .proof import (
@@ -64,6 +64,7 @@ __all__ = sorted(
         "BY_CATEGORY",
         "BY_RULE_SET",
         "Callback",
+        "CancelToken",
         "Config",
         "DimensionMode",
         "NAMES",

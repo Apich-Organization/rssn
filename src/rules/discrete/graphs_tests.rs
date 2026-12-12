@@ -882,10 +882,10 @@ fn shortest_paths_with_symbolic_and_rational_weights() {
         s("graph_dijkstra(digraph(3, list(list(0, 1, a), list(0, 2, 2))), 0)"),
         "list(list(0, -1), list(oo, -1), list(2, 0))"
     );
-    // ... but a direct symbolic edge stays in the Floyd-Warshall matrix
+    // ... and symbolic weights are also treated as unreachable in Floyd-Warshall
     assert_eq!(
         s("graph_floyd_warshall(digraph(2, list(list(0, 1, a))))"),
-        "list(list(0, a), list(oo, 0))"
+        "list(list(0, oo), list(oo, 0))"
     );
     assert_eq!(s("graph_floyd_warshall(graph_empty(0))"), "list()");
 }

@@ -23,7 +23,7 @@ export(
   rssn_analyze_integral, rssn_explain_interchange,
   rssn_register_operator, rssn_register_rewrites, rssn_register_commutativity,
   assumption, dimension_mode,
-  sym, parse_term, term, rational, int_term, real_term,
+  sym, parse_term, term, rational, int_term, real_term, atan2,
   compute, compute_all, compute_json, compute_bincode, compute_all_bincode,
   simplify, eval_term, dimension, dimension_report,
   term_text, term_latex, term_typst, term_pretty, term_value, to_float, handle,
@@ -61,12 +61,15 @@ S3method(print, rssn_config)
 S3method(print, rssn_value)
 S3method(format, rssn_value)
 S3method(as.character, rssn_value)
+S3method(as.double, rssn_value)
 S3method(as.numeric, rssn_value)
+S3method(as.double, rssn_term)
 S3method(as.numeric, rssn_term)
 S3method(length, rssn_value)
 S3method("[[", rssn_value)
 S3method(Ops, rssn_term)
 S3method(Math, rssn_term)
+S3method(Complex, rssn_term)
 S3method(Summary, rssn_term)
 S3method(close, rssn_session)
 S3method(close, rssn_config)

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import copy
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from .term import Term
 
 __all__ = ["Answer"]
+
+_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,11 @@ class Answer:
     iterations: int
     dimension: str | None = None
     diagnostic_codes: tuple[str, ...] = ()
+    _latex: str | None = field(default=None, repr=False, compare=False)
+    _typst: str | None = field(default=None, repr=False, compare=False)
+    _pretty: str | None = field(default=None, repr=False, compare=False)
+    _tensor_cached: Any = field(default=_UNSET, repr=False, compare=False)
+    _tensor_error: Exception | None = field(default=None, repr=False, compare=False)
 
     def __str__(self) -> str:
         return self.text
@@ -62,21 +70,37 @@ class Answer:
     @property
     def latex(self) -> str:
         """The answer term as LaTeX math."""
+        if self._latex is not None:
+            return self._latex
         return self.term.latex
 
     @property
     def typst(self) -> str:
         """The answer term as Typst math."""
+        if self._typst is not None:
+            return self._typst
         return self.term.typst
 
     @property
     def pretty(self) -> str:
         """The answer term as a Unicode drawing."""
+        if self._pretty is not None:
+            return self._pretty
         return self.term.pretty
 
     def tensor(self) -> Any:
-        """The answer as a dense array, when it is a rectangular list."""
+        """The answer as nested Python lists (or a `float` for a scalar)."""
+        if self._tensor_error is not None:
+            raise self._tensor_error
+        if self._tensor_cached is not _UNSET:
+            return copy.deepcopy(self._tensor_cached)
         return self.term.tensor()
+
+    def to_numpy(self) -> Any:
+        """The answer as a `numpy.ndarray`, when it is a rectangular list."""
+        import numpy as np
+
+        return np.asarray(self.tensor(), dtype=np.float64)
 
     def float(self) -> float:
         """The numeric value, raising if the answer has none."""

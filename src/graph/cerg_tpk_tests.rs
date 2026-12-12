@@ -261,3 +261,70 @@ fn unified_judgment_composition() {
     );
     assert!(composed.verify(&ctx).is_ok());
 }
+
+#[test]
+fn tpk_groebner_cad_and_summation_certificates_verify_and_reject_tampering() {
+    use crate::deduction::CadQuantifier;
+    use crate::deduction::GroebnerCertificate;
+    use crate::deduction::MonomialOrder;
+    use crate::rules::calculus::gosper_certify_ratio;
+    use crate::rules::poly::groebner::GroebnerLimits;
+    use crate::rules::solve::qe_cad::certify_decide;
+    use num_traits::One;
+    use num_traits::Zero;
+
+    let ctx = Context::default();
+
+    // 1. Groebner basis certificate inside TPK.
+    let x = MPoly::variable(0);
+    let y = MPoly::variable(1);
+    let f1 = x.mul(&x, 64).expect("x^2").sub(&y);
+    let f2 = x.sub(&y);
+    let gb_cert = GroebnerCertificate::from_generators(
+        2,
+        MonomialOrder::GradedRevLex,
+        vec![f1, f2],
+        GroebnerLimits::default(),
+    )
+    .expect("groebner cert");
+    let mut bad_gb = gb_cert.clone();
+    if let Some(ref mut m) = bad_gb.cofactor_matrix {
+        m.clear();
+    }
+    let j_gb = Judgment::from_groebner(gb_cert, ProofSupport::default());
+    assert!(j_gb.verify(&ctx).is_ok());
+    let j_gb_bad = Judgment::from_groebner(bad_gb, ProofSupport::default());
+    assert!(j_gb_bad.verify(&ctx).is_err());
+
+    // 2. CAD decision certificate inside TPK.
+    let one_poly = MPoly::constant(BigRational::one());
+    let circle_plus_one = x
+        .mul(&x, 64)
+        .expect("x^2")
+        .add(&y.mul(&y, 64).expect("y^2"))
+        .add(&one_poly);
+    let cad_cert = certify_decide(&[circle_plus_one], 2, CadQuantifier::Forall, &|signs| {
+        signs == [1]
+    })
+    .expect("cad cert");
+    let mut bad_cad = cad_cert.clone();
+    bad_cad.cells.clear();
+    let j_cad = Judgment::from_cad(cad_cert, ProofSupport::default());
+    assert!(j_cad.verify(&ctx).is_ok());
+    let j_cad_bad = Judgment::from_cad(bad_cad, ProofSupport::default());
+    assert!(j_cad_bad.verify(&ctx).is_err());
+
+    // 3. Summation (Gosper identity) certificate inside TPK.
+    // Ratio r(k) = (k + 1) / k corresponds to t_k = k, which is summable.
+    let k_poly = vec![BigRational::zero(), BigRational::one()];
+    let kp1_poly = vec![BigRational::one(), BigRational::one()];
+    let sum_cert = gosper_certify_ratio(&kp1_poly, &k_poly).expect("gosper cert");
+    let mut bad_sum = sum_cert.clone();
+    if let crate::deduction::SummationCertificate::GosperIdentity { ref mut x, .. } = bad_sum {
+        x.push(BigRational::one());
+    }
+    let j_sum = Judgment::from_summation("sum k", sum_cert, ProofSupport::default());
+    assert!(j_sum.verify(&ctx).is_ok());
+    let j_sum_bad = Judgment::from_summation("tampered", bad_sum, ProofSupport::default());
+    assert!(j_sum_bad.verify(&ctx).is_err());
+}

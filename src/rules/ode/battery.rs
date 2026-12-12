@@ -159,8 +159,38 @@ fn audit_with(
         };
     };
     if g.op(answer) == core::LIST {
+        let items = g.children(answer).to_vec();
+        let all_explicit_branches = !items.is_empty()
+            && items.iter().all(|&item| {
+                g.op(item) == core::EQ && g.children(item).first().copied() == Some(problem.y_of_x)
+            });
+        if all_explicit_branches {
+            let mut last = None;
+            for item in items {
+                let report = audit_one(&mut g, &problem, item, order, constants, text.clone());
+                if !report.status.starts_with("OK") {
+                    return report;
+                }
+                last = Some(report);
+            }
+            return last.unwrap_or(Report {
+                status: "shape".into(),
+                text,
+            });
+        }
         return audit_parametric(&mut g, &problem, answer, order, constants, text);
     }
+    audit_one(&mut g, &problem, answer, order, constants, text)
+}
+
+fn audit_one(
+    g: &mut Graph,
+    problem: &super::Problem,
+    answer: NodeId,
+    order: usize,
+    constants: &[f64; 4],
+    text: String,
+) -> Report {
     if g.op(answer) != core::EQ {
         return Report {
             status: "UNSOLVED".into(),
@@ -180,7 +210,7 @@ fn audit_with(
         .filter_map(|&s| g.as_symbol(s))
         .collect();
     let mut base = Env::numeric(0.0);
-    bind_constants(&mut g, &mut base, constants);
+    bind_constants(g, &mut base, constants);
     let residual_at = |g: &Graph, x: f64, derivs: &[f64]| -> Option<f64> {
         let mut env = base.clone();
         env.bind(x_symbol, x);
@@ -201,7 +231,7 @@ fn audit_with(
             let Some(d) = derivatives(&y, at, n_deriv) else {
                 continue;
             };
-            let Some(r) = residual_at(&g, at, &d) else {
+            let Some(r) = residual_at(g, at, &d) else {
                 continue;
             };
             checked += 1;
@@ -286,7 +316,7 @@ fn audit_with(
                 let Some(d) = derivatives(&y_of, at, n_deriv) else {
                     continue;
                 };
-                let Some(r) = residual_at(&g, at, &d) else {
+                let Some(r) = residual_at(g, at, &d) else {
                     continue;
                 };
                 checked += 1;

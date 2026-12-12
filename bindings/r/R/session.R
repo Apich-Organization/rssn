@@ -46,6 +46,19 @@ session_ptr <- function(session) {
     if (!inherits(session, "rssn_session")) {
         stop("expected a rssn_session")
     }
+    if (is.null(session$ptr)) {
+        stop("this rssn session has been closed")
+    }
+    session$ptr
+}
+
+.rssn_session_ptr <- function(session) {
+    if (is.null(session) || !inherits(session, "rssn_session")) {
+        stop("expected a rssn_session")
+    }
+    if (is.null(session$ptr)) {
+        stop("this rssn session has been closed")
+    }
     session$ptr
 }
 
@@ -157,8 +170,9 @@ handle <- function(term) {
 #' compute(x^2)$text
 #' @export
 sym <- function(symbol, session = NULL) {
+    if (length(symbol) != 1L) stop("a term is a scalar; use a list for a tensor")
     session <- session %||% default_session()
-    .rssn_term(session, .Call(C_rssn_term_sym, session$ptr, as.character(symbol)))
+    .rssn_term(session, .Call(C_rssn_term_sym, .rssn_session_ptr(session), as.character(symbol)))
 }
 
 #' Parse infix text into a term
@@ -170,8 +184,9 @@ sym <- function(symbol, session = NULL) {
 #' parse_term("x^2 + 2*x + 1")
 #' @export
 parse_term <- function(source, session = NULL) {
+    if (length(source) != 1L) stop("a term is a scalar; use a list for a tensor")
     session <- session %||% default_session()
-    .rssn_term(session, .Call(C_rssn_term_parse, session$ptr, as.character(source)))
+    .rssn_term(session, .Call(C_rssn_term_parse, .rssn_session_ptr(session), as.character(source)))
 }
 
 #' An exact integer term
@@ -180,8 +195,9 @@ parse_term <- function(source, session = NULL) {
 #' @return A `rssn_term`.
 #' @export
 int_term <- function(value, session = NULL) {
+    if (length(value) != 1L) stop("a term is a scalar; use a list for a tensor")
     session <- session %||% default_session()
-    .rssn_term(session, .Call(C_rssn_term_int, session$ptr, as.numeric(value)))
+    .rssn_term(session, .Call(C_rssn_term_int, .rssn_session_ptr(session), as.numeric(value)))
 }
 
 #' A floating point term
@@ -190,8 +206,9 @@ int_term <- function(value, session = NULL) {
 #' @return A `rssn_term`.
 #' @export
 real_term <- function(value, session = NULL) {
+    if (length(value) != 1L) stop("a term is a scalar; use a list for a tensor")
     session <- session %||% default_session()
-    .rssn_term(session, .Call(C_rssn_term_float, session$ptr, as.numeric(value)))
+    .rssn_term(session, .Call(C_rssn_term_float, .rssn_session_ptr(session), as.numeric(value)))
 }
 
 #' An exact rational term
@@ -204,9 +221,12 @@ real_term <- function(value, session = NULL) {
 #' rational(1, 3)
 #' @export
 rational <- function(numerator, denominator = 1, session = NULL) {
+    if (length(numerator) != 1L || length(denominator) != 1L) {
+        stop("a term is a scalar; use a list for a tensor")
+    }
     session <- session %||% default_session()
     .rssn_term(session,
-               .Call(C_rssn_term_rational, session$ptr, as.numeric(numerator),
+               .Call(C_rssn_term_rational, .rssn_session_ptr(session), as.numeric(numerator),
                      as.numeric(denominator)))
 }
 
@@ -221,14 +241,21 @@ rational <- function(numerator, denominator = 1, session = NULL) {
 #' @export
 term <- function(x, session = NULL) {
     if (inherits(x, "rssn_term")) {
-        if (!is.null(session) && !identical(.rssn_session_of(x)$ptr, session$ptr)) {
+        term_ptr <- .rssn_session_ptr(.rssn_session_of(x))
+        if (!is.null(session) && !identical(term_ptr, .rssn_session_ptr(session))) {
             stop("the term belongs to another session")
         }
         return(x)
     }
     session <- session %||% default_session()
-    if (is.character(x)) return(parse_term(x, session))
-    if (is.logical(x)) return(int_term(as.integer(x), session))
+    if (is.character(x)) {
+        if (length(x) != 1L) stop("a term is a scalar; use a list for a tensor")
+        return(parse_term(x, session))
+    }
+    if (is.logical(x)) {
+        if (length(x) != 1L) stop("a term is a scalar; use a list for a tensor")
+        return(int_term(as.integer(x), session))
+    }
     if (is.numeric(x)) {
         if (length(x) != 1L) stop("a term is a scalar; use a list for a tensor")
         if (!is.na(x) && x == round(x) && abs(x) < 2^53) return(int_term(x, session))
@@ -251,7 +278,7 @@ term <- function(x, session = NULL) {
 #' term_text(sym("x")^2)
 #' @export
 term_text <- function(term) {
-    .Call(C_rssn_term_to_string, .rssn_session_of(term)$ptr, handle(term))
+    .Call(C_rssn_term_to_string, .rssn_session_ptr(.rssn_session_of(term)), handle(term))
 }
 
 #' The term as LaTeX math
@@ -261,7 +288,7 @@ term_text <- function(term) {
 #' term_latex(sym("x")^2)    # "x^{2}"
 #' @export
 term_latex <- function(term) {
-    .Call(C_rssn_term_to_latex, .rssn_session_of(term)$ptr, handle(term))
+    .Call(C_rssn_term_to_latex, .rssn_session_ptr(.rssn_session_of(term)), handle(term))
 }
 
 #' The term as Typst math
@@ -269,7 +296,7 @@ term_latex <- function(term) {
 #' @return A string.
 #' @export
 term_typst <- function(term) {
-    .Call(C_rssn_term_to_typst, .rssn_session_of(term)$ptr, handle(term))
+    .Call(C_rssn_term_to_typst, .rssn_session_ptr(.rssn_session_of(term)), handle(term))
 }
 
 #' The term as a multi-line Unicode drawing
@@ -277,7 +304,7 @@ term_typst <- function(term) {
 #' @return A string.
 #' @export
 term_pretty <- function(term) {
-    .Call(C_rssn_term_to_pretty, .rssn_session_of(term)$ptr, handle(term))
+    .Call(C_rssn_term_to_pretty, .rssn_session_ptr(.rssn_session_of(term)), handle(term))
 }
 
 #' @export
@@ -298,7 +325,7 @@ print.rssn_term <- function(x, ...) {
 #' @return A number, or `NA` when the term is symbolic.
 #' @export
 term_value <- function(term) {
-    .Call(C_rssn_term_to_f64, .rssn_session_of(term)$ptr, handle(term))
+    .Call(C_rssn_term_to_f64, .rssn_session_ptr(.rssn_session_of(term)), handle(term))
 }
 
 #' The numeric value of a term, computing it when it is not a literal
@@ -318,7 +345,10 @@ to_float <- function(term, tolerance = 1e-12) {
 }
 
 #' @export
-as.numeric.rssn_term <- function(x, ...) to_float(x)
+as.double.rssn_term <- function(x, ...) to_float(x)
+
+#' @export
+as.numeric.rssn_term <- as.double.rssn_term
 
 # -- arithmetic, as requests ------------------------------------------------
 
@@ -340,8 +370,8 @@ Ops.rssn_term <- function(e1, e2) {
             stop(sprintf("unary '%s' is not defined for a term", generic))
         )
     }
-    operator <- .OPS_NAMES[[generic]]
-    if (is.null(operator)) {
+    operator <- unname(.OPS_NAMES[generic])
+    if (is.na(operator)) {
         stop(sprintf("'%s' has no rssn operator; call op_apply() by name", generic))
     }
     .rssn_apply(operator, list(e1, e2), NULL)
@@ -366,11 +396,39 @@ Math.rssn_term <- function(x, ...) {
         # `log(x, base)` in R, `log(base, x)` in the engine.
         return(.rssn_apply("log", list(extra[[1L]], x), NULL))
     }
-    operator <- .MATH_NAMES[[.Generic]]
-    if (is.null(operator)) {
+    operator <- unname(.MATH_NAMES[.Generic])
+    if (is.na(operator)) {
         stop(sprintf("'%s()' has no rssn operator; call op_apply() by name", .Generic))
     }
     .rssn_apply(operator, c(list(x), extra), NULL)
+}
+
+.COMPLEX_NAMES <- c(
+    Re = "re", Im = "im", Arg = "arg", Conj = "conj", Mod = "abs"
+)
+
+#' @export
+Complex.rssn_term <- function(z) {
+    operator <- unname(.COMPLEX_NAMES[.Generic])
+    if (is.na(operator)) {
+        stop(sprintf("'%s()' has no rssn operator; call op_apply() by name", .Generic))
+    }
+    .rssn_apply(operator, list(z), NULL)
+}
+
+#' Two-argument arc-tangent for terms
+#'
+#' Dispatches to the engine's `atan2` operator when either argument is a
+#' `rssn_term`, and delegates to `base::atan2()` otherwise.
+#'
+#' @param y,x Numeric values or `rssn_term` objects.
+#' @return A `rssn_term` or numeric vector.
+#' @export
+atan2 <- function(y, x) {
+    if (inherits(y, "rssn_term") || inherits(x, "rssn_term")) {
+        return(.rssn_apply("atan2", list(y, x), NULL))
+    }
+    base::atan2(y, x)
 }
 
 #' @export
@@ -480,7 +538,7 @@ compute <- function(x, config = NULL, session = NULL) {
 #' @export
 simplify <- function(source, session = NULL) {
     session <- session %||% default_session()
-    term <- .rssn_term(session, .Call(C_rssn_simplify, session$ptr, as.character(source)))
+    term <- .rssn_term(session, .Call(C_rssn_simplify, .rssn_session_ptr(session), as.character(source)))
     compute(term)
 }
 
@@ -513,11 +571,12 @@ simplify <- function(source, session = NULL) {
 compute_all <- function(requests, config = NULL, session = NULL,
                         errors = c("raise", "collect", "ignore")) {
     errors <- match.arg(errors)
-    requests <- as.list(requests)
+    requests <- if (inherits(requests, "rssn_term")) list(requests) else as.list(requests)
     if (length(requests) == 0L) return(list())
     batch <- .rssn_batch_handles(requests, session)
     session <- batch$session
-    raw <- .Call(C_rssn_compute_all, session$ptr, batch$handles, .rssn_config_ptr(config))
+    session_ptr <- .rssn_session_ptr(session)
+    raw <- .Call(C_rssn_compute_all, session_ptr, batch$handles, .rssn_config_ptr(config))
     batch_error <- .Call(C_rssn_last_error)
     first_error <- NULL
     out <- vector("list", length(requests))
@@ -525,7 +584,7 @@ compute_all <- function(requests, config = NULL, session = NULL,
         status <- raw$status[[index]]
         if (status == 0L) {
             if (is.null(raw$dimension)) {
-                inferred <- .Call(C_rssn_dimension, session$ptr, batch$handles[[index]],
+                inferred <- .Call(C_rssn_dimension, session_ptr, batch$handles[[index]],
                                   .rssn_config_ptr(config))
                 codes <- dimension_report()
             } else {
@@ -560,7 +619,7 @@ compute_all <- function(requests, config = NULL, session = NULL,
 compute_json <- function(x, config = NULL, session = NULL) {
     term <- if (inherits(x, "rssn_term")) x else term(x, session %||% default_session())
     session <- .rssn_session_of(term)
-    json_decode(.Call(C_rssn_compute_json, session$ptr, handle(term),
+    json_decode(.Call(C_rssn_compute_json, .rssn_session_ptr(session), handle(term),
                       .rssn_config_ptr(config)))
 }
 
@@ -574,7 +633,7 @@ compute_json <- function(x, config = NULL, session = NULL) {
 compute_bincode <- function(x, config = NULL, session = NULL) {
     term <- if (inherits(x, "rssn_term")) x else term(x, session %||% default_session())
     session <- .rssn_session_of(term)
-    .Call(C_rssn_compute_bincode, session$ptr, handle(term), .rssn_config_ptr(config))
+    .Call(C_rssn_compute_bincode, .rssn_session_ptr(session), handle(term), .rssn_config_ptr(config))
 }
 
 #' The batch record in the `bincode-next` format
@@ -585,28 +644,31 @@ compute_bincode <- function(x, config = NULL, session = NULL) {
 #' @return A raw vector.
 #' @export
 compute_all_bincode <- function(requests, config = NULL, session = NULL) {
-    batch <- .rssn_batch_handles(as.list(requests), session)
-    .Call(C_rssn_compute_all_bincode, batch$session$ptr, batch$handles, .rssn_config_ptr(config))
+    requests <- if (inherits(requests, "rssn_term")) list(requests) else as.list(requests)
+    batch <- .rssn_batch_handles(requests, session)
+    .Call(C_rssn_compute_all_bincode, .rssn_session_ptr(batch$session), batch$handles,
+          .rssn_config_ptr(config))
 }
 
 #' Evaluate a term numerically without running any rule
 #'
-#' @param term A `rssn_term`.
+#' @param .term A `rssn_term`.
 #' @param ... Named numbers binding the free symbols, such as `x = 0.5`.
 #' @return A number.
 #' @examples
 #' eval_term(parse_term("sin(x) + 1"), x = 0)
 #' @export
-eval_term <- function(term, ...) {
+eval_term <- function(.term, ...) {
+    session_ptr <- .rssn_session_ptr(.rssn_session_of(.term))
     bindings <- list(...)
     if (length(bindings) == 0L) {
-        return(.Call(C_rssn_term_eval, .rssn_session_of(term)$ptr, handle(term),
+        return(.Call(C_rssn_term_eval, session_ptr, handle(.term),
                      character(), numeric()))
     }
     if (is.null(names(bindings)) || any(!nzchar(names(bindings)))) {
         stop("eval_term() takes named bindings, such as x = 0.5")
     }
-    .Call(C_rssn_term_eval, .rssn_session_of(term)$ptr, handle(term), names(bindings),
+    .Call(C_rssn_term_eval, session_ptr, handle(.term), names(bindings),
           as.numeric(bindings))
 }
 
@@ -623,7 +685,7 @@ eval_term <- function(term, ...) {
 #' @export
 dimension <- function(x, config = NULL, session = NULL) {
     term <- if (inherits(x, "rssn_term")) x else term(x, session %||% default_session())
-    .Call(C_rssn_dimension, .rssn_session_of(term)$ptr, handle(term),
+    .Call(C_rssn_dimension, .rssn_session_ptr(.rssn_session_of(term)), handle(term),
           .rssn_config_ptr(config))
 }
 
@@ -645,10 +707,18 @@ dimension_report <- function() {
 # the operator facade's entry points
 # ---------------------------------------------------------------------------
 
+.rssn_is_portable_list <- function(x) {
+    inherits(x, "rssn_term") && !is.null(attr(x, "rssn_portable_args", exact = TRUE))
+}
+
 # Coerces one argument of an operator to a term handle in `session`.
 .rssn_handle <- function(x, session) {
     if (inherits(x, "rssn_term")) {
-        if (!identical(.rssn_session_of(x)$ptr, session$ptr)) {
+        if (!identical(.rssn_session_ptr(.rssn_session_of(x)), .rssn_session_ptr(session))) {
+            portable_args <- attr(x, "rssn_portable_args", exact = TRUE)
+            if (!is.null(portable_args)) {
+                return(handle(.rssn_apply("list", portable_args, session)))
+            }
             stop("the term belongs to another session")
         }
         return(handle(x))
@@ -658,17 +728,32 @@ dimension_report <- function() {
 
 # The one function every generated operator calls.
 .rssn_apply <- function(op, args, session) {
-    if (is.null(session)) {
+    explicit_session <- !is.null(session)
+    if (!explicit_session) {
         for (argument in args) {
-            if (inherits(argument, "rssn_term")) {
+            if (inherits(argument, "rssn_term") && !.rssn_is_portable_list(argument)) {
                 session <- .rssn_session_of(argument)
                 break
             }
         }
+        if (is.null(session)) {
+            for (argument in args) {
+                if (inherits(argument, "rssn_term")) {
+                    session <- .rssn_session_of(argument)
+                    break
+                }
+            }
+        }
         if (is.null(session)) session <- default_session()
     }
+    session_ptr <- .rssn_session_ptr(session)
     handles <- vapply(args, .rssn_handle, integer(1), session = session)
-    .rssn_term(session, .Call(C_rssn_term_apply, session$ptr, op, handles))
+    out <- .rssn_term(session, .Call(C_rssn_term_apply, session_ptr, op, handles))
+    if (!explicit_session && identical(op, "list") &&
+        all(vapply(args, function(a) !inherits(a, "rssn_term") || .rssn_is_portable_list(a), logical(1L)))) {
+        attr(out, "rssn_portable_args") <- args
+    }
+    out
 }
 
 #' Apply an operator by name

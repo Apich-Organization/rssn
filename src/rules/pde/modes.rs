@@ -946,6 +946,92 @@ fn binomial(
     value
 }
 
+/// Expands `cos(k * var)` and `sin(k * var)` (integer `|k| >= 2`) into
+/// polynomials in `c = cos(var)` and `s = sin(var)` via Chebyshev recurrences.
+fn expand_trig_multiples(
+    graph: &mut crate::graph::Graph,
+    node: NodeId,
+    c: NodeId,
+    s: NodeId,
+    var: NodeId,
+) -> NodeId {
+    let cos_op = graph.ops().lookup("cos");
+    let sin_op = graph.ops().lookup("sin");
+    let op = graph.op(node);
+    let children = graph.children(node).to_vec();
+    if (Some(op) == cos_op || Some(op) == sin_op)
+        && let &[arg] = children.as_slice()
+        && let Some(k) = integer_multiple_of(graph, arg, var)
+        && k.abs() >= 2
+    {
+        let abs_k = k.unsigned_abs();
+        let is_cos = Some(op) == cos_op;
+        if abs_k <= 32 {
+            let two = graph.int(2);
+            let two_c = mul(graph, &[two, c]);
+            if is_cos {
+                let mut t0 = graph.int(1);
+                let mut t1 = c;
+                for _ in 2..=abs_k {
+                    let prod = mul(graph, &[two_c, t1]);
+                    let next = sub(graph, prod, t0);
+                    t0 = t1;
+                    t1 = next;
+                }
+                return t1;
+            }
+            let mut u0 = graph.int(1);
+            let mut u1 = two_c;
+            for _ in 2..abs_k {
+                let prod = mul(graph, &[two_c, u1]);
+                let next = sub(graph, prod, u0);
+                u0 = u1;
+                u1 = next;
+            }
+            let poly = if abs_k == 2 { two_c } else { u1 };
+            let res = mul(graph, &[s, poly]);
+            return if k < 0 {
+                neg(graph, res)
+            } else {
+                res
+            };
+        }
+    }
+    if children.is_empty() {
+        return node;
+    }
+    let new_children: Vec<NodeId> = children
+        .iter()
+        .map(|&ch| expand_trig_multiples(graph, ch, c, s, var))
+        .collect();
+    if new_children == children {
+        node
+    } else {
+        graph.node(op, &new_children)
+    }
+}
+
+fn integer_multiple_of(
+    graph: &crate::graph::Graph,
+    arg: NodeId,
+    var: NodeId,
+) -> Option<i64> {
+    if graph.same(arg, var) {
+        return Some(1);
+    }
+    if graph.op(arg) == crate::graph::op::core::MUL
+        && let &[a, b] = graph.children(arg)
+    {
+        if graph.same(a, var) {
+            return graph.number_of(b)?.to_i64();
+        }
+        if graph.same(b, var) {
+            return graph.number_of(a)?.to_i64();
+        }
+    }
+    None
+}
+
 /// `∫_{-1}^{1} F dc` for `F` a polynomial in `c` (the node `c`) and, when
 /// `s` is given, in an even power of `s` (with `s² = 1 - c²`, the substitution
 /// `x = cos θ`); `None` if the integrand has another structure, or depends on
@@ -957,6 +1043,11 @@ pub(super) fn legendre_integral(
     s: Option<NodeId>,
     var: NodeId,
 ) -> Option<NodeId> {
+    let integrand = if let Some(s_node) = s {
+        expand_trig_multiples(cx.graph, integrand, c, s_node, var)
+    } else {
+        integrand
+    };
     let mut gens = Gens::default();
     let poly = from_term(
         cx.graph,

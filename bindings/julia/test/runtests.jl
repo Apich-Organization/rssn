@@ -22,6 +22,23 @@ using RSSN
         @test_throws "does not expose the RSSN C ABI" Base.invokelatest(loader.libpath)
         @test isempty(loader._LIB[])
     end
+
+    # Version mismatch warning when loaded library version differs from Project.toml.
+    if isfile(libpath())
+        @test_logs (:warn, r"differs from Project\.toml version") begin
+            handle = loader.Libdl.dlopen(libpath(), loader.Libdl.RTLD_LAZY | loader.Libdl.RTLD_GLOBAL)
+            try
+                ver_sym = loader.Libdl.dlsym_e(handle, :rssn_version)
+                loaded = unsafe_string(ccall(ver_sym, Ptr{UInt8}, ()))
+                if loaded == Base.invokelatest(loader._package_version)
+                    @eval loader _package_version() = "0.0.0-mismatch"
+                end
+                Base.invokelatest(loader._check_library_version, handle, libpath())
+            finally
+                loader.Libdl.dlclose(handle)
+            end
+        end
+    end
 end
 
 const CASES = joinpath(HERE, "cases.tsv")
@@ -264,7 +281,25 @@ end
     @test length(answers) == 3
     @test all(answer -> answer isa Answer, answers)
 
+    bincode_batch = compute_all_bincode(session, ["1+1", "diff(x^2,x)"])
+    @test bincode_batch isa Vector{UInt8}
+    @test !isempty(bincode_batch)
+
     close(session)
+
+    # Operations on a closed session or its terms throw consistent null_argument errors.
+    for op in (() -> text(x), () -> latex(x), () -> typst(x), () -> pretty(x),
+               () -> value(x), () -> tensor(x), () -> dimension(x), () -> sym(session, "y"))
+        err = try
+            op()
+            nothing
+        catch caught
+            caught
+        end
+        @test err isa RssnError
+        @test status_name(err) == "null_argument"
+        @test occursin("closed", err.message)
+    end
 end
 
 @testset "errors" begin
@@ -404,6 +439,11 @@ end
     @test RSSN.json_decode("null") === nothing
     @test RSSN.json_decode("\"a\\nb\"") == "a\nb"
     @test RSSN.json_decode("{\"a\": [1, 2.5, \"x\"]}")["a"][3] == "x"
+    @test RSSN.json_decode("9223372036854775807") === Int64(9223372036854775807)
+    @test RSSN.json_decode("9223372036854775808") == BigInt(9223372036854775808)
+    @test RSSN.json_decode("18446744073709551615") == BigInt(18446744073709551615)
+    @test RSSN.json_decode("-9223372036854775809") == -BigInt(9223372036854775809)
+    @test_throws ArgumentError RSSN.json_decode("-")
     @test RSSN.json_encode(Dict("a" => [1, 2])) == "{\"a\":[1,2]}"
 end
 
@@ -413,6 +453,7 @@ end
     @test unit("metre").name == "m"
     @test unit_names()[1] isa String
     @test value(constant("c")) > 2.9e8
+    @test isapprox(value(constant("hbar")), 1.0545718176461565e-34; rtol = 1e-12)
     @test constant("G_0").dimension == "Length^-2*Mass^-1*Time^3*Current^2"
 end
 
@@ -497,6 +538,10 @@ if get(RSSN.json_decode(manifest_json_string())["features"], "npy", false)
 end
 
 @testset "the operator reference" begin
+    @test :OPS in names(RSSN)
+    @test :BY_RULE_SET in names(RSSN)
+    @test haskey(OPS, "diff")
+    @test !isempty(BY_RULE_SET)
     @test Set(op_names()) == Set(row["name"] for row in RSSN.json_decode(manifest_json_string())["ops"])
     @test "diff" in op_names()
     @test length(op_categories()) == 40
@@ -563,12 +608,23 @@ end
         close(retained)
     end
 
-    listed = callback_signatures(session, "num_brent", 5)
+    listed = callback_signatures(session, "num_brent", 4)
     @test length(listed) == 1
     @test listed[1]["params"] == ["float"]
     @test RSSN.parse_signature("(float) -> float") ==
           "{\"params\":[\"float\"],\"ret\":\"float\"}"
-    @test isempty(callback_signatures(session, "num_brent", 1))
+    @test isempty(callback_signatures(session, "num_brent", 0))
+    @test isempty(callback_signatures(session, "num_brent", 5))
+    @test_throws ArgumentError callback_signatures(session, "num_brent", -1)
+
+    cb_for = Callback(session, x -> x * x - 2; op = "num_brent", index = 4)
+    try
+        ans_for = call_value(session, "num_brent", 1.0, 2.0, 1e-12, 64, cb_for)
+        @test isapprox(value(ans_for[1]), sqrt(2); rtol = 1e-10)
+        close(ans_for)
+    finally
+        close(cb_for)
+    end
 
     center = 0.3 + 0.4im
     sampled = ComplexF64[]

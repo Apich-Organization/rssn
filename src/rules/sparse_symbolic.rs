@@ -228,6 +228,49 @@ struct RowMap {
 impl Sparse {
     /// The shape and raw `(row, column, value)` entries (zero-based) of a
     /// `sparse(...)` term.
+    fn validate_error(
+        &self,
+        graph: &mut Graph,
+        args: &[NodeId],
+    ) -> Option<String> {
+        let [m, n, entries] = args else {
+            return None;
+        };
+        let rows_num = graph.number_of(*m).and_then(Number::to_rational)?;
+        let cols_num = graph.number_of(*n).and_then(Number::to_rational)?;
+        if !rows_num.is_integer() || !cols_num.is_integer() {
+            return Some("sparse dimensions must be integers".to_string());
+        }
+        let rows_int = rows_num.to_integer();
+        let cols_int = cols_num.to_integer();
+        let (Some(rows), Some(cols)) = (rows_int.to_usize(), cols_int.to_usize()) else {
+            return Some(format!(
+                "sparse dimensions ({rows_int}, {cols_int}) must be non-negative"
+            ));
+        };
+        for item in linalg::vector(graph, *entries)? {
+            let triple = linalg::vector(graph, item)?;
+            let [i, j, _] = triple.as_slice() else {
+                return Some("sparse entry must be a [row, col, value] triple".to_string());
+            };
+            let ri = graph.number_of(*i).and_then(Number::to_rational)?;
+            let rj = graph.number_of(*j).and_then(Number::to_rational)?;
+            if !ri.is_integer() || !rj.is_integer() {
+                return Some("sparse indices must be integers".to_string());
+            }
+            let ii = ri.to_integer();
+            let ij = rj.to_integer();
+            let valid = ii.to_usize().is_some_and(|r| r >= 1 && r <= rows)
+                && ij.to_usize().is_some_and(|c| c >= 1 && c <= cols);
+            if !valid {
+                return Some(format!(
+                    "sparse index ({ii}, {ij}) out of range for {rows}x{cols} matrix"
+                ));
+            }
+        }
+        None
+    }
+
     fn raw(
         &self,
         graph: &mut Graph,
@@ -728,8 +771,20 @@ impl Kernel for Sparse {
         node: NodeId,
     ) -> Outcome {
         let args = cx.graph.children(node).to_vec();
-        self.compute(cx, node, &args)
-            .map_or(Outcome::Pass, Outcome::Equal)
+        match self.compute(cx, node, &args) {
+            | Some(canonical) => {
+                cx.graph.clear_domain_error(node);
+                Outcome::Equal(canonical)
+            },
+            | None => {
+                if self.kind == Kind::Normalize {
+                    if let Some(msg) = self.validate_error(cx.graph, &args) {
+                        cx.graph.record_domain_error(node, msg);
+                    }
+                }
+                Outcome::Pass
+            },
+        }
     }
 
     fn revisit(&self) -> bool {
@@ -742,7 +797,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // The constructor is data, not a request: it is never "unreduced".
     let ctor = i.op(OpDescriptor::new("sparse", Arity::Fixed(3))
         .cost(4)
-        .doc("`sparse(rows, cols, entries)`: canonical sparse matrix constructor with dimensions `rows x cols` and sorted nonzero `[row, col, value]` triples."))?;
+        .doc("`sparse(rows, cols, entries)`: canonical sparse matrix constructor with dimensions `rows x cols` and sorted nonzero 1-based `[row, col, value]` triples (`1 <= row <= rows`, `1 <= col <= cols`)."))?;
     i.dim(ctor, DimRule::Container);
     i.kernel(
         "sparse_symbolic/normalize",
@@ -1051,6 +1106,27 @@ mod tests {
         ] {
             let (_, reduced) = reduce_with(&[sparse_symbolic()], src, &[]);
             assert!(!reduced, "{src}");
+        }
+    }
+
+    #[test]
+    fn out_of_range_sparse_records_domain_error() {
+        use crate::api::ComputeError;
+        use crate::api::Config;
+        use crate::api::Session;
+
+        let s = Session::new();
+        let cfg = Config::new();
+        for src in [
+            "sparse(2, 2, list(list(1, 3, 1)))",
+            "sparse(2, 2, list(list(0, 0, 1)))",
+            "sparse(-1, 2, list())",
+        ] {
+            let term = s.parse(src).expect("parse");
+            assert!(
+                matches!(s.compute(term, &cfg), Err(ComputeError::Domain(_))),
+                "expected domain error for {src}"
+            );
         }
     }
 }

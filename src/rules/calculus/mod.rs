@@ -81,6 +81,10 @@ use super::poly::poly;
 pub use diff::Partials;
 pub(crate) use general_measure::check as check_measure_integral;
 pub(crate) use general_measure::explain as explain_measure_integral;
+pub use gosper::certify_gosper;
+pub use gosper::exact_degree_bound;
+pub use gosper::gosper_certify_ratio;
+pub use gosper::normalize_gosper_triple;
 pub use integrate::IntegralTable;
 pub use integrate::NormalizedSpecialTable;
 pub use integrate::TableFn;
@@ -91,6 +95,137 @@ pub use integration_result::IntegrationObstructionScope;
 pub use integration_result::IntegrationUnknown;
 pub use integration_result::analyze_elementary_integral;
 pub use integration_result::analyze_integral;
+pub use zeilberger::BiPoly;
+pub use zeilberger::certify_zeilberger;
+pub use zeilberger::zeilberger_certify_ratios;
+
+/// The algorithm that produced a verified summation certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SummationMethod {
+    /// Gosper's hypergeometric antidifference algorithm.
+    Gosper,
+    /// Zeilberger's creative telescoping algorithm.
+    Zeilberger,
+}
+
+/// The mathematical reason a hypergeometric term is proven non-summable
+/// in the class of hypergeometric terms over `Q(k)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SummationObstructionReason {
+    /// The exact Gosper degree bound on `x(k)` is strictly negative while `c(k) != 0`.
+    NegativeDegreeBound,
+    /// The Gosper linear system `A x = c` up to the exact degree bound is
+    /// inconsistent, witnessed by a dual vector `v` with `A^T v = 0` and
+    /// `c . v != 0`.
+    InconsistentGosperSystem,
+}
+
+/// A graph-independent, independently verifiable certificate for symbolic
+/// hypergeometric summation (Gosper antidifference, Gosper non-summability
+/// obstruction, or Zeilberger creative telescoping).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SummationCertificate {
+    /// Verified Gosper antidifference identity:
+    /// `a(k) * x(k + 1) - b(k - 1) * x(k) == c(k)`
+    /// for normalized `(a, b, c)` with `gcd(a(k), b(k + h)) = 1` (`h >= 0`).
+    GosperIdentity {
+        /// Normalized numerator polynomial `a(k)` in `Q[k]`.
+        a: crate::rules::poly::univariate::QPoly,
+        /// Normalized denominator polynomial `b(k)` in `Q[k]`.
+        b: crate::rules::poly::univariate::QPoly,
+        /// Normalized cofactor polynomial `c(k)` in `Q[k]`.
+        c: crate::rules::poly::univariate::QPoly,
+        /// Polynomial solution `x(k)` in `Q[k]`.
+        x: crate::rules::poly::univariate::QPoly,
+    },
+    /// Verified Gosper non-summability obstruction for normalized `(a, b, c)`
+    /// with `gcd(a(k), b(k + h)) = 1` for all integers `h >= 0`.
+    GosperObstruction {
+        /// Normalized numerator polynomial `a(k)` in `Q[k]`.
+        a: crate::rules::poly::univariate::QPoly,
+        /// Normalized denominator polynomial `b(k)` in `Q[k]`.
+        b: crate::rules::poly::univariate::QPoly,
+        /// Normalized cofactor polynomial `c(k)` in `Q[k]`.
+        c: crate::rules::poly::univariate::QPoly,
+        /// Exact upper bound on `deg(x)` if a polynomial solution existed,
+        /// or `None` when the degree bound is strictly negative.
+        degree_bound: Option<usize>,
+        /// Dual vector `v` witnessing inconsistency of `A x = rhs` when
+        /// `degree_bound` is `Some(d)`: `A^T v = 0` and `rhs . v != 0`.
+        dual_vector: Vec<num_rational::BigRational>,
+        /// Classification of the obstruction.
+        reason: SummationObstructionReason,
+    },
+    /// Verified Zeilberger creative telescoping identity:
+    /// `sum_{j=0}^J c_j(n) F(n + j, k) = Delta_k(R(n, k) F(n, k))`.
+    ZeilbergerTelescoping {
+        /// Numerator `A(n, k)` of `F(n, k + 1) / F(n, k)`.
+        k_ratio_num: BiPoly,
+        /// Denominator `B(n, k)` of `F(n, k + 1) / F(n, k)`.
+        k_ratio_den: BiPoly,
+        /// Shift ratios `(N_j(n, k), D_j(n, k))` for `F(n + j, k) / F(n, k)`,
+        /// `j = 0, ..., J` (with `j = 0` being `(1, 1)`).
+        n_ratios: Vec<(BiPoly, BiPoly)>,
+        /// Recurrence coefficients `c_0(n), ..., c_J(n)` in `Q[n]`.
+        recurrence: Vec<crate::rules::poly::univariate::QPoly>,
+        /// Numerator `R_num(n, k)` of the rational certificate `R(n, k)`.
+        certificate_num: BiPoly,
+        /// Denominator `R_den(n, k)` of the rational certificate `R(n, k)`.
+        certificate_den: BiPoly,
+    },
+}
+
+impl SummationCertificate {
+    /// Returns the summation algorithm that produced this certificate.
+    #[must_use]
+    pub const fn method(&self) -> SummationMethod {
+        match self {
+            | Self::GosperIdentity { .. } | Self::GosperObstruction { .. } => {
+                SummationMethod::Gosper
+            },
+            | Self::ZeilbergerTelescoping { .. } => SummationMethod::Zeilberger,
+        }
+    }
+
+    /// Independently verifies this summation certificate using exact rational
+    /// and polynomial arithmetic, with zero `Graph` dependency.
+    ///
+    /// # Errors
+    /// Returns a descriptive error string if the certificate fails verification.
+    pub fn verify(&self) -> Result<(), String> {
+        match self {
+            | Self::GosperIdentity { a, b, c, x } => gosper::verify_gosper_identity(a, b, c, x),
+            | Self::GosperObstruction {
+                a,
+                b,
+                c,
+                degree_bound,
+                dual_vector,
+                reason,
+            } => gosper::verify_gosper_obstruction(a, b, c, *degree_bound, dual_vector, *reason),
+            | Self::ZeilbergerTelescoping {
+                k_ratio_num,
+                k_ratio_den,
+                n_ratios,
+                recurrence,
+                certificate_num,
+                certificate_den,
+            } => {
+                zeilberger::verify_zeilberger_telescoping(
+                    k_ratio_num,
+                    k_ratio_den,
+                    n_ratios,
+                    recurrence,
+                    certificate_num,
+                    certificate_den,
+                )
+            },
+        }
+    }
+}
 pub(crate) use interchange::explain_composed_interchange;
 pub(crate) use interchange::explain_integral_interchange;
 pub(crate) use joint_measure::check as check_disintegrated_integral;
@@ -183,6 +318,36 @@ pub(super) fn limit_for_claim(
     let limit = *ops.attr::<limits::SymbolicLimit>(ops.lookup("limit")?)?;
     let side = limits::side(cx.graph, direction)?;
     limits::limit_at(cx, limit.functions, limit.infinity, f, x, a, side)
+}
+
+/// Normalizes bare `inf` symbols in a limit, integration, or series bound to
+/// `oo`, unless the bound variable itself is named `inf`.
+pub(super) fn normalize_inf_bound(
+    graph: &mut Graph,
+    bound: NodeId,
+    var: Option<NodeId>,
+    infinity: crate::graph::OpId,
+) -> NodeId {
+    let Some(inf_sym) = graph.interner().find_symbol("inf") else {
+        return bound;
+    };
+    if var.and_then(|v| graph.symbol_of(v)) == Some(inf_sym) {
+        return bound;
+    }
+    let inf_node = graph.symbol_node(inf_sym);
+    let oo_node = graph.node(infinity, &[]);
+    graph.replace_subterm(bound, inf_node, oo_node)
+}
+
+/// Returns `true` if `integrand` has a non-integrable interior singularity on `(lo, hi)`.
+pub(super) fn has_interior_singularity(
+    graph: &Graph,
+    integrand: NodeId,
+    symbol: crate::graph::SymbolId,
+    lo: f64,
+    hi: f64,
+) -> bool {
+    integrate::has_interior_singularity(graph, integrand, symbol, lo, hi).is_some()
 }
 
 /// Attaches the partial derivatives of operator `name`, one pattern per

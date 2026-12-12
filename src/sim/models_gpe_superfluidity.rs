@@ -30,6 +30,7 @@ const POINTWISE_GRAIN: usize = 16_384;
 
 /// Parameters for the GPE simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GpeParameters {
     /// The number of grid points in the x-direction.
     pub nx: usize,

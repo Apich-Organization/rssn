@@ -155,6 +155,7 @@ mod proof;
 mod term;
 mod value;
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::ffi::CStr;
 use std::ffi::CString;
@@ -214,6 +215,7 @@ pub enum RssnStatus {
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
+    static LAST_STATUS: Cell<RssnStatus> = const { Cell::new(RssnStatus::Ok) };
 }
 
 pub(crate) fn set_error(message: &str) {
@@ -234,6 +236,7 @@ pub(crate) fn fail(
     status: RssnStatus,
     message: &str,
 ) -> RssnStatus {
+    LAST_STATUS.with(|s| s.set(status));
     set_error(message);
     status
 }
@@ -248,7 +251,7 @@ pub(crate) const fn status_of(e: &ComputeError) -> RssnStatus {
         | ComputeError::UnknownOperator(_) => RssnStatus::UnknownOperator,
         | ComputeError::NotNumeric(_) => RssnStatus::NotNumeric,
         | ComputeError::Dimension(_) => RssnStatus::Dimension,
-        | ComputeError::Domain(_) => RssnStatus::InvalidArgument,
+        | ComputeError::Arity { .. } | ComputeError::Domain(_) => RssnStatus::InvalidArgument,
         | ComputeError::Inconsistent(_) => RssnStatus::Inconsistent,
     }
 }
@@ -295,6 +298,13 @@ pub(crate) fn to_c(text: String) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn rssn_last_error() -> *const c_char {
     LAST_ERROR.with(|e| e.borrow().as_ptr())
+}
+
+/// The status code of the last failed call on this thread (`RssnStatus::Ok`
+/// if no call has failed on this thread).
+#[unsafe(no_mangle)]
+pub extern "C" fn rssn_last_error_status() -> RssnStatus {
+    LAST_STATUS.with(Cell::get)
 }
 
 thread_local! {

@@ -231,7 +231,7 @@ unit_scale <- function(unit) {
 
 #' Look a physical constant up by display name or symbol
 #'
-#' @param name A display name (`"speed of light"`) or a symbol (`"c"`).
+#' @param name A display name (`"speed of light in vacuum"`) or a symbol (`"c"`).
 #' @return A constant record: a list with `name`, `symbol`, the exact
 #'   `numer`/`denom`/`pi` value, the dimension, the unit and the uncertainty.
 #' @examples

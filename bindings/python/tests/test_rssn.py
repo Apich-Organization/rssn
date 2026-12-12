@@ -176,13 +176,18 @@ class SessionTests(unittest.TestCase):
         matrix = self.session.parse(
             "matmul(list(list(1,2),list(3,4)), list(list(0,1),list(1,0)))"
         )
-        entries = self.session.compute(matrix).tensor()
-        shape = getattr(entries, "shape", None)
-        if shape is not None:  # numpy installed
-            self.assertEqual(tuple(shape), (2, 2))
-            self.assertEqual(float(entries[0][1]), 1.0)
+        answer = self.session.compute(matrix)
+        entries = answer.tensor()
+        self.assertIsInstance(entries, list)
+        self.assertEqual(entries, [[2.0, 1.0], [4.0, 3.0]])
+        try:
+            import numpy as np
+        except ImportError:
+            pass
         else:
-            self.assertEqual(entries, [[2.0, 1.0], [4.0, 3.0]])
+            arr = answer.to_numpy()
+            self.assertEqual(tuple(arr.shape), (2, 2))
+            self.assertEqual(float(arr[0][1]), 1.0)
 
     def test_compute_all(self) -> None:
         answers = self.session.compute_all(["diff(x^3, x)", "integral(x^2, x)", "gcd(4, 6)"])
@@ -957,6 +962,109 @@ class LifecycleSafetyTests(unittest.TestCase):
         self.assertEqual(err.raw_status, 999)
         self.assertEqual(err.status, rssn.Status.INVALID_ARGUMENT)
         self.assertIn("unknown(999)", str(err))
+
+
+class RegressionTests(unittest.TestCase):
+    def test_answer_renderers_survive_session_close_and_tensor_is_list(self) -> None:
+        # #190, #245
+        s = rssn.Session()
+        ans = s.compute("1/3")
+        mat = s.compute("list(list(1, 2), list(3, 4))")
+        s.close()
+        self.assertEqual(ans.text, "1/3")
+        self.assertTrue(ans.latex)
+        self.assertTrue(ans.typst)
+        self.assertTrue(ans.pretty)
+        with self.assertRaises(rssn.RssnError):
+            ans.tensor()
+        self.assertEqual(mat.tensor(), [[1.0, 2.0], [3.0, 4.0]])
+
+    def test_config_bind_enables_numeric_by_default(self) -> None:
+        # #212
+        with rssn.Session() as s:
+            ans = s.compute("x^2", rssn.Config().bind("x", -2.0))
+            self.assertAlmostEqual(ans.value, 4.0, places=12)
+
+    def test_callback_does_not_leak_result_cells(self) -> None:
+        # #240
+        with rssn.Session() as s:
+            self.assertEqual(s.value_count(), 0)
+            with s.call_value("num_brent", 1.0, 2.0, 1e-12, 64, lambda x: x * x - 2.0) as res:
+                self.assertAlmostEqual(res["root"].float(), 2.0**0.5, places=10)
+            self.assertEqual(s.value_count(), 0)
+            self.assertEqual(s.callback_count(), 0)
+
+    def test_value_bool_respects_false_bool_kind(self) -> None:
+        # #241
+        with rssn.Session() as s:
+            with rssn.Value.of(s, False) as f, rssn.Value.of(s, True) as t:
+                self.assertFalse(bool(f))
+                self.assertTrue(bool(t))
+            with s.call_value("isprime", 4) as prime4:
+                self.assertFalse(bool(prime4))
+
+    def test_compute_all_handles_parse_failures_per_errors_mode(self) -> None:
+        # #242
+        with rssn.Session() as s:
+            ignored = s.compute_all(["1+1", "((("], errors="ignore")
+            self.assertEqual(ignored[0].text, "2")
+            self.assertIsNone(ignored[1])
+
+            collected = s.compute_all(["1+1", "((("], errors="collect")
+            self.assertEqual(collected[0].text, "2")
+            self.assertIsInstance(collected[1], rssn.RssnError)
+
+            with self.assertRaises(rssn.RssnError):
+                s.compute_all(["1+1", "((("], errors="raise")
+
+    def test_sym_rejects_non_identifier_names(self) -> None:
+        # #243
+        with rssn.Session() as s:
+            for bad in ("x+1", "1", "", " ", "a b"):
+                with self.subTest(name=bad), self.assertRaises(ValueError):
+                    s.sym(bad)
+            self.assertEqual(str(s.sym("alpha_1")), "alpha_1")
+
+    def test_numeric_config_is_not_shared_mutable_state(self) -> None:
+        # #403
+        with rssn.Session() as s:
+            t = s.parse("sqrt(2)")
+            self.assertAlmostEqual(t.to_float(), 2.0**0.5, places=12)
+            cfg = s.numeric_config()
+            cfg.symbolic()
+            self.assertAlmostEqual(t.to_float(), 2.0**0.5, places=12)
+            self.assertIsNot(s.numeric_config(), s.numeric_config())
+
+    def test_term_coerce_preserves_booleans(self) -> None:
+        # #423
+        with rssn.Session() as s:
+            self.assertEqual(s.compute(rssn.and_(True, False, session=s)).text, "false")
+            self.assertEqual(s.compute(rssn.not_(True, session=s)).text, "false")
+            self.assertEqual(s.compute(rssn.or_(False, True, session=s)).text, "true")
+            self.assertEqual(s.term(True).text, "true")
+
+    def test_discovery_tables_store_operator_names(self) -> None:
+        # #424
+        for name in ("and", "not", "or"):
+            self.assertIn(name, rssn.BY_CATEGORY["logic"])
+            self.assertIn(name, rssn.BY_RULE_SET["logic"])
+            self.assertNotIn(f"{name}_", rssn.BY_CATEGORY["logic"])
+            self.assertTrue(rssn.op_help(name))
+        self.assertIn("and", [n for n, _ in rssn.op_search(category="logic")])
+
+    def test_value_of_nested_bool_list_preserves_rank(self) -> None:
+        # #425
+        with rssn.Session() as s:
+            with rssn.Value.of(s, [[True, False], [False, True]]) as mat:
+                info = mat.json()["tensor"]
+                self.assertEqual(info["shape"], [2, 2])
+                self.assertEqual(info["elem"], "bool")
+
+    def test_sim_run_rejects_unknown_parameters(self) -> None:
+        # #426
+        base = rssn.sim.defaults("wave_nd")
+        with self.assertRaises(rssn.RssnError):
+            rssn.sim.run("wave_nd", {**base, "nn": 21})
 
 
 if __name__ == "__main__":

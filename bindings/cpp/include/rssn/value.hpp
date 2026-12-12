@@ -1,11 +1,10 @@
 // rssn C++ client: dynamic values.
 //
-// The term API carries only values that are nodes of the expression graph. An
-// operator that returns a native object — an AD tape, a compiled backend, a
+// The term API carries only values that are nodes of the expression graph.
+// An operator that returns a native object — an AD tape, a compiled backend, a
 // solver handle — returns a `Value` instead, and an operator that takes one can
-// only be called with a `Value`. Those are the operators `op_spec(name)->ffi`
-// reports as unreachable through the term ABI; `Session::call_value` is how
-// they are called.
+// only be called with a `Value`. Use `Session::call_value` (or the wrappers in
+// `rssn::client::checked`) to call them.
 //
 //     rssn::client::Session session;
 //     auto backend = session.call_value("num_backend_current");
@@ -49,7 +48,9 @@ public:
 
   /// A cell `session` minted.
   Value(SessionHandle session, std::uint32_t cell, bool owned = true)
-      : session_(session), cell_(cell), owned_(owned) {}
+      : session_(session), cell_(cell), owned_(owned),
+        alive_(owned ? detail::session_liveness(session)
+                     : std::shared_ptr<const bool>{}) {}
 
   /// A cell `session` minted, tied to a session liveness flag.
   Value(SessionHandle session, std::uint32_t cell,
@@ -102,9 +103,15 @@ public:
     return std::move(*this);
   }
 
-  /// A separate cell which can be released or transferred independently.
+  /// A separate cell for value payloads which can be released or transferred
+  /// independently. Throws `Error` (`Status::InvalidArgument`) for `"opaque"`
+  /// native handles, which share an engine handle and cannot be cloned.
   Value clone() const {
     require_live();
+    if (kind() == "opaque") {
+      detail::fail(Status::InvalidArgument,
+                   "cannot clone an opaque native handle value");
+    }
     // Both entry points are available in earlier shared libraries.
     std::uint32_t holder_cell = 0;
     detail::check(rssn_value_new_list(session_, &cell_, 1, &holder_cell));
@@ -196,7 +203,7 @@ namespace detail {
 template <class Make> inline Value value_of(SessionHandle session, Make make) {
   std::uint32_t cell = 0;
   detail::check(make(session, &cell));
-  return Value(session, cell);
+  return Value(session, cell, detail::session_liveness(session));
 }
 
 } // namespace detail
@@ -548,6 +555,9 @@ inline Value Session::value(const std::vector<double> &numbers) const {
 /// Call `op` through the value ABI with `count` prepared values.
 inline Value Session::call_values(const char *op, const Value *args,
                                   std::size_t count) const {
+  if (count > 0 && args == nullptr) {
+    detail::fail(Status::NullArgument, "null value argument array");
+  }
   std::vector<std::uint32_t> cells(count);
   for (std::size_t index = 0; index < count; ++index) {
     if (!args[index].valid() || args[index].session() != pointer_) {
@@ -640,20 +650,32 @@ inline std::shared_ptr<const bool> value_liveness(const T &argument) {
 
 template <class... Args>
 inline Value call_inferred(const char *op, Args &&...args) {
+  const SessionHandle fallback = default_session().raw();
   SessionHandle session = nullptr;
   std::shared_ptr<const bool> alive;
   const auto use_owner = [&](auto const &argument) {
-    if (session == nullptr) {
-      session = value_owner(argument);
-      if (session != nullptr) {
+    const SessionHandle candidate = value_owner(argument);
+    if (candidate == nullptr) {
+      return;
+    }
+    if (candidate != fallback) {
+      if (session == nullptr || session == fallback) {
+        session = candidate;
         alive = value_liveness(argument);
       }
+      return;
+    }
+    if (session == nullptr) {
+      session = candidate;
+      alive = value_liveness(argument);
     }
   };
   (use_owner(args), ...);
   if (session == nullptr) {
-    session = default_session().raw();
+    session = fallback;
     alive = default_session().liveness();
+  } else if (!alive) {
+    alive = detail::session_liveness(session);
   }
   return call_value_in(session, op, std::forward<Args>(args)...)
       .with_liveness(std::move(alive));

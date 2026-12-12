@@ -267,6 +267,43 @@ impl Units<'_, '_> {
         Some(Val::Quant { value, unit })
     }
 
+    /// Physical-constant 0-arity operators carry their SI unit so that
+    /// `dimension(c_0)`, `unify_expression(mass_energy_equivalence(quantity(1, kg)))`,
+    /// etc. preserve physical dimensions.
+    fn physical_constant_unit(
+        &self,
+        term: NodeId,
+    ) -> Option<UnitMap> {
+        let op = self.cx.graph.op(term);
+        let name = if let Some(sym) = self.cx.graph.symbol_of(term) {
+            self.cx.graph.interner().symbol_name(sym)
+        } else {
+            self.cx.graph.ops().get(op).name.as_ref()
+        };
+        let factors: &[(&str, i32)] = match name {
+            | "c_0" => &[("m", 1), ("s", -1)],
+            | "hbar" | "h_planck" => &[("m", 2), ("kg", 1), ("s", -1)],
+            | "k_B" => &[("m", 2), ("kg", 1), ("s", -2), ("K", -1)],
+            | "epsilon_0" => &[("A", 2), ("s", 4), ("kg", -1), ("m", -3)],
+            | "mu_0" => &[("kg", 1), ("m", 1), ("s", -2), ("A", -2)],
+            | "G_N" => &[("m", 3), ("kg", -1), ("s", -2)],
+            | "q_e" => &[("A", 1), ("s", 1)],
+            | "m_e" | "m_p" => &[("kg", 1)],
+            | "N_A" => &[("mol", -1)],
+            | "R_gas" => &[("m", 2), ("kg", 1), ("s", -2), ("K", -1), ("mol", -1)],
+            | "sigma_SB" => &[("kg", 1), ("s", -3), ("K", -4)],
+            | "a_0" => &[("m", 1)],
+            | "b_wien" => &[("m", 1), ("K", 1)],
+            | _ => return None,
+        };
+        Some(
+            factors
+                .iter()
+                .map(|&(u, e)| (u.to_owned().into(), Exp::from_integer(e)))
+                .collect(),
+        )
+    }
+
     fn eval(
         &mut self,
         node: NodeId,
@@ -297,6 +334,9 @@ impl Units<'_, '_> {
             }
         }
         if self.cx.graph.children(term).is_empty() {
+            if let Some(unit) = self.physical_constant_unit(term) {
+                return Some(Val::Quant { value: term, unit });
+            }
             return Some(Val::Scalar(term));
         }
         let result = self.eval_operator(term, op, depth)?;
@@ -1090,6 +1130,23 @@ mod tests {
         assert_eq!(
             run("unify_expression(quantity(1, kg) * quantity(10, m/s^2) * quantity(2, m))"),
             "quantity(20, kg*m^2/s^2)"
+        );
+    }
+
+    #[test]
+    fn physical_constants_carry_si_dimensions() {
+        assert_eq!(run("dimension(c_0)"), "Length/Time");
+        assert_eq!(
+            run("dimension(quantity(1, kg) * c_0^2)"),
+            "Length^2*Mass/Time^2"
+        );
+        assert_eq!(
+            run("simplify_units(quantity(1, kg) * c_0^2)"),
+            "quantity(c_0^2, J)"
+        );
+        assert_eq!(
+            run("simplify_units(sigma_SB * quantity(300, K)^4)"),
+            "quantity(8100000000*sigma_SB, kg/s^3)"
         );
     }
 }

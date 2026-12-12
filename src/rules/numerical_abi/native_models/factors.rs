@@ -566,13 +566,57 @@ impl EvalDyn for Adapter {
         runtime_dimensions::finish(&self.signature, &dims, value)
     }
 }
+fn method_doc(method: Method) -> &'static str {
+    use Method as M;
+    match method {
+        | M::CsrFromTriplets => {
+            "`num_csr_model_from_triplets(rows, cols, row_indices, col_indices, values)`: builds a portable 5-field CSR record `{rows, cols, indptr, indices, values}` for `num_csr_model_*` and `num_sparse_*_model_build`."
+        },
+        | M::IluBuild | M::IcBuild | M::AutoBuild | M::LuBuild => {
+            "Builds a portable sparse factor record `{format, matrix, kind}` from a 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`). Pass the resulting factor record to `num_sparse_*_model_{solve,apply,dim,nnz,permutation}`."
+        },
+        | M::IluApply
+        | M::IcApply
+        | M::AutoApply
+        | M::AutoBorrowApply
+        | M::AutoKind
+        | M::LuSolve
+        | M::LuNnz
+        | M::LuDim
+        | M::LuPermutation => {
+            "Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_from_triplets`)."
+        },
+        | M::DenseBuild | M::DenseSolve | M::DenseInverse | M::DenseDet => {
+            "Validated portable native dense LU factor operation over a square 2D float matrix or `{format, matrix, kind}` factor record."
+        },
+        | M::CsrMatvec
+        | M::CsrDiagonal
+        | M::CsrJacobi
+        | M::CsrBandwidth
+        | M::CsrRcm
+        | M::CsrMinDegree
+        | M::CsrAmd
+        | M::CsrNested
+        | M::CsrPermute => {
+            "Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`)."
+        },
+    }
+}
+
 pub(super) fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
     for (name, path, method) in METHODS {
         let adapter = make(*method);
         let signature = adapter.signature();
-        let op=installer.op(OpDescriptor::new(name,Arity::Fixed(signature.params.len()as u8)).rust_path(path).category("numerical_matrix")
-        .doc("Validated portable native dense/sparse factor definition. Reconstructs native factors from finite defining matrices, preserving method identity and right-hand-side/matrix quotient units. Format/version/kind, CSR sorting, shapes, indices, exact permutations and allocation budgets are checked before native methods. No process-local factor pointers are serialized.")
-        .stability(Stability::Experimental).signature(signature).eval_dyn(Arc::new(adapter)))?;
+        let op = installer.op(OpDescriptor::new(
+            name,
+            Arity::Fixed(signature.params.len() as u8),
+        )
+        .rust_path(path)
+        .category("numerical_matrix")
+        .doc(method_doc(*method))
+        .stability(Stability::Experimental)
+        .signature(signature)
+        .eval_dyn(Arc::new(adapter)))?;
         installer.dim(op, crate::graph::dim::DimRule::Container);
     }
     Ok(())
@@ -714,3 +758,68 @@ const METHODS: &[(&str, &str, Method)] = &[
         Method::LuPermutation,
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::api::Session;
+    use crate::kernel::CallCtx;
+    use crate::kernel::TensorValue;
+    use crate::kernel::TypeExpr;
+    use crate::kernel::Value;
+
+    fn int_vec(xs: &[i64]) -> Value {
+        Value::Tensor(TensorValue {
+            shape: vec![xs.len()],
+            elem: TypeExpr::Int,
+            data: xs.iter().copied().map(Value::int).collect(),
+        })
+    }
+
+    fn float_vec(xs: &[f64]) -> Value {
+        Value::Tensor(TensorValue {
+            shape: vec![xs.len()],
+            elem: TypeExpr::Float,
+            data: xs.iter().copied().map(Value::Float).collect(),
+        })
+    }
+
+    #[test]
+    fn csr_from_triplets_feeds_sparse_lu_model_family() {
+        let s = Session::new();
+        let ctx = CallCtx::new();
+        let csr = s
+            .call_value(
+                "num_csr_model_from_triplets",
+                &[
+                    Value::int(3),
+                    Value::int(3),
+                    int_vec(&[0, 1, 2]),
+                    int_vec(&[0, 1, 2]),
+                    float_vec(&[2.0, 3.0, 4.0]),
+                ],
+                &ctx,
+            )
+            .expect("num_csr_model_from_triplets should build 5-field CSR");
+        let factor = s
+            .call_value("num_sparse_lu_model_build", &[csr], &ctx)
+            .expect("num_sparse_lu_model_build should accept 5-field CSR");
+        let dim = s
+            .call_value("num_sparse_lu_model_dim", &[factor.clone()], &ctx)
+            .expect("dim");
+        assert_eq!(dim, Value::int(3));
+        let sol = s
+            .call_value(
+                "num_sparse_lu_model_solve",
+                &[factor, float_vec(&[4.0, 9.0, 16.0])],
+                &ctx,
+            )
+            .expect("solve");
+        let Value::Tensor(t) = sol else {
+            panic!("expected tensor");
+        };
+        let got: Vec<f64> = t.data.iter().map(|v| v.as_f64().unwrap()).collect();
+        assert!((got[0] - 2.0).abs() < 1e-12);
+        assert!((got[1] - 3.0).abs() < 1e-12);
+        assert!((got[2] - 4.0).abs() < 1e-12);
+    }
+}

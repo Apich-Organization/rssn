@@ -800,6 +800,12 @@ RssnStatus rssn_explain_interchange_json(const RssnSession *session,
 const char *rssn_last_error();
 
 /**
+ * The status code of the last failed call on this thread (`RssnStatus::Ok`
+ * if no call has failed on this thread).
+ */
+RssnStatus rssn_last_error_status();
+
+/**
  * The first 64 bits of the manifest hash, as a cache key.
  *
  * The full 256-bit hash is in the manifest itself and in

@@ -9,6 +9,7 @@
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
+use num_traits::One;
 use num_traits::Signed;
 use num_traits::Zero;
 
@@ -75,8 +76,9 @@ fn split_quadratic(
     e: NodeId,
 ) -> Option<(BigRational, BigRational, BigRational)> {
     let half = BigRational::new(BigInt::from(1), BigInt::from(2));
+    let two_int = BigInt::from(2);
     let surd = |n: NodeId| -> Option<(BigRational, BigRational)> {
-        // q √c  or  √c
+        // q √c, √c, or b^(k/2) with odd k (e.g. 2^(3/2) = 2*√2).
         let factors: Vec<NodeId> = if graph.op(n) == core::MUL {
             graph.children(n).to_vec()
         } else {
@@ -87,12 +89,27 @@ fn split_quadratic(
         for f in factors {
             if let Some(v) = graph.number_of(f).and_then(Number::to_rational) {
                 q *= v;
-            } else if let (true, &[base, exp]) = (graph.op(f) == core::POW, graph.children(f)) {
-                let e = graph.number_of(exp)?.to_rational()?;
-                if e != half || c.is_some() {
+            } else if let Some(base) = as_sqrt(graph, f) {
+                if c.is_some() {
                     return None;
                 }
                 c = Some(graph.number_of(base)?.to_rational()?);
+            } else if let (true, &[base, exp]) = (graph.op(f) == core::POW, graph.children(f)) {
+                let e = graph.number_of(exp)?.to_rational()?;
+                if *e.denom() != two_int || c.is_some() {
+                    return None;
+                }
+                let b = graph.number_of(base)?.to_rational()?;
+                if e != half {
+                    // e = (2k + 1)/2 -> b^e = b^k * b^(1/2)
+                    let k = (e.numer() - BigInt::from(1)) / &two_int;
+                    let k_i32 = i32::try_from(&k).ok()?;
+                    if k_i32 < 0 && b.is_zero() {
+                        return None;
+                    }
+                    q *= b.pow(k_i32);
+                }
+                c = Some(b);
             } else {
                 return None;
             }
@@ -273,6 +290,65 @@ fn denest_node(
     denest(graph, base)
 }
 
+/// Factors a positive integer `m` into `(s, k)` such that `m = s^2 * k`
+/// with `k` square-free (up to trial-division bound `1_000_000`).
+fn split_square_free(m: &BigInt) -> Option<(BigInt, BigInt)> {
+    if !m.is_positive() {
+        return None;
+    }
+    let root = m.sqrt();
+    if &root * &root == *m {
+        return Some((root, BigInt::one()));
+    }
+    let mut rem = u128::try_from(m).ok()?;
+    let mut square = 1u128;
+    let mut d = 2u128;
+    const MAX_TRIAL_DIVISOR: u128 = 1_000_000;
+    while d <= MAX_TRIAL_DIVISOR && d.saturating_mul(d) <= rem {
+        let sq = d * d;
+        while rem.is_multiple_of(sq) {
+            rem /= sq;
+            square *= d;
+        }
+        d += if d == 2 { 1 } else { 2 };
+    }
+    let rem_big = BigInt::from(rem);
+    let rem_root = rem_big.sqrt();
+    if &rem_root * &rem_root == rem_big {
+        return Some((BigInt::from(square) * rem_root, BigInt::one()));
+    }
+    Some((BigInt::from(square), rem_big))
+}
+
+/// Extracts square factors from `sqrt(r)` / `r^(1/2)` for positive rational `r`:
+/// `sqrt(num / den) = (s / den) * sqrt(k)`.
+fn extract_square_node(
+    graph: &mut Graph,
+    n: NodeId,
+) -> Option<NodeId> {
+    let base = as_sqrt(graph, n)?;
+    let r = graph.number_of(base)?.to_rational()?;
+    if !r.is_positive() {
+        return None;
+    }
+    let m = r.numer() * r.denom();
+    let (square, rem) = split_square_free(&m)?;
+    let coeff = BigRational::new(square, r.denom().clone());
+    if coeff.is_one() && rem == *r.numer() && r.denom().is_one() {
+        return None;
+    }
+    if rem.is_one() {
+        return Some(rat(graph, coeff));
+    }
+    let root = sqrt_of(graph, BigRational::from_integer(rem))?;
+    if coeff.is_one() {
+        Some(root)
+    } else {
+        let c_node = rat(graph, coeff);
+        Some(graph.node(core::MUL, &[c_node, root]))
+    }
+}
+
 /// `1/(p + q√c) = (p - q√c)/(p² - q²c)`.
 fn rationalise(
     graph: &mut Graph,
@@ -321,8 +397,10 @@ impl Kernel for Requests {
         let rewritten = if op == self.denest {
             rewrite(cx.graph, e, &denest_node)
         } else {
-            let once = rewrite(cx.graph, e, &denest_node);
-            rewrite(cx.graph, once, &rationalise)
+            let step1 = rewrite(cx.graph, e, &extract_square_node);
+            let step2 = rewrite(cx.graph, step1, &denest_node);
+            let step3 = rewrite(cx.graph, step2, &rationalise);
+            rewrite(cx.graph, step3, &extract_square_node)
         };
         let simplified = cx.simplify(rewritten);
         Outcome::Pinned(simplified)
@@ -391,5 +469,58 @@ mod tests {
                 && !both.contains("(3 +"),
             "{both}"
         );
+    }
+
+    #[test]
+    fn extracts_square_factors_and_denests_fractional_power_surds() {
+        let rules = crate::rules::standard();
+        let run = |src: &str| simplify(&rules, src);
+
+        // Single radicals with square factors.
+        assert_eq!(run("simplify_radicals(sqrt(12))"), "2*3^(1/2)");
+        assert_eq!(run("simplify_radicals(sqrt(18))"), "3*2^(1/2)");
+        assert_eq!(run("simplify_radicals(sqrt(45))"), "3*5^(1/2)");
+        assert_eq!(run("simplify_radicals(sqrt(75))"), "5*3^(1/2)");
+        assert_eq!(run("simplify_radicals(sqrt(200))"), "10*2^(1/2)");
+
+        // Fractional-power surds (b == c -> b^(3/2)) denest cleanly.
+        for (src, want) in [
+            ("denest_sqrt(sqrt(3 + 2*sqrt(2)))", 1.0 + 2.0_f64.sqrt()),
+            (
+                "denest_sqrt(sqrt(5 + 2*sqrt(6)))",
+                2.0_f64.sqrt() + 3.0_f64.sqrt(),
+            ),
+            (
+                "denest_sqrt(sqrt(8 + 4*sqrt(3)))",
+                2.0_f64.sqrt() + 6.0_f64.sqrt(),
+            ),
+            (
+                "denest_sqrt(sqrt(9 + 6*sqrt(2)))",
+                3.0_f64.sqrt() + 6.0_f64.sqrt(),
+            ),
+            (
+                "denest_sqrt(sqrt(11 + 4*sqrt(6)))",
+                3.0_f64.sqrt() + 8.0_f64.sqrt(),
+            ),
+            (
+                "denest_sqrt(sqrt(12 + 4*sqrt(5)))",
+                2.0_f64.sqrt() + 10.0_f64.sqrt(),
+            ),
+            (
+                "denest_sqrt(sqrt(14 + 4*sqrt(6)))",
+                2.0_f64.sqrt() + 12.0_f64.sqrt(),
+            ),
+            ("denest_sqrt(sqrt(15 + 6*sqrt(6)))", 3.0 + 6.0_f64.sqrt()),
+        ] {
+            let got = run(src);
+            assert!(
+                !got.contains(" + ") || !got.contains(")^(1/2)"),
+                "{src} stayed nested: {got}"
+            );
+            assert!(
+                (eval(&rules, &got, &[]) - want).abs() < 1e-12,
+                "{src} = {got}"
+            );
+        }
     }
 }

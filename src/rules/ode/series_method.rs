@@ -37,7 +37,7 @@ pub(super) fn series_solution(
 ) -> Option<NodeId> {
     let n_max = usize::try_from(cx.graph.number_of(degree)?.to_i64()?)
         .ok()
-        .filter(|&n| n <= 16)?;
+        .filter(|&n| n <= 60)?;
     let problem: Problem = parse(cx.graph, equation, unknown)?;
     let order = problem.order();
     if n_max < order {
@@ -45,16 +45,26 @@ pub(super) fn series_solution(
     }
     let x = problem.x;
     // y = Σ c_k (x - x0)^k with symbols c_k.
-    let offset = sub(cx.graph, x, x0);
+    let offset = if cx.is_zero(x0) {
+        x
+    } else {
+        sub(cx.graph, x, x0)
+    };
     let mut coefficients = Vec::with_capacity(n_max + 1);
     let mut terms = Vec::with_capacity(n_max + 1);
     for k in 0..=n_max {
         let symbol = cx.graph.interner_mut().fresh_symbol("c");
         let c = cx.graph.symbol_node(symbol);
         coefficients.push(c);
-        let e = cx.graph.int(i64::try_from(k).ok()?);
-        let power = cx.graph.node(core::POW, &[offset, e]);
-        terms.push(mul(cx.graph, &[c, power]));
+        match k {
+            | 0 => terms.push(c),
+            | 1 => terms.push(mul(cx.graph, &[c, offset])),
+            | _ => {
+                let e = cx.graph.int(i64::try_from(k).ok()?);
+                let power = cx.graph.node(core::POW, &[offset, e]);
+                terms.push(mul(cx.graph, &[c, power]));
+            },
+        }
     }
     let y = add(cx.graph, &terms);
     let mut residual = problem.expr;
@@ -62,6 +72,7 @@ pub(super) fn series_solution(
     for (k, &stand) in problem.stand.iter().enumerate() {
         if k > 0 {
             current = derivative(cx.graph, current, x)?;
+            current = cx.simplify(current);
         }
         residual = cx.graph.substitute(residual, stand, current);
     }
@@ -70,12 +81,11 @@ pub(super) fn series_solution(
     for (k, value) in values.iter_mut().enumerate().take(order) {
         *value = Some(cx.graph.sym(&format!("C{}", k + 1)));
     }
-    let mut factorial = 1_i64;
-    let mut taylor = residual;
+    let mut taylor = cx.simplify(residual);
     for m in 0..=(n_max - order) {
         if m > 0 {
             taylor = derivative(cx.graph, taylor, x)?;
-            factorial = factorial.checked_mul(i64::try_from(m).ok()?)?;
+            taylor = cx.simplify(taylor);
         }
         // The m-th Taylor coefficient of the residual with the known
         // coefficients inserted; it is linear in c_{m+order}.
@@ -95,14 +105,19 @@ pub(super) fn series_solution(
         let solutions = super::solve_for(cx.graph, at_point, target, 0)?;
         let value = cx.simplify(*solutions.first()?);
         values[m + order] = Some(value);
-        let _ = factorial;
     }
     let mut series = Vec::with_capacity(n_max + 1);
     for (k, value) in values.into_iter().enumerate() {
         let value = value?;
-        let e = cx.graph.int(i64::try_from(k).ok()?);
-        let power = cx.graph.node(core::POW, &[offset, e]);
-        series.push(mul(cx.graph, &[value, power]));
+        match k {
+            | 0 => series.push(value),
+            | 1 => series.push(mul(cx.graph, &[value, offset])),
+            | _ => {
+                let e = cx.graph.int(i64::try_from(k).ok()?);
+                let power = cx.graph.node(core::POW, &[offset, e]);
+                series.push(mul(cx.graph, &[value, power]));
+            },
+        }
     }
     let sum = add(cx.graph, &series);
     let sum = cx.simplify(sum);
@@ -151,6 +166,106 @@ fn initial_values(
     Some(out)
 }
 
+fn split_sum_terms(
+    graph: &mut crate::graph::Graph,
+    expr: NodeId,
+) -> Vec<NodeId> {
+    if graph.op(expr) == core::ADD {
+        let children = graph.children(expr).to_vec();
+        return children
+            .into_iter()
+            .flat_map(|c| split_sum_terms(graph, c))
+            .collect();
+    }
+    if graph.op(expr) == core::MUL {
+        let children = graph.children(expr).to_vec();
+        if let Some(pos) = children.iter().position(|&c| graph.op(c) == core::ADD) {
+            let sum_terms = graph.children(children[pos]).to_vec();
+            let mut rest = Vec::with_capacity(children.len() - 1);
+            for (i, &c) in children.iter().enumerate() {
+                if i != pos {
+                    rest.push(c);
+                }
+            }
+            let mut out = Vec::with_capacity(sum_terms.len());
+            for term in sum_terms {
+                let mut factors = Vec::with_capacity(rest.len() + 1);
+                factors.push(term);
+                factors.extend_from_slice(&rest);
+                let prod = mul(graph, &factors);
+                out.extend(split_sum_terms(graph, prod));
+            }
+            return out;
+        }
+    }
+    vec![expr]
+}
+
+fn delay_key(
+    graph: &crate::graph::Graph,
+    term: NodeId,
+    s: NodeId,
+    exp_op: Option<crate::graph::OpId>,
+) -> Vec<NodeId> {
+    let Some(exp_op) = exp_op else {
+        return Vec::new();
+    };
+    let factors: Vec<NodeId> = if graph.op(term) == core::MUL {
+        graph.children(term).to_vec()
+    } else {
+        vec![term]
+    };
+    let mut keys: Vec<NodeId> = factors
+        .into_iter()
+        .filter(|&f| graph.op(f) == exp_op && super::occurs(graph, f, s))
+        .collect();
+    keys.sort_by_key(|n| n.raw());
+    keys
+}
+
+fn invert_laplace_split(
+    cx: &mut Cx<'_>,
+    solved: NodeId,
+    s: NodeId,
+    t: NodeId,
+    laplace: crate::graph::OpId,
+    inverse: crate::graph::OpId,
+    at: crate::graph::OpId,
+) -> Option<NodeId> {
+    let direct = cx.graph.node(inverse, &[solved, s, t]);
+    let direct = cx.simplify(direct);
+    if !contains_op(cx, direct, &[laplace, inverse, at]) {
+        return Some(direct);
+    }
+    let exp_op = cx.graph.ops().lookup("exp");
+    let terms = split_sum_terms(cx.graph, solved);
+    if terms.len() <= 1 {
+        return None;
+    }
+    let mut groups: Vec<(Vec<NodeId>, Vec<NodeId>)> = Vec::new();
+    for term in terms {
+        let key = delay_key(cx.graph, term, s, exp_op);
+        if let Some((_, bucket)) = groups.iter_mut().find(|(k, _)| *k == key) {
+            bucket.push(term);
+        } else {
+            groups.push((key, vec![term]));
+        }
+    }
+    let mut inverted_parts = Vec::with_capacity(groups.len());
+    for (_, bucket) in groups {
+        let sum_part = add(cx.graph, &bucket);
+        let part = cx.simplify(sum_part);
+        let inv_node = cx.graph.node(inverse, &[part, s, t]);
+        let inv = cx.simplify(inv_node);
+        if contains_op(cx, inv, &[laplace, inverse, at]) {
+            return None;
+        }
+        inverted_parts.push(inv);
+    }
+    let total = add(cx.graph, &inverted_parts);
+    Some(cx.simplify(total))
+}
+
 /// An initial value problem at `t = 0` by the Laplace transform.
 pub(super) fn laplace_ivp(
     cx: &mut Cx<'_>,
@@ -196,11 +311,7 @@ pub(super) fn laplace_ivp(
     let algebraic = cx.simplify(algebraic);
     let solved = *super::solve_for(cx.graph, algebraic, y_node, 0)?.first()?;
     let solved = cx.simplify(solved);
-    let back = cx.graph.node(inverse, &[solved, s, t]);
-    let back = cx.simplify(back);
-    if contains_op(cx, back, &[laplace, inverse, at]) {
-        return None;
-    }
+    let back = invert_laplace_split(cx, solved, s, t, laplace, inverse, at)?;
     Some(cx.graph.node(core::EQ, &[unknown, back]))
 }
 

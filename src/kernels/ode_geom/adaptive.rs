@@ -386,7 +386,7 @@ pub fn solve_adaptive_geometric(
         h = h.min(remaining).min(options.h_max);
         if crate::kernels::exact_eq(t + h, t)
             || !h.is_finite()
-            || (h < options.h_min && remaining > options.h_min)
+            || (h < options.h_min && h < remaining)
         {
             return Err(OdeGeomError::NotConverged);
         }
@@ -547,5 +547,48 @@ pub fn solve_geometric(
             };
             solve_adaptive_geometric(rhs, y0, span, method, options, specs, events, invalid_event)
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::AdaptiveGeomOptions;
+    use super::GeometricMethod;
+    use super::OdeGeomError;
+    use super::solve_adaptive_geometric;
+
+    #[test]
+    fn h_min_at_least_span_errors_instead_of_subdividing_below_h_min() {
+        let mut rhs = |_t: f64, y: &[f64]| vec![-y[0]];
+        let mut events = |_idx: usize, _t: f64, _y: &[f64]| 1.0;
+        let invalid = Cell::new(false);
+        for h_min in [0.9, 1.0, 2.0] {
+            let options = AdaptiveGeomOptions {
+                rtol: 1e-12,
+                atol: 1e-12,
+                h0: 0.1,
+                h_min,
+                h_max: 10.0,
+                max_steps: 100_000,
+                max_evaluations: 1_000_000,
+            };
+            let err = solve_adaptive_geometric(
+                &mut rhs,
+                &[1.0],
+                (0.0, 1.0),
+                GeometricMethod::Rk4,
+                options,
+                &[],
+                &mut events,
+                &invalid,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, OdeGeomError::NotConverged),
+                "expected NotConverged for h_min={h_min}, got {err:?}"
+            );
+        }
     }
 }

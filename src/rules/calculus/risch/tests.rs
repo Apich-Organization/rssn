@@ -114,8 +114,7 @@ fn rational_functions() {
     check_tower("(2*x + 1)/(x^2 + x + 1)");
     check_tower("2*x/(x^2 + 1)");
     check_tower("x/(x^2 + 1)^2");
-    // Nonreal residues are outside the real RootOf rendering path.
-    declines("1/(x^2 + 1)");
+    check_tower("1/(x^2 + 1)");
 }
 
 #[test]

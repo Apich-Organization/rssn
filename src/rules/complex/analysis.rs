@@ -349,12 +349,15 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     Ok(())
 }
 
+type CNum = (BigRational, BigRational);
+type CPoly = Vec<CNum>;
+
 /// `numer / (lead * prod factor_i^m_i)` with `numer` entire and the
-/// factors irreducible over `Q`.
+/// factors square-free (over `Q` or `Q[I]`).
 struct Quotient {
     numer: NodeId,
-    lead: BigRational,
-    factors: Vec<(QPoly, u32)>,
+    lead: CNum,
+    factors: Vec<(CPoly, u32)>,
 }
 
 /// A pole or zero: an exact point, its numeric value, the factor it is a
@@ -541,30 +544,297 @@ fn quotient(
     f: NodeId,
     z: NodeId,
 ) -> Option<Quotient> {
-    let term = best(graph, f)?;
+    let best_f = best(graph, f)?;
+    let term = super::canonicalize_arith(graph, best_f);
     let mut gens = Gens::default();
     let gz = gens.index(graph, z);
     let r = ratio(graph, &mut gens, term, Limits::default())?;
-    // The denominator must be a polynomial in z alone, over Q.
-    let denom: QPoly = r
-        .denom
-        .univariate_in(gz)?
-        .iter()
-        .map(Number::to_rational)
-        .collect::<Option<_>>()?;
-    if r.denom.support().iter().any(|&g| g != gz) {
+    let unit_node = graph.node(ops.unit, &[]);
+    let g_unit = gens.index(graph, unit_node);
+    if r.denom.support().iter().any(|&g| g != gz && g != g_unit) {
         return None;
     }
     let numer = to_term(graph, &gens, &r.numer);
     if !is_entire(graph, ops, numer) {
         return None;
     }
-    let (lead, factors) = univariate::factor(&denom);
-    let factors = factors
-        .into_iter()
-        .map(|(f, m)| (f.into_iter().map(BigRational::from_integer).collect(), m))
-        .collect();
+    if !r.denom.support().contains(&g_unit) {
+        // Purely rational denominator over Q.
+        let denom: QPoly = r
+            .denom
+            .univariate_in(gz)?
+            .iter()
+            .map(Number::to_rational)
+            .collect::<Option<_>>()?;
+        let (lead, factors) = univariate::factor(&denom);
+        let factors = factors
+            .into_iter()
+            .map(|(f, m)| {
+                (
+                    f.into_iter()
+                        .map(|c| (BigRational::from_integer(c), BigRational::zero()))
+                        .collect(),
+                    m,
+                )
+            })
+            .collect();
+        return Some(Quotient {
+            numer,
+            lead: (lead, BigRational::zero()),
+            factors,
+        });
+    }
+    // Denominator over Q[I].
+    let denom = cpoly_from_poly(&r.denom, gz, g_unit)?;
+    let (lead, factors) = factor_cpoly(&denom)?;
     Some(Quotient { numer, lead, factors })
+}
+
+fn cnum_sub(
+    a: &CNum,
+    b: &CNum,
+) -> CNum {
+    (&a.0 - &b.0, &a.1 - &b.1)
+}
+
+fn cnum_mul(
+    a: &CNum,
+    b: &CNum,
+) -> CNum {
+    (&a.0 * &b.0 - &a.1 * &b.1, &a.0 * &b.1 + &a.1 * &b.0)
+}
+
+fn cnum_div(
+    a: &CNum,
+    b: &CNum,
+) -> Option<CNum> {
+    let norm2 = &b.0 * &b.0 + &b.1 * &b.1;
+    if norm2.is_zero() {
+        return None;
+    }
+    Some((
+        (&a.0 * &b.0 + &a.1 * &b.1) / &norm2,
+        (&a.1 * &b.0 - &a.0 * &b.1) / norm2,
+    ))
+}
+
+fn cnum_is_zero(a: &CNum) -> bool {
+    a.0.is_zero() && a.1.is_zero()
+}
+
+fn cpoly_from_poly(
+    poly: &crate::rules::poly::repr::Poly,
+    gz: u32,
+    g_unit: u32,
+) -> Option<CPoly> {
+    let coeffs = poly.coefficients_in(gz);
+    let mut out = Vec::with_capacity(coeffs.len());
+    for c in coeffs {
+        let mut re = BigRational::zero();
+        let mut im = BigRational::zero();
+        for (k, part) in c.coefficients_in(g_unit).iter().enumerate() {
+            let val = part.as_constant().and_then(|n| n.to_rational())?;
+            match k % 4 {
+                | 0 => re += val,
+                | 1 => im += val,
+                | 2 => re -= val,
+                | _ => im -= val,
+            }
+        }
+        out.push((re, im));
+    }
+    while out.len() > 1 && out.last().is_some_and(cnum_is_zero) {
+        out.pop();
+    }
+    Some(out)
+}
+
+fn cpoly_trim(p: &mut CPoly) {
+    while p.len() > 1 && p.last().is_some_and(cnum_is_zero) {
+        p.pop();
+    }
+}
+
+fn cpoly_deriv(p: &[CNum]) -> CPoly {
+    if p.len() <= 1 {
+        return vec![(BigRational::zero(), BigRational::zero())];
+    }
+    (1..p.len())
+        .map(|k| {
+            let kf = BigRational::from_integer(BigInt::from(k));
+            (&p[k].0 * &kf, &p[k].1 * &kf)
+        })
+        .collect()
+}
+
+fn cpoly_div_rem(
+    a: &[CNum],
+    b: &[CNum],
+) -> Option<(CPoly, CPoly)> {
+    let mut rem = a.to_vec();
+    cpoly_trim(&mut rem);
+    let mut div = b.to_vec();
+    cpoly_trim(&mut div);
+    let b_lead = div.last()?.clone();
+    if cnum_is_zero(&b_lead) {
+        return None;
+    }
+    if rem.len() < div.len() {
+        return Some((vec![(BigRational::zero(), BigRational::zero())], rem));
+    }
+    let deg_q = rem.len() - div.len();
+    let mut quot = vec![(BigRational::zero(), BigRational::zero()); deg_q + 1];
+    for k in (0..=deg_q).rev() {
+        let idx = k + div.len() - 1;
+        if idx >= rem.len() || cnum_is_zero(&rem[idx]) {
+            continue;
+        }
+        let qk = cnum_div(&rem[idx], &b_lead)?;
+        quot[k] = qk.clone();
+        for (j, dj) in div.iter().enumerate() {
+            let sub = cnum_mul(&qk, dj);
+            rem[k + j] = cnum_sub(&rem[k + j], &sub);
+        }
+    }
+    cpoly_trim(&mut quot);
+    cpoly_trim(&mut rem);
+    Some((quot, rem))
+}
+
+fn cpoly_gcd(
+    a: &[CNum],
+    b: &[CNum],
+) -> Option<CPoly> {
+    let mut u = a.to_vec();
+    let mut v = b.to_vec();
+    cpoly_trim(&mut u);
+    cpoly_trim(&mut v);
+    while !(v.len() == 1 && cnum_is_zero(&v[0])) {
+        let (_, r) = cpoly_div_rem(&u, &v)?;
+        u = v;
+        v = r;
+    }
+    if let Some(lead) = u.last().cloned()
+        && !cnum_is_zero(&lead)
+    {
+        for c in &mut u {
+            *c = cnum_div(c, &lead)?;
+        }
+    }
+    Some(u)
+}
+
+/// Square-free factorization over `Q[I]`, keeping factors of degree <= 2
+/// (or splitting higher-degree square-free factors via `P * conj(P)`).
+fn factor_cpoly(denom: &[CNum]) -> Option<(CNum, Vec<(CPoly, u32)>)> {
+    let mut p = denom.to_vec();
+    cpoly_trim(&mut p);
+    let lead = p.last()?.clone();
+    if cnum_is_zero(&lead) {
+        return None;
+    }
+    for c in &mut p {
+        *c = cnum_div(c, &lead)?;
+    }
+    let mut out = Vec::new();
+    let dp = cpoly_deriv(&p);
+    let mut g = cpoly_gcd(&p, &dp)?;
+    let (mut w, _) = cpoly_div_rem(&p, &g)?;
+    let mut m = 1_u32;
+    while w.len() > 1 {
+        let y = cpoly_gcd(&w, &g)?;
+        let (z, _) = cpoly_div_rem(&w, &y)?;
+        if z.len() > 1 {
+            out.push((z, m));
+        }
+        w = y;
+        let (next_g, _) = cpoly_div_rem(&g, &w)?;
+        g = next_g;
+        m += 1;
+    }
+    Some((lead, out))
+}
+
+fn cnum_node(
+    graph: &mut Graph,
+    unit: OpId,
+    (re, im): &CNum,
+) -> NodeId {
+    if im.is_zero() {
+        return rational(graph, re);
+    }
+    let re_node = rational(graph, re);
+    let im_node = rational(graph, im);
+    build::complex(graph, unit, re_node, im_node)
+}
+
+fn cnum_to_c64((re, im): &CNum) -> Complex64 {
+    Complex64::new(
+        Number::rat(re.clone()).to_f64(),
+        Number::rat(im.clone()).to_f64(),
+    )
+}
+
+fn integer_sqrt(n: &BigInt) -> Option<BigInt> {
+    if n.is_negative() {
+        return None;
+    }
+    let s = n.sqrt();
+    (&s * &s == *n).then_some(s)
+}
+
+fn rational_sqrt(q: &BigRational) -> Option<BigRational> {
+    Some(BigRational::new(
+        integer_sqrt(q.numer())?,
+        integer_sqrt(q.denom())?,
+    ))
+}
+
+fn sqrt_cnum(
+    graph: &mut Graph,
+    ops: Ops,
+    (u, v): &CNum,
+) -> (NodeId, Complex64) {
+    let val = cnum_to_c64(&(u.clone(), v.clone())).sqrt();
+    if v.is_zero() {
+        if u.is_zero() {
+            return (graph.int(0), Complex64::new(0.0, 0.0));
+        }
+        if !u.is_negative() {
+            if let Some(r) = rational_sqrt(u) {
+                return (rational(graph, &r), val);
+            }
+            let half = graph.num(Number::fraction(1, 2).unwrap_or_else(|| Number::from(0.5)));
+            let mag = rational(graph, u);
+            return (build::pow(graph, mag, half), val);
+        }
+        let abs_u = -u;
+        let unit = graph.node(ops.unit, &[]);
+        if let Some(r) = rational_sqrt(&abs_u) {
+            let r_node = rational(graph, &r);
+            return (build::mul(graph, &[r_node, unit]), val);
+        }
+        let half = graph.num(Number::fraction(1, 2).unwrap_or_else(|| Number::from(0.5)));
+        let mag = rational(graph, &abs_u);
+        let rad = build::pow(graph, mag, half);
+        return (build::mul(graph, &[rad, unit]), val);
+    }
+    let norm2 = u * u + v * v;
+    let two = BigRational::from_integer(BigInt::from(2));
+    if let Some(r) = rational_sqrt(&norm2)
+        && let Some(re) = rational_sqrt(&((&r + u) / &two))
+        && let Some(im_abs) = rational_sqrt(&((&r - u) / &two))
+    {
+        let im = if v.is_negative() {
+            -im_abs
+        } else {
+            im_abs
+        };
+        return (cnum_node(graph, ops.unit, &(re, im)), val);
+    }
+    let d_node = cnum_node(graph, ops.unit, &(u.clone(), v.clone()));
+    let half = graph.num(Number::fraction(1, 2).unwrap_or_else(|| Number::from(0.5)));
+    (build::pow(graph, d_node, half), val)
 }
 
 fn rational(
@@ -574,9 +844,63 @@ fn rational(
     graph.num(Number::rat(value.clone()))
 }
 
+/// The roots of a polynomial factor over `Q` or `Q[I]`.
+fn roots_of(
+    graph: &mut Graph,
+    ops: Ops,
+    factor: &[CNum],
+) -> Option<Vec<(NodeId, Complex64)>> {
+    if factor.iter().all(|(_, im)| im.is_zero()) {
+        let qfactor: QPoly = factor.iter().map(|(re, _)| re.clone()).collect();
+        return q_roots_of(graph, ops, &qfactor);
+    }
+    match factor {
+        | [c0, c1] => {
+            let neg_c0 = (-c0.0.clone(), -c0.1.clone());
+            let value = cnum_div(&neg_c0, c1)?;
+            Some(vec![(
+                cnum_node(graph, ops.unit, &value),
+                cnum_to_c64(&value),
+            )])
+        },
+        | [c, b, a] => {
+            let four = (
+                BigRational::from_integer(BigInt::from(4)),
+                BigRational::zero(),
+            );
+            let two_a = (
+                &a.0 * BigRational::from_integer(BigInt::from(2)),
+                &a.1 * BigRational::from_integer(BigInt::from(2)),
+            );
+            let four_ac = cnum_mul(&four, &cnum_mul(a, c));
+            let b2 = cnum_mul(b, b);
+            let disc = cnum_sub(&b2, &four_ac);
+            let (sqrt_d_node, sqrt_d_val) = sqrt_cnum(graph, ops, &disc);
+            let neg_b = (-b.0.clone(), -b.1.clone());
+            let neg_b_node = cnum_node(graph, ops.unit, &neg_b);
+            let two_a_node = cnum_node(graph, ops.unit, &two_a);
+            let two_a_inv = build::powi(graph, two_a_node, -1);
+            let b_val = cnum_to_c64(&neg_b);
+            let two_a_val = cnum_to_c64(&two_a);
+            let mut out = Vec::with_capacity(2);
+            for sign in [1_i64, -1] {
+                let s = graph.int(sign);
+                let signed = build::mul(graph, &[s, sqrt_d_node]);
+                let num = build::add(graph, &[neg_b_node, signed]);
+                let point = build::mul(graph, &[num, two_a_inv]);
+                #[allow(clippy::cast_precision_loss, reason = "sign is ±1")]
+                let val = (b_val + (sign as f64) * sqrt_d_val) / two_a_val;
+                out.push((point, val));
+            }
+            Some(out)
+        },
+        | _ => None,
+    }
+}
+
 /// The roots of an irreducible polynomial over `Q` in radicals, with
 /// their numeric values. `None` beyond linear, quadratic and binomial.
-fn roots_of(
+fn q_roots_of(
     graph: &mut Graph,
     ops: Ops,
     factor: &[BigRational],
@@ -693,17 +1017,18 @@ fn poles_of(
 /// be zero.
 fn deflate(
     cx: &mut Cx<'_>,
-    p: &[BigRational],
+    unit: OpId,
+    p: &[CNum],
     a: NodeId,
     z: NodeId,
 ) -> NodeId {
     // b_{n-1} = c_n, b_{k-1} = c_k + a b_k
     let n = p.len() - 1;
     let mut coefficients = vec![cx.graph.int(0); n];
-    let mut carry = rational(cx.graph, &p[n]);
+    let mut carry = cnum_node(cx.graph, unit, &p[n]);
     for k in (0..n).rev() {
         coefficients[k] = carry;
-        let ck = rational(cx.graph, &p[k]);
+        let ck = cnum_node(cx.graph, unit, &p[k]);
         let product = build::mul(cx.graph, &[a, carry]);
         let next = build::add(cx.graph, &[ck, product]);
         carry = cx.simplify(next);
@@ -719,15 +1044,16 @@ fn deflate(
 
 fn qpoly_term(
     graph: &mut Graph,
-    p: &[BigRational],
+    unit: OpId,
+    p: &[CNum],
     z: NodeId,
 ) -> NodeId {
     let mut terms = Vec::with_capacity(p.len());
     for (k, c) in p.iter().enumerate() {
-        if c.is_zero() {
+        if cnum_is_zero(c) {
             continue;
         }
-        let c = rational(graph, c);
+        let c = cnum_node(graph, unit, c);
         let power = build::powi(graph, z, i64::try_from(k).unwrap_or(0));
         terms.push(build::mul(graph, &[c, power]));
     }
@@ -740,19 +1066,20 @@ fn regular_part(
     q: &Quotient,
     root: &Root,
     z: NodeId,
-) -> NodeId {
-    let mut denominator = vec![rational(cx.graph, &q.lead)];
+) -> Option<NodeId> {
+    let unit = cx.graph.ops().lookup("I")?;
+    let mut denominator = vec![cnum_node(cx.graph, unit, &q.lead)];
     for (index, (factor, m)) in q.factors.iter().enumerate() {
         let base = if index == root.factor {
-            deflate(cx, factor, root.point, z)
+            deflate(cx, unit, factor, root.point, z)
         } else {
-            qpoly_term(cx.graph, factor, z)
+            qpoly_term(cx.graph, unit, factor, z)
         };
         denominator.push(build::powi(cx.graph, base, i64::from(*m)));
     }
     let denominator = build::mul(cx.graph, &denominator);
     let inverse = build::powi(cx.graph, denominator, -1);
-    build::mul(cx.graph, &[q.numer, inverse])
+    Some(build::mul(cx.graph, &[q.numer, inverse]))
 }
 
 /// `g^(n)(a) / n!`, simplified.
@@ -1045,7 +1372,7 @@ impl Analysis {
         all: &[Root],
         z: NodeId,
     ) -> Option<NodeId> {
-        let g = regular_part(cx, q, root, z);
+        let g = regular_part(cx, q, root, z)?;
         let residue = taylor_coefficient(cx, g, z, root.point, root.multiplicity - 1)?;
         let symbol = cx.graph.symbol_of(z)?;
         if let Some(function) = numeric_function(cx.graph, f, symbol) {
@@ -1196,7 +1523,8 @@ impl Analysis {
                 } else {
                     0
                 };
-                let term = best(cx.graph, f)?;
+                let best_f = best(cx.graph, f)?;
+                let term = super::canonicalize_arith(cx.graph, best_f);
                 let coefficient = taylor_coefficient(cx, term, z, a, n)?;
                 let two = cx.graph.int(2);
                 let pi = cx.graph.ops().lookup("pi").map(|p| cx.graph.node(p, &[]))?;
@@ -1344,7 +1672,8 @@ impl Analysis {
                 let f = arg(0)?;
                 let z = arg(1)?;
                 let zs = cx.graph.symbol_of(z)?;
-                let term = best(cx.graph, f)?;
+                let best_f = best(cx.graph, f)?;
+                let term = super::canonicalize_arith(cx.graph, best_f);
                 let fresh = |graph: &mut Graph, name: &str| {
                     let symbol = graph.interner_mut().fresh_symbol(name);
                     graph.assume(symbol, Facts::REAL);
@@ -1424,7 +1753,8 @@ impl Analysis {
         bar: bool,
     ) -> Option<NodeId> {
         let zs = cx.graph.symbol_of(z)?;
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         let fresh = |graph: &mut Graph, name: &str| {
             let symbol = graph.interner_mut().fresh_symbol(name);
             graph.assume(symbol, Facts::REAL);
@@ -1476,7 +1806,8 @@ impl Analysis {
         z: NodeId,
     ) -> Option<NodeId> {
         let _ = cx.graph.symbol_of(z)?;
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         let xs = cx.graph.interner_mut().fresh_symbol("cr_x");
         let ys = cx.graph.interner_mut().fresh_symbol("cr_y");
         cx.graph.assume(xs, Facts::REAL);
@@ -1495,6 +1826,21 @@ impl Analysis {
         let d2 = build::add(cx.graph, &[uy, vx]);
         let eq1 = cx.simplify(d1);
         let eq2 = cx.simplify(d2);
+        let out_x_sym = cx.graph.interner_mut().symbol("x");
+        let out_y_sym = cx.graph.interner_mut().symbol("y");
+        let (eq1, eq2) = if !cx.graph.depends_on(cx.graph.find(term), out_x_sym)
+            && !cx.graph.depends_on(cx.graph.find(term), out_y_sym)
+        {
+            let out_x = cx.graph.symbol_node(out_x_sym);
+            let out_y = cx.graph.symbol_node(out_y_sym);
+            let e1 = cx.graph.substitute(eq1, x, out_x);
+            let e1 = cx.graph.substitute(e1, y, out_y);
+            let e2 = cx.graph.substitute(eq2, x, out_x);
+            let e2 = cx.graph.substitute(e2, y, out_y);
+            (e1, e2)
+        } else {
+            (eq1, eq2)
+        };
         Some(build::call(cx.graph, core::LIST, &[eq1, eq2]))
     }
 
@@ -1505,7 +1851,8 @@ impl Analysis {
         r: NodeId,
         theta: NodeId,
     ) -> Option<NodeId> {
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         let rs = cx.graph.symbol_of(r)?;
         let ts = cx.graph.symbol_of(theta)?;
         cx.graph.assume(rs, Facts::REAL);
@@ -1609,7 +1956,8 @@ impl Analysis {
         entire_only: bool,
     ) -> Option<NodeId> {
         let z_sym = cx.graph.symbol_of(z)?;
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         let analytic = self.check_analytic(cx, f, z)?;
         if cx.graph.payload(analytic) != Some(&Payload::Bool(true)) {
             return Some(cx.graph.lit(Payload::Bool(false)));
@@ -1628,7 +1976,11 @@ impl Analysis {
             if let Some(q) = quotient(cx.graph, self.ops, f, z)
                 && let Some(poles) = poles_of(cx, self.ops, &q)
             {
-                return Some(cx.graph.lit(Payload::Bool(poles.is_empty())));
+                let has_pole = poles.iter().any(|root| {
+                    vanishing_order(cx, q.numer, z, root.point, root.multiplicity)
+                        < root.multiplicity
+                });
+                return Some(cx.graph.lit(Payload::Bool(!has_pole)));
             }
             return Some(cx.graph.lit(Payload::Bool(false)));
         }
@@ -1644,7 +1996,8 @@ impl Analysis {
         z: NodeId,
     ) -> Option<NodeId> {
         let zs = cx.graph.symbol_of(z)?;
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         // Fresh real symbols for x, y and for every other free symbol.
         let fresh = |graph: &mut Graph, name: &str| {
             let symbol = graph.interner_mut().fresh_symbol(name);
@@ -1729,7 +2082,8 @@ impl Analysis {
         f: NodeId,
         z: NodeId,
     ) -> Option<NodeId> {
-        let term = best(cx.graph, f)?;
+        let best_f = best(cx.graph, f)?;
+        let term = super::canonicalize_arith(cx.graph, best_f);
         let named = |graph: &Graph, name: &str| graph.ops().lookup(name);
         let (asin, acos, atan) = (
             named(cx.graph, "asin"),
@@ -2033,11 +2387,18 @@ fn polynomial_quotient(
     let (lead, factors) = univariate::factor(&numer);
     let factors = factors
         .into_iter()
-        .map(|(f, m)| (f.into_iter().map(BigRational::from_integer).collect(), m))
+        .map(|(f, m)| {
+            (
+                f.into_iter()
+                    .map(|c| (BigRational::from_integer(c), BigRational::zero()))
+                    .collect(),
+                m,
+            )
+        })
         .collect();
     Some(Quotient {
         numer: graph.int(1),
-        lead,
+        lead: (lead, BigRational::zero()),
         factors,
     })
 }
@@ -2608,5 +2969,76 @@ mod tests {
             let smooth = (at(&g, off_cut + normal * 1e-9) - at(&g, off_cut - normal * 1e-9)).norm();
             assert!(smooth < 1e-6, "{f}: jump {smooth} off the cut");
         }
+    }
+
+    #[test]
+    fn cauchy_riemann_cartesian_uses_xy_and_removable_entire_and_complex_poles() {
+        // #219: cauchy_riemann_cartesian uses x, y without gensym # suffix
+        assert_eq!(
+            run("cauchy_riemann_cartesian(z*conj(z), z)"),
+            "list(2*x, 2*y)"
+        );
+        assert!(!run("cauchy_riemann_cartesian(z^2*conj(z), z)").contains('#'));
+
+        // #234: is_entire returns true for removable singularities
+        for f in [
+            "z^2/z",
+            "(z^2 - 1)/(z - 1)",
+            "(exp(z) - 1)/z",
+            "(cos(z) - 1)/z",
+        ] {
+            assert_eq!(run(&format!("is_entire({f}, z)")), "true", "{f}");
+        }
+
+        // #429: poles and residue_trig_integral with complex denominator coefficients
+        assert_eq!(run("poles(1/(z - I), z)"), "list(list(I, 1))");
+        let two_poles = run("poles(1/((z - I)*(z - 2)), z)");
+        assert!(
+            two_poles.contains('I') && two_poles.contains('2'),
+            "{two_poles}"
+        );
+        let trig = run("residue_trig_integral(1/(2 + sin(theta)), theta)");
+        assert!(!trig.contains("residue_trig_integral("), "{trig}");
+
+        // #229: surface arithmetic operators (`divide`, `sub`, `neg`) work identically
+        use crate::graph::Budget;
+        use crate::graph::Engine;
+        use crate::graph::Env;
+        use crate::graph::Graph;
+        use crate::graph::NodeId;
+        use crate::graph::Saturate;
+        use crate::rules::complex::best;
+        use crate::rules::complex::build;
+        let mut g = Graph::new();
+        let engine = Engine::install(&mut g, &[complex()]).unwrap();
+        let z = g.sym("z");
+        let one = g.int(1);
+        let div = g.ops().lookup("divide").unwrap();
+        let sub = g.ops().lookup("sub").unwrap();
+        let poles_op = g.ops().lookup("poles").unwrap();
+        let entire_op = g.ops().lookup("is_entire").unwrap();
+        let zeros_op = g.ops().lookup("zeros_of").unwrap();
+        let z_minus_1 = g.node(sub, &[z, one]);
+        let inv_zm1 = g.node(div, &[one, z_minus_1]);
+        let p_req = g.node(poles_op, &[inv_zm1, z]);
+        let inv_z = g.node(div, &[one, z]);
+        let e_req = g.node(entire_op, &[inv_z, z]);
+        let z2 = build::powi(&mut g, z, 2);
+        let z2_minus_1 = g.node(sub, &[z2, one]);
+        let z_req = g.node(zeros_op, &[z2_minus_1, z]);
+        engine.run(
+            &mut g,
+            &[p_req, e_req, z_req],
+            &Env::symbolic(),
+            &Saturate,
+            &Budget::default(),
+        );
+        let get = |g: &mut Graph, r: NodeId| {
+            let node = best(g, r).unwrap_or(r);
+            g.display(node)
+        };
+        assert_eq!(get(&mut g, p_req), "list(list(1, 1))");
+        assert_eq!(get(&mut g, e_req), "false");
+        assert_eq!(get(&mut g, z_req), "list(list(1, 1), list(-1, 1))");
     }
 }

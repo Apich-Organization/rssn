@@ -397,7 +397,12 @@ impl Dag {
         for &temporary in temporaries {
             referenced[temporary] = true;
         }
-        for &node in roots.iter().chain(temporaries) {
+        for &node in roots {
+            if !referenced[node] {
+                hits[node] += 1_u32;
+            }
+        }
+        for &node in temporaries {
             hits[node] += 1_u32;
         }
         let mut total = BigUint::ZERO;
@@ -471,13 +476,23 @@ fn plan(
     // Live nodes in creation order (children before parents).
     let mut live = dag.live(&roots);
     live.sort_unstable();
+    let mut child_uses = vec![0_usize; dag.nodes.len()];
+    for &i in &live {
+        if let Some(Local::Op(_, kids)) = dag.nodes.get(i) {
+            for &k in kids {
+                if let Some(u) = child_uses.get_mut(k) {
+                    *u += 1;
+                }
+            }
+        }
+    }
     let named: Vec<usize> = live
         .iter()
         .copied()
         .filter(|&i| {
             uses.get(i).copied().unwrap_or(0) >= 2
                 && worth_naming(&dag, graph, i)
-                && !roots.contains(&i)
+                && (!roots.contains(&i) || child_uses.get(i).copied().unwrap_or(0) >= 1)
         })
         .collect();
     if let Some(before) = before {
@@ -547,17 +562,18 @@ impl Kernel for Cse {
         node: NodeId,
     ) -> Outcome {
         let op = cx.graph.op(node);
-        let &[list] = cx.graph.children(node) else {
+        let &[arg] = cx.graph.children(node) else {
             return Outcome::Pass;
         };
-        let Some(list) = best(cx.graph, list) else {
+        let Some(arg) = best(cx.graph, arg) else {
             return Outcome::Pass;
         };
-        if cx.graph.op(list) != core::LIST {
-            return Outcome::Pass;
-        }
-        // Equations keep their left-hand sides.
-        let items = cx.graph.children(list).to_vec();
+        // Accept both `list(e1, ..., en)` and a bare single expression `e`.
+        let items = if cx.graph.op(arg) == core::LIST {
+            cx.graph.children(arg).to_vec()
+        } else {
+            vec![arg]
+        };
         let mut lhs = Vec::with_capacity(items.len());
         let mut exprs = Vec::with_capacity(items.len());
         for item in items {
@@ -661,5 +677,31 @@ mod tests {
         ] {
             assert!((eval(&rules, expr, &at) - w).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn shared_power_and_sum_roots_are_extracted() {
+        let rules = crate::rules::standard();
+        let out = simplify(&rules, "cse(list(x^2, y*x^2))");
+        assert!(out.contains("t1 = x^2"), "{out}");
+        assert_eq!(simplify(&rules, "cse_cost(list(x^2, y*x^2))"), "list(3, 2)");
+        let out2 = simplify(&rules, "cse(list(x^2 + 1, y*(x^2 + 1)))");
+        assert!(out2.contains("t1 = x^2 + 1"), "{out2}");
+        assert_eq!(
+            simplify(&rules, "cse_cost(list(x^2 + 1, y*(x^2 + 1)))"),
+            "list(5, 3)"
+        );
+    }
+
+    #[test]
+    fn single_expression_is_accepted() {
+        let rules = crate::rules::standard();
+        assert_eq!(simplify(&rules, "cse(x + y)"), "list(list(), list(x + y))");
+        assert_eq!(simplify(&rules, "cse_cost(x + y)"), "list(1, 1)");
+        let out = simplify(&rules, "cse(sin(x + y)*exp(x + y))");
+        assert!(out.starts_with("list(list(t1 = "), "{out}");
+        assert!(out.matches("x + y").count() == 1, "{out}");
+        let cost = simplify(&rules, "cse_cost(sin(x + y)*exp(x + y))");
+        assert_eq!(cost, "list(5, 4)");
     }
 }

@@ -200,6 +200,9 @@ pub(super) fn build(
     x: NodeId,
 ) -> Option<Chart> {
     let root_of = graph.ops().lookup("root_of");
+    if crate::rules::calculus::trager::find_root(graph, input, Some(sqrt)).is_some() {
+        return None;
+    }
     let roots = discover(graph, input, sqrt, root_of)?;
     if roots.len() < 2 {
         return None;

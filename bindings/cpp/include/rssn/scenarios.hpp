@@ -85,6 +85,9 @@ inline constexpr ScenarioDef kScenarios[] = {
 
 /// The scenario with this name, or nullptr.
 inline const ScenarioDef *lookup_scenario(const char *name) {
+  if (name == nullptr) {
+    return nullptr;
+  }
   for (const ScenarioDef &scenario : kScenarios) {
     if (std::strcmp(scenario.name, name) == 0)
       return &scenario;

@@ -17,7 +17,7 @@ end
 """`value(c)` is `numer/denom * pi^pi` as a `Float64`."""
 function value(constant::PhysicalConstant)
     return parse(Float64, constant.numer) / parse(Float64, constant.denom) *
-           pi ^ constant.pi
+           Float64(pi) ^ constant.pi
 end
 
 function Base.show(io::IO, constant::PhysicalConstant)

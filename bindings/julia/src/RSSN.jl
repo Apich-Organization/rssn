@@ -86,8 +86,8 @@ export
     # simulations
     run_scenario, SCENARIO_NAMES, SCENARIO_PARAMS,
     # the operator reference
-    op_info, op_help, op_search, op_names, op_categories, op_rule_sets, BY_CATEGORY,
-    OPERATOR_DOCS,
+    op_info, op_help, op_search, op_names, op_categories, op_rule_sets, OPS, BY_CATEGORY,
+    BY_RULE_SET, OPERATOR_DOCS,
     # units and constants
     UnitDef, UNITS, UNIT_BY_ALIAS, unit, unit_names,
     PhysicalConstant, CONSTANTS, CONSTANT_BY_SYMBOL, constant,

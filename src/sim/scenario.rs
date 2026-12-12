@@ -72,13 +72,17 @@ fn encode(value: &impl serde::Serialize) -> Result<Value, String> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct IsingRequest {
-    #[serde(flatten)]
-    params: ising_statistical::IsingParameters,
+    width: usize,
+    height: usize,
+    temperature: f64,
+    mc_steps: usize,
     seed: Option<u64>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WolffRequest {
     width: usize,
     height: usize,
@@ -89,6 +93,7 @@ struct WolffRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SodRequest {
     cells: usize,
     t: f64,
@@ -96,6 +101,7 @@ struct SodRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct KeplerRequest {
     q: Vec<f64>,
     p: Vec<f64>,
@@ -105,6 +111,7 @@ struct KeplerRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ChannelRequest {
     nx: usize,
     ny: usize,
@@ -115,6 +122,7 @@ struct ChannelRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SchrodingerRequest {
     params: schrodinger_quantum::SchrodingerParameters,
     /// The initial wave function, flattened row-major, as `[re, im]` pairs.
@@ -154,12 +162,25 @@ pub fn run(
         },
         | "ising" => {
             let request: IsingRequest = parse(params)?;
-            let (spins, magnetization) = match request.seed {
-                | Some(seed) => {
-                    ising_statistical::run_ising_simulation_seeded(&request.params, seed)
-                },
-                | None => ising_statistical::run_ising_simulation(&request.params),
+            if request.width == 0 || request.height == 0 {
+                return Err("width and height must be positive".to_owned());
+            }
+            if !request.temperature.is_finite() || request.temperature <= 0.0 {
+                return Err("temperature must be finite and positive".to_owned());
+            }
+            let ising_params = ising_statistical::IsingParameters {
+                width: request.width,
+                height: request.height,
+                temperature: request.temperature,
+                mc_steps: request.mc_steps,
             };
+            let (spins, magnetization) = match request.seed {
+                | Some(seed) => ising_statistical::run_ising_simulation_seeded(&ising_params, seed),
+                | None => ising_statistical::run_ising_simulation(&ising_params),
+            };
+            if spins.is_empty() || !magnetization.is_finite() {
+                return Err("ising simulation produced non-finite or empty state".to_owned());
+            }
             json!({ "spins": spins, "magnetization": magnetization })
         },
         | "elasticity" => {
@@ -180,6 +201,12 @@ pub fn run(
         },
         | "ising_wolff" => {
             let r: WolffRequest = parse(params)?;
+            if r.width < 3 || r.height < 3 {
+                return Err("width and height must be at least 3".to_owned());
+            }
+            if !r.temperature.is_finite() || r.temperature <= 0.0 {
+                return Err("temperature must be finite and positive".to_owned());
+            }
             let stats = ising_statistical::run_wolff_simulation(
                 r.width,
                 r.height,
@@ -188,6 +215,19 @@ pub fn run(
                 r.sweeps,
                 r.seed.unwrap_or(ising_statistical::DEFAULT_ISING_SEED),
             );
+            if ![
+                stats.energy,
+                stats.magnetization,
+                stats.specific_heat,
+                stats.susceptibility,
+                stats.binder,
+                stats.mean_cluster,
+            ]
+            .into_iter()
+            .all(f64::is_finite)
+            {
+                return Err("ising_wolff simulation produced non-finite observables".to_owned());
+            }
             encode(&stats)?
         },
         | "sod_shock_tube" => {
@@ -362,6 +402,33 @@ mod tests {
             run("ising", "{\"width\": 1}")
                 .unwrap_err()
                 .contains("invalid parameters")
+        );
+        assert!(
+            run(
+                "ising",
+                r#"{"width": 8, "height": 8, "temperature": -1.0, "mc_steps": 20}"#
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                "ising_wolff",
+                r#"{"width": 2, "height": 2, "temperature": 1.5, "thermalisation": 5, "sweeps": 20}"#
+            )
+            .is_err()
+        );
+        assert!(
+            run("wave_nd", r#"{"nn": 21}"#)
+                .unwrap_err()
+                .contains("unknown field")
+        );
+        assert!(
+            run(
+                "ising",
+                r#"{"width": 8, "height": 8, "temperature": 1.5, "mc_steps": 10, "extra": 1}"#
+            )
+            .unwrap_err()
+            .contains("unknown field")
         );
     }
 }

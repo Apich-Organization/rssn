@@ -6301,16 +6301,62 @@ inline constexpr OpSpec kOps[] = {
     {"ztransform", 3, 3, true},
 };
 
-/// The spec of `name`, or nullptr when the name is not registered.
+struct OpAlias {
+  const char *alias;
+  const char *canonical;
+};
+
+/// Operator aliases accepted by `apply()` and `Session::op_key()`, sorted by
+/// alias name.
+inline constexpr OpAlias kOpAliases[] = {
+    {"airy_ai", "airyai"},
+    {"airy_ai_prime", "airyaiprime"},
+    {"airy_bi", "airybi"},
+    {"airy_bi_prime", "airybiprime"},
+    {"anger_j", "angerj"},
+    {"bessel_i", "besseli"},
+    {"bessel_j", "besselj"},
+    {"bessel_k", "besselk"},
+    {"bessel_y", "bessely"},
+    {"chebyshev_t", "chebyshevt"},
+    {"chebyshev_u", "chebyshevu"},
+    {"erfc_inv", "erfcinv"},
+    {"fresnel_c", "fresnelc"},
+    {"fresnel_s", "fresnels"},
+    {"lambert_w", "lambertw"},
+    {"lambert_w_m1", "lambertw_m1"},
+    {"weber_e", "webere"},
+};
+
+/// The spec of `name` (or alias), or nullptr when the name is not registered.
 inline const OpSpec *op_spec(const char *name) {
-  const OpSpec *begin = std::begin(kOps);
-  const OpSpec *end = std::end(kOps);
-  const OpSpec *found = std::lower_bound(
-      begin, end, name, [](const OpSpec &spec, const char *key) {
-        return std::strcmp(spec.name, key) < 0;
+  if (name == nullptr) {
+    return nullptr;
+  }
+  const auto lookup_canonical = [](const char *key) -> const OpSpec * {
+    const OpSpec *begin = std::begin(kOps);
+    const OpSpec *end = std::end(kOps);
+    const OpSpec *found = std::lower_bound(
+        begin, end, key, [](const OpSpec &spec, const char *target) {
+          return std::strcmp(spec.name, target) < 0;
+        });
+    return (found != end && std::strcmp(found->name, key) == 0) ? found
+                                                                 : nullptr;
+  };
+  if (const OpSpec *direct = lookup_canonical(name)) {
+    return direct;
+  }
+  const OpAlias *alias_begin = std::begin(kOpAliases);
+  const OpAlias *alias_end = std::end(kOpAliases);
+  const OpAlias *alias_found = std::lower_bound(
+      alias_begin, alias_end, name,
+      [](const OpAlias &entry, const char *target) {
+        return std::strcmp(entry.alias, target) < 0;
       });
-  return (found != end && std::strcmp(found->name, name) == 0) ? found
-                                                               : nullptr;
+  if (alias_found != alias_end && std::strcmp(alias_found->alias, name) == 0) {
+    return lookup_canonical(alias_found->canonical);
+  }
+  return nullptr;
 }
 
 /// `E`: Euler's number `exp(1)`, the base of the natural logarithm.

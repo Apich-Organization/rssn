@@ -302,7 +302,7 @@ impl Graph {
         out: &mut String,
     ) {
         let prec = infix.precedence();
-        let parens = prec < min_prec;
+        let parens = prec < min_prec || (infix == Infix::Neg && min_prec > PREC_EQ);
         if parens {
             out.push('(');
         }

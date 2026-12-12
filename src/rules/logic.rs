@@ -23,6 +23,7 @@ use crate::graph::Arity;
 use crate::graph::ClassId;
 use crate::graph::Cx;
 use crate::graph::DimRule;
+use crate::graph::Env;
 use crate::graph::Facts;
 use crate::graph::Graph;
 use crate::graph::Kernel;
@@ -590,10 +591,15 @@ impl Kernel for Conditional {
         if op == self.ite {
             // A symbolic exact-real proof does not decide a condition
             // whose intermediate arithmetic runs in binary64.
-            let truth = literal_truth(cx.graph, &self.ops, condition).or_else(|| {
-                let number = cx.graph.as_number(condition)?.to_f64();
-                (!number.is_nan()).then_some(is_true(number))
-            });
+            let truth = literal_truth(cx.graph, &self.ops, condition)
+                .or_else(|| {
+                    let number = cx.graph.as_number(condition)?.to_f64();
+                    (!number.is_nan()).then_some(is_true(number))
+                })
+                .or_else(|| {
+                    let value = cx.graph.eval(condition, &Env::numeric(0.0))?;
+                    (!value.is_nan()).then_some(is_true(value))
+                });
             return truth.map_or(Outcome::Pass, |answer| {
                 Outcome::Equal(if answer { yes } else { no })
             });
@@ -2922,5 +2928,13 @@ mod ext_tests {
             assert_eq!(overloads[chosen].params, args, "{name}");
             assert_eq!(overloads[chosen].ret, TypeExpr::Bool, "{name}");
         }
+    }
+
+    #[test]
+    fn neg_exact_ite_pushes_negation_into_branches() {
+        assert_eq!(
+            simplify(&[logic()], "-exact_ite(gt(x, 0), -a, -b)"),
+            "exact_ite(gt(x, 0), a, b)"
+        );
     }
 }

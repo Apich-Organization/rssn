@@ -110,7 +110,8 @@ s.compute_all(["1 + 1", "diff(x^2, x)"], cfg, errors="collect")   # per-request 
 
 ```python
 m = s.parse("matmul(list(list(1,2),list(3,4)), list(list(0,1),list(1,0)))")
-s.compute(m).tensor()                  # a numpy array, row-major reading order
+s.compute(m).tensor()                  # nested Python list, row-major reading order
+s.compute(m).to_numpy()                # a numpy array, when numpy is installed
 
 s.compute("det(list(list(2,0),list(0,3)))").text        # '6'
 s.compute("inverse(list(list(1,2),list(3,4)))").text

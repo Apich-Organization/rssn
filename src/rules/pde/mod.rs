@@ -1583,6 +1583,90 @@ struct Evolution {
     potential: NodeId,
 }
 
+/// Sign of a real-nonzero-definite symbolic expression when `Facts` has no
+/// assumptions: e.g. `c^2` or `4*c^2` is positive, `-4*c^2` is negative.
+/// Returns `None` if `I` appears or the sign depends on parameter signs.
+fn definite_sign(
+    graph: &Graph,
+    node: NodeId,
+) -> Option<i8> {
+    if graph.number_of(node).is_some_and(Number::is_zero) {
+        return Some(0);
+    }
+    let facts = graph.facts(node);
+    if facts.has(Facts::POSITIVE) {
+        return Some(1);
+    }
+    if facts.has(Facts::NEGATIVE) {
+        return Some(-1);
+    }
+    if let Some(n) = graph.number_of(node) {
+        let v = n.to_f64();
+        return if v > 0.0 {
+            Some(1)
+        } else if v < 0.0 {
+            Some(-1)
+        } else {
+            Some(0)
+        };
+    }
+    if let Some(i_op) = graph.ops().lookup("I") {
+        let mut stack = vec![node];
+        while let Some(m) = stack.pop() {
+            if graph.op(m) == i_op {
+                return None;
+            }
+            stack.extend_from_slice(graph.children(m));
+        }
+    }
+    match graph.op(node) {
+        | op if op == core::POW => {
+            let &[base, exp] = graph.children(node) else {
+                return None;
+            };
+            let exp_val = graph.number_of(exp).and_then(Number::to_rational)?;
+            if exp_val.is_integer() && !num_traits::Zero::is_zero(&exp_val) {
+                if num_integer::Integer::is_even(exp_val.numer())
+                    && !graph.number_of(base).is_some_and(Number::is_zero)
+                {
+                    return Some(1);
+                }
+                if !num_integer::Integer::is_even(exp_val.numer()) {
+                    return definite_sign(graph, base);
+                }
+            }
+            None
+        },
+        | op if op == core::MUL => {
+            let mut sign = 1i8;
+            for &child in graph.children(node) {
+                let s = definite_sign(graph, child)?;
+                if s == 0 {
+                    return Some(0);
+                }
+                sign *= s;
+            }
+            Some(sign)
+        },
+        | op if op == core::ADD => {
+            let mut common: Option<i8> = None;
+            for &child in graph.children(node) {
+                let s = definite_sign(graph, child)?;
+                if s == 0 {
+                    continue;
+                }
+                match common {
+                    | None => common = Some(s),
+                    | Some(prev) if prev == s => {},
+                    | _ => return None,
+                }
+            }
+            common.or(Some(0))
+        },
+        | _ => None,
+    }
+}
+
 fn evolution(
     cx: &mut Cx<'_>,
     p: &Problem,
@@ -1631,8 +1715,9 @@ fn evolution(
         return None;
     }
     let speed = speed?;
-    if order == 2 && cx.graph.facts(speed).has(Facts::NEGATIVE) {
-        // u_tt = -u_xx is Laplace's equation, not a wave.
+    if order == 2 && definite_sign(cx.graph, speed) != Some(1) {
+        // u_tt = -u_xx is Laplace's equation, and a*u_xx + b*u_yy with
+        // unknown-sign parameters is not unconditionally a wave.
         return None;
     }
     let c = p.coefficient(cx.graph, &vec![0; p.dimension()]);
@@ -1931,23 +2016,27 @@ fn kind(
             return "advection_diffusion";
         }
     }
-    // All pure second derivatives with one sign, no mixed or first ones.
+    // All pure second derivatives with one sign (or identical nonzero
+    // coefficients), no mixed or first ones.
     let mut signs = Vec::new();
+    let mut coeffs = Vec::new();
     let mut allowed = vec![zero_index];
     for k in 0..p.dimension() {
         let index = p.unit(k, 2);
         let c = p.coefficient(cx.graph, &index);
-        let facts = cx.graph.facts(c);
-        signs.push(if facts.has(Facts::POSITIVE) {
-            1
-        } else if facts.has(Facts::NEGATIVE) {
-            -1
-        } else {
-            0
-        });
+        coeffs.push(c);
+        signs.push(definite_sign(cx.graph, c).unwrap_or(0));
         allowed.push(index);
     }
-    if p.only(cx.graph, &allowed) && signs.iter().all(|&s| s != 0 && s == signs[0]) {
+    let same_sign = signs.iter().all(|&s| s != 0 && s == signs[0]);
+    let all_equal_nonzero = coeffs.first().is_some_and(|&first| {
+        !cx.graph.number_of(first).is_some_and(Number::is_zero)
+            && coeffs[1..].iter().all(|&c| {
+                let diff = sub(cx.graph, c, first);
+                cx.is_zero(diff)
+            })
+    });
+    if p.only(cx.graph, &allowed) && (same_sign || all_equal_nonzero) {
         return match (has_u, p.homogeneous(cx.graph)) {
             | (true, _) => "helmholtz",
             | (false, true) => "laplace",
@@ -1969,29 +2058,7 @@ fn character(
         | _ => return "higher_order",
     }
     let n = p.dimension();
-    let mut mixed = false;
-    let mut signs = Vec::with_capacity(n);
-    for k in 0..n {
-        let c = p.coefficient(cx.graph, &p.unit(k, 2));
-        let facts = cx.graph.facts(c);
-        signs.push(if facts.has(Facts::POSITIVE) {
-            1
-        } else if facts.has(Facts::NEGATIVE) {
-            -1
-        } else if cx.graph.number_of(c).is_some_and(Number::is_zero) {
-            0
-        } else {
-            2
-        });
-        for j in k + 1..n {
-            let mut index = vec![0; n];
-            index[k] = 1;
-            index[j] = 1;
-            let c = p.coefficient(cx.graph, &index);
-            mixed |= !cx.graph.number_of(c).is_some_and(Number::is_zero);
-        }
-    }
-    if n == 2 && mixed {
+    if n == 2 {
         // B² - 4AC with A, B, C the coefficients of u_xx, u_xy, u_yy.
         let a = p.coefficient(cx.graph, &[2, 0]);
         let b = p.coefficient(cx.graph, &[1, 1]);
@@ -2001,16 +2068,25 @@ fn character(
         let ac = mul(cx.graph, &[four, a, c]);
         let d = add(cx.graph, &[b2, ac]);
         let d = cx.simplify(d);
-        let facts = cx.graph.facts(d);
-        return if cx.graph.number_of(d).is_some_and(Number::is_zero) {
-            "parabolic"
-        } else if facts.has(Facts::POSITIVE) {
-            "hyperbolic"
-        } else if facts.has(Facts::NEGATIVE) {
-            "elliptic"
-        } else {
-            "mixed"
+        return match definite_sign(cx.graph, d) {
+            | Some(0) => "parabolic",
+            | Some(1) => "hyperbolic",
+            | Some(-1) => "elliptic",
+            | _ => "mixed",
         };
+    }
+    let mut mixed = false;
+    let mut signs = Vec::with_capacity(n);
+    for k in 0..n {
+        let c = p.coefficient(cx.graph, &p.unit(k, 2));
+        signs.push(definite_sign(cx.graph, c).unwrap_or(2));
+        for j in k + 1..n {
+            let mut index = vec![0; n];
+            index[k] = 1;
+            index[j] = 1;
+            let c = p.coefficient(cx.graph, &index);
+            mixed |= !cx.graph.number_of(c).is_some_and(Number::is_zero);
+        }
     }
     if mixed || signs.contains(&2) {
         return "mixed";
@@ -4086,6 +4162,39 @@ mod tests {
     }
 
     #[test]
+    fn classification_symbolic_without_assumptions() {
+        let run_plain = |src: &str| {
+            let (text, reduced) = reduce_with(&[pde()], src, &[]);
+            assert!(reduced, "`{src}` was not reduced: {text}");
+            text
+        };
+        assert_eq!(
+            run_plain("pde_classify(diff(u(x, t), t) - k*diff(diff(u(x, t), x), x), u(x, t))"),
+            "list(heat, 2, 2, true, true, parabolic, list(separation_of_variables, fourier_transform, heat_kernel, images))"
+        );
+        assert!(
+            run_plain(
+                "pde_classify(diff(diff(u(x, t), t), t) - c^2*diff(diff(u(x, t), x), x), u(x, t))"
+            )
+            .starts_with("list(wave, 2, 2, true, true, hyperbolic")
+        );
+        let ab = run_plain(
+            "pde_classify(a*diff(diff(u(x, y), x), x) + b*diff(diff(u(x, y), y), y), u(x, y))",
+        );
+        assert!(
+            ab.starts_with("list(unknown, 2, 2, true, true, mixed"),
+            "unexpected classification for a*u_xx + b*u_yy: {ab}"
+        );
+        let aa = run_plain(
+            "pde_classify(a*diff(diff(u(x, y), x), x) + a*diff(diff(u(x, y), y), y), u(x, y))",
+        );
+        assert!(
+            aa.starts_with("list(laplace, 2, 2, true, true, elliptic"),
+            "unexpected classification for a*u_xx + a*u_yy: {aa}"
+        );
+    }
+
+    #[test]
     fn first_order_equations() {
         // u_x + 2 u_y = 0: u = F(2x - y).
         assert_eq!(
@@ -4130,7 +4239,7 @@ mod tests {
             run(
                 "pdsolve(diff(diff(u(x, t), t), t) = diff(diff(u(x, t), x), x), u(x, t), list(u(x, 0) = 0, at(diff(u(x, t), t), t, 0) = cos(x)))"
             ),
-            "u(x, t) = 1/2*(sin(t + x) - sin(x - t))"
+            any("u(x, t) = 1/2*(sin(t + x) + sin(t - x))")
         );
     }
 

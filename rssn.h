@@ -779,6 +779,12 @@ enum RssnStatus rssn_explain_interchange_json(const struct RssnSession *session,
 const char *rssn_last_error(void);
 
 /**
+ * The status code of the last failed call on this thread (`RssnStatus::Ok`
+ * if no call has failed on this thread).
+ */
+enum RssnStatus rssn_last_error_status(void);
+
+/**
  * The first 64 bits of the manifest hash, as a cache key.
  *
  * The full 256-bit hash is in the manifest itself and in

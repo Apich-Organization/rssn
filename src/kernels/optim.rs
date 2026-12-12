@@ -257,7 +257,11 @@ fn line_search<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
         let xn: Vec<f64> = x.iter().zip(d).map(|(a, b)| a + t * b).collect();
         let fnw = f(&xn);
         *evals += 1;
-        if !fnw.is_finite() || fnw > fx + 1e-4 * t * slope {
+        if !fnw.is_finite()
+            || fnw.abs() > 1e100
+            || xn.iter().any(|v| !v.is_finite() || v.abs() > 1e50)
+            || fnw > fx + 1e-4 * t * slope
+        {
             hi = t;
         } else {
             best = (t, fnw);
@@ -318,7 +322,16 @@ pub fn bfgs<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
         }
         fresh = false;
         let xn: Vec<f64> = x.iter().zip(&d).map(|(a, b)| a + t * b).collect();
+        if !fnw.is_finite()
+            || fnw.abs() > 1e100
+            || xn.iter().any(|v| !v.is_finite() || v.abs() > 1e50)
+        {
+            break;
+        }
         let gn = gfun(&xn);
+        if gn.iter().any(|v| !v.is_finite()) {
+            break;
+        }
         let s: Vec<f64> = xn.iter().zip(&x).map(|(a, b)| a - b).collect();
         let y: Vec<f64> = gn.iter().zip(&gx).map(|(a, b)| a - b).collect();
         let sy = dot(&s, &y);
@@ -411,7 +424,16 @@ pub fn lbfgs<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
             continue;
         }
         let xn: Vec<f64> = x.iter().zip(&d).map(|(a, b)| a + t * b).collect();
+        if !fnw.is_finite()
+            || fnw.abs() > 1e100
+            || xn.iter().any(|v| !v.is_finite() || v.abs() > 1e50)
+        {
+            break;
+        }
         let gn = gfun(&xn);
+        if gn.iter().any(|v| !v.is_finite()) {
+            break;
+        }
         let s: Vec<f64> = xn.iter().zip(&x).map(|(a, b)| a - b).collect();
         let y: Vec<f64> = gn.iter().zip(&gx).map(|(a, b)| a - b).collect();
         let sy = dot(&s, &y);
@@ -474,7 +496,16 @@ pub fn nonlinear_cg<F: Fn(&[f64]) -> f64, G: Fn(&[f64]) -> Vec<f64>>(
             continue;
         }
         let xn: Vec<f64> = x.iter().zip(&d).map(|(a, b)| a + t * b).collect();
+        if !fnw.is_finite()
+            || fnw.abs() > 1e100
+            || xn.iter().any(|v| !v.is_finite() || v.abs() > 1e50)
+        {
+            break;
+        }
         let gn = gfun(&xn);
+        if gn.iter().any(|v| !v.is_finite()) {
+            break;
+        }
         let gg = dot(&gx, &gx);
         let gg_next = dot(&gn, &gn);
         let y: Vec<f64> = gn.iter().zip(&gx).map(|(a, b)| a - b).collect();

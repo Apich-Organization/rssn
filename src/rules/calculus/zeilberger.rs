@@ -139,6 +139,7 @@ use crate::rules::poly::repr::from_term;
 use crate::rules::poly::univariate;
 use crate::rules::poly::univariate::QPoly;
 
+use super::SummationCertificate;
 use super::gosper::Frac;
 use super::recurrence;
 
@@ -1332,13 +1333,160 @@ const HIGH_ORDER_CERTIFICATE_DEGREE: usize = 12;
 /// reports the order bound) but keeps a pathological high-order case cheap.
 const HIGH_ORDER_SAMPLES: usize = 20;
 
-/// A polynomial in `n` and `k` over `Q`.
-struct Bivariate {
-    /// `(exponent of n, exponent of k, coefficient)`.
+/// A bivariate polynomial in `(n, k)` over `Q`, stored in canonical
+/// ascending `(n_power, k_power)` order with no zero coefficients.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BiPoly {
+    /// Sorted `(exponent of n, exponent of k, coefficient)` triples.
     terms: Vec<(u32, u32, BigRational)>,
 }
 
-impl Bivariate {
+type Bivariate = BiPoly;
+
+impl BiPoly {
+    /// The zero polynomial.
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self { terms: Vec::new() }
+    }
+
+    /// The constant polynomial `1`.
+    #[must_use]
+    pub fn one() -> Self {
+        Self {
+            terms: vec![(0, 0, BigRational::one())],
+        }
+    }
+
+    /// Constructs a canonical [`BiPoly`] by sorting, merging like terms, and
+    /// dropping zero coefficients.
+    #[must_use]
+    pub fn from_terms(terms: impl IntoIterator<Item = (u32, u32, BigRational)>) -> Self {
+        let mut collected: Vec<(u32, u32, BigRational)> =
+            terms.into_iter().filter(|(_, _, c)| !c.is_zero()).collect();
+        collected.sort_unstable_by_key(|&(np, kp, _)| (np, kp));
+        let mut merged: Vec<(u32, u32, BigRational)> = Vec::with_capacity(collected.len());
+        for (np, kp, c) in collected {
+            if let Some(last) = merged.last_mut()
+                && last.0 == np
+                && last.1 == kp
+            {
+                last.2 += c;
+                if last.2.is_zero() {
+                    merged.pop();
+                }
+            } else {
+                merged.push((np, kp, c));
+            }
+        }
+        Self { terms: merged }
+    }
+
+    /// Lifts a univariate polynomial in `n` into `Q[n, k]`.
+    #[must_use]
+    pub fn from_qpoly_n(p: &[BigRational]) -> Self {
+        Self::from_terms(
+            p.iter()
+                .enumerate()
+                .filter(|(_, c)| !c.is_zero())
+                .filter_map(|(i, c)| Some((u32::try_from(i).ok()?, 0, c.clone()))),
+        )
+    }
+
+    /// Lifts a univariate polynomial in `k` into `Q[n, k]`.
+    #[must_use]
+    pub fn from_qpoly_k(p: &[BigRational]) -> Self {
+        Self::from_terms(
+            p.iter()
+                .enumerate()
+                .filter(|(_, c)| !c.is_zero())
+                .filter_map(|(i, c)| Some((0, u32::try_from(i).ok()?, c.clone()))),
+        )
+    }
+
+    /// Whether this polynomial is identically zero.
+    #[must_use]
+    pub const fn is_zero(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// Canonical `(n_power, k_power, coeff)` terms.
+    #[must_use]
+    pub fn terms(&self) -> &[(u32, u32, BigRational)] {
+        &self.terms
+    }
+
+    /// Sum of two bivariate polynomials.
+    #[must_use]
+    pub fn add(
+        &self,
+        other: &Self,
+    ) -> Self {
+        Self::from_terms(self.terms.iter().chain(other.terms.iter()).cloned())
+    }
+
+    /// Difference `self - other`.
+    #[must_use]
+    pub fn sub(
+        &self,
+        other: &Self,
+    ) -> Self {
+        Self::from_terms(
+            self.terms
+                .iter()
+                .cloned()
+                .chain(other.terms.iter().map(|(np, kp, c)| (*np, *kp, -c))),
+        )
+    }
+
+    /// Product `self * other`.
+    #[must_use]
+    pub fn mul(
+        &self,
+        other: &Self,
+    ) -> Self {
+        if self.is_zero() || other.is_zero() {
+            return Self::zero();
+        }
+        let mut out = Vec::with_capacity(self.terms.len().saturating_mul(other.terms.len()));
+        for (n1, k1, c1) in &self.terms {
+            for (n2, k2, c2) in &other.terms {
+                out.push((n1.saturating_add(*n2), k1.saturating_add(*k2), c1 * c2));
+            }
+        }
+        Self::from_terms(out)
+    }
+
+    /// Substitutes `k -> k + s`, returning `self(n, k + s)`.
+    #[must_use]
+    pub fn shift_k(
+        &self,
+        s: i64,
+    ) -> Self {
+        if s == 0 || self.is_zero() {
+            return self.clone();
+        }
+        let max_k = self.k_degree();
+        let step = vec![rat(s), BigRational::one()];
+        let mut powers = Vec::with_capacity(max_k + 1);
+        powers.push(vec![BigRational::one()]);
+        for m in 1..=max_k {
+            powers.push(univariate::mul(&powers[m - 1], &step));
+        }
+        let mut out = Vec::new();
+        for (np, kp, c) in &self.terms {
+            let k_idx = usize::try_from(*kp).unwrap_or(0);
+            for (j, binom_coeff) in powers[k_idx].iter().enumerate() {
+                if !binom_coeff.is_zero()
+                    && let Ok(j_u32) = u32::try_from(j)
+                {
+                    out.push((*np, j_u32, c * binom_coeff));
+                }
+            }
+        }
+        Self::from_terms(out)
+    }
+
     fn from_node(
         graph: &mut Graph,
         node: NodeId,
@@ -1371,7 +1519,7 @@ impl Bivariate {
             }
             terms.push((n_power, k_power, coefficient.to_rational()?));
         }
-        Some(Self { terms })
+        Some(Self::from_terms(terms))
     }
 
     /// The polynomial in `k` at `n = n0`.
@@ -1968,6 +2116,9 @@ fn telescoping_over_qn(
     let Some(exact) = exact_search(&qn.problem, first, last, deadline) else {
         return Search::OrderBoundExceeded;
     };
+    if exact_to_certificate(&exact, &qn.problem).is_none_or(|cert| cert.verify().is_err()) {
+        return Search::OrderBoundExceeded;
+    }
     let Some(found) = qn_telescoping(cx, &exact, &qn, symbols) else {
         return Search::OrderBoundExceeded;
     };
@@ -1976,6 +2127,166 @@ fn telescoping_over_qn(
     } else {
         Search::OrderBoundExceeded
     }
+}
+
+/// Converts an exact `Q(n)` telescoping solution into a graph-independent
+/// [`SummationCertificate::ZeilbergerTelescoping`].
+fn exact_to_certificate(
+    exact: &Exact,
+    problem: &Problem,
+) -> Option<SummationCertificate> {
+    let order = exact.p.len().checked_sub(1)?;
+    if problem.nums.len() < order || problem.dens.len() < order {
+        return None;
+    }
+    let mut n_ratios = Vec::with_capacity(order + 1);
+    n_ratios.push((BiPoly::one(), BiPoly::one()));
+    for j in 0..order {
+        n_ratios.push((problem.nums[j].clone(), problem.dens[j].clone()));
+    }
+    let mut u_den = vec![BigRational::one()];
+    for u_m in &exact.u {
+        if u_m.is_zero() {
+            continue;
+        }
+        let g = univariate::gcd(&u_den, &u_m.d);
+        u_den = univariate::mul(&u_den, &quotient_of(&u_m.d, &g)?);
+    }
+    let mut certificate_num = BiPoly::zero();
+    for (m, u_m) in exact.u.iter().enumerate() {
+        if u_m.is_zero() {
+            continue;
+        }
+        let cofactor = quotient_of(&u_den, &u_m.d)?;
+        let n_poly = univariate::mul(&u_m.n, &cofactor);
+        let k_power = u32::try_from(m).ok()?;
+        let term = BiPoly::from_qpoly_n(&n_poly).mul(&BiPoly::from_terms([(
+            0,
+            k_power,
+            BigRational::one(),
+        )]));
+        certificate_num = certificate_num.add(&term);
+    }
+    let mut certificate_den = BiPoly::from_qpoly_n(&u_den).mul(&problem.b);
+    for &i in &exact.q_set {
+        certificate_den = certificate_den.mul(problem.dens.get(i.checked_sub(1)?)?);
+    }
+    Some(SummationCertificate::ZeilbergerTelescoping {
+        k_ratio_num: problem.a.clone(),
+        k_ratio_den: problem.b.clone(),
+        n_ratios,
+        recurrence: exact.p.clone(),
+        certificate_num,
+        certificate_den,
+    })
+}
+
+/// Runs Zeilberger's creative telescoping on a parameter-free graph term `F(n, k)`
+/// and returns a verified graph-independent [`SummationCertificate`].
+pub fn certify_zeilberger(
+    cx: &mut Cx<'_>,
+    f: NodeId,
+    k: NodeId,
+    n: NodeId,
+) -> Option<SummationCertificate> {
+    let ns = cx.graph.symbol_of(n)?;
+    let ks = cx.graph.symbol_of(k)?;
+    let symbols = Symbols { n, k, ns, ks };
+    let factors = factorize(cx, f, symbols)?;
+    let free = cx.graph.free_symbols(cx.graph.find(f));
+    if free.iter().any(|&s| s != ns && s != ks) {
+        return None;
+    }
+    let qn = qn_problem(cx, &factors, symbols, MAX_ORDER)?;
+    let deadline = Instant::now().checked_add(SEARCH_BUDGET);
+    let exact = exact_search(&qn.problem, 1, MAX_ORDER, deadline)?;
+    let cert = exact_to_certificate(&exact, &qn.problem)?;
+    cert.verify().ok()?;
+    Some(cert)
+}
+
+/// Runs Zeilberger's creative telescoping directly on graph-independent
+/// bivariate shift ratios `F(n, k+1)/F(n, k) = k_num / k_den` and
+/// `F(n+j, k)/F(n, k) = n_nums[j-1] / n_dens[j-1]` (`j = 1..=max_order`),
+/// returning a verified [`SummationCertificate::ZeilbergerTelescoping`].
+#[must_use]
+pub fn zeilberger_certify_ratios(
+    k_num: BiPoly,
+    k_den: BiPoly,
+    n_nums: Vec<BiPoly>,
+    n_dens: Vec<BiPoly>,
+    max_order: usize,
+) -> Option<SummationCertificate> {
+    if n_nums.len() != n_dens.len() || n_nums.is_empty() {
+        return None;
+    }
+    let problem = Problem {
+        a: k_num,
+        b: k_den,
+        nums: n_nums,
+        dens: n_dens,
+    };
+    let bound = max_order.min(problem.nums.len());
+    let exact = exact_search(&problem, 1, bound, None)?;
+    let cert = exact_to_certificate(&exact, &problem)?;
+    cert.verify().ok()?;
+    Some(cert)
+}
+
+pub(super) fn verify_zeilberger_telescoping(
+    k_ratio_num: &BiPoly,
+    k_ratio_den: &BiPoly,
+    n_ratios: &[(BiPoly, BiPoly)],
+    recurrence: &[QPoly],
+    certificate_num: &BiPoly,
+    certificate_den: &BiPoly,
+) -> Result<(), String> {
+    if recurrence.is_empty() || n_ratios.len() != recurrence.len() {
+        return Err(
+            "Zeilberger recurrence and n_ratios lengths must match and be non-empty".to_owned(),
+        );
+    }
+    if recurrence.iter().all(|c| c.iter().all(Zero::is_zero)) {
+        return Err("Zeilberger recurrence coefficients cannot all be zero".to_owned());
+    }
+    if recurrence
+        .last()
+        .is_none_or(|c| c.iter().all(Zero::is_zero))
+    {
+        return Err("Zeilberger leading recurrence coefficient c_J(n) cannot be zero".to_owned());
+    }
+    if k_ratio_den.is_zero() || certificate_den.is_zero() {
+        return Err("Zeilberger k-ratio or certificate denominator cannot be zero".to_owned());
+    }
+    if n_ratios.iter().any(|(_, d)| d.is_zero()) {
+        return Err("Zeilberger n-ratio denominator cannot be zero".to_owned());
+    }
+    let mut lhs_num = BiPoly::zero();
+    let mut lhs_den = BiPoly::one();
+    for (c_j, (n_j, d_j)) in recurrence.iter().zip(n_ratios.iter()) {
+        let c_poly = BiPoly::from_qpoly_n(c_j);
+        let term_num = c_poly.mul(n_j);
+        if term_num.is_zero() {
+            continue;
+        }
+        if lhs_den == *d_j {
+            lhs_num = lhs_num.add(&term_num);
+        } else {
+            lhs_num = lhs_num.mul(d_j).add(&term_num.mul(&lhs_den));
+            lhs_den = lhs_den.mul(d_j);
+        }
+    }
+    let r_num_shifted = certificate_num.shift_k(1);
+    let r_den_shifted = certificate_den.shift_k(1);
+    let rhs_num = r_num_shifted
+        .mul(k_ratio_num)
+        .mul(certificate_den)
+        .sub(&certificate_num.mul(&r_den_shifted).mul(k_ratio_den));
+    let rhs_den = r_den_shifted.mul(k_ratio_den).mul(certificate_den);
+    if lhs_num.mul(&rhs_den) != rhs_num.mul(&lhs_den) {
+        return Err("Zeilberger exact rational telescoping identity failed".to_owned());
+    }
+    Ok(())
 }
 
 /// The specialised problem of a parameter-free term together with the terms
@@ -3404,5 +3715,117 @@ mod tests {
             lhs.abs() > 1.0,
             "the certificate boundary value of the 3F2 should not vanish: {lhs}"
         );
+    }
+
+    #[test]
+    fn zeilberger_certify_pascal_vandermonde_and_tamper() {
+        // Pascal / binomial(n, k):
+        // F(n, k+1)/F(n, k) = (n - k) / (k + 1)
+        // F(n+1, k)/F(n, k) = (n + 1) / (n - k + 1)
+        let k_num = BiPoly::from_terms([(1, 0, rat(1)), (0, 1, rat(-1))]);
+        let k_den = BiPoly::from_terms([(0, 1, rat(1)), (0, 0, rat(1))]);
+        let n_num = BiPoly::from_terms([(1, 0, rat(1)), (0, 0, rat(1))]);
+        let n_den = BiPoly::from_terms([(1, 0, rat(1)), (0, 1, rat(-1)), (0, 0, rat(1))]);
+        let cert = zeilberger_certify_ratios(k_num, k_den, vec![n_num], vec![n_den], 2)
+            .expect("Pascal certificate");
+        assert_eq!(cert.verify(), Ok(()));
+
+        // Tamper certificate_num -> verify() must fail
+        if let SummationCertificate::ZeilbergerTelescoping {
+            k_ratio_num,
+            k_ratio_den,
+            n_ratios,
+            recurrence,
+            certificate_num,
+            certificate_den,
+        } = cert
+        {
+            assert_eq!(recurrence.len(), 2);
+            let bad_num = certificate_num.add(&BiPoly::one());
+            let tampered = SummationCertificate::ZeilbergerTelescoping {
+                k_ratio_num: k_ratio_num.clone(),
+                k_ratio_den: k_ratio_den.clone(),
+                n_ratios: n_ratios.clone(),
+                recurrence: recurrence.clone(),
+                certificate_num: bad_num,
+                certificate_den: certificate_den.clone(),
+            };
+            assert!(tampered.verify().is_err());
+
+            // Tamper recurrence -> verify() must fail
+            let mut bad_rec = recurrence;
+            bad_rec[0] = vec![rat(99)];
+            let tampered_rec = SummationCertificate::ZeilbergerTelescoping {
+                k_ratio_num,
+                k_ratio_den,
+                n_ratios,
+                recurrence: bad_rec,
+                certificate_num,
+                certificate_den,
+            };
+            assert!(tampered_rec.verify().is_err());
+        } else {
+            panic!("expected ZeilbergerTelescoping");
+        }
+
+        // Vandermonde / binomial(n, k)^2:
+        // F(n, k+1)/F(n, k) = (n - k)^2 / (k + 1)^2
+        // F(n+1, k)/F(n, k) = (n + 1)^2 / (n - k + 1)^2
+        let kn1 = BiPoly::from_terms([(1, 0, rat(1)), (0, 1, rat(-1))]);
+        let kd1 = BiPoly::from_terms([(0, 1, rat(1)), (0, 0, rat(1))]);
+        let nn1 = BiPoly::from_terms([(1, 0, rat(1)), (0, 0, rat(1))]);
+        let nd1 = BiPoly::from_terms([(1, 0, rat(1)), (0, 1, rat(-1)), (0, 0, rat(1))]);
+        let cert_v = zeilberger_certify_ratios(
+            kn1.mul(&kn1),
+            kd1.mul(&kd1),
+            vec![nn1.mul(&nn1)],
+            vec![nd1.mul(&nd1)],
+            2,
+        )
+        .expect("Vandermonde certificate");
+        assert_eq!(cert_v.verify(), Ok(()));
+    }
+
+    #[test]
+    fn zeilberger_certify_chu_vandermonde_graph_and_tamper() {
+        let mut graph = Graph::new();
+        let engine = Engine::install(&mut graph, &crate::rules::standard()).expect("install");
+        let n = graph.sym("n");
+        let k = graph.sym("k");
+        let env = Env::symbolic();
+        let mut cx = Cx {
+            graph: &mut graph,
+            env: &env,
+            engine: &engine,
+        };
+        let term = cx
+            .graph
+            .parse("binomial(n, k) * binomial(n + 2, n - k)")
+            .expect("parse");
+        let cert = certify_zeilberger(&mut cx, term, k, n).expect("Chu-Vandermonde certificate");
+        assert_eq!(cert.verify(), Ok(()));
+
+        if let SummationCertificate::ZeilbergerTelescoping {
+            k_ratio_num,
+            k_ratio_den,
+            n_ratios,
+            recurrence,
+            certificate_num,
+            certificate_den,
+        } = cert
+        {
+            let bad_den = certificate_den.add(&BiPoly::one());
+            let tampered = SummationCertificate::ZeilbergerTelescoping {
+                k_ratio_num,
+                k_ratio_den,
+                n_ratios,
+                recurrence,
+                certificate_num,
+                certificate_den: bad_den,
+            };
+            assert!(tampered.verify().is_err());
+        } else {
+            panic!("expected ZeilbergerTelescoping");
+        }
     }
 }

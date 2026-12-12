@@ -208,44 +208,9 @@ fn beta(
     }
 }
 
-/// Bernoulli corrections `B_{2j} / (2j)!` for `j = 1..=7`.
-const ZETA_CORRECTIONS: [f64; 7] = [
-    1.0 / 12.0,
-    -1.0 / 720.0,
-    1.0 / 30_240.0,
-    -1.0 / 1_209_600.0,
-    1.0 / 47_900_160.0,
-    -691.0 / 1_307_674_368_000.0,
-    1.0 / 74_724_249_600.0,
-];
-/// Terms of the zeta series summed directly.
-const ZETA_TERMS: u32 = 12;
-
-/// Riemann zeta for real `s > 1` by Euler-Maclaurin summation: the first
-/// terms directly, the tail by its integral plus Bernoulli corrections.
+/// Riemann zeta for real `s`, delegated to the kernel's full-range evaluator.
 fn zeta(s: f64) -> f64 {
-    // Euler–Maclaurin summation is also the analytic continuation for
-    // s < 1, accurate for moderate |s|.
-    if s.is_nan() || s < -20.0 {
-        return f64::NAN;
-    }
-    if s.total_cmp(&1.0).is_eq() {
-        return f64::INFINITY;
-    }
-    let n = f64::from(ZETA_TERMS);
-    let mut sum: f64 = (1..ZETA_TERMS).map(|k| f64::from(k).powf(-s)).sum();
-    sum += 0.5_f64.mul_add(n.powf(-s), n.powf(1.0 - s) / (s - 1.0));
-    // s (s + 1) ... (s + 2j - 2) * n^(-s - 2j + 1)
-    let mut rising = s;
-    let mut power = n.powf(-s - 1.0);
-    let mut k = 1.0;
-    for c in ZETA_CORRECTIONS {
-        sum = (c * rising).mul_add(power, sum);
-        rising *= (s + k) * (s + k + 1.0);
-        power /= n * n;
-        k += 2.0;
-    }
-    sum
+    num::riemann_zeta(s)
 }
 
 extern "C" fn c_gamma(x: f64) -> f64 {
@@ -881,6 +846,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             | "webere" => {
                 "`webere(nu, x)`: Weber function `E_nu(x) = (1/pi) int_0^pi sin(nu*theta - x*sin(theta)) dtheta`."
             },
+            | "gamma_inc" => "`gamma_inc(s, z)`: upper incomplete gamma function `Gamma(s, z)`.",
             | _ => "",
         };
         let alias = match name {
@@ -1441,11 +1407,14 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         Tier::Normalize,
         Orthogonal { families: expandable },
     );
-    if let Some(op) = op_named("polylog") {
+    if let Some(op) = op_named("polylog")
+        && let Some(zeta) = op_named("zeta")
+        && let Some(ln) = i.graph().ops().lookup("ln")
+    {
         i.kernel(
             "special/polylog-negative",
             Tier::Normalize,
-            PolylogNegative { op },
+            PolylogNegative { op, zeta, ln },
         );
     }
     if let Some(op) = op_named("lerch") {
@@ -1456,6 +1425,21 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "special/coulomb-c-exact",
             Tier::Normalize,
             CoulombCExact { op },
+        );
+    }
+    if let (Some(lambertw), Some(lambertw_m1), Some(exp)) = (
+        op_named("lambertw"),
+        op_named("lambertw_m1"),
+        i.graph().ops().lookup("exp"),
+    ) {
+        i.kernel(
+            "special/lambertw-inverse-exact",
+            Tier::Normalize,
+            LambertWInverse {
+                lambertw,
+                lambertw_m1,
+                exp,
+            },
         );
     }
 
@@ -1471,6 +1455,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "special/erfc-0: erfc(0) => 1",
             "special/erf-odd: erf(-?x) => -erf(?x)",
             "special/erf-oo: erf(oo) => 1",
+            "special/erf-minus-oo: erf(-oo) => -1",
             "special/erfc-oo: erfc(oo) => 0",
             "special/erfc-minus-oo: erfc(-oo) => 2",
             "special/si-oo: si(oo) => pi/2",
@@ -1533,8 +1518,6 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "special/coulomb-fp-recurrence: coulomb_fp(?e, ?n, ?x) => ((?n + 1)/?x + ?e/(?n + 1))*coulomb_f(?e, ?n, ?x) - (1 + ?e^2/(?n + 1)^2)^(1/2)*coulomb_f(?e, ?n + 1, ?x) if integer(?n), nonnegative(?n), nonzero(?x)",
             "special/coulomb-gp-recurrence: coulomb_gp(?e, ?n, ?x) => ((?n + 1)/?x + ?e/(?n + 1))*coulomb_g(?e, ?n, ?x) - (1 + ?e^2/(?n + 1)^2)^(1/2)*coulomb_g(?e, ?n + 1, ?x) if integer(?n), nonnegative(?n), nonzero(?x)",
             "special/coulomb-sigma-eta0: coulomb_sigma(0, ?n) => 0 if integer(?n), nonnegative(?n)",
-            "special/polylog-1: polylog(1, ?z) => -ln(1 - ?z)",
-            "special/polylog-0: polylog(0, ?z) => ?z/(1 - ?z)",
             "special/polylog-at-0: polylog(?s, 0) => 0",
             "special/lerch-a-1: lerch(?z, ?s, 1) => polylog(?s, ?z)/?z",
             "special/lerch-s-0: lerch(?z, 0, ?a) => 1/(1 - ?z)",
@@ -1768,10 +1751,13 @@ fn eulerian_row(n: usize) -> Vec<BigInt> {
     row
 }
 
-/// `Li_{-n}(z) = z A_n(z) / (1 - z)^(n+1)` for a literal positive integer
-/// `n`, with the Eulerian polynomial `A_n` expanded exactly.
+/// `polylog(s, 1) = zeta(s)`, `polylog(1, z) = -ln(1 - z)`,
+/// `polylog(0, z) = z / (1 - z)`, and
+/// `Li_{-n}(z) = z A_n(z) / (1 - z)^(n+1)` for a literal positive integer `n`.
 struct PolylogNegative {
     op: OpId,
+    zeta: OpId,
+    ln: OpId,
 }
 
 impl Kernel for PolylogNegative {
@@ -1789,9 +1775,30 @@ impl Kernel for PolylogNegative {
         let &[order_node, z] = graph.children(node) else {
             return Outcome::Pass;
         };
+        if graph.number_of(z).is_some_and(|n| {
+            n.is_one() || (n.to_f64().is_finite() && (n.to_f64() - 1.0).abs() == 0.0)
+        }) {
+            return Outcome::Equal(graph.node(self.zeta, &[order_node]));
+        }
         let Some(value) = integer(graph, order_node) else {
             return Outcome::Pass;
         };
+        if value == BigInt::from(1) {
+            let one = graph.int(1);
+            let minus_one = graph.int(-1);
+            let minus_z = graph.node(core::MUL, &[minus_one, z]);
+            let one_minus_z = graph.node(core::ADD, &[one, minus_z]);
+            let log = graph.node(self.ln, &[one_minus_z]);
+            return Outcome::Equal(graph.node(core::MUL, &[minus_one, log]));
+        }
+        if value.is_zero() {
+            let one = graph.int(1);
+            let minus_one = graph.int(-1);
+            let minus_z = graph.node(core::MUL, &[minus_one, z]);
+            let one_minus_z = graph.node(core::ADD, &[one, minus_z]);
+            let inv = graph.node(core::POW, &[one_minus_z, minus_one]);
+            return Outcome::Equal(graph.node(core::MUL, &[z, inv]));
+        }
         if value.is_positive() {
             return Outcome::Pass;
         }
@@ -2145,30 +2152,81 @@ impl Kernel for PolygammaExact {
             },
             | _ => return Outcome::Pass,
         };
-        if order == 0
-            && let Some(half) = graph
-                .number_of(at)
-                .and_then(Number::to_rational)
-                .filter(|r| r.denom() == &BigInt::from(2) && r.is_positive())
-            && let Some(m) = half.numer().to_i64().filter(|m| *m <= 20_001)
-            && let Some(ln) = graph.ops().lookup("ln")
+        if let Some(half) = graph
+            .number_of(at)
+            .and_then(Number::to_rational)
+            .filter(|r| r.denom() == &BigInt::from(2))
+            && let Some(m) = half.numer().to_i64().filter(|m| m.abs() <= 20_001)
         {
-            // digamma(n + 1/2) = -gamma - 2 ln 2 + 2 sum_{k=1}^n 1/(2k - 1)
-            let mut partial = BigRational::zero();
-            let mut k = 1_i64;
-            while k < m {
-                partial += BigRational::new(BigInt::from(2), BigInt::from(k));
-                k = k.saturating_add(2);
+            if order == 0
+                && let Some(ln) = graph.ops().lookup("ln")
+            {
+                // digamma(n + 1/2) = -gamma - 2 ln 2 + 2 sum_{k=1}^n 1/(2k - 1)
+                // digamma(1/2 - n) = -gamma - 2 ln 2 + 2 sum_{k=1}^n 1/(2k - 1)
+                let limit = if m > 0 { m } else { -m + 2 };
+                let mut partial = BigRational::zero();
+                let mut k = 1_i64;
+                while k < limit {
+                    partial += BigRational::new(BigInt::from(2), BigInt::from(k));
+                    k = k.saturating_add(2);
+                }
+                let constant = graph.node(self.euler_gamma, &[]);
+                let two = graph.int(2);
+                let log_two = graph.node(ln, &[two]);
+                let minus_one = graph.int(-1);
+                let minus_two = graph.int(-2);
+                let negated = graph.node(core::MUL, &[minus_one, constant]);
+                let log_term = graph.node(core::MUL, &[minus_two, log_two]);
+                let h = graph.num(Number::rat(partial));
+                return Outcome::Pinned(graph.node(core::ADD, &[h, negated, log_term]));
             }
-            let constant = graph.node(self.euler_gamma, &[]);
-            let two = graph.int(2);
-            let log_two = graph.node(ln, &[two]);
-            let minus_one = graph.int(-1);
-            let minus_two = graph.int(-2);
-            let negated = graph.node(core::MUL, &[minus_one, constant]);
-            let log_term = graph.node(core::MUL, &[minus_two, log_two]);
-            let h = graph.num(Number::rat(partial));
-            return Outcome::Pinned(graph.node(core::ADD, &[h, negated, log_term]));
+            if order >= 1 {
+                // polygamma(order, 1/2) = (-1)^{order+1} order! (2^{order+1} - 1) zeta(order + 1)
+                let power = order.saturating_add(1);
+                let mut factorial = BigInt::one();
+                for j in 2..=order {
+                    factorial *= BigInt::from(j);
+                }
+                let sign = if order % 2 == 1 {
+                    BigInt::one()
+                } else {
+                    -BigInt::one()
+                };
+                let scale = BigRational::from_integer(sign * factorial);
+                let two_pow = BigInt::from(1_i64) << u32::try_from(power).unwrap_or(0);
+                let half_scale = &scale * BigRational::from_integer(two_pow - BigInt::one());
+                let leading = match zeta_even(&BigInt::from(power)) {
+                    | Some(c) => {
+                        times_pi_power(graph, self.pi, &(&half_scale * c), Number::from(power))
+                    },
+                    | None => {
+                        let s = graph.int(power);
+                        let zeta = graph.node(self.zeta, &[s]);
+                        let scale_term = graph.num(Number::rat(half_scale));
+                        graph.node(core::MUL, &[scale_term, zeta])
+                    },
+                };
+                let mut shift = BigRational::zero();
+                let p_u32 = u32::try_from(power).unwrap_or(0);
+                if m > 1 {
+                    let steps = (m - 1) / 2;
+                    for j in 0..steps {
+                        let base = BigRational::new(BigInt::from(2 * j + 1), BigInt::from(2));
+                        shift -= base.pow(-(i32::try_from(p_u32).unwrap_or(0)));
+                    }
+                } else if m < 1 {
+                    let steps = (1 - m) / 2;
+                    for j in 0..steps {
+                        let base = BigRational::new(BigInt::from(-2 * j - 1), BigInt::from(2));
+                        shift += base.pow(-(i32::try_from(p_u32).unwrap_or(0)));
+                    }
+                }
+                if shift.is_zero() {
+                    return Outcome::Pinned(leading);
+                }
+                let correction = graph.num(Number::rat(scale * shift));
+                return Outcome::Pinned(graph.node(core::ADD, &[leading, correction]));
+            }
         }
         let Some(n) = graph
             .number_of(at)
@@ -2384,6 +2442,22 @@ fn coefficients(
     current
 }
 
+/// Evaluates an orthogonal polynomial at a floating-point `x` via its stable
+/// three-term recurrence.
+fn eval_orthogonal_f64(
+    family: Family,
+    n: u32,
+    x: f64,
+) -> f64 {
+    match family {
+        | Family::Legendre => num::legendre_p(n, x),
+        | Family::ChebyshevT => num::chebyshev_t(n, x),
+        | Family::ChebyshevU => num::chebyshev_u(n, x),
+        | Family::Hermite => num::hermite_h(n, x),
+        | Family::Laguerre => num::laguerre_l(n, x),
+    }
+}
+
 /// Expands orthogonal polynomials of literal degree.
 struct Orthogonal {
     families: Vec<(OpId, Family)>,
@@ -2413,14 +2487,13 @@ impl Kernel for Orthogonal {
         else {
             return Outcome::Pass;
         };
-        let coefficients = coefficients(family, n);
-        // At a literal point the value itself is the answer; a pinned
-        // polynomial in a number would stay unevaluated.
+        // At a literal float point or in numeric mode with a bound argument,
+        // evaluate via the stable three-term recurrence rather than expanding
+        // the polynomial in `f64` (which suffers catastrophic cancellation at
+        // moderate `n`).
         match graph.number_of(x).cloned() {
             | Some(Number::Float(v)) => {
-                let value = coefficients.iter().rev().fold(0.0_f64, |acc, c| {
-                    acc.mul_add(v, c.to_f64().unwrap_or(f64::NAN))
-                });
+                let value = eval_orthogonal_f64(family, n, v);
                 return if value.is_finite() {
                     Outcome::Equal(graph.float(value))
                 } else {
@@ -2429,6 +2502,7 @@ impl Kernel for Orthogonal {
             },
             | Some(exact) => {
                 if let Some(point) = exact.to_rational() {
+                    let coefficients = coefficients(family, n);
                     let value = coefficients
                         .iter()
                         .rev()
@@ -2436,8 +2510,20 @@ impl Kernel for Orthogonal {
                     return Outcome::Equal(graph.num(Number::rat(value)));
                 }
             },
-            | None => {},
+            | None => {
+                if cx.env.numeric
+                    && let Some(v) = graph.eval(x, cx.env)
+                {
+                    let value = eval_orthogonal_f64(family, n, v);
+                    return if value.is_finite() {
+                        Outcome::Equal(graph.float(value))
+                    } else {
+                        Outcome::Pass
+                    };
+                }
+            },
         }
+        let coefficients = coefficients(family, n);
         let mut terms = Vec::new();
         for (k, c) in coefficients.into_iter().enumerate() {
             if c.is_zero() {
@@ -2462,6 +2548,79 @@ impl Kernel for Orthogonal {
         // otherwise win extraction and hide the polynomial from the
         // differentiation and integration kernels.
         Outcome::Pinned(graph.node(core::ADD, &terms))
+    }
+}
+
+/// Reduces `lambertw(x * exp(x)) => x` for `x >= -1` and
+/// `lambertw_m1(x * exp(x)) => x` for `x <= -1` when `x` is a literal number
+/// (extending the principal-branch rule down to the branch point `-1/E`).
+struct LambertWInverse {
+    lambertw: OpId,
+    lambertw_m1: OpId,
+    exp: OpId,
+}
+
+impl Kernel for LambertWInverse {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.lambertw, self.lambertw_m1]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let graph = &*cx.graph;
+        let op = graph.op(node);
+        let &[arg] = graph.children(node) else {
+            return Outcome::Pass;
+        };
+        if graph.op(arg) != core::MUL {
+            return Outcome::Pass;
+        }
+        let &[a, b] = graph.children(arg) else {
+            return Outcome::Pass;
+        };
+        let pairs = [(a, b), (b, a)];
+        for (v_node, exp_node) in pairs {
+            if graph.op(exp_node) != self.exp {
+                continue;
+            }
+            let &[u] = graph.children(exp_node) else {
+                continue;
+            };
+            if !graph.same(v_node, u) {
+                continue;
+            }
+            let Some(num) = graph.number_of(v_node) else {
+                continue;
+            };
+            let matches = match num.to_rational() {
+                | Some(rat) => {
+                    let minus_one = BigRational::from_integer(BigInt::from(-1));
+                    if op == self.lambertw {
+                        rat >= minus_one
+                    } else {
+                        rat <= minus_one
+                    }
+                },
+                | None => {
+                    let v = num.to_f64();
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    if op == self.lambertw {
+                        v >= -1.0
+                    } else {
+                        v <= -1.0
+                    }
+                },
+            };
+            if matches {
+                return Outcome::Equal(v_node);
+            }
+        }
+        Outcome::Pass
     }
 }
 
@@ -2915,6 +3074,15 @@ fn log_power_gamma_inc(
         }
     }
     let (log_arg, p) = (log_arg?, exponent?);
+    // Non-negative integer exponents have elementary antiderivatives (handled by elementary/Risch).
+    if cx
+        .graph
+        .number_of(p)
+        .and_then(Number::to_i64)
+        .is_some_and(|n| n >= 0)
+    {
+        return None;
+    }
     let one = cx.graph.int(1);
     let p_plus_1 = cx.graph.node(core::ADD, &[p, one]);
     if cx.is_zero(p_plus_1) {
@@ -4108,6 +4276,9 @@ mod tests {
     ) -> f64 {
         let sets = [special()];
         let text = simplify(&sets, &format!("{equation}({y}, x, {n})"));
+        if text == "true" {
+            return 0.0;
+        }
         let lhs = text
             .strip_suffix(" = 0")
             .unwrap_or_else(|| panic!("not an equation `= 0`: {text}"));
@@ -4584,5 +4755,97 @@ mod fresnel_tests {
         // ... without changing what `simplify` returns.
         assert_eq!(simplify(&sets, "fresnels(x)"), "fresnels(x)");
         assert_eq!(simplify(&sets, "fresnelc(x)"), "fresnelc(x)");
+    }
+
+    #[test]
+    fn zeta_float_polygamma_negative_and_polylog_at_one() {
+        let sets = [special()];
+        // #261: zeta(-20.0) == 0.0, zeta(-30.0) == 0.0
+        assert!(zeta(-20.0).abs() < 1e-12);
+        assert!(zeta(-30.0).abs() < 1e-12);
+        // zeta(-15) = -B_16 / 16 = +3617 / 8160.
+        assert!((zeta(-15.0) - (3617.0 / 8160.0)).abs() < 1e-12);
+
+        // #286: polygamma(1, -1/2) = pi^2/2 + 4
+        assert_eq!(simplify(&sets, "polygamma(1, -1/2)"), "1/2*pi^2 + 4");
+        assert!(
+            (num::polygamma_numerical(1, -0.5) - (std::f64::consts::PI.powi(2) / 2.0 + 4.0)).abs()
+                < 1e-12
+        );
+
+        // #287: polylog(s, 1) => zeta(s)
+        assert_eq!(simplify(&sets, "polylog(0, 1)"), "-1/2");
+        assert_eq!(simplify(&sets, "polylog(-1, 1)"), "-1/12");
+        assert_eq!(simplify(&sets, "polylog(2, 1)"), "1/6*pi^2");
+        assert_eq!(simplify(&sets, "polylog(0, x)"), "x/(1 - x)");
+        assert_eq!(simplify(&sets, "polylog(1, x)"), "-ln(1 - x)");
+    }
+
+    #[test]
+    fn erf_at_plus_and_minus_infinity() {
+        let sets = [special()];
+        assert_eq!(simplify(&sets, "erf(oo)"), "1");
+        assert_eq!(simplify(&sets, "erf(-oo)"), "-1");
+    }
+
+    #[test]
+    fn special_function_float_poles_return_signed_infinity() {
+        let std_sets = crate::rules::standard();
+        assert_eq!(simplify(&std_sets, "gamma(0.0)"), "inf");
+        assert_eq!(simplify(&std_sets, "zeta(1.0)"), "inf");
+        assert_eq!(simplify(&std_sets, "besselk(0, 0.0)"), "inf");
+        assert_eq!(simplify(&std_sets, "bessely(0, 0.0)"), "-inf");
+        assert_eq!(simplify(&std_sets, "digamma(0.0)"), "-inf");
+    }
+
+    #[test]
+    fn orthogonal_polynomials_moderate_order_avoid_conflicts_and_cancellation() {
+        let sets = [special()];
+        // #439: moderate-order evaluations near 1 must agree with the recurrence.
+        for &(name, n, expected) in &[
+            ("legendre", 40_u32, num::legendre_p(40, 0.9)),
+            ("legendre", 45_u32, num::legendre_p(45, 0.9)),
+            ("legendre", 50_u32, num::legendre_p(50, 0.9)),
+            ("chebyshevt", 50_u32, num::chebyshev_t(50, 0.9)),
+            ("chebyshevu", 50_u32, num::chebyshev_u(50, 0.9)),
+        ] {
+            let expr = format!("{name}({n}, 0.9)");
+            let got = simplify(&sets, &expr)
+                .parse::<f64>()
+                .unwrap_or_else(|e| panic!("expected float for {expr}, got {e}"));
+            assert!(
+                (got - expected).abs() <= 1e-13 * expected.abs().max(1.0),
+                "{expr}: got {got}, expected {expected}"
+            );
+            let symbolic = format!("{name}({n}, x)");
+            let bound = eval(&sets, &symbolic, &[("x", 0.9)]);
+            assert!(
+                (bound - expected).abs() <= 1e-13 * expected.abs().max(1.0),
+                "{symbolic} at x=0.9: got {bound}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn zeta_non_integer_negative_arguments_are_accurate() {
+        // #440: non-integer negative arguments must use riemann_zeta, not a fixed sum or NaN.
+        assert!((zeta(-9.5) - (-0.006_672_172_296_467_015_5)).abs() < 1e-13);
+        assert!((zeta(-12.5) - (-0.040_574_967_481_194_58)).abs() < 1e-12);
+        assert!((zeta(-20.5) - (-108.217_475_058_776_06)).abs() < 1e-10);
+        assert!(zeta(-30.5).is_finite());
+        assert!((zeta(-30.5) - num::riemann_zeta(-30.5)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lambertw_branch_point_and_m1_inverse() {
+        let std_sets = crate::rules::standard();
+        // #443: branch point -1/E reduces to -1 on both W_0 and W_{-1}.
+        assert_eq!(simplify(&std_sets, "lambertw(-1/E)"), "-1");
+        assert_eq!(simplify(&std_sets, "lambertw(-exp(-1))"), "-1");
+        assert_eq!(simplify(&std_sets, "lambertw_m1(-1/E)"), "-1");
+        assert_eq!(simplify(&std_sets, "lambertw(-1/2*exp(-1/2))"), "-1/2");
+        assert_eq!(simplify(&std_sets, "lambertw_m1(-2*exp(-2))"), "-2");
+        // Outside W_0's inverse domain (x < -1) must NOT reduce to -2.
+        assert_ne!(simplify(&std_sets, "lambertw(-2*exp(-2))"), "-2");
     }
 }

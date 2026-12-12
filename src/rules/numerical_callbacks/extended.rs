@@ -327,7 +327,12 @@ impl EvalDyn for Quad {
                     &[super::dimensional_float(x, domain.clone())],
                     |value| {
                         check_dimension(ctx, &value, &codomain, last)?;
-                        numeric(&value, last)
+                        numeric(&value, last).map_err(|_| {
+                            OpError::Domain(
+                                "callback return value must be finite and representable as Float"
+                                    .into(),
+                            )
+                        })
                     },
                 )
                 .unwrap_or(f64::NAN)
@@ -672,51 +677,51 @@ impl EvalDyn for Optimizer {
 }
 
 pub(super) fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
-    for (name, path, method) in [
+    for (name, path, method, doc) in [
         (
             "num_gauss_legendre",
             "crate::kernels::quadrature::gauss_legendre",
             Quad::GaussLegendre,
+            "Fixed-order Gauss-Legendre quadrature: a, b, order, max_evaluations, callback. Returns { value, evaluations }. For adaptive Romberg/tanh-sinh use `num_romberg` or `num_tanh_sinh`. Callback failures propagate unchanged.",
         ),
         (
             "num_clenshaw_curtis",
             "crate::kernels::quadrature::clenshaw_curtis",
             Quad::ClenshawCurtis,
+            "Fixed-order Clenshaw-Curtis quadrature: a, b, order, max_evaluations, callback. Returns { value, evaluations }. For adaptive Romberg/tanh-sinh use `num_romberg` or `num_tanh_sinh`. Callback failures propagate unchanged.",
         ),
         (
             "num_romberg",
             "crate::kernels::quadrature::romberg",
             Quad::Romberg,
+            "Adaptive Romberg quadrature: a, b, tolerance, max_levels, max_evaluations, callback. Returns { value, error, evaluations, converged }. Callback failures propagate unchanged.",
         ),
         (
             "num_tanh_sinh",
             "crate::kernels::quadrature::tanh_sinh_with_levels",
             Quad::TanhSinh,
+            "Adaptive tanh-sinh quadrature: a, b, tolerance, max_levels, max_evaluations, callback. Returns { value, error, evaluations, converged }. Callback failures propagate unchanged.",
         ),
         (
             "num_integrate_semi_infinite",
             "crate::kernels::quadrature::integrate_semi_infinite",
             Quad::RightInfinite,
+            "Right-infinite quadrature over [bound, +infinity): finite_bound, tolerance, max_evaluations, callback. Returns { value, error, evaluations, converged }. For (-infinity, bound] use `num_integrate_left_infinite`. Callback failures propagate unchanged.",
         ),
         (
             "num_integrate_left_infinite",
             "crate::kernels::quadrature::integrate_semi_infinite",
             Quad::LeftInfinite,
+            "Left-infinite quadrature over (-infinity, bound]: finite_bound, tolerance, max_evaluations, callback. Returns { value, error, evaluations, converged }. For [bound, +infinity) use `num_integrate_semi_infinite`. Callback failures propagate unchanged.",
         ),
         (
             "num_integrate_infinite",
             "crate::kernels::quadrature::integrate_infinite",
             Quad::Infinite,
+            "Full-infinite quadrature over (-infinity, +infinity): tolerance, max_evaluations, callback. Returns { value, error, evaluations, converged }. Callback failures propagate unchanged.",
         ),
     ] {
-        register(
-            installer,
-            name,
-            path,
-            "Dimension-aware serial quadrature with a strict callback evaluation budget. Fixed rules: a,b,order,max_evaluations,callback. Romberg/tanh-sinh: a,b,tolerance,max_levels,max_evaluations,callback. Semi-infinite rules: finite_bound,tolerance,max_evaluations,callback; left-infinite integrates (-infinity,bound], right-infinite [bound,infinity). Full infinite rule: tolerance,max_evaluations,callback. Adaptive results include value,error,evaluations,converged; fixed rules report value,evaluations. Callback failures propagate unchanged.",
-            method.count(),
-            method,
-        )?;
+        register(installer, name, path, doc, method.count(), method)?;
     }
     for (name, path, method) in [
         (

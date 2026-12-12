@@ -53,7 +53,9 @@ pub(in crate::rules::calculus) enum TragerDecision {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::rules::calculus) struct TragerObstruction {
     pub variable: NodeId,
+    pub var_symbol: Option<crate::graph::SymbolId>,
     pub radicand: NodeId,
+    pub radicand_display: String,
     pub degree: usize,
     reason: ObstructionReason,
 }
@@ -68,14 +70,15 @@ impl TragerObstruction {
         f: NodeId,
         x: NodeId,
     ) -> bool {
-        if self.variable != x {
+        if self.var_symbol.is_none() || self.var_symbol != cx.graph.symbol_of(x) {
             return false;
         }
         let sqrt = cx.graph.ops().lookup("sqrt");
         let Some(root) = find_root(cx.graph, f, sqrt) else {
             return false;
         };
-        root.base == self.radicand && root.order == self.degree
+        root.order == self.degree
+            && (root.base == self.radicand || cx.graph.display(root.base) == self.radicand_display)
     }
 }
 
@@ -206,7 +209,9 @@ fn analyze_on_branch(
         | AlgebraicDecision::Obstruction(reason) if detailed => {
             return Some(TragerDecision::ProvenObstruction(TragerObstruction {
                 variable: x,
+                var_symbol: cx.graph.symbol_of(x),
                 radicand: root.base,
+                radicand_display: cx.graph.display(root.base),
                 degree: root.order,
                 reason,
             }));

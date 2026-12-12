@@ -517,7 +517,7 @@ pub(crate) const NATIVE_TAPE_BUDGET: NativeProgramBudget = NativeProgramBudget {
 };
 pub(crate) const NATIVE_CODE_BUDGET: NativeProgramBudget = NativeProgramBudget {
     instructions: 2_048,
-    extra_bytes: 16_777_216,
+    extra_bytes: 4_194_304,
 };
 
 type Shared = Arc<dyn Backend>;
@@ -643,7 +643,8 @@ pub fn named(selector: &str) -> Result<Shared, BackendError> {
     let selected: Option<Arc<dyn device::Device>> = match selector {
         | "gpu" => device::registry().first_of(&device::DeviceKind::Gpu(device::GpuApi::Wgpu)),
         | "tiered" | "cranelift" | "jit" => None,
-        | id => device::registry().get(id),
+        | id if id.starts_with("gpu:") => device::registry().get(id),
+        | _ => None,
     };
     selected
         .map(|d| Arc::new(device::DeviceBackend::requiring_device(d)) as Shared)
@@ -1172,6 +1173,18 @@ mod tests {
                     assert_eq!(got.to_bits(), want.to_bits(), "workers={workers} row={row}");
                 }
             });
+        }
+    }
+
+    #[test]
+    fn unavailable_selectors_return_codegen_error_and_available_lists_builtins() {
+        let choices = available();
+        assert!(choices.iter().any(|s| s == "auto"));
+        assert!(choices.iter().any(|s| s == "interpreter"));
+        assert!(choices.iter().any(|s| s == "cpu"));
+        for bad in ["reference", "nonsense", "parallel", ""] {
+            assert!(matches!(named(bad), Err(BackendError::Codegen(_))));
+            assert!(matches!(select_default(bad), Err(BackendError::Codegen(_))));
         }
     }
 }

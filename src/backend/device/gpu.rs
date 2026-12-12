@@ -137,8 +137,16 @@ pub struct WgpuDevice {
 /// their names.
 #[must_use]
 pub fn probe() -> Vec<Arc<dyn Device>> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let default_backends = if cfg!(target_os = "windows") {
+        wgpu::Backends::DX12
+    } else {
+        wgpu::Backends::PRIMARY
+    };
+    let backends = wgpu::Backends::from_env().unwrap_or(default_backends);
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    let instance = wgpu::Instance::new(desc);
+    let adapters = pollster::block_on(instance.enumerate_adapters(backends));
     let mut devices = adapters
         .into_iter()
         .enumerate()

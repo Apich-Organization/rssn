@@ -46,26 +46,40 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.kernel("arith/fold", Tier::Normalize, Fold);
     i.kernel("arith/float", Tier::Normalize, FloatContagion);
     i.kernel("arith/radical", Tier::Normalize, Radical);
+    i.kernel("arith/infinity", Tier::Normalize, InfinityArith);
     let sugar = install_sugar(i)?;
     i.kernel("arith/sugar", Tier::Normalize, sugar);
+    let simplify_op = i.op(OpDescriptor::new("simplify", Arity::Fixed(1))
+        .flags(OpFlags::HEAVY)
+        .cost(100)
+        .eval(|a| a.first().copied().unwrap_or(f64::NAN))
+        .doc("`simplify(expr)`: simplifies `expr` to normal form.")
+        .category("arith")
+        .since("0.3.0")
+        .signature(Signature::new(
+            vec![crate::kernel::infer::term()],
+            crate::kernel::infer::term(),
+        )))?;
+    i.dim(simplify_op, DimRule::Same(0));
     i.pass(Collect);
     i.rewrites(
         Tier::Normalize,
         &[
+            "arith/simplify: simplify(?x) => ?x",
             "arith/add-0: ?a + 0 => ?a",
             "arith/mul-1: ?a * 1 => ?a",
-            "arith/mul-0: ?a * 0 => 0",
+            "arith/mul-0: ?a * 0 => 0 if finite(?a)",
             "arith/pow-1: ?a ^ 1 => ?a",
-            "arith/pow-0: ?a ^ 0 => 1",
-            "arith/one-pow: 1 ^ ?a => 1",
-            "arith/like-terms: ?c * ?a + ?d * ?a => (?c + ?d) * ?a if number(?c), number(?d)",
-            "arith/like-terms-1: ?a + ?c * ?a => (1 + ?c) * ?a if number(?c)",
+            "arith/pow-0: ?a ^ 0 => 1 if finite(?a)",
+            "arith/one-pow: 1 ^ ?a => 1 if finite(?a)",
+            "arith/like-terms: ?c * ?a + ?d * ?a => (?c + ?d) * ?a if number(?c), number(?d), finite(?a)",
+            "arith/like-terms-1: ?a + ?c * ?a => (1 + ?c) * ?a if number(?c), finite(?a)",
             "arith/double: ?a + ?a => 2 * ?a",
             "arith/square: ?a * ?a => ?a ^ 2",
             // The window pass merges powers it can see; these do the same
             // through equalities (`sec(x)` known to be `cos(x)^(-1)`).
-            "arith/pow-merge-1: ?a * ?a ^ ?n => ?a ^ (?n + 1)",
-            "arith/pow-merge: ?a ^ ?m * ?a ^ ?n => ?a ^ (?m + ?n)",
+            "arith/pow-merge-1: ?a * ?a ^ ?n => ?a ^ (?n + 1) if finite(?a)",
+            "arith/pow-merge: ?a ^ ?m * ?a ^ ?n => ?a ^ (?m + ?n) if finite(?a)",
             "arith/pow-pow: (?a ^ ?m) ^ ?n => ?a ^ (?m * ?n) if integer(?n)",
             "arith/pow-pow-positive: (?a ^ ?m) ^ ?n => ?a ^ (?m * ?n) if positive(?a), real(?m)",
             "arith/pow-positive-factor: (?c * ?a) ^ ?e => ?c ^ ?e * ?a ^ ?e if number(?c), positive(?c)",
@@ -109,7 +123,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     };
     let sub = i.op(OpDescriptor::new("sub", Arity::Fixed(2))
         .flags(OpFlags::TRANSPARENT)
-        .cost(1)
+        .cost(100)
         .eval(subtract)
         .doc(
             "`sub(a, b)`: the difference `a - b`.\n\nThe engine's normal form has no \
@@ -125,7 +139,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
 
     let neg = i.op(OpDescriptor::new("neg", Arity::Fixed(1))
         .flags(OpFlags::TRANSPARENT)
-        .cost(1)
+        .cost(100)
         .eval(negate)
         .doc("`neg(a)`: the negation `-a`.\n\nRewritten to `mul(-1, a)` and printed as `-a`.")
         .category("arith")
@@ -137,7 +151,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
 
     let divide = i.op(OpDescriptor::new("divide", Arity::Fixed(2))
         .flags(OpFlags::TRANSPARENT)
-        .cost(1)
+        .cost(100)
         .eval(quotient)
         .doc(
             "`divide(a, b)`: the quotient `a / b`.\n\nRewritten to `mul(a, pow(b, -1))` \
@@ -215,6 +229,68 @@ impl Kernel for Sugar {
         true
     }
 }
+/// Converts a finite complex number to a canonical `Graph` node (`re + im*I`).
+fn complex_to_node(
+    graph: &mut Graph,
+    z: num_complex::Complex64,
+) -> Option<NodeId> {
+    if !z.re.is_finite() || !z.im.is_finite() {
+        return None;
+    }
+    if z.im == 0.0 {
+        return Some(graph.float(z.re));
+    }
+    let i_op = graph.ops().lookup("I")?;
+    let i_node = graph.node(i_op, &[]);
+    let im_term = if (z.im - 1.0).abs() == 0.0 {
+        i_node
+    } else {
+        let im_node = graph.float(z.im);
+        graph.node(core::MUL, &[im_node, i_node])
+    };
+    if z.re == 0.0 {
+        Some(im_term)
+    } else {
+        let re_node = graph.float(z.re);
+        Some(graph.node(core::ADD, &[re_node, im_term]))
+    }
+}
+
+/// Evaluates powers of `oo` with concrete nonzero exponents (`oo^n => oo`,
+/// `oo^(-n) => 0`), while leaving `oo^0` indeterminate.
+struct InfinityArith;
+
+impl Kernel for InfinityArith {
+    fn ops(&self) -> Vec<OpId> {
+        vec![core::POW]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let Some(oo) = cx.graph.ops().lookup("oo") else {
+            return Outcome::Pass;
+        };
+        let &[base, exp] = cx.graph.children(node) else {
+            return Outcome::Pass;
+        };
+        if cx.graph.op(base) != oo {
+            return Outcome::Pass;
+        }
+        let Some(e) = cx.graph.number_of(exp).cloned() else {
+            return Outcome::Pass;
+        };
+        if e.is_zero() {
+            Outcome::Pass
+        } else if e.is_negative() {
+            Outcome::Equal(cx.graph.int(0))
+        } else {
+            Outcome::Equal(base)
+        }
+    }
+}
 
 /// Folds sums, products and powers whose operands are all literal numbers,
 /// exactly where possible.
@@ -239,10 +315,30 @@ impl Kernel for Fold {
         let Some(values) = values else {
             return Outcome::Pass;
         };
+        if let (core::POW, [b, e]) = (cx.graph.op(node), values.as_slice()) {
+            if let Some(n) = b.pow(e) {
+                return Outcome::Equal(cx.graph.num(n));
+            }
+            if !b.is_exact() || !e.is_exact() {
+                let (bf, ef) = (b.to_f64(), e.to_f64());
+                if !bf.is_nan() && !ef.is_nan() {
+                    let z = if (ef - 0.5).abs() == 0.0 {
+                        num_complex::Complex64::new(bf, 0.0).sqrt()
+                    } else if (ef + 0.5).abs() == 0.0 {
+                        num_complex::Complex64::new(bf, 0.0).sqrt().inv()
+                    } else {
+                        num_complex::Complex64::new(bf, 0.0).powf(ef)
+                    };
+                    if let Some(node) = complex_to_node(cx.graph, z) {
+                        return Outcome::Equal(node);
+                    }
+                }
+            }
+            return Outcome::Pass;
+        }
         let folded = match (cx.graph.op(node), values.as_slice()) {
             | (core::ADD, vs) => Some(vs.iter().fold(Number::from(0), |a, b| a.add(b))),
             | (core::MUL, vs) => Some(vs.iter().fold(Number::from(1), |a, b| a.mul(b))),
-            | (core::POW, [b, e]) => b.pow(e),
             | _ => None,
         };
         folded.map_or(Outcome::Pass, |n| Outcome::Equal(cx.graph.num(n)))
@@ -296,12 +392,29 @@ impl Kernel for FloatContagion {
         if !any_float {
             return Outcome::Pass;
         }
+        let op_name = desc.name.clone();
         let value = eval(&args);
-        if value.is_finite() {
-            Outcome::Equal(graph.float(value))
-        } else {
-            Outcome::Pass
+        if !value.is_nan() {
+            return Outcome::Equal(graph.float(value));
         }
+        if args.iter().all(|x| !x.is_nan()) {
+            let z = match (&*op_name, args.as_slice()) {
+                | ("sqrt", &[x]) => num_complex::Complex64::new(x, 0.0).sqrt(),
+                | ("ln", &[x]) => num_complex::Complex64::new(x, 0.0).ln(),
+                | ("asin", &[x]) => num_complex::Complex64::new(x, 0.0).asin(),
+                | ("acos", &[x]) => num_complex::Complex64::new(x, 0.0).acos(),
+                | ("atanh", &[x]) => num_complex::Complex64::new(x, 0.0).atanh(),
+                | ("acosh", &[x]) => num_complex::Complex64::new(x, 0.0).acosh(),
+                | ("log", &[b, x]) if b > 0.0 && (b - 1.0).abs() > 0.0 => {
+                    num_complex::Complex64::new(x, 0.0).ln() / b.ln()
+                },
+                | _ => return Outcome::Pass,
+            };
+            if let Some(node) = complex_to_node(graph, z) {
+                return Outcome::Equal(node);
+            }
+        }
+        Outcome::Pass
     }
 
     fn revisit(&self) -> bool {
@@ -545,6 +658,31 @@ fn split_term(
     (coeff, factors)
 }
 
+fn cell_is_infinite(
+    graph: &Graph,
+    window: &TreeWindow,
+    cell: CellId,
+) -> bool {
+    if let Some(Number::Float(f)) = window.number(graph, cell) {
+        return !f.is_finite();
+    }
+    if window.atom(cell).is_some() {
+        return window
+            .atom(cell)
+            .is_some_and(|n| !crate::graph::rule::is_finite_class(graph, n));
+    }
+    let op = window.op(cell);
+    if graph.ops().lookup("oo") == Some(op) {
+        return true;
+    }
+    if op == core::ADD || op == core::MUL || op == core::POW {
+        return window
+            .children(cell)
+            .any(|c| cell_is_infinite(graph, window, c));
+    }
+    false
+}
+
 fn sum(
     graph: &mut Graph,
     window: &mut TreeWindow,
@@ -564,7 +702,17 @@ fn sum(
     let groups = groups.entries;
     let mut pieces = Vec::with_capacity(groups.len().saturating_add(1));
     for group in &groups {
-        if !group.value.is_zero() {
+        if !group.value.is_zero()
+            || group.key.iter().any(|&k| {
+                cell_is_infinite(graph, window, k)
+                    || (window.atom(k).is_none() && window.op(k) == core::LIST)
+                    || window.atom(k).is_some_and(|n| {
+                        graph
+                            .enodes(graph.find(n))
+                            .any(|m| graph.op(m) == core::LIST)
+                    })
+            })
+        {
             pieces.push(build_product(graph, window, &group.value, &group.key));
         }
     }
@@ -616,7 +764,29 @@ fn product(
     }
     let groups = groups.entries;
     if coeff.is_zero() {
-        return number_atom(graph, window, coeff);
+        let has_zero_div = groups.iter().any(|g| {
+            g.value.is_negative()
+                && g.key
+                    .first()
+                    .is_some_and(|&b| window.number(graph, b).is_some_and(Number::is_zero))
+        });
+        if has_zero_div {
+            return number_atom(graph, window, Number::Float(f64::NAN));
+        }
+        let has_inf_or_list = groups.iter().any(|g| {
+            g.key.iter().any(|&b| {
+                cell_is_infinite(graph, window, b)
+                    || (window.atom(b).is_none() && window.op(b) == core::LIST)
+                    || window.atom(b).is_some_and(|n| {
+                        graph
+                            .enodes(graph.find(n))
+                            .any(|m| graph.op(m) == core::LIST)
+                    })
+            })
+        });
+        if !has_inf_or_list {
+            return number_atom(graph, window, coeff);
+        }
     }
     // A numeric coefficient is distributed over a sum so that like terms on
     // both sides of a parenthesis can meet: 2*(x + y) - 2*x.
@@ -650,7 +820,7 @@ fn product(
         let Some(&base) = base.first() else {
             continue;
         };
-        if exp.is_zero() {
+        if exp.is_zero() && !cell_is_infinite(graph, window, base) {
             continue;
         }
         let base_copy = window.clone_subtree(base);
@@ -689,12 +859,12 @@ fn power(
         if e.is_one() {
             return Some(window.clone_subtree(base));
         }
-        if e.is_zero() {
+        if e.is_zero() && !cell_is_infinite(graph, window, base) {
             return Some(number_atom(graph, window, Number::from(1)));
         }
     }
     if let Some(b) = &base_num {
-        if b.is_one() {
+        if b.is_one() && !cell_is_infinite(graph, window, exp) {
             return Some(number_atom(graph, window, Number::from(1)));
         }
         if b.is_zero()
@@ -1121,5 +1291,19 @@ mod radical_tests {
         assert_eq!(run("8^(2/3)"), "4");
         assert_eq!(run("2*2^(-1/2)"), "2^(1/2)");
         assert_eq!(run("x*18^(1/2)/3"), "2^(1/2)*x");
+    }
+
+    #[test]
+    fn sugar_nodes_are_eliminated_and_simplify_unwraps() {
+        let sets = [super::arith(), crate::rules::elementary::elementary()];
+        assert_eq!(simplify(&sets, "sub(x, y)"), "x - y");
+        assert_eq!(simplify(&sets, "x + sub(1, y)"), "x - y + 1");
+        assert_eq!(simplify(&sets, "neg(x)"), "-x");
+        assert_eq!(simplify(&sets, "divide(x^2, x)"), "x");
+        assert_eq!(simplify(&sets, "simplify(x + x)"), "2*x");
+        assert_eq!(simplify(&sets, "simplify(simplify(x + x))"), "2*x");
+        assert_eq!(simplify(&sets, "simplify(2)"), "2");
+        assert_eq!(simplify(&sets, "0/0"), "NaN");
+        assert_eq!(simplify(&sets, "0/(1 - 1) + 1"), "NaN");
     }
 }

@@ -37,6 +37,123 @@ use crate::rules::poly::repr::Limits;
 use crate::rules::poly::repr::from_term;
 use crate::rules::poly::repr::to_term;
 use crate::rules::poly::to_groebner;
+use num_traits::Zero;
+
+/// Extracts `>= 2` non-constant factors of `expr` if it is a product or
+/// factorable polynomial in the unknowns.
+fn split_equation_factors(
+    graph: &mut Graph,
+    expr: NodeId,
+    unknowns: &[NodeId],
+) -> Option<Vec<NodeId>> {
+    let depends_on_any = |graph: &Graph, node: NodeId| {
+        let class = graph.find(node);
+        unknowns.iter().any(|&u| {
+            graph
+                .symbol_of(u)
+                .is_some_and(|s| graph.depends_on(class, s))
+        })
+    };
+    if graph.op(expr) == core::MUL {
+        let factors: Vec<NodeId> = graph
+            .children(expr)
+            .iter()
+            .copied()
+            .filter(|&c| depends_on_any(graph, c))
+            .collect();
+        if factors.len() >= 2 {
+            return Some(factors);
+        }
+    }
+    let mut gens = Gens::default();
+    let poly = from_term(graph, &mut gens, expr, Limits::default())?;
+    let support = poly.support();
+    if support.is_empty() || !poly.is_exact() {
+        return None;
+    }
+    if let &[only] = support.as_slice() {
+        let coeffs: Vec<num_rational::BigRational> = poly
+            .univariate_in(only)?
+            .iter()
+            .map(crate::graph::Number::to_rational)
+            .collect::<Option<_>>()?;
+        let (_, factors) = crate::rules::poly::univariate::factor(&coeffs);
+        if factors.len() >= 2 {
+            let x = gens.node(only)?;
+            let mut out = Vec::with_capacity(factors.len());
+            for (f, _) in factors {
+                let mut terms = Vec::new();
+                for (k, c) in f.into_iter().enumerate() {
+                    if c.is_zero() {
+                        continue;
+                    }
+                    let cn = graph.num(crate::graph::Number::Int(c));
+                    let term = match k {
+                        | 0 => cn,
+                        | 1 => graph.node(core::MUL, &[cn, x]),
+                        | _ => {
+                            let exp = graph.int(i64::try_from(k).ok()?);
+                            let xk = graph.node(core::POW, &[x, exp]);
+                            graph.node(core::MUL, &[cn, xk])
+                        },
+                    };
+                    terms.push(term);
+                }
+                if !terms.is_empty() {
+                    out.push(if terms.len() == 1 {
+                        terms[0]
+                    } else {
+                        graph.node(core::ADD, &terms)
+                    });
+                }
+            }
+            if out.len() >= 2 {
+                return Some(out);
+            }
+        }
+        return None;
+    }
+    let (_, pieces) = crate::rules::poly::multifactor::factor(&poly, &support)?;
+    let mut out = Vec::new();
+    for (g, _) in pieces {
+        let node = to_term(graph, &gens, &g);
+        if depends_on_any(graph, node) {
+            out.push(node);
+        }
+    }
+    (out.len() >= 2).then_some(out)
+}
+
+fn solve_system_branched(
+    graph: &mut Graph,
+    exprs: &[NodeId],
+    unknowns: &[NodeId],
+    depth: usize,
+) -> Option<Vec<Vec<NodeId>>> {
+    if depth < 4 {
+        for (idx, &e) in exprs.iter().enumerate() {
+            if let Some(factors) = split_equation_factors(graph, e, unknowns)
+                && factors.len() <= 8
+            {
+                let mut combined = Vec::new();
+                let mut any_ok = false;
+                for factor in factors {
+                    let mut branch = exprs.to_vec();
+                    branch[idx] = factor;
+                    if let Some(tuples) = solve_system_branched(graph, &branch, unknowns, depth + 1)
+                    {
+                        any_ok = true;
+                        combined.extend(tuples);
+                    }
+                }
+                return any_ok.then_some(combined);
+            }
+        }
+    }
+    polynomial(graph, exprs, unknowns)
+        .or_else(|| resultant_pair(graph, exprs, unknowns))
+        .or_else(|| eliminate(graph, exprs, unknowns, 0))
+}
 
 /// Solution tuples of `equations = 0` for `unknowns`, verified.
 pub(super) fn solve_system(
@@ -59,9 +176,7 @@ pub(super) fn solve_system(
             best(graph, expr)
         })
         .collect::<Option<_>>()?;
-    let found = polynomial(graph, &exprs, unknowns)
-        .or_else(|| resultant_pair(graph, &exprs, unknowns))
-        .or_else(|| eliminate(graph, &exprs, unknowns, 0))?;
+    let found = solve_system_branched(graph, &exprs, unknowns, 0)?;
     let mut out: Vec<Vec<NodeId>> = Vec::new();
     for tuple in found {
         if !holds(graph, &exprs, unknowns, &tuple) {

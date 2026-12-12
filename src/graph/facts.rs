@@ -93,6 +93,10 @@ impl Facts {
             facts = facts | Self::POSITIVE;
         } else if value < 0.0 {
             facts = facts | Self::NEGATIVE;
+        } else if value.is_sign_negative() {
+            // Preserve IEEE-754 negative zero: `abs(-0.0)` must not
+            // short-circuit to `-0.0` via `nonnegative(?x)`.
+            facts = facts | Self::NONPOSITIVE;
         } else {
             facts = facts | Self::NONNEGATIVE | Self::NONPOSITIVE;
         }
@@ -515,6 +519,12 @@ mod tests {
             zero.has(Facts::NONNEGATIVE)
                 && zero.has(Facts::NONPOSITIVE)
                 && !zero.has(Facts::NONZERO)
+        );
+        let neg_zero = g.float(-0.0);
+        let neg_zero_facts = g.facts(neg_zero);
+        assert!(
+            !neg_zero_facts.has(Facts::NONNEGATIVE) && neg_zero_facts.has(Facts::NONPOSITIVE),
+            "-0.0 must not be treated as nonnegative"
         );
     }
 

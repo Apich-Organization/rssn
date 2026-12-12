@@ -219,6 +219,7 @@ fn compute_fingerprint(
         dimension_terms,
         base_dimensions,
         bypass_dimensions,
+        cancel_token: _,
     } = config;
     let mut hasher = blake3::Hasher::new();
     match target {

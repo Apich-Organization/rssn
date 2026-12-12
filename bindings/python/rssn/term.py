@@ -105,14 +105,20 @@ class Term:
         raise RssnError(Status(int(code)), _ffi.last_error())
 
     def tensor(self) -> Any:
-        """A dense `f64` extraction of a list term.
+        """A dense `f64` extraction of a list term as nested Python lists.
 
-        Returns a `numpy.ndarray` when numpy is installed and a nested list
-        otherwise. A scalar term gives a 0-d array (or a float).
+        A scalar term gives a `float`. Use :meth:`to_numpy` for a
+        `numpy.ndarray`.
         """
         tensor = _ffi.RssnTensor()
         check(_ffi.library().rssn_term_tensor_data(self._ptr(), self._handle, ctypes.byref(tensor)))
-        return _ffi.take_tensor(tensor)
+        return _ffi.take_tensor(tensor, as_numpy=False)
+
+    def to_numpy(self) -> Any:
+        """A dense `f64` extraction of a list term as a `numpy.ndarray`."""
+        tensor = _ffi.RssnTensor()
+        check(_ffi.library().rssn_term_tensor_data(self._ptr(), self._handle, ctypes.byref(tensor)))
+        return _ffi.take_tensor(tensor, as_numpy=True)
 
     # -- computation ------------------------------------------------------
     def compute(self, config: "Config | None" = None) -> "Answer":
@@ -132,7 +138,7 @@ class Term:
         value = self.value
         if value is not None:
             return value
-        answer = self.compute(self._session.numeric_config())
+        answer = self.compute(self._session._default_numeric_config())
         if answer.value is None:
             raise RssnError(Status.NOT_NUMERIC, f"{self.text!r} has no numeric value")
         return answer.value
@@ -205,6 +211,8 @@ def coerce(value: Any, session: "Session") -> int:
         if value._session is not session:
             raise ValueError("term belongs to another session")
         return value._handle
+    if isinstance(value, bool):
+        return session.apply("true" if value else "false").handle
     if isinstance(value, int):
         return session.int(value).handle
     if isinstance(value, Fraction):

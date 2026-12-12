@@ -269,6 +269,9 @@ where
         if fx == 0.0 {
             return Ok(x);
         }
+        if dfx == 0.0 {
+            return Err(RootError::Singular);
+        }
         let denom = 2.0 * dfx * dfx - fx * d2;
         if denom == 0.0 {
             return Err(RootError::Singular);
@@ -282,7 +285,16 @@ where
             return Err(RootError::Invalid);
         }
         if dx.abs() <= tol * (1.0 + x.abs()) {
-            return Ok(x);
+            let fx_new = f(x);
+            if !fx_new.is_finite() {
+                return Err(RootError::Invalid);
+            }
+            if fx_new.abs() <= tol || (fx_new.abs() <= 1e-12 && fx_new.abs() <= 1e-6 * fx.abs()) {
+                return Ok(x);
+            }
+            if dx == 0.0 {
+                return Err(RootError::NoConvergence);
+            }
         }
     }
     Err(RootError::NoConvergence)
@@ -502,16 +514,105 @@ pub fn polynomial_roots_companion(coeffs: &[f64]) -> Result<Vec<(f64, f64)>, Roo
     if c.len() < 2 {
         return Err(RootError::Invalid);
     }
+    let zero_roots = c.iter().take_while(|&&v| v == 0.0).count();
+    let c = &c[zero_roots..];
+    if c.len() == 1 {
+        return Ok(vec![(0.0, 0.0); zero_roots]);
+    }
     let n = c.len() - 1;
     let lead = c[n];
+    let ratio = (c[0].abs() / lead.abs()).powf(1.0 / (n as f64));
+    let scale = if ratio.is_finite() && ratio > 0.0 {
+        ratio.clamp(1e-100, 1e100)
+    } else {
+        1.0
+    };
     let mut m = Mat::zeros(n, n);
     for i in 1..n {
         m.set(i, i - 1, 1.0);
     }
+    let lead_scaled = lead * scale.powi(n as i32);
     for i in 0..n {
-        m.set(i, n - 1, -c[i] / lead);
+        let coeff_scaled = c[i] * scale.powi(i as i32);
+        let entry = -coeff_scaled / lead_scaled;
+        if !entry.is_finite() {
+            return Err(RootError::Invalid);
+        }
+        m.set(i, n - 1, entry);
     }
-    dense::eigenvalues(&m).map_err(|_| RootError::NoConvergence)
+    let mut roots: Vec<C> = dense::eigenvalues(&m)
+        .map_err(|_| RootError::NoConvergence)?
+        .into_iter()
+        .map(|(re, im)| (re * scale, im * scale))
+        .collect();
+
+    // Polish companion eigenvalues against the original deflated monic polynomial
+    // via Aberth-Ehrlich so ill-conditioned small roots (e.g. x^2 + 1e8 x + 1)
+    // are not lost to QR rounding error.
+    let cn: Vec<f64> = c.iter().map(|v| v / lead).collect();
+    if cn.iter().all(|v| v.is_finite()) {
+        for i in 0..n {
+            for j in 0..i {
+                let d = (roots[i].0 - roots[j].0).hypot(roots[i].1 - roots[j].1);
+                if d <= 1e-15 * (1.0 + roots[i].0.hypot(roots[i].1)) {
+                    let nudge = 1e-12 * (1.0 + roots[i].0.hypot(roots[i].1));
+                    let ang = (i as f64) * 1.3 + 0.7;
+                    roots[i] = (
+                        roots[i].0 + nudge * ang.cos(),
+                        roots[i].1 + nudge * ang.sin(),
+                    );
+                    break;
+                }
+            }
+        }
+        let max_residual = |zs: &[C]| -> f64 {
+            zs.iter()
+                .map(|&zi| {
+                    let (p, _) = poly_eval_complex(&cn, zi);
+                    p.0.hypot(p.1)
+                })
+                .fold(0.0, f64::max)
+        };
+        let initial_res = max_residual(&roots);
+        let mut polished = roots.clone();
+        for _ in 0..64 {
+            let mut maxstep: f64 = 0.0;
+            for i in 0..n {
+                let (p, dp) = poly_eval_complex(&cn, polished[i]);
+                if p.0 == 0.0 && p.1 == 0.0 {
+                    continue;
+                }
+                let step_ratio = cdiv(p, dp);
+                let mut s = (0.0, 0.0);
+                for j in 0..n {
+                    if j != i {
+                        let d = (polished[i].0 - polished[j].0, polished[i].1 - polished[j].1);
+                        let inv = cdiv((1.0, 0.0), d);
+                        s = (s.0 + inv.0, s.1 + inv.1);
+                    }
+                }
+                let denom = (
+                    1.0 - (step_ratio.0 * s.0 - step_ratio.1 * s.1),
+                    -(step_ratio.0 * s.1 + step_ratio.1 * s.0),
+                );
+                let w = cdiv(step_ratio, denom);
+                if !w.0.is_finite() || !w.1.is_finite() {
+                    continue;
+                }
+                polished[i] = (polished[i].0 - w.0, polished[i].1 - w.1);
+                maxstep = maxstep.max(w.0.hypot(w.1) / (1.0 + polished[i].0.hypot(polished[i].1)));
+            }
+            if maxstep < 1e-15 {
+                break;
+            }
+        }
+        let polished_res = max_residual(&polished);
+        if polished_res.is_finite() && (!initial_res.is_finite() || polished_res <= initial_res) {
+            roots = polished;
+        }
+    }
+    roots.extend(std::iter::repeat_n((0.0, 0.0), zero_roots));
+    Ok(roots)
 }
 
 /// Result of a nonlinear-system solve.
@@ -1941,4 +2042,44 @@ where
         }
     }
     f64::midpoint(low, high)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halley_rejects_stationary_non_root_and_pole() {
+        // Issue #399: f'(0) == 0, f(0) == -2 must not return Ok(0.0).
+        let err = halley(|x| x * x - 2.0, |x| 2.0 * x, |_| 2.0, 0.0, 1e-12, 100);
+        assert_eq!(err, Err(RootError::Singular));
+
+        let err_no_root = halley(|x| x * x + 1.0, |x| 2.0 * x, |_| 2.0, 0.0, 1e-12, 100);
+        assert_eq!(err_no_root, Err(RootError::Singular));
+
+        // Near-stationary point must also not accept a tiny step with huge residual.
+        let near = halley(|x| x * x - 2.0, |x| 2.0 * x, |_| 2.0, 1e-20, 1e-12, 100);
+        if let Ok(r) = near {
+            assert!((r * r - 2.0).abs() < 1e-10, "unexpected root {r}");
+        }
+
+        // Valid starting point still converges cleanly.
+        let ok = halley(|x| x * x - 2.0, |x| 2.0 * x, |_| 2.0, 1.5, 1e-12, 100).unwrap();
+        assert!((ok - std::f64::consts::SQRT_2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn companion_recovers_ill_conditioned_small_root() {
+        // Issue #418: x^2 + 10^8 x + 1 has roots -10^-8 and -10^8.
+        let mut roots = polynomial_roots_companion(&[1.0, 1e8, 1.0]).unwrap();
+        roots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(roots.len(), 2);
+        assert!((roots[0].0 + 1e8).abs() < 1.0, "large root {:?}", roots[0]);
+        assert!(
+            (roots[1].0 + 1e-8).abs() < 1e-14,
+            "small root {:?}",
+            roots[1]
+        );
+        assert!(roots[1].1.abs() < 1e-14);
+    }
 }
