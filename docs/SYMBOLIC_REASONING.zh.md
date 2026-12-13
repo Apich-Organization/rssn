@@ -82,7 +82,7 @@ $$p^k \prod_j g_j^{e_j} + \sum_l w_l h_l^2 = \sum_i q_i f_i.$$
 
 用 `Session::explain_measure_integral` 和 `Session::explain_disintegrated_integral` 查询证书，对应的 `check_*` 方法按原请求和当前前提重放。`Session::explain_convergence` 区分通常收敛、条件收敛、绝对收敛及已有证书支持的发散结论。
 
-Tonelli 检查相关的 σ-有限性、可测性及非负性。带符号的 Fubini 换序要求绝对可积。支持的模型包括依赖边界、加权和限制积、计数与原子因子、部分非线性联合奇点，以及有显式后验核的有限标签联合测度。其他命名测度需要可核查模型或显式前提。缺少支持的坐标图或比较证书时，收敛分析可以保留未定。[有限联合测度](FINITE_JOINT_MEASURES.md) · [测度用例](../tests/general_measure.rs)
+Tonelli 检查相关的 σ-有限性、可测性及非负性。带符号的 Fubini 换序要求绝对可积。支持的模型包括依赖边界、加权和限制积、计数与原子因子、部分非线性联合奇点，以及有显式后验核的有限标签联合测度。其他命名测度需要可核查模型或显式前提。缺少支持的坐标图或比较证书时，收敛分析可以保留未定。[有限联合测度](../tests/joint_measure_source.rs) · [测度用例](../tests/general_measure.rs)
 
 ### 符号构造器的签名
 

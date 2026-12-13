@@ -82,7 +82,7 @@ The parameter-free graph path for `zeilberger` searches orders $J=1,\ldots,6$. I
 
 Use `Session::explain_measure_integral` and `Session::explain_disintegrated_integral` to inspect certificates. The corresponding `check_*` methods replay them against the exact request and current premises. `Session::explain_convergence` distinguishes ordinary, conditional and absolute convergence from the supported divergence conclusions. The selected theorem tells the host which prerequisite was used.
 
-Tonelli checks measurable nonnegative integrands under the applicable sigma-finiteness premises. Signed Fubini checks absolute integrability. The supported models include dependent bounds, weighted and restricted products, counting and atomic factors, selected nonlinear joint singularities, and finite labeled joint laws with explicit posterior kernels. Other named measures require checked models or explicit premises, and analysis can remain open when there is no supported chart or comparison certificate. [Finite joint laws](FINITE_JOINT_MEASURES.md) · [Measure tests](../tests/general_measure.rs)
+Tonelli checks measurable nonnegative integrands under the applicable sigma-finiteness premises. Signed Fubini checks absolute integrability. The supported models include dependent bounds, weighted and restricted products, counting and atomic factors, selected nonlinear joint singularities, and finite labeled joint laws with explicit posterior kernels. Other named measures require checked models or explicit premises, and analysis can remain open when there is no supported chart or comparison certificate. [Finite joint laws](../tests/joint_measure_source.rs) · [Measure tests](../tests/general_measure.rs)
 
 ### Symbolic constructor signatures
 
