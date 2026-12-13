@@ -444,8 +444,8 @@ impl Session {
             .map_err(|err| ComputeError::Domain(err.to_string()))
     }
 
-    /// Installs a TPK-certified [`CustomCommutativityAxiom`] into the session's CERG
-    /// via [`CertifiedKernelBridge`](crate::graph::CertifiedKernelBridge).
+    /// Registers a [`CustomCommutativityAxiom`] through
+    /// [`Registry::register_certified_kernel`](crate::kernel::Registry::register_certified_kernel).
     ///
     /// # Errors
     /// Returns [`ComputeError::Rule`] if `outer_op` or `inner_op` is not registered or

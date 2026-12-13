@@ -1,9 +1,9 @@
 //! Tensor-train compression by successive thin SVDs (TT-SVD) or adaptive
-//! cross interpolation of a black-box tensor ([`tt_cross`]).
+//! cross interpolation of a black-box tensor ([`tt_cross`](crate::kernels::tensor_train::tt_cross)).
 //!
 //! Storage is `sum_k r[k] n[k] r[k+1]`. Reconstruction is optional: entries,
 //! inner products and norms can be evaluated directly on the compressed cores.
-//! For [`tt_svd`], discarded singular-value norms give an a posteriori Frobenius error
+//! For [`tt_svd`](crate::kernels::tensor_train::tt_svd), discarded singular-value norms give an a posteriori Frobenius error
 //! estimate; floating-point SVD roundoff is additional to this estimate.
 
 mod cross;

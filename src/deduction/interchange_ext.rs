@@ -292,7 +292,7 @@ pub struct CustomAxiomRegistry {
     pub commutativity: Vec<CustomCommutativityAxiom>,
 }
 
-/// Unified operator commutativity / interchange certificate carried by [`Judgment`].
+/// Unified operator commutativity / interchange certificate carried by [`Judgment`](crate::deduction::Judgment).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperatorCommutativityCertificate {
     /// Mixed partial derivative symmetry (`d/da d/db f = d/db d/da f`).
