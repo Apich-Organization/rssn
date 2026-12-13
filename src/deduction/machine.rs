@@ -103,13 +103,13 @@ impl FloatClasses {
             }
         } else if value < -1.0 {
             Self::LARGE_NEGATIVE
-        } else if value == -1.0 {
+        } else if value.to_bits() == (-1.0_f64).to_bits() {
             Self::NEGATIVE_ONE
         } else if value < 0.0 {
             Self::NEGATIVE_FRACTION
         } else if value < 1.0 {
             Self::POSITIVE_FRACTION
-        } else if value == 1.0 {
+        } else if value.to_bits() == 1.0_f64.to_bits() {
             Self::POSITIVE_ONE
         } else {
             Self::LARGE_POSITIVE
@@ -191,7 +191,10 @@ impl FloatClasses {
             if taken == (relation == Relation::Eq) {
                 return equal;
             }
-            if literal == 0.0 || literal.abs() == 1.0 || literal.is_infinite() {
+            if literal == 0.0
+                || literal.abs().to_bits() == 1.0_f64.to_bits()
+                || literal.is_infinite()
+            {
                 return equal.complement();
             }
             return Self::ANY;

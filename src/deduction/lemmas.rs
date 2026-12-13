@@ -58,6 +58,8 @@ impl CheckedLemma {
     }
 }
 
+type ScopedLemma<'a> = (PremiseOrigin, &'a CheckedLemma, ProofSupport);
+
 impl Context {
     /// Check a supplied certificate and package it for later proof queries.
     #[must_use]
@@ -85,6 +87,7 @@ impl Context {
             self.learned.rotate_left(1);
             self.learned.pop();
         }
+        self.decision_cache.clear();
         self.learned.push(Arc::new(lemma));
         true
     }
@@ -145,7 +148,7 @@ impl Context {
     fn lemma_scope<'a>(
         &self,
         lemmas: &'a [Arc<CheckedLemma>],
-    ) -> Option<(Self, Vec<(PremiseOrigin, &'a CheckedLemma, ProofSupport)>)> {
+    ) -> Option<(Self, Vec<ScopedLemma<'a>>)> {
         if lemmas.is_empty() || lemmas.len() > RETAINED_LEMMAS {
             return None;
         }

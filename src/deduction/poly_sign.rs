@@ -4,9 +4,12 @@
 //! emits CAD sample-cell or sum-of-squares (SOS) sign witnesses, which are
 //! independently verified by [`PolySignChecker`] inside `src/deduction/`.
 
+mod gram;
+
 use num_traits::Signed;
 use num_traits::Zero;
 
+use crate::kernels::par;
 use crate::rules::solve::qe_cad;
 pub use crate::rules::solve::qe_cad::CadCertificate;
 pub use crate::rules::solve::qe_cad::CadCoordinate;
@@ -78,11 +81,30 @@ impl PolySignChecker {
                 Self::verify_sos(poly, constant, terms, target, &goal)
             },
             | PolySignWitness::CadCells {
-                vars: _,
+                vars,
                 polys,
                 assumptions: witness_assumptions,
                 cells,
             } => {
+                if polys.len() != assumptions.len().saturating_add(1)
+                    || polys.first() != Some(poly)
+                    || polys.iter().skip(1).ne(assumptions.iter().map(|(p, _)| p))
+                    || witness_assumptions
+                        .iter()
+                        .ne(assumptions.iter().map(|(_, r)| r))
+                {
+                    return Err(ProofDiagnostic::new(goal)
+                        .with_attempted("PolySignChecker::verify_cad")
+                        .with_counterexample("goal or assumptions differ from the CAD input"));
+                }
+                // Sign vectors alone do not witness coverage. Rebuild the
+                // exact canonical table, including irrational sections.
+                let canonical = compact_cells(polys, *vars, &goal)?;
+                if cells != &canonical {
+                    return Err(ProofDiagnostic::new(goal)
+                        .with_attempted("PolySignChecker::verify_cad")
+                        .with_counterexample("incomplete or altered CAD table"));
+                }
                 Self::verify_cad(
                     poly,
                     assumptions,
@@ -104,19 +126,62 @@ impl PolySignChecker {
         goal: &str,
     ) -> Result<(), ProofDiagnostic> {
         let mut reconstructed = MPoly::constant(constant.clone());
-        for (weight, basis) in terms {
-            if weight.is_negative() {
-                return Err(ProofDiagnostic::new(goal)
-                    .with_attempted("PolySignChecker::verify_sos")
-                    .with_counterexample("negative SOS weight"));
+        let limits = CadLimits::default();
+        let exhausted = || {
+            ProofDiagnostic::new(goal)
+                .with_attempted("PolySignChecker::verify_sos")
+                .with_budget_exhausted(true)
+        };
+        // Keep the sum sparse and cap the number of multiplication pairs
+        // live across all workers. One dense square runs alone. For
+        // diagonal inputs the accumulator is updated once per monomial.
+        let mut pending = terms;
+        let mut remaining = limits.steps;
+        while !pending.is_empty() {
+            if crate::cancellation::is_cancelled() {
+                return Err(exhausted());
             }
-            let Some(sq_raw) = basis.mul(basis, usize::MAX) else {
-                return Err(ProofDiagnostic::new(goal)
-                    .with_attempted("PolySignChecker::verify_sos")
-                    .with_budget_exhausted(true));
-            };
-            let sq = sq_raw.scale(weight);
-            reconstructed = reconstructed.add(&sq);
+            let mut work = 0_usize;
+            let mut count = 0_usize;
+            for (weight, basis) in pending.iter().take(256) {
+                let pairs = basis
+                    .len()
+                    .checked_mul(basis.len())
+                    .ok_or_else(exhausted)?
+                    .max(1);
+                if count != 0 && work.saturating_add(pairs) > 16_384 {
+                    break;
+                }
+                if weight.is_negative() {
+                    return Err(ProofDiagnostic::new(goal)
+                        .with_attempted("PolySignChecker::verify_sos")
+                        .with_counterexample("negative SOS weight"));
+                }
+                if basis
+                    .terms()
+                    .any(|(m, _)| m.iter().any(|&(_, e)| e.checked_mul(2).is_none()))
+                {
+                    return Err(ProofDiagnostic::new(goal)
+                        .with_attempted("PolySignChecker::verify_sos")
+                        .with_counterexample("SOS basis exponent overflow"));
+                }
+                remaining = remaining.checked_sub(pairs).ok_or_else(exhausted)?;
+                work = work.saturating_add(pairs);
+                count = count.saturating_add(1);
+            }
+            let (batch, rest) = pending.split_at(count);
+            let cap = limits.terms;
+            let squares = par::map_slice(batch, 16, |(_, basis)| basis.mul(basis, cap));
+            for ((weight, _), square) in batch.iter().zip(squares) {
+                let square = square.ok_or_else(exhausted)?;
+                for (monomial, coefficient) in square.terms() {
+                    reconstructed.add_term(monomial.clone(), &(coefficient * weight));
+                    if reconstructed.len() > cap {
+                        return Err(exhausted());
+                    }
+                }
+            }
+            pending = rest;
         }
         if &reconstructed != poly {
             return Err(ProofDiagnostic::new(goal)
@@ -125,8 +190,8 @@ impl PolySignChecker {
         }
         let holds = match target {
             | Relation::Ge => !constant.is_negative(),
-            | Relation::Gt => constant.is_positive(),
-            | Relation::Ne => constant.is_positive(),
+
+            | Relation::Gt | Relation::Ne => constant.is_positive(),
             | Relation::Eq => constant.is_zero() && terms.is_empty(),
             | Relation::Le | Relation::Lt => false,
         };
@@ -167,7 +232,12 @@ impl PolySignChecker {
                 .with_attempted("PolySignChecker::verify_cad")
                 .with_counterexample("assumption mismatch in CAD witness"));
         }
-        for cell in cells {
+        let check_cell = |cell: &CadCellWitness| {
+            if crate::cancellation::is_cancelled() {
+                return Err(ProofDiagnostic::new(goal)
+                    .with_attempted("PolySignChecker::verify_cad")
+                    .with_budget_exhausted(true));
+            }
             if cell.signs.len() != polys.len() {
                 return Err(ProofDiagnostic::new(goal)
                     .with_attempted("PolySignChecker::verify_cad")
@@ -210,6 +280,14 @@ impl PolySignChecker {
                 return Err(ProofDiagnostic::new(goal)
                     .with_attempted("PolySignChecker::verify_cad")
                     .with_counterexample(cx));
+            }
+            Ok(())
+        };
+        // Bounded batches preserve the first failing cell in canonical
+        // order without retaining a diagnostic for every rejected cell.
+        for batch in cells.chunks(256) {
+            for checked in par::map_slice(batch, 16, check_cell) {
+                checked?;
             }
         }
         Ok(())
@@ -257,6 +335,16 @@ pub fn try_diagonal_sos(poly: &MPoly) -> Option<PolySignWitness> {
     Some(PolySignWitness::Sos { constant, terms })
 }
 
+/// Try a diagonal certificate first, then a sparse rational Gram lift.
+/// Even exponents that occur with negative coefficients can still be
+/// cross terms, e.g. the middle term of (x² - y²)².
+pub fn try_sparse_sos(poly: &MPoly) -> Option<PolySignWitness> {
+    if let Some(diagonal) = try_diagonal_sos(poly) {
+        return Some(diagonal);
+    }
+    gram::decompose(poly)
+}
+
 /// Uses [`qe_cad::cells`] as an untrusted oracle to search for a verified
 /// [`PolySignWitness`] proving `poly <target> 0` under `assumptions`.
 ///
@@ -270,43 +358,14 @@ pub fn prove_poly_sign(
     target: Relation,
 ) -> Result<PolySignWitness, ProofDiagnostic> {
     let goal = format!("{poly:?} {target:?} 0");
-    if assumptions.is_empty()
-        && matches!(
-            target,
-            Relation::Ge | Relation::Gt | Relation::Ne | Relation::Eq
-        )
-        && let Some(sos) = try_diagonal_sos(poly)
+    if matches!(
+        target,
+        Relation::Ge | Relation::Gt | Relation::Ne | Relation::Eq
+    ) && let Some(sos) = try_sparse_sos(poly)
         && PolySignChecker::verify(&sos, poly, assumptions, target).is_ok()
     {
         return Ok(sos);
     }
-    // O(1) fast path for constant polynomials (no variables in any monomial).
-    if assumptions.is_empty() && poly.terms().all(|(m, _)| m.is_empty()) {
-        let c = poly
-            .terms()
-            .next()
-            .map_or_else(Rational::zero, |(_, coeff)| coeff.clone());
-        let sign = if c.is_positive() {
-            1
-        } else if c.is_negative() {
-            -1
-        } else {
-            0
-        };
-        let witness = PolySignWitness::CadCells {
-            vars,
-            polys: vec![poly.clone()],
-            assumptions: Vec::new(),
-            cells: vec![CadCellWitness {
-                signs: vec![sign],
-                rational_sample: Some(vec![Rational::zero(); vars]),
-                open: vec![true; vars],
-            }],
-        };
-        PolySignChecker::verify(&witness, poly, assumptions, target)?;
-        return Ok(witness);
-    }
-
     let mut polys = Vec::with_capacity(1 + assumptions.len());
     polys.push(poly.clone());
     let mut rels = Vec::with_capacity(assumptions.len());
@@ -315,9 +374,66 @@ pub fn prove_poly_sign(
         rels.push(*ar);
     }
 
+    let cells = compact_cells(&polys, vars, &goal)?;
+    // Freshly constructed table: reuse the exact lift. Public replay
+    // reconstructs it before checking any externally supplied cells.
+    PolySignChecker::verify_cad(poly, assumptions, target, &polys, &rels, &cells, &goal)?;
+    Ok(PolySignWitness::CadCells {
+        vars,
+        polys,
+        assumptions: rels,
+        cells,
+    })
+}
+
+fn compact_cells(
+    polys: &[MPoly],
+    vars: usize,
+    goal: &str,
+) -> Result<Vec<CadCellWitness>, ProofDiagnostic> {
+    // Recursive lifting costs at least one stack frame per axis. The
+    // scalar work limit alone cannot bound the recursion depth.
+    const MAX_CAD_AXES: usize = 64;
     let limits = CadLimits::default();
+    if vars > MAX_CAD_AXES
+        || polys.iter().any(|p| {
+            p.terms()
+                .any(|(m, _)| m.iter().any(|&(_, degree)| degree > limits.degree))
+        })
+    {
+        return Err(ProofDiagnostic::new(goal)
+            .with_attempted("PolySignChecker::lifting_limits")
+            .with_budget_exhausted(true));
+    }
+    if polys.iter().any(|poly| {
+        poly.terms()
+            .any(|(m, _)| m.iter().any(|&(i, _)| i as usize >= vars))
+    }) {
+        return Err(ProofDiagnostic::new(goal).with_attempted("PolySignChecker::variable_range"));
+    }
+    if polys.iter().all(|p| p.as_constant().is_some()) {
+        let signs = polys
+            .iter()
+            .map(|p| {
+                let value = p.as_constant().unwrap_or_default();
+                if value.is_positive() {
+                    1
+                } else if value.is_negative() {
+                    -1
+                } else {
+                    0
+                }
+            })
+            .collect();
+        return Ok(vec![CadCellWitness {
+            signs,
+            rational_sample: Some(vec![Rational::zero(); vars]),
+            open: vec![true; vars],
+        }]);
+    }
+
     let Some((raw_cells, _, _)) =
-        qe_cad::cells_with_fallback(&polys, vars, CadProjectionKind::McCallum, &limits)
+        qe_cad::cells_with_fallback(polys, vars, CadProjectionKind::McCallum, &limits)
     else {
         return Err(ProofDiagnostic::new(goal)
             .with_attempted_all(["PolySignChecker::sos", "qe_cad::cells_with_fallback"])
@@ -329,7 +445,7 @@ pub fn prove_poly_sign(
         .map(|cell| {
             let rational_sample = if cell.field.degree() == 1 {
                 cell.sample
-                    .iter()
+                    .into_iter()
                     .map(|elem| elem.constant())
                     .collect::<Option<Vec<Rational>>>()
             } else {
@@ -343,14 +459,45 @@ pub fn prove_poly_sign(
         })
         .collect();
 
-    let witness = PolySignWitness::CadCells {
-        vars,
-        polys,
-        assumptions: rels,
-        cells,
-    };
-    PolySignChecker::verify(&witness, poly, assumptions, target)?;
-    Ok(witness)
+    Ok(cells)
+}
+
+type SparseTerm = (Vec<(u32, u32)>, Rational);
+
+fn read_sparse(
+    terms: &[(Vec<(u32, u32)>, Rational)],
+    vars: usize,
+) -> Result<MPoly, ProofDiagnostic> {
+    let mut poly = MPoly::zero();
+    for (mono, coeff) in terms {
+        if mono.iter().any(|&(i, e)| i as usize >= vars || e == 0)
+            || !mono.iter().map(|&(i, _)| i).is_sorted_by(|a, b| a < b)
+        {
+            return Err(ProofDiagnostic::new("sparse polynomial sign")
+                .with_attempted("prove_sparse_poly_sign")
+                .with_counterexample(
+                    "expected distinct ascending variable indices in range and positive powers",
+                ));
+        }
+        poly.add_term(mono.clone(), coeff);
+    }
+    Ok(poly)
+}
+
+impl PolySignChecker {
+    /// Attempt one assumption-free sign certificate before a case split.
+    /// This entry never allocates a CAD. Failure is inconclusive.
+    #[must_use]
+    pub fn prove_sparse_sos(
+        terms: &[(Vec<(u32, u32)>, Rational)],
+        vars: usize,
+        target: Relation,
+    ) -> Option<PolySignWitness> {
+        let poly = read_sparse(terms, vars).ok()?;
+        let witness = try_sparse_sos(&poly)?;
+        Self::verify(&witness, &poly, &[], target).ok()?;
+        Some(witness)
+    }
 }
 
 /// Public sparse-term entry point for proving multivariate polynomial sign
@@ -365,22 +512,14 @@ pub fn prove_poly_sign(
 pub fn prove_sparse_poly_sign(
     terms: &[(Vec<(u32, u32)>, Rational)],
     vars: usize,
-    assumptions: &[(Vec<(Vec<(u32, u32)>, Rational)>, Relation)],
+    assumptions: &[(Vec<SparseTerm>, Relation)],
     target: Relation,
 ) -> Result<PolySignWitness, ProofDiagnostic> {
-    let build_poly = |raw: &[(Vec<(u32, u32)>, Rational)]| -> MPoly {
-        let mut acc = MPoly::zero();
-        for (mono, coeff) in raw {
-            let term = MPoly::monomial(mono.clone(), coeff.clone());
-            acc = acc.add(&term);
-        }
-        acc
-    };
-    let poly = build_poly(terms);
-    let built_assumptions: Vec<(MPoly, Relation)> = assumptions
+    let poly = read_sparse(terms, vars)?;
+    let built_assumptions = assumptions
         .iter()
-        .map(|(raw, rel)| (build_poly(raw), *rel))
-        .collect();
+        .map(|(raw, rel)| read_sparse(raw, vars).map(|p| (p, *rel)))
+        .collect::<Result<Vec<_>, _>>()?;
     prove_poly_sign(&poly, vars, &built_assumptions, target)
 }
 
@@ -467,5 +606,42 @@ mod tests {
             .add(&y.pow(2, 100).unwrap_or_default())
             .sub(&int_poly_const(1));
         assert!(certify_poly_sign(&circle, 2, &[], Relation::Gt).is_err());
+    }
+
+    #[test]
+    fn exact_schur_complement_certifies_shifted_singular_forms_and_lifts() {
+        let x = MPoly::variable(0);
+        let y = MPoly::variable(1);
+        let one = int_poly_const(1);
+        let square = |p: &MPoly| p.pow(2, 100).unwrap();
+        let shifted = square(&x.sub(&y).add(&one));
+        let lifted = square(&square(&x).sub(&square(&y)));
+        for p in [shifted, lifted] {
+            let w = try_sparse_sos(&p).unwrap();
+            assert!(PolySignChecker::verify(&w, &p, &[], Relation::Ge).is_ok());
+            assert!(PolySignChecker::verify(&w, &p, &[], Relation::Gt).is_err());
+            let strict = p.add(&one);
+            let proof = prove_poly_sign(&strict, 2, &[], Relation::Gt).unwrap();
+            assert!(matches!(proof, PolySignWitness::Sos { .. }));
+        }
+        let indefinite = square(&x).add(&x.mul(&y, 100).unwrap());
+        assert!(try_sparse_sos(&indefinite).is_none());
+    }
+
+    #[test]
+    fn compact_cad_replay_rejects_missing_cells_and_inconsistent_arity() {
+        let x = MPoly::variable(0);
+        let assumptions = vec![(x.clone(), Relation::Gt)];
+        let mut witness = prove_poly_sign(&x, 1, &assumptions, Relation::Gt).unwrap();
+        assert!(PolySignChecker::verify(&witness, &x, &assumptions, Relation::Gt).is_ok());
+        let PolySignWitness::CadCells { cells, .. } = &mut witness else {
+            panic!("expected a cell table")
+        };
+        cells.pop();
+        assert!(PolySignChecker::verify(&witness, &x, &assumptions, Relation::Gt).is_err());
+        for malformed in [vec![(0, 1), (0, 1)], vec![(1, 2)], vec![(0, 0)]] {
+            let input = vec![(malformed, Rational::from_integer(1.into()))];
+            assert!(prove_sparse_poly_sign(&input, 1, &[], Relation::Ge).is_err());
+        }
     }
 }

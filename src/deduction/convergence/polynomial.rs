@@ -425,7 +425,9 @@ pub(super) fn derivative(p: &[Rational]) -> Polynomial {
         .collect()
 }
 
-pub(super) fn root_free(
+/// Proves that a reduced univariate polynomial has no zero on the
+/// closed interval, including repeated roots and both endpoints.
+pub fn root_free(
     p: &[Rational],
     lower: &Rational,
     upper: &Rational,

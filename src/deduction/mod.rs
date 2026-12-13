@@ -8,10 +8,12 @@
 mod analytic;
 mod branch;
 mod convergence;
+mod decision_cache;
 mod diagnostic;
 mod disintegration;
 mod domain;
 pub mod higher_order;
+mod implication;
 mod interchange_ext;
 mod kernel;
 mod lemmas;
@@ -63,6 +65,7 @@ pub use convergence::PiecewiseConvergenceCertificate;
 pub use convergence::PiecewiseConvergenceClaim;
 pub use convergence::PolynomialChart;
 pub(crate) use convergence::bounded_measure_coordinate;
+pub(crate) use convergence::polynomial_root_free;
 pub use diagnostic::ProofDiagnostic;
 pub use disintegration::CellWeight;
 pub use disintegration::DisintegratedIntegralCertificate;
@@ -128,6 +131,7 @@ pub use poly_sign::certify_poly_sign;
 pub use poly_sign::prove_poly_sign;
 pub use poly_sign::prove_sparse_poly_sign;
 pub use poly_sign::try_diagonal_sos;
+pub(crate) use poly_sign::try_sparse_sos;
 pub use propositional::AnalyticPredicate;
 pub use propositional::Predicate;
 pub use rectangle::RectangularIntegral;
@@ -255,6 +259,10 @@ impl RealForm {
 
     /// Add exact forms, combining duplicate coefficients.
     #[must_use]
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "The established exact-form API uses a borrowed right operand and supports method calls without importing Add."
+    )]
     pub fn add(
         mut self,
         other: &Self,
@@ -413,9 +421,10 @@ pub enum Operand {
 }
 
 /// On the true edge of an ordered binary64 comparison with either signed
-/// zero, identify the operand that cannot be negative or NaN. This only
-/// justifies removing an ordered negative-value check. It conveys no bound
-/// on magnitude or finiteness.
+/// zero, identify the operand that cannot be negative or NaN.
+///
+/// This justifies removing an ordered negative-value check. It conveys no
+/// bound on magnitude or finiteness.
 #[must_use]
 pub const fn nonnegative_on_ordered_float_edge(
     relation: Relation,
@@ -521,6 +530,11 @@ enum Proof {
     Premise(usize),
     LinearContradiction(Vec<Vec<(usize, Rational)>>),
     PropositionalCases(Vec<Certificate>),
+    Resolution(Arc<propositional::Refutation>),
+    Implications {
+        rules: Vec<CustomPredicateImplication>,
+        base: Box<Certificate>,
+    },
     Weakening {
         premises: Vec<Comparison>,
         proof: Box<Certificate>,
@@ -531,58 +545,7 @@ enum Proof {
     },
 }
 
-/// Lightweight per-`Context` memoization cache for repeated predicate and
-/// comparison decisions. Cleared automatically on clone or mutation.
-#[derive(Debug, Default)]
-struct DecisionCache(std::sync::Mutex<Vec<(Predicate, Decision)>>);
-
-impl Clone for DecisionCache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for DecisionCache {
-    fn eq(
-        &self,
-        _other: &Self,
-    ) -> bool {
-        true
-    }
-}
-
-impl Eq for DecisionCache {}
-
-impl DecisionCache {
-    fn get(
-        &self,
-        key: &Predicate,
-    ) -> Option<Decision> {
-        let guard = self.0.lock().ok()?;
-        guard
-            .iter()
-            .find_map(|(k, v)| (k == key).then(|| v.clone()))
-    }
-
-    fn insert(
-        &self,
-        key: Predicate,
-        value: Decision,
-    ) {
-        if let Ok(mut guard) = self.0.lock() {
-            if guard.len() >= 128 {
-                guard.remove(0);
-            }
-            guard.push((key, value));
-        }
-    }
-
-    fn clear(&mut self) {
-        if let Ok(mut guard) = self.0.lock() {
-            guard.clear();
-        }
-    }
-}
+use decision_cache::DecisionCache;
 
 /// A persistent scope with exact scalar and compositional hypotheses.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -675,7 +638,7 @@ impl Context {
                     premise.visit_atoms(|atom| {
                         match atom {
                             | Predicate::Comparison(comparison) => {
-                                comparison.form.collect_symbols(&mut self.reals)
+                                comparison.form.collect_symbols(&mut self.reals);
                             },
                             | Predicate::Domain(claim) => {
                                 self.checked_real_membership = true;
@@ -758,6 +721,7 @@ impl Context {
         origin: PremiseOrigin,
     ) -> Self {
         let symbol = symbol.into();
+        self.decision_cache.clear();
         self.reals.insert(Arc::clone(&symbol));
         self.real_declarations
             .entry(symbol)
@@ -856,6 +820,7 @@ impl Context {
         &mut self,
         varying: Option<&BTreeSet<Arc<str>>>,
     ) {
+        self.decision_cache.clear();
         let earlier = if varying.is_none_or(|axes| !axes.is_empty()) {
             std::mem::take(&mut self.learned)
         } else {
@@ -1006,6 +971,9 @@ impl Context {
             && self.c1_binary.is_empty()
             && self.continuous_binary.is_empty()
             && self.geometric_majorants.is_empty()
+            && self.learned.is_empty()
+            && self.axioms.implications.is_empty()
+            && self.axioms.commutativity.is_empty()
     }
 
     /// Hypotheses, in the order used to check a certificate.
@@ -1032,6 +1000,11 @@ impl Context {
         if let Some(proof) = self.prove(goal) {
             return Decision::Proven(proof);
         }
+        if !self.axioms.implications.is_empty()
+            && let Some(proof) = self.prove_via_implications(&Predicate::Comparison(goal.clone()))
+        {
+            return Decision::Proven(proof);
+        }
         self.prove(&goal.negate())
             .map_or(Decision::Unknown, Decision::Refuted)
     }
@@ -1048,16 +1021,20 @@ impl Context {
         if let Some(cached) = self.decision_cache.get(goal) {
             return cached;
         }
-        let decision = if let Some(proof) = self.contradiction() {
-            Decision::Inconsistent(proof)
-        } else if let Some(proof) = self.prove_predicate(goal) {
-            Decision::Proven(proof)
-        } else if let Some(proof) = self.prove_via_implications(goal) {
-            Decision::Proven(proof)
-        } else {
-            self.prove_predicate(&goal.negate())
-                .map_or(Decision::Unknown, Decision::Refuted)
-        };
+        let decision = self.contradiction().map_or_else(
+            || {
+                self.prove_predicate(goal)
+                    .or_else(|| self.prove_via_implications(goal))
+                    .map_or_else(
+                        || {
+                            self.prove_predicate(&goal.negate())
+                                .map_or(Decision::Unknown, Decision::Refuted)
+                        },
+                        Decision::Proven,
+                    )
+            },
+            Decision::Inconsistent,
+        );
         self.decision_cache.insert(goal.clone(), decision.clone());
         decision
     }
@@ -1090,58 +1067,26 @@ impl Context {
             return Some(Certificate(Proof::Premise(position)));
         }
         let negated = goal.negate();
-        let linear = if let Some(premises) = relevant_premises(&self.assumptions, goal) {
-            linear::search(&premises, Some(&negated)).map(|proof| {
-                Certificate(Proof::Weakening {
-                    premises,
-                    proof: Box::new(proof),
+        let linear = relevant_premises(&self.assumptions, goal).map_or_else(
+            || linear::search(&self.assumptions, Some(&negated)),
+            |premises| {
+                linear::search(&premises, Some(&negated)).map(|proof| {
+                    Certificate(Proof::Weakening {
+                        premises,
+                        proof: Box::new(proof),
+                    })
                 })
-            })
-        } else {
-            linear::search(&self.assumptions, Some(&negated))
-        };
+            },
+        );
         let proof = linear.or_else(|| {
-            if self.predicates.is_empty() {
+            if self.predicates.is_empty()
+                && !propositional::large_scalar_cover(self, Some(&negated))
+            {
                 return None;
             }
             propositional::search(self, Some(&Predicate::Comparison(goal.clone())))
         })?;
         self.check(goal, &proof).then_some(proof)
-    }
-
-    fn prove_via_implications(
-        &self,
-        goal: &Predicate,
-    ) -> Option<Certificate> {
-        if self.axioms.implications.is_empty() {
-            return None;
-        }
-        // Bounded forward-chaining (max depth 8) over registered implications.
-        let mut derived: Vec<Predicate> = self.predicates.clone();
-        for cmp in &self.assumptions {
-            derived.push(Predicate::Comparison(cmp.clone()));
-        }
-        for _ in 0..8 {
-            let mut added = false;
-            for imp in &self.axioms.implications {
-                if !derived.contains(&imp.conclusion)
-                    && (derived.contains(&imp.premise)
-                        || self.prove_predicate(&imp.premise).is_some())
-                {
-                    if &imp.conclusion == goal {
-                        return Some(Certificate(Proof::PropositionalCases(Vec::new())));
-                    }
-                    derived.push(imp.conclusion.clone());
-                    added = true;
-                }
-            }
-            if !added {
-                break;
-            }
-        }
-        derived
-            .contains(goal)
-            .then_some(Certificate(Proof::PropositionalCases(Vec::new())))
     }
 
     /// Prove a structured proposition with independently replayable
@@ -1178,6 +1123,10 @@ impl Context {
             return self.check(comparison, proof);
         }
         match &proof.0 {
+            | Proof::Implications { rules, base } => {
+                self.replay_implications(goal, rules, base).is_some()
+            },
+            | Proof::Resolution(proof) => proof.replay(self, Some(goal)).is_some(),
             | Proof::PropositionalCases(cases) => propositional::check(self, Some(goal), cases),
             | Proof::UsingLemmas { lemmas, proof } => {
                 self.check_lemmas(goal, lemmas, proof).is_some()
@@ -1190,7 +1139,7 @@ impl Context {
     #[must_use]
     pub fn contradiction(&self) -> Option<Certificate> {
         let proof = linear::search(&self.assumptions, None).or_else(|| {
-            if self.predicates.is_empty() {
+            if self.predicates.is_empty() && !propositional::large_scalar_cover(self, None) {
                 return None;
             }
             propositional::search(self, None)
@@ -1206,6 +1155,10 @@ impl Context {
         proof: &Certificate,
     ) -> bool {
         match &proof.0 {
+            | Proof::Implications { rules, base } => {
+                self.replay_implications(&Predicate::Comparison(goal.clone()), rules, base)
+                    .is_some()
+            },
             | Proof::Premise(index) => self.assumptions.get(*index) == Some(goal),
             | Proof::LinearContradiction(_) => {
                 linear::check(&self.assumptions, Some(&goal.negate()), proof)
@@ -1215,6 +1168,11 @@ impl Context {
                     .iter()
                     .all(|premise| self.assumptions.contains(premise))
                     && linear::check(premises, Some(&goal.negate()), proof)
+            },
+            | Proof::Resolution(proof) => {
+                proof
+                    .replay(self, Some(&Predicate::Comparison(goal.clone())))
+                    .is_some()
             },
             | Proof::PropositionalCases(cases) => {
                 let goal = Predicate::Comparison(goal.clone());
@@ -1234,6 +1192,7 @@ impl Context {
         proof: &Certificate,
     ) -> bool {
         match &proof.0 {
+            | Proof::Resolution(proof) => proof.replay(self, None).is_some(),
             | Proof::PropositionalCases(cases) => propositional::check(self, None, cases),
             | _ => linear::check(&self.assumptions, None, proof),
         }
@@ -1248,6 +1207,9 @@ impl Context {
         proof: &Certificate,
     ) -> Option<ProofSupport> {
         match &proof.0 {
+            | Proof::Implications { rules, base } => {
+                self.replay_implications(&Predicate::Comparison(goal.clone()), rules, base)
+            },
             | Proof::Premise(index) => {
                 if self.assumptions.get(*index) != Some(goal) {
                     return None;
@@ -1267,6 +1229,9 @@ impl Context {
                     return None;
                 }
                 self.linear_support(premises, Some(&goal.negate()), proof)
+            },
+            | Proof::Resolution(proof) => {
+                proof.replay(self, Some(&Predicate::Comparison(goal.clone())))
             },
             | Proof::PropositionalCases(cases) => {
                 let goal = Predicate::Comparison(goal.clone());
@@ -1289,6 +1254,8 @@ impl Context {
             return self.check_with_support(comparison, proof);
         }
         match &proof.0 {
+            | Proof::Implications { rules, base } => self.replay_implications(goal, rules, base),
+            | Proof::Resolution(proof) => proof.replay(self, Some(goal)),
             | Proof::PropositionalCases(cases) => {
                 propositional::check_with_support(self, Some(goal), cases)
             },
@@ -1304,6 +1271,7 @@ impl Context {
         proof: &Certificate,
     ) -> Option<ProofSupport> {
         match &proof.0 {
+            | Proof::Resolution(proof) => proof.replay(self, None),
             | Proof::PropositionalCases(cases) => {
                 propositional::check_with_support(self, None, cases)
             },
@@ -1359,7 +1327,8 @@ fn relevant_premises(
         assumptions
             .iter()
             .zip(included)
-            .filter_map(|(premise, include)| include.then(|| premise.clone()))
+            .filter(|(_, include)| *include)
+            .map(|(premise, _)| premise.clone())
             .collect()
     })
 }
@@ -1395,7 +1364,7 @@ mod tests {
         let x = RealForm::symbol("x");
         let positive =
             Comparison::new(x.clone().square().add(&number(1)), Relation::Gt, &number(0));
-        let nonzero = Comparison::new(x.clone(), Relation::Ne, &number(0));
+        let nonzero = Comparison::new(x, Relation::Ne, &number(0));
         let context = Context::default();
         assert!(matches!(context.decide(&positive), Decision::Proven(_)));
         assert_eq!(context.decide(&nonzero), Decision::Unknown);

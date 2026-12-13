@@ -281,9 +281,9 @@ fn factor(
             factor(a, reflected, power.clone(), factors)?;
             factor(b, reflected, -power, factors)
         },
-        | (Op::Negate, [a]) => factor(a, reflected, power, factors),
+
         | (Op::IntegerPower(n), [a]) => factor(a, reflected, power * q(*n), factors),
-        | (Op::Abs, [a]) => factor(a, reflected, power, factors),
+        | (Op::Negate | Op::Abs, [a]) => factor(a, reflected, power, factors),
         | (Op::Sqrt, [a]) => factor(a, reflected, power / q(2), factors),
         | (Op::Cbrt, [a]) => factor(a, reflected, power / q(3), factors),
         | _ => None,

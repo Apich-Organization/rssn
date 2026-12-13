@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::syntax::Binary;
 use super::syntax::Check;
 use super::syntax::CheckError;
 use super::syntax::Limits;
@@ -201,7 +202,7 @@ impl Types<'_> {
 impl Term {
     pub(super) fn map_children(
         &self,
-        mut map: impl FnMut(&Term, bool) -> Check<Term>,
+        mut map: impl FnMut(&Self, bool) -> Check<Self>,
     ) -> Check<Self> {
         Ok(match self.structure() {
             | Structure::Binary(head, a, b) => head.build(map(a, false)?, map(b, false)?),
@@ -272,14 +273,41 @@ pub(super) fn normalize(
     work: &mut Work,
     depth: usize,
 ) -> Check<Term> {
+    Ok(normalized_change(term, work, depth)?.unwrap_or_else(|| term.clone()))
+}
+
+// Return None for an unchanged subtree. Normal forms dominate certificate
+// replay. Preserve their shared Arcs while still charging every traversal
+// and checking the same depth as a full bottom-up reconstruction.
+fn normalized_change(
+    term: &Term,
+    work: &mut Work,
+    depth: usize,
+) -> Check<Option<Term>> {
     let depth = work.spend(depth)?;
-    let term = term.map_children(|child, _| normalize(child, work, depth))?;
-    if let Term::Apply(function, argument) = &term
-        && let Term::Lambda(_, body) = function.as_ref()
-    {
-        return normalize(&open(body, argument, work, depth)?, work, depth);
+    match term.structure() {
+        | Structure::Atom => Ok(None),
+        | Structure::Binder(head, sort, body) => {
+            Ok(normalized_change(body, work, depth)?.map(|term| head.build(sort.clone(), term)))
+        },
+        | Structure::Binary(head, a, b) => {
+            let first = normalized_change(a, work, depth)?;
+            let second = normalized_change(b, work, depth)?;
+            if head == Binary::Apply
+                && let Term::Lambda(_, body) = first.as_ref().unwrap_or(a)
+            {
+                let opened = open(body, second.as_ref().unwrap_or(b), work, depth)?;
+                return normalize(&opened, work, depth).map(Some);
+            }
+            if first.is_none() && second.is_none() {
+                return Ok(None);
+            }
+            Ok(Some(head.build(
+                first.unwrap_or_else(|| a.clone()),
+                second.unwrap_or_else(|| b.clone()),
+            )))
+        },
     }
-    Ok(term)
 }
 
 pub(super) fn compare(

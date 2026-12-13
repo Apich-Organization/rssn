@@ -198,7 +198,7 @@ impl Context {
         if source == requirement {
             return true;
         }
-        Context::default()
+        Self::default()
             .assuming_predicate(source.independent_of(axes))
             .prove_predicate(requirement)
             .is_some()
@@ -393,7 +393,7 @@ mod tests {
         let ne = compare("x", Relation::Ne, 0);
         let hypothesis = Context::default()
             .assuming_from(goal.clone(), PremiseOrigin::Lexical(4))
-            .assuming_from(ne.clone(), PremiseOrigin::Lexical(5));
+            .assuming_from(ne, PremiseOrigin::Lexical(5));
         let positive = compare("x", Relation::Gt, 0);
         let proof = hypothesis.prove(&positive).expect("both disequality cases");
         let support = hypothesis
@@ -632,7 +632,7 @@ mod analytic_tests {
             p.clone(),
         ));
         support.insert(PremiseUse::new(local, q.clone(), q.clone()));
-        let source = p.clone().and(q.clone());
+        let source = p.clone().and(q);
         support.insert(PremiseUse::new(local, source.clone(), p.clone()));
         support.discharge(local, &p);
         assert_eq!(support.uses().len(), 3);

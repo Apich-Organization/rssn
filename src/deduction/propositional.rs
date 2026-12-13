@@ -1,8 +1,12 @@
 //! Compositional propositions over the exact-real theory.
 //!
-//! A proof consists of a linear contradiction for every logical case of
-//! the premises and the negated conclusion. The checker reconstructs those
-//! cases itself. The search cannot supply a branch list or omit a case.
+//! Small covers use one contradiction per arithmetic case. For large
+//! covers the checker replays a resolution DAG, rebuilding every initial
+//! clause and checking every arithmetic conflict in this scope.
+
+mod resolution;
+
+pub(super) use resolution::Refutation;
 
 use std::collections::BTreeSet;
 use std::collections::HashSet;
@@ -27,6 +31,10 @@ const MAX_ATOMS: usize = 256;
 /// A mathematical premise about an identified function. Its truth is
 /// independent of a binding of that function's argument coordinates.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The public analytic premise constructors take owned contracts and majorants. Recursive proposition links already share their children."
+)]
 pub enum AnalyticPredicate {
     /// Jointly continuously differentiable on the real plane.
     C1Binary(Arc<str>),
@@ -117,6 +125,10 @@ impl AnalyticDeclaration<'_> {
 
 /// A proposition in the total exact-real model.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The public premise API accepts analytic predicates by value. Recursive edges are already stored behind Arc."
+)]
 pub enum Predicate {
     /// A named scalar belongs to an exact domain.
     Domain(super::DomainClaim),
@@ -434,7 +446,7 @@ impl<'a> Case<'a> {
         }
     }
 
-    fn atom_count(&self) -> usize {
+    const fn atom_count(&self) -> usize {
         self.hypotheses.len() + self.analytic.len() + self.domains.len() + self.custom.len()
     }
 
@@ -460,19 +472,20 @@ impl<'a> Case<'a> {
             }
             return true;
         }
-        if !asserted && let super::DomainClaim::Real(name) = claim {
-            if let Some(position) = self
+        if !asserted
+            && let super::DomainClaim::Real(name) = claim
+            && let Some(position) = self
                 .hypotheses
                 .iter()
                 .position(|row| row.form.uses_symbol(name))
-            {
-                if let Some(trace) = trace {
-                    trace.close(source);
-                    trace.close(self.sources.as_ref().and_then(|sources| sources[position]));
-                }
-                return true;
+        {
+            if let Some(trace) = trace {
+                trace.close(source);
+                trace.close(self.sources.as_ref().and_then(|sources| sources[position]));
             }
+            return true;
         }
+
         if !asserted && let Some(declaration) = context.use_domain_declaration(claim) {
             if let Some(trace) = trace {
                 trace.close(source);
@@ -731,15 +744,104 @@ fn cases(
     Some(finished)
 }
 
+// A product of disequalities can overflow the linear checker's case
+// cover even without a single explicit logical connective.
+pub(super) fn large_scalar_cover(
+    context: &Context,
+    negated: Option<&Comparison>,
+) -> bool {
+    context
+        .assumptions
+        .iter()
+        .chain(negated)
+        .filter(|c| c.relation == super::Relation::Ne)
+        .nth(MAX_CASES.ilog2() as usize)
+        .is_some()
+}
+
+// Predict the Cartesian blow-up before allocating the first copy of
+// the hypotheses. Count only independent top-level choices. If a
+// declaration would close some of them for free, the old cover may
+// still be cheaper and remains available on an unsuccessful search.
+fn wide(
+    context: &Context,
+    goal: Option<&Predicate>,
+) -> bool {
+    let mut budget = MAX_STEPS;
+    let mut splits = context
+        .assumptions
+        .iter()
+        .filter(|c| c.relation == super::Relation::Ne)
+        .count();
+    let mut stack = Vec::new();
+    for (p, sign) in context
+        .predicates
+        .iter()
+        .map(|p| (p, true))
+        .chain(goal.map(|g| (g, false)))
+    {
+        stack.push((p, sign));
+        while let Some((p, sign)) = stack.pop() {
+            if budget == 0 {
+                return true;
+            }
+            budget = budget.saturating_sub(1);
+            match p {
+                | Predicate::Not(inner) => stack.push((inner.as_ref(), !sign)),
+                | Predicate::And(a, b) | Predicate::Or(a, b) => {
+                    if matches!(p, Predicate::And(..)) == sign {
+                        stack.extend([(a.as_ref(), sign), (b.as_ref(), sign)]);
+                    } else {
+                        splits = splits.saturating_add(1);
+                    }
+                },
+                | Predicate::Comparison(c)
+                    if matches!(
+                        (c.relation, sign),
+                        (super::Relation::Ne, true) | (super::Relation::Eq, false)
+                    ) =>
+                {
+                    splits = splits.saturating_add(1);
+                },
+                | _ => {},
+            }
+            if splits > MAX_CASES.ilog2() as usize {
+                return true;
+            }
+        }
+    }
+    splits > MAX_CASES.ilog2() as usize
+}
+
 pub(super) fn search(
     context: &Context,
     goal: Option<&Predicate>,
 ) -> Option<Certificate> {
+    let prior = wide(context, goal);
+    if prior && let Some(proof) = resolution::prove(context, goal) {
+        return Some(proof);
+    }
+    let Some(cover) = cases(context, goal, None) else {
+        return if prior {
+            None
+        } else {
+            resolution::prove(context, goal)
+        };
+    };
     let mut fuel = linear::MAX_COMBINATIONS;
-    let evidence = cases(context, goal, None)?
-        .iter()
-        .map(|case| linear::search_with_fuel(case, None, &mut fuel))
-        .collect::<Option<Vec<_>>>()?;
+    let mut evidence = Vec::with_capacity(cover.len());
+    for case in &cover {
+        if let Some(proof) = linear::search_with_fuel(case, None, &mut fuel) {
+            evidence.push(proof);
+        } else {
+            // Disequalities split inside the arithmetic checker. Move them
+            // to Boolean search when their product would exhaust its cover.
+            if !prior && case.iter().any(|row| row.relation == super::Relation::Ne) {
+                return resolution::prove(context, goal);
+            }
+            return None;
+        }
+    }
     Some(Certificate(Proof::PropositionalCases(evidence)))
 }
 
@@ -852,13 +954,11 @@ mod tests {
 
         assert!(
             Context::default()
-                .assuming_predicate(
-                    Predicate::from(above_one.clone()).or(Predicate::from(compare(
-                        "x",
-                        Relation::Lt,
-                        -1
-                    )))
-                )
+                .assuming_predicate(Predicate::from(above_one).or(Predicate::from(compare(
+                    "x",
+                    Relation::Lt,
+                    -1
+                ))))
                 .prove(&above_zero)
                 .is_none()
         );

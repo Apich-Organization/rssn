@@ -82,6 +82,9 @@ impl Context {
     /// Check the independently selected open branches, plus every cut point
     /// in the support of counting measure. Each Lebesgue endpoint limit is
     /// taken from its own branch of the partition.
+    ///
+    /// # Errors
+    /// Returns the first unresolved branch or an unsupported partition.
     pub fn decide_piecewise_convergence(
         &self,
         claim: PiecewiseConvergenceClaim,

@@ -461,7 +461,7 @@ fn measure_plan(claim: &MeasureIntegralClaim) -> Option<MeasurePlan<'_>> {
                 output.leaves.push(measure);
             },
             | MeasureExpr::Lebesgue | MeasureExpr::CountingIntegers | MeasureExpr::Declared(_) => {
-                output.leaves.push(measure)
+                output.leaves.push(measure);
             },
         }
         Some(())
@@ -694,7 +694,7 @@ impl Context {
                             proof.requirement == MeasureContract::SigmaFiniteBorel(Arc::clone(name))
                                 && proof.check(self, replay)
                         },
-                        | (MeasureExpr::Declared(_), None) => false,
+
                         | (
                             MeasureExpr::Lebesgue
                             | MeasureExpr::CountingIntegers
@@ -810,7 +810,7 @@ fn check_finite_inputs(
     Ok(())
 }
 
-fn compact(axis: &BoxAxis) -> bool {
+const fn compact(axis: &BoxAxis) -> bool {
     axis.lower.is_some() && axis.upper.is_some()
 }
 
@@ -828,10 +828,10 @@ fn declared_comparison(
             {
                 match contract {
                     | MeasureContract::MassAtMost { bound, .. } if !density => {
-                        candidates.push((bound.clone(), contract.clone()))
+                        candidates.push((bound.clone(), contract.clone()));
                     },
                     | MeasureContract::LebesgueDominated { density: bound, .. } if density => {
-                        candidates.push((bound.clone(), contract.clone()))
+                        candidates.push((bound.clone(), contract.clone()));
                     },
                     | _ => {},
                 }

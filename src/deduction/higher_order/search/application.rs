@@ -62,7 +62,7 @@ struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn new(
+    const fn new(
         facts: &'a [Fact],
         allow_guesses: bool,
     ) -> Self {

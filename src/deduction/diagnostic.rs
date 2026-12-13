@@ -152,10 +152,9 @@ impl super::Decision {
     ) -> ProofDiagnostic {
         let diag = ProofDiagnostic::new(goal).with_attempted("linear_propositional");
         match self {
-            | Self::Proven(_) => diag,
             | Self::Refuted(_) => diag.with_counterexample("complement of goal is entailed"),
             | Self::Inconsistent(_) => diag.with_counterexample("premises are inconsistent"),
-            | Self::Unknown => diag,
+            | Self::Proven(_) | Self::Unknown => diag,
         }
     }
 }
@@ -170,11 +169,12 @@ impl super::higher_order::SearchResult {
     ) -> ProofDiagnostic {
         let diag = ProofDiagnostic::new(goal).with_attempted("higher_order_natural_deduction");
         match self {
-            | Self::Proven(_) => diag,
             | Self::Unknown(super::higher_order::UnknownReason::Budget) => {
                 diag.with_budget_exhausted(true)
             },
-            | Self::Unknown(super::higher_order::UnknownReason::Unresolved) => diag,
+            | Self::Proven(_) | Self::Unknown(super::higher_order::UnknownReason::Unresolved) => {
+                diag
+            },
         }
     }
 }

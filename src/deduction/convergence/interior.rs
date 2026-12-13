@@ -22,7 +22,7 @@ use super::Evidence;
 use super::Rational;
 use super::RealForm;
 use super::Replay;
-use super::numeric;
+use super::endpoints::numeric_endpoint;
 use model::LocalBound;
 use model::LocalExpr;
 use roots::Isolation;
@@ -72,7 +72,7 @@ impl LocalPiece {
 #[derive(Debug)]
 enum ExpectedPiece {
     Regular(ConvergenceClaim),
-    Isolated(LocalPiece),
+    Isolated(Box<LocalPiece>),
 }
 
 struct Partition {
@@ -94,19 +94,16 @@ fn closed(value: &Rational) -> BoxEndpoint {
     BoxEndpoint::Closed(RealForm::constant(value.clone()))
 }
 
-fn point(endpoint: Option<&BoxEndpoint>) -> Option<Option<&Rational>> {
-    match endpoint {
-        | None => Some(None),
-        | Some(value) => numeric(value).map(|(rational, _)| Some(rational)),
-    }
+fn point(endpoint: Option<&BoxEndpoint>) -> Result<Option<&Rational>, super::ConvergenceUnknown> {
+    Ok(numeric_endpoint(endpoint)?.map(|(rational, _)| rational))
 }
 
 fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
     let ([axis], [measure]) = (claim.axes.as_slice(), claim.measures.as_slice()) else {
         return None;
     };
-    let source_lower = point(axis.lower.as_ref())?;
-    let source_upper = point(axis.upper.as_ref())?;
+    let source_lower = point(axis.lower.as_ref()).ok()?;
+    let source_upper = point(axis.upper.as_ref()).ok()?;
     if matches!((source_lower, source_upper), (Some(a), Some(b)) if a >= b) {
         return None;
     }
@@ -142,7 +139,7 @@ fn partition(claim: &ConvergenceClaim) -> Option<Partition> {
                                 right: b,
                             };
                             if piece.conclusion().is_some() {
-                                local = Some(ExpectedPiece::Isolated(piece));
+                                local = Some(ExpectedPiece::Isolated(Box::new(piece)));
                                 break;
                             }
                         }
@@ -195,7 +192,7 @@ impl InteriorProof {
             .into_iter()
             .map(|cell| {
                 Some(match cell {
-                    | ExpectedPiece::Isolated(evidence) => Piece::Isolated(evidence),
+                    | ExpectedPiece::Isolated(evidence) => Piece::Isolated(*evidence),
                     | ExpectedPiece::Regular(claim) => {
                         let evidence = context.find_convergence_with_endpoints(&claim).ok()?;
                         Piece::Regular(ConvergenceCertificate { claim, evidence })
@@ -218,15 +215,17 @@ impl InteriorProof {
         let Some(plan) = partition(claim) else {
             return false;
         };
-        self.root_intervals == plan.roots
-            && self.pieces.len() == plan.pieces.len()
+        if self.root_intervals != plan.roots {
+            return false;
+        }
+        self.pieces.len() == plan.pieces.len()
             && self
                 .pieces
                 .iter()
                 .zip(&plan.pieces)
                 .all(|(stored, expected)| {
                     match (stored, expected) {
-                        | (Piece::Isolated(a), ExpectedPiece::Isolated(b)) => a == b,
+                        | (Piece::Isolated(a), ExpectedPiece::Isolated(b)) => a == b.as_ref(),
                         | (Piece::Regular(proof), ExpectedPiece::Regular(claim)) => {
                             !matches!(proof.evidence, Evidence::Interior { .. })
                                 && context.check_convergence_using(claim, proof, replay)
@@ -284,7 +283,7 @@ impl InteriorProof {
                 continue;
             };
             if let [axis] = proof.claim.axes.as_slice()
-                && matches!((point(axis.lower.as_ref())?, point(axis.upper.as_ref())?),
+                && matches!((point(axis.lower.as_ref()).ok()?, point(axis.upper.as_ref()).ok()?),
                     (Some(a), Some(b)) if a.abs().max(b.abs()) < *radius)
             {
                 continue;

@@ -181,7 +181,7 @@ impl LocalBound {
         }
     }
 
-    fn negated(mut self) -> Self {
+    const fn negated(mut self) -> Self {
         self.sign = -self.sign;
         self
     }

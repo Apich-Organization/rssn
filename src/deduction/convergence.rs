@@ -16,6 +16,7 @@ mod interior;
 mod oscillation;
 mod piecewise;
 mod polynomial;
+pub use polynomial::root_free as polynomial_root_free;
 mod separable;
 mod tails;
 #[cfg(test)]
@@ -133,6 +134,10 @@ pub enum ConvergenceUnknown {
 
 /// Result of bounded checked convergence search.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The public convergence decision exposes the owned certificate directly to callers and replay."
+)]
 pub enum ConvergenceDecision {
     /// An independently replayable analytic judgment.
     Proven(ConvergenceCertificate),
@@ -223,7 +228,7 @@ impl ConvergenceCertificate {
     /// Whether this proof uses finite-null extension on real coordinates.
     /// A consumer with pointwise semantics must use the strict checker.
     #[must_use]
-    pub fn requires_null_extension(&self) -> bool {
+    pub const fn requires_null_extension(&self) -> bool {
         matches!(
             self.evidence,
             Evidence::Separable(_) | Evidence::Hyperplane(_)
@@ -611,7 +616,7 @@ struct CoreProof {
 enum Piece {
     Empty,
     Core(Box<CoreProof>),
-    Estimated(Estimate),
+    Estimated(Box<Estimate>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -913,7 +918,7 @@ impl Context {
                             .as_ref()
                             .is_none_or(|(_, _, stronger)| ordinary && !stronger)
                         {
-                            divergence = Some((index, estimate.clone(), ordinary));
+                            divergence = Some((index, estimate.as_ref().clone(), ordinary));
                         }
                     }
                 }
@@ -976,7 +981,7 @@ impl Context {
             return Ok(Piece::Empty);
         }
         if let Some(estimate) = estimate::estimate(&claim.expression, parts) {
-            return Ok(Piece::Estimated(estimate));
+            return Ok(Piece::Estimated(Box::new(estimate)));
         }
         let box_axes: Vec<_> = parts
             .iter()
@@ -1155,7 +1160,7 @@ impl Context {
         match proof {
             | Piece::Empty => empty_cell(parts, &claim.measures),
             | Piece::Estimated(estimate) => {
-                estimate::estimate(&claim.expression, parts).as_ref() == Some(estimate)
+                estimate::estimate(&claim.expression, parts).as_ref() == Some(estimate.as_ref())
             },
             | Piece::Core(core) => {
                 let Some(axes) = parts
@@ -1171,7 +1176,7 @@ impl Context {
     }
 }
 
-fn permits_interior(
+const fn permits_interior(
     claim: &ConvergenceClaim,
     improper: bool,
 ) -> bool {
@@ -1220,7 +1225,7 @@ fn validate(
                 pending.extend(args.iter().map(|arg| (arg.as_ref(), depth + 1)));
             },
             | AnalyticExpr::BinaryFunction(_, args) => {
-                pending.extend(args.iter().map(|arg| (arg.as_ref(), depth + 1)))
+                pending.extend(args.iter().map(|arg| (arg.as_ref(), depth + 1)));
             },
             | _ => {},
         }
@@ -1237,7 +1242,7 @@ fn validate(
 
 /// A uniform exact magnitude bound on the finite coordinates used by an
 /// endpoint. Other axes do not enter the term's lexical scope.
-pub(crate) fn bounded_measure_coordinate(
+pub fn bounded_measure_coordinate(
     expression: &AnalyticExpr,
     axes: &[BoxAxis],
 ) -> Option<Rational> {

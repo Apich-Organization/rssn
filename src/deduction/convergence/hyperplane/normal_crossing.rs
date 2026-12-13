@@ -34,6 +34,7 @@ const MAX_COVER_NODES: usize = 512;
 const MAX_COVER_DEPTH: usize = 18;
 
 /// One certified slice chart in a finite polynomial normal crossing cover.
+///
 /// Its map replaces `coordinates()` by `levels()` in matching order and
 /// keeps all complementary coordinates fixed. It is injective on each
 /// measured slice of `bounds()` and has a strictly positive Jacobian bound.
@@ -80,7 +81,7 @@ pub(in super::super) struct NormalCrossingProof {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Cover {
     Excluded,
-    Cell(CellProof),
+    Cell(Box<CellProof>),
     Split {
         axis: usize,
         left: Box<Self>,
@@ -229,9 +230,9 @@ impl Cover {
         let mut cells = Vec::new();
         while let Some(node) = pending.pop() {
             match node {
-                | Self::Cell(cell) => cells.push(cell),
+                | Self::Cell(cell) => cells.push(cell.as_ref()),
                 | Self::Split { left, right, .. } => {
-                    pending.extend([right.as_ref(), left.as_ref()])
+                    pending.extend([right.as_ref(), left.as_ref()]);
                 },
                 | Self::Excluded => {},
             }
@@ -328,7 +329,8 @@ impl<'a> Geometry<'a> {
                 .levels
                 .iter()
                 .zip(&ranges)
-                .filter_map(|(level, range)| range.separation.is_none().then(|| Arc::clone(level)))
+                .filter(|(_, range)| range.separation.is_none())
+                .map(|(level, _)| Arc::clone(level))
                 .collect();
             Some(PolynomialChart {
                 bounds: bounds.clone(),
@@ -415,7 +417,7 @@ impl<'a> Geometry<'a> {
             return Some(Cover::Excluded);
         }
         if let Some(cell) = self.cell(parts) {
-            return Some(Cover::Cell(cell));
+            return Some(Cover::Cell(Box::new(cell)));
         }
         let next_depth = depth.checked_sub(1)?;
         let axis = self.split_choice(parts)?;
@@ -440,7 +442,7 @@ impl<'a> Geometry<'a> {
         *fuel = remaining;
         match proof {
             | Cover::Excluded => self.empty(parts),
-            | Cover::Cell(expected) => self.cell(parts).as_ref() == Some(expected),
+            | Cover::Cell(expected) => self.cell(parts).as_ref() == Some(expected.as_ref()),
             | Cover::Split { axis, left, right } => {
                 let Some(next_depth) = depth.checked_sub(1) else {
                     return false;
@@ -572,7 +574,7 @@ fn initial_parts(source: &ConvergenceClaim) -> Option<Vec<Part>> {
         .collect()
 }
 
-fn interval(part: &Part) -> Option<(&Rational, &Rational)> {
+const fn interval(part: &Part) -> Option<(&Rational, &Rational)> {
     let Part::Core { lower, upper, .. } = part else {
         return None;
     };
@@ -589,7 +591,7 @@ fn center(part: &Part) -> Option<Rational> {
     Some((lo + hi) / q(2))
 }
 
-fn closed(
+const fn closed(
     lower: Rational,
     upper: Rational,
 ) -> Part {

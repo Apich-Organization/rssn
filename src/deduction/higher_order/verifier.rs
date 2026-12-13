@@ -1,6 +1,7 @@
 //! Explicit natural-deduction certificates. The kernel does not search.
 
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::deduction::PremiseOrigin;
@@ -123,6 +124,8 @@ pub enum Certificate {
         /// An independently replayable exact-real certificate.
         evidence: crate::deduction::Certificate,
     },
+    /// Exact polynomial identity with checked equalities and nonzero factors.
+    Polynomial(Arc<super::PolynomialIdentity>),
     /// Change the conclusion by typed beta conversion.
     Convert(Arc<Self>, Term),
     /// Classical proof by contradiction under the negated proposition.
@@ -230,6 +233,10 @@ pub(super) struct Kernel<'a> {
     pub(super) work: Work,
     input_premises: usize,
     support: Option<Support>,
+    // Only enabled inside replay, whose root owns the immutable proof DAG
+    // for the entire call. Keys are never dereferenced or retained across
+    // calls. A shallower remaining depth cannot reuse a deeper validation.
+    replayed: Option<HashMap<(*const Certificate, usize), Term>>,
 }
 
 impl<'a> Kernel<'a> {
@@ -258,6 +265,7 @@ impl<'a> Kernel<'a> {
             work,
             input_premises: goal.premises.len(),
             support: None,
+            replayed: None,
         })
     }
 
@@ -267,8 +275,10 @@ impl<'a> Kernel<'a> {
         certificate: &Certificate,
     ) -> Check<()> {
         let depth = self.work.depth;
-        let derived = self.infer(certificate, depth)?;
-        convertible(&derived, &goal.conclusion, &mut self.work, depth)
+        self.replayed = Some(HashMap::new());
+        let derived = self.infer(certificate, depth);
+        self.replayed = None;
+        convertible(&derived?, &goal.conclusion, &mut self.work, depth)
     }
 
     fn mark_premise(
@@ -289,7 +299,11 @@ impl<'a> Kernel<'a> {
         depth: usize,
     ) -> Check<Term> {
         self.premises.push(premise);
+        // Sibling alternatives can have identical hypothesis numbers and
+        // different meanings. Their caches must be disjoint.
+        let parent = self.replayed.as_mut().map(std::mem::take);
         let result = self.infer(body, depth);
+        self.replayed = parent;
         self.premises.pop();
         result
     }
@@ -306,7 +320,9 @@ impl<'a> Kernel<'a> {
         }
         check_sort(&sort, &mut self.work, depth)?;
         self.types.eigen.push((id, sort));
+        let parent = self.replayed.as_mut().map(std::mem::take);
         let result = action(self);
+        self.replayed = parent;
         self.types.eigen.pop();
         result
     }
@@ -338,6 +354,22 @@ impl<'a> Kernel<'a> {
         depth: usize,
     ) -> Check<Term> {
         let depth = self.work.spend(depth)?;
+        let key = (std::ptr::from_ref(proof), depth);
+        if let Some(known) = self.replayed.as_ref().and_then(|seen| seen.get(&key)) {
+            return Ok(known.clone());
+        }
+        let conclusion = self.infer_rule(proof, depth)?;
+        if let Some(seen) = &mut self.replayed {
+            seen.insert(key, conclusion.clone());
+        }
+        Ok(conclusion)
+    }
+
+    fn infer_rule(
+        &mut self,
+        proof: &Certificate,
+        depth: usize,
+    ) -> Check<Term> {
         match proof {
             | Certificate::Hypothesis(index) => {
                 let index = *index as usize;
@@ -552,6 +584,7 @@ impl<'a> Kernel<'a> {
                 }
                 Ok(conclusion.clone())
             },
+            | Certificate::Polynomial(identity) => self.check_polynomial(identity, depth),
             | Certificate::Convert(evidence, conclusion) => {
                 self.types.proposition(conclusion, &mut self.work, depth)?;
                 let proved = self.infer(evidence, depth)?;

@@ -156,7 +156,7 @@ impl Differential {
 
     fn multiply(
         self,
-        other: Self,
+        other: &Self,
     ) -> Self {
         Self {
             value: self.value.multiply(&other.value),
@@ -226,7 +226,7 @@ fn evaluate(
                     arguments
                         .iter()
                         .try_fold(Differential::constant(Rational::one()), |acc, arg| {
-                            Some(acc.multiply(recurse(arg)?))
+                            Some(acc.multiply(&recurse(arg)?))
                         })
                 },
                 | (Op::Subtract, [a, b]) => Some(recurse(a)?.add(recurse(b)?.negated())),
@@ -237,10 +237,9 @@ fn evaluate(
                     Some(recurse(a)?.power(*exponent))
                 },
                 | (Op::Divide, [a, b]) => {
-                    Some(
-                        recurse(a)?
-                            .multiply(Differential::constant(denominator(b, parts.len())?.recip())),
-                    )
+                    Some(recurse(a)?.multiply(&Differential::constant(
+                        denominator(b, parts.len())?.recip(),
+                    )))
                 },
                 | _ => None,
             }

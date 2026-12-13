@@ -33,7 +33,7 @@ pub(super) enum Sign {
 }
 
 impl Sign {
-    fn negated(self) -> Self {
+    const fn negated(self) -> Self {
         match self {
             | Self::Nonnegative => Self::Nonpositive,
             | Self::Nonpositive => Self::Nonnegative,
@@ -41,7 +41,7 @@ impl Sign {
         }
     }
 
-    fn product(
+    const fn product(
         self,
         other: Self,
     ) -> Self {
@@ -172,7 +172,7 @@ impl Estimate {
         }
     }
 
-    fn unrestricted() -> Self {
+    const fn unrestricted() -> Self {
         Self {
             upper: None,
             lower: None,
@@ -278,11 +278,12 @@ impl Estimate {
         self,
         n: usize,
     ) -> Option<Self> {
-        if let Some((a, b)) = &self.finite {
-            if a.is_positive() || b.is_negative() {
-                return Some(Self::interval(b.recip(), a.recip(), n));
-            }
+        if let Some((a, b)) = &self.finite
+            && (a.is_positive() || b.is_negative())
+        {
+            return Some(Self::interval(b.recip(), a.recip(), n));
         }
+
         let lower = self
             .lower
             .as_ref()
@@ -330,7 +331,7 @@ impl Estimate {
             return Some(Self::interval(lower, upper, n));
         }
         let mut result = Self::interval(Rational::one(), Rational::one(), n);
-        let positive = exponent_abs != 0 && exponent_abs % 2 == 0;
+        let positive = exponent_abs != 0 && exponent_abs.is_multiple_of(2);
         while exponent_abs != 0 {
             if exponent_abs & 1 != 0 {
                 result = result.multiply(self.clone(), n);

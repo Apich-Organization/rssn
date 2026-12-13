@@ -39,13 +39,13 @@ pub enum IntervalMeasure {
 }
 
 impl IntervalMeasure {
-    pub(crate) fn axis(&self) -> &BoxAxis {
+    pub(crate) const fn axis(&self) -> &BoxAxis {
         match self {
             | Self::Lebesgue(axis) | Self::Counting(axis) => axis,
         }
     }
 
-    fn finite(&self) -> bool {
+    const fn finite(&self) -> bool {
         self.axis().lower.is_some() && self.axis().upper.is_some()
     }
 
@@ -230,7 +230,7 @@ impl Context {
             | Ok(evidence) => {
                 return Decision::Proven(Box::new(ProductInterchange { claim, evidence }));
             },
-            | Err(reason) => reason,
+            | Err(reason) => *reason,
         };
         if let ConvergenceDecision::Proven(proof) =
             self.decide_improper_convergence(claim.convergence_claim())
@@ -247,14 +247,16 @@ impl Context {
     fn product_regularity(
         &self,
         claim: &ProductIntegral,
-    ) -> Result<Evidence, ProductInterchangeDecision> {
+    ) -> Result<Evidence, Box<ProductInterchangeDecision>> {
         let axes = claim.axes();
         let derive =
             |property| self.decide_regularity(Arc::clone(&claim.integrand), &axes, property);
         let measurable = match derive(Regularity::Measurable) {
             | RegularityDecision::Proven(proof) => proof,
             | RegularityDecision::Missing(reason) => {
-                return Err(ProductInterchangeDecision::MissingMeasurability(reason));
+                return Err(Box::new(ProductInterchangeDecision::MissingMeasurability(
+                    reason,
+                )));
             },
         };
         let bounded = if claim.measures.iter().all(IntervalMeasure::finite) {
@@ -270,7 +272,10 @@ impl Context {
         match derive(Regularity::Nonnegative) {
             | RegularityDecision::Proven(sign) => Ok(Evidence::Nonnegative { measurable, sign }),
             | RegularityDecision::Missing(nonnegative) => {
-                Err(ProductInterchangeDecision::MissingIntegrability { nonnegative, bounded })
+                Err(Box::new(ProductInterchangeDecision::MissingIntegrability {
+                    nonnegative,
+                    bounded,
+                }))
             },
         }
     }

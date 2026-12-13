@@ -1,4 +1,7 @@
-//! Fourier–Motzkin search and independent replay of weighted premises.
+//! Fourier–Motzkin projection, sparse dual simplex and independent replay
+//! of nonnegative rational combinations of premises.
+
+mod tableau;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -211,7 +214,14 @@ fn eliminate(
             return Some(conflict.weights.clone().into_iter().collect());
         }
         rows.retain(|row| !row.row.form.coefficients.is_empty());
-        let eliminate = cheapest_atom(&rows)?;
+        let (eliminate, pairs, incident) = cheapest_atom(&rows)?;
+        // Project sparse columns cheaply, including one-sided variables at
+        // zero combination cost. Switch *before* constructing a Cartesian
+        // product that would expand the system or exhaust the row budget.
+        // The tableau consumes the already projected proof rows.
+        if pairs > incident || pairs > *fuel {
+            return tableau::refute(&rows, fuel);
+        }
         let mut positive = Vec::new();
         let mut negative = Vec::new();
         let mut keep = Vec::new();
@@ -223,7 +233,6 @@ fn eliminate(
             }
         }
 
-        let pairs = positive.len().checked_mul(negative.len())?;
         *fuel = fuel.checked_sub(pairs)?;
         if keep.len().saturating_add(pairs) > MAX_ROWS {
             return None;
@@ -251,7 +260,7 @@ fn eliminate(
     }
 }
 
-fn cheapest_atom(rows: &[Derived]) -> Option<Atom> {
+fn cheapest_atom(rows: &[Derived]) -> Option<(Atom, usize, usize)> {
     let mut counts = BTreeMap::<&Atom, (usize, usize)>::new();
     for row in rows {
         for (atom, coefficient) in &row.row.form.coefficients {
@@ -266,5 +275,11 @@ fn cheapest_atom(rows: &[Derived]) -> Option<Atom> {
     counts
         .into_iter()
         .min_by_key(|(_, (positive, negative))| positive.saturating_mul(*negative))
-        .map(|(atom, _)| atom.clone())
+        .map(|(atom, (positive, negative))| {
+            (
+                atom.clone(),
+                positive.saturating_mul(negative),
+                positive.saturating_add(negative),
+            )
+        })
 }

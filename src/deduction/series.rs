@@ -186,6 +186,10 @@ pub enum SeriesInterchangeRequirement {
 
 /// The result of checking a proposed termwise integral.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Preserve the public termwise integration certificate constructor and pattern matching API."
+)]
 pub enum SeriesInterchangeDecision {
     /// The request uses a different integrand or binder structure.
     UnsupportedForm,
@@ -418,6 +422,7 @@ impl Context {
         mut self,
         function: impl Into<Arc<str>>,
     ) -> Self {
+        self.decision_cache.clear();
         self.continuous_binary.insert(function.into());
         self
     }
@@ -430,6 +435,7 @@ impl Context {
         majorant: GeometricMajorant,
     ) -> Self {
         if !self.geometric_majorants.contains(&majorant) {
+            self.decision_cache.clear();
             self.geometric_majorants.push(majorant);
         }
         self

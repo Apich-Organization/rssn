@@ -96,9 +96,8 @@ fn a_declared_sigma_finite_measure_is_a_lexical_tonelli_premise() {
             .any(|entry| entry.origin() == PremiseOrigin::Lexical(6) && entry.premise() == &law)
     );
     assert!(!empty.check_measure_integral(&statement, &proof));
-    let invalid = empty
-        .clone()
-        .assuming_predicate(premise(MeasureContract::MassAtMost { name, bound: q(-1) }));
+    let invalid =
+        empty.assuming_predicate(premise(MeasureContract::MassAtMost { name, bound: q(-1) }));
     assert!(matches!(
         invalid.decide_measure_integral(statement),
         MeasureIntegralDecision::Unknown(MeasureIntegralUnknown::SigmaFinite(_))
@@ -490,7 +489,7 @@ fn a_curved_region_can_exclude_a_tangent_obstruction_at_positive_distance() {
     );
     let proof = prove(&context, &restricted, ProductIntegralTheorem::Fubini);
     assert!(proof.convergence_certificate().is_none());
-    assert!(!proof.polynomial_charts().is_empty());
+    assert_ne!(proof.polynomial_charts(), Vec::<&PolynomialChart>::new());
     assert!(proof.quantitative_bound().unwrap().is_positive());
     assert!(
         proof.joint_null_tube_bound(&q(10_000).recip()).unwrap()

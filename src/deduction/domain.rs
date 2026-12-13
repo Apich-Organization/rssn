@@ -210,6 +210,7 @@ impl Context {
         claim: DomainClaim,
         origin: PremiseOrigin,
     ) -> Self {
+        self.decision_cache.clear();
         self.scalar_domains
             .entry(claim)
             .and_modify(|previous| {
