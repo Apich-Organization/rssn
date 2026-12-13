@@ -282,6 +282,20 @@ binding!(
 );
 
 binding!(
+    special_complex_exp_integral_en_signed,
+    "num_special_complex_exp_integral_en_signed",
+    "numerical_special",
+    "Generalized exponential integral E_n for signed integer orders from -4096 to 4096. Negative orders use the terminating recurrence. The sign of imaginary zero selects the cut for positive orders.",
+    "crate::kernels::special_complex_ext::erf_integrals::exp_integral_en_signed_complex",
+    DimensionPolicy::Dimensionless,
+    (order: i32, z: num_complex::Complex64) -> Result<num_complex::Complex64, OpError>,
+    |order: i32, z| {
+        super::complex_polynomial_degree(order.unsigned_abs())?;
+        super::finite_special(super::erf_integrals::exp_integral_en_signed_complex(order, z))
+    }
+);
+
+binding!(
     special_complex_exp_integral_en,
     "num_special_complex_exp_integral_en",
     "numerical_special",

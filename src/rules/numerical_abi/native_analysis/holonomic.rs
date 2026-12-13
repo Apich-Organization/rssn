@@ -171,7 +171,10 @@ object_binding!(is_zero,"num_analysis_holonomic_is_zero","crate::kernels::holono
 object_binding!(deciding_terms,"num_analysis_holonomic_deciding_terms","crate::kernels::holonomic::deciding_terms","Native exact holonomic operation in explicitly normalized rational coordinates. Session/kind and bounded exact coefficient/expression work are checked.",true,(a:Handle<Operator>,bounds:Vec<usize>)->Maybe<usize>,|ctx,a,bounds|{let limits=limits(bounds)?;a.with(ctx,|a|Ok(Maybe(h::deciding_terms(&a.0,&limits))))});
 object_binding!(recurrence,"num_analysis_holonomic_recurrence","crate::kernels::holonomic::recurrence","Native exact holonomic operation in explicitly normalized rational coordinates. Session/kind and bounded exact coefficient/expression work are checked.",true,(a:Handle<Operator>)->Many<Dynamic>,|ctx,a|a.with(ctx,|a|Ok(Many(h::recurrence(&a.0).into_iter().map(|(shift,p)|Ok(Dynamic(api::record(vec![("shift",Output::encode(shift)?),("polynomial",Output::encode(p)?)])))).collect::<Result<Vec<_>,OpError>>()?))));
 object_binding!(operator_data,"num_analysis_holonomic_operator_data","","Native exact holonomic operation in explicitly normalized rational coordinates. Session/kind and bounded exact coefficient/expression work are checked.",true,(a:Handle<Operator>)->Many<Vec<Q>>,|ctx,a|a.with(ctx,|a|Ok(Many(a.0.clone()))));
+#[path = "holonomic/algebraic.rs"]
+mod algebraic;
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    algebraic::install(i)?;
     api::install(
         i,
         &[

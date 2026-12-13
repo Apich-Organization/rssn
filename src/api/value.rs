@@ -325,7 +325,7 @@ impl Session {
             | Err(
                 error @ (OpError::Domain(_) | OpError::NotNumeric(_) | OpError::NotReduced(_)),
             ) => {
-                if let Some(found) = self.explain_call_error(name, args, ctx) {
+                if let Some(found) = self.explain_call_error(name, args, ctx, None) {
                     return Err(found);
                 }
                 return Err(diag_of_error(name, error));
@@ -349,16 +349,28 @@ impl Session {
 
     /// Builds an unreduced call node for `(name, args)` and asks the numeric
     /// table explainer for a structured argument diagnostic.
-    fn explain_call_error(
+    ///
+    /// Pass the original key for a pinned call. Invalid keys and mismatched
+    /// names yield no finding. This never dispatches a host callback or
+    /// retries the call against a different overload.
+    #[must_use]
+    pub fn explain_call_error(
         &self,
         name: &str,
         args: &[Value],
         ctx: &CallCtx<'_>,
+        key: Option<&OpKey>,
     ) -> Option<Diag> {
-        let types = ctx.argument_types(args).ok()?;
+        let op = match key {
+            | Some(key) if key.name == name => self.op_for_key(key, args, ctx, false).ok()?,
+            | Some(_) => return None,
+            | None => {
+                let types = ctx.argument_types(args).ok()?;
+                resolve_op_types(&self.inner.borrow().graph, name, &types).ok()?
+            },
+        };
         let manifest = self.manifest();
         let mut inner = self.inner.borrow_mut();
-        let op = resolve_op_types(&inner.graph, name, &types).ok()?;
         let unit_positions = unit_parameters(inner.graph.ops().get(op), args.len());
         let mut nodes = args
             .iter()
@@ -460,9 +472,32 @@ impl Session {
         equation: Term<'_>,
         variable: Term<'_>,
     ) -> Result<crate::kernel::result::Solutions, OpError> {
+        self.solve_in_domain("solve", equation, variable)
+    }
+
+    /// Enumerates polynomial roots over the complex numbers. Like
+    /// [`Session::solve_structured`], this expands symbolic list elements
+    /// individually and retains multiplicities when the solver proves them.
+    ///
+    /// # Errors
+    /// Returns an error for foreign terms or an unresolved solver call.
+    pub fn solve_complex_structured(
+        &self,
+        equation: Term<'_>,
+        variable: Term<'_>,
+    ) -> Result<crate::kernel::result::Solutions, OpError> {
+        self.solve_in_domain("solve_complex", equation, variable)
+    }
+
+    fn solve_in_domain(
+        &self,
+        operator: &str,
+        equation: Term<'_>,
+        variable: Term<'_>,
+    ) -> Result<crate::kernel::result::Solutions, OpError> {
         let name = variable.to_string();
         let value = self.call_value(
-            "solve",
+            operator,
             &[
                 Value::Term(self.handle(equation)),
                 Value::Term(self.handle(variable)),
@@ -483,6 +518,9 @@ impl Session {
             | Value::Term(handle) => {
                 let inner = self.inner.borrow();
                 let node = NodeId::from_raw(handle.node);
+                if inner.graph.ops().lookup(operator) == Some(inner.graph.op(node)) {
+                    return Err(OpError::NotReduced(operator.to_owned()));
+                }
                 if inner.graph.op(node) == core::LIST {
                     let children = inner.graph.children(node).to_vec();
                     let (units, definitions): (super::SessionUnits, &[UnitValue]) =
@@ -1495,6 +1533,12 @@ fn value_of_node(
     if let Some(symbol) = graph.as_symbol(node) {
         return Value::Symbol(graph.interner().symbol_name(symbol).to_owned());
     }
+    if graph.op(node) == core::ABSENT {
+        return Value::Variant(crate::kernel::value::VariantValue {
+            tag: "None".to_owned(),
+            payload: Vec::new(),
+        });
+    }
     // A quantity: value plus a unit the session's registry knows.
     if let Some(quantity) = quantity_of(graph, node, session, units, definitions) {
         return Value::Quantity(quantity);
@@ -1810,6 +1854,9 @@ fn term_of_value(
         | Value::Sparse(sparse) => {
             let tensor = sparse.to_tensor();
             term_of_tensor(graph, &tensor, session, None, definitions)
+        },
+        | Value::Variant(v) if v.tag == "None" && v.payload.is_empty() => {
+            Ok(graph.node(core::ABSENT, &[]))
         },
         | Value::Record(_) | Value::Variant(_) => {
             Err(OpError::Unsupported {
@@ -2127,8 +2174,9 @@ impl Term<'_> {
         }
     }
 
-    /// Replaces every free occurrence of the pairs in `map` simultaneously in
-    /// one DAG-memoized pass.
+    /// Simultaneously replace free keys, avoiding capture. A matching
+    /// outer key takes precedence over its descendants. Images are inserted
+    /// verbatim and the last image of a repeated key wins.
     #[must_use]
     pub fn substitute_many(
         self,

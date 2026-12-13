@@ -36,6 +36,8 @@ mod dae;
 mod dde;
 #[path = "ode_extended.rs"]
 mod extended;
+#[path = "ode_extrapolation.rs"]
+mod extrapolation;
 #[path = "ode_geometric.rs"]
 mod geometric;
 #[path = "ode_hamiltonian.rs"]
@@ -88,6 +90,13 @@ fn options(
     v: &Input,
     frame: &OdeFrame,
 ) -> Result<a::OdeOptions, OpError> {
+    checked_options(v, frame, true)
+}
+fn checked_options(
+    v: &Input,
+    frame: &OdeFrame,
+    retain_steps: bool,
+) -> Result<a::OdeOptions, OpError> {
     let f = |name| {
         let value = api::field(&v.0, name)?;
         api::normalized(value)?;
@@ -110,9 +119,10 @@ fn options(
         || hmax <= 0.0
         || hmin > hmax
         || max_steps == 0
-        || max_steps
-            .checked_mul(frame.state_scales.len())
-            .is_none_or(|n| n > 47900)
+        || (retain_steps
+            && max_steps
+                .checked_mul(frame.state_scales.len())
+                .is_none_or(|n| n > 47900))
     {
         return Err(api::error(
             "ODE tolerances must be positive in the normalized state metric; physical step bounds and retained sample budget must be valid",
@@ -534,23 +544,23 @@ object_binding!(sdirk_fixed_events,"num_analysis_ode_sdirk_fixed_events","crate:
 
 object_binding!(radau_legacy,"num_analysis_ode_radau","crate::kernels::ode_stiff::radau","Actual legacy native variable-stage Radau entry, including its true collocation dense output and event handling. Physical frames and explicit bounds match the modern Radau adapter.",false,(rhs:Handle<OdeTape>,initial:Input,start:Input,end:Input,config:Input,controls:Vec<usize>,events:Many<Input>,maxeval:usize)->NewObject<Solution>,|ctx,rhs,initial,start,end,config,controls,events,maxeval|run(ctx,rhs,initial,start,end,config,controls,events,maxeval,18));
 object_binding!(rosenbrock_events,"num_analysis_ode_rosenbrock23_events","crate::kernels::ode_adaptive::rosenbrock23_events","Actual native Rosenbrock2/3 with native event localization and dense output in independently scaled physical state coordinates.",false,(rhs:Handle<OdeTape>,initial:Input,start:Input,end:Input,config:Input,controls:Vec<usize>,events:Many<Input>,maxeval:usize)->NewObject<Solution>,|ctx,rhs,initial,start,end,config,controls,events,maxeval|run(ctx,rhs,initial,start,end,config,controls,events,maxeval,19));
-object_binding!(view,"num_analysis_ode_view","crate::kernels::ode_adaptive::OdeSolution::view","Actual native named solution view; native component naming/padding is preserved while samples and events retain physical dimensions.",false,(solution:Handle<Solution>,components:Vec<String>)->Dynamic,|ctx,solution,components|solution.with(ctx,|s|{if components.len()>128||components.iter().any(|s|s.len()>128){return Err(api::error("component name budget exceeded"));}let SolutionData::Dense(x)=&s.data else{return Err(api::error("OdeSolution.view requires a native adaptive dense solution"));};let names=components.iter().map(String::as_str).collect::<Vec<_>>();let view=x.view(&names);let states=Value::Tensor(crate::kernel::value::TensorValue{shape:vec![view.y.len()],elem:api::dynamic_type(),data:view.y.iter().map(|y|s.frame.restore(y)).collect::<Result<_,_>>()?});Ok(Dynamic(api::record(vec![("times",restored_times(s,&view.t)?),("states",states),("components",Output::encode(view.flatten_order)?),("events",restored_hits(s,x.events.iter().map(|h|(h.index,h.t,h.y.as_slice())))?),("nfev",Output::encode(view.nfev)?),("rejected",Output::encode(view.rejected)?)])))}));
+object_binding!(view,"num_analysis_ode_view","crate::kernels::ode_adaptive::OdeSolution::view","Actual native named solution view; native component naming/padding is preserved while samples and events retain physical dimensions.",false,(solution:Handle<Solution>,components:Vec<String>)->Dynamic,|ctx,solution,components|solution.with(ctx,|s|{if components.len()>128||components.iter().any(|s|s.len()>128){return Err(api::error("component name budget exceeded"));}let SolutionData::Dense(x)=&s.data else{return Err(api::error("OdeSolution.view requires a native adaptive dense solution"));};let names=components.iter().map(String::as_str).collect::<Vec<_>>();let view=x.view(&names);let states=Value::Tensor(crate::kernel::value::TensorValue{shape:vec![view.y.len()],elem:api::dynamic_type(),data:view.y.iter().map(|y|s.frame.restore(y)).collect::<Result<_,_>>()?});Ok(Dynamic(api::record(vec![("times",restored_times(&s.frame,&view.t)?),("states",states),("components",Output::encode(view.flatten_order)?),("events",restored_hits(s,x.events.iter().map(|h|(h.index,h.t,h.y.as_slice())))?),("nfev",Output::encode(view.nfev)?),("rejected",Output::encode(view.rejected)?)])))}));
 object_binding!(last,"num_analysis_ode_last","crate::kernels::ode::Trajectory::last","Actual native trajectory last; only valid on a native discrete trajectory.",false,(solution:Handle<Solution>)->Dynamic,|ctx,solution|solution.with(ctx,|s|match &s.data{SolutionData::Trajectory(t)|SolutionData::FixedEvents(t,_)=>Ok(Dynamic(s.frame.restore(t.last())?)),_=>Err(api::error("Trajectory.last requires a discrete native trajectory"))}));
 object_binding!(eval,"num_analysis_ode_eval","crate::kernels::ode_adaptive::OdeSolution::eval","Actual native dense output; no invented interpolant for a discrete trajectory. Outside the solved interval returns None.",false,(solution:Handle<Solution>,time:Input)->Maybe<Dynamic>,|ctx,solution,time|solution.with(ctx,|s|{let time=s.frame.time(&time)?;let value=match &s.data{SolutionData::Dense(x)=>x.eval(time),SolutionData::Sdirk(x)=>x.eval(time),SolutionData::Geometric(x)=>crate::kernels::ode_geom::evaluate_history(&x.t,&x.y,&x.rates,time).ok(),SolutionData::Trajectory(_)|SolutionData::FixedEvents(_,_)=>return Err(api::error("discrete trajectories have no native dense output"))};Ok(Maybe(value.map(|v|s.frame.restore(&v).map(Dynamic)).transpose()?))}));
 object_binding!(sdirk_eval,"num_analysis_sdirk_eval","crate::kernels::ode_sdirk::SdirkSolution::eval","Actual native SDIRK Hermite dense output in physical state coordinates.",false,(solution:Handle<Solution>,time:Input)->Maybe<Dynamic>,|ctx,solution,time|solution.with(ctx,|s|{let time=s.frame.time(&time)?;let SolutionData::Sdirk(x)=&s.data else{return Err(api::error("SdirkSolution.eval requires native SDIRK solution"));};Ok(Maybe(x.eval(time).map(|v|s.frame.restore(&v).map(Dynamic)).transpose()?))}));
 fn restored_times(
-    s: &Solution,
+    frame: &OdeFrame,
     t: &[f64],
 ) -> Result<Value, OpError> {
     Ok(Value::Tensor(crate::kernel::value::TensorValue {
         shape: vec![t.len()],
         elem: crate::kernel::signature::TypeExpr::Dim(
             Box::new(crate::kernel::signature::TypeExpr::Float),
-            s.frame.time_dimension.clone(),
+            frame.time_dimension.clone(),
         ),
         data: t
             .iter()
-            .map(|v| api::scale_product(*v, &[s.frame.time_scale], &[]).map(Value::Float))
+            .map(|v| api::scale_product(*v, &[frame.time_scale], &[]).map(Value::Float))
             .collect::<Result<_, _>>()?,
     }))
 }
@@ -579,9 +589,10 @@ fn restored_hits<'a>(
         data,
     }))
 }
-object_binding!(data,"num_analysis_ode_data","","Physical accepted samples and native event/order statistics. Fixed endpoint-only solvers return only their actual initial/final states.",false,(solution:Handle<Solution>)->Dynamic,|ctx,solution|solution.with(ctx,|s|{let(t,y)=s.nodes();let mut fields=vec![("times",restored_times(s,t)?),("states",Value::Tensor(crate::kernel::value::TensorValue{shape:vec![y.len()],elem:api::dynamic_type(),data:y.iter().map(|row|s.frame.restore(row)).collect::<Result<Vec<_>,_>>()?})),("evaluations",Output::encode(s.evaluations)?)];match &s.data{SolutionData::Dense(x)=>{fields.push(("orders",Output::encode(x.orders.clone())?));fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("events",restored_hits(s,x.events.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::FixedEvents(_,hits)=>{fields.push(("events",restored_hits(s,hits.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::Geometric(x)=>{fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("events",restored_hits(s,x.hits.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::Sdirk(x)=>{fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("newton_iterations",Output::encode(x.newton_iterations)?));fields.push(("jacobian_evaluations",Output::encode(x.njev)?));},SolutionData::Trajectory(_)=>{}}Ok(Dynamic(api::record(fields)))}));
+object_binding!(data,"num_analysis_ode_data","","Physical accepted samples and native event/order statistics. Fixed endpoint-only solvers return only their actual initial/final states.",false,(solution:Handle<Solution>)->Dynamic,|ctx,solution|solution.with(ctx,|s|{let(t,y)=s.nodes();let mut fields=vec![("times",restored_times(&s.frame,t)?),("states",Value::Tensor(crate::kernel::value::TensorValue{shape:vec![y.len()],elem:api::dynamic_type(),data:y.iter().map(|row|s.frame.restore(row)).collect::<Result<Vec<_>,_>>()?})),("evaluations",Output::encode(s.evaluations)?)];match &s.data{SolutionData::Dense(x)=>{fields.push(("orders",Output::encode(x.orders.clone())?));fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("events",restored_hits(s,x.events.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::FixedEvents(_,hits)=>{fields.push(("events",restored_hits(s,hits.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::Geometric(x)=>{fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("events",restored_hits(s,x.hits.iter().map(|e|(e.index,e.t,e.y.as_slice())))?));},SolutionData::Sdirk(x)=>{fields.push(("rejected",Output::encode(x.rejected)?));fields.push(("newton_iterations",Output::encode(x.newton_iterations)?));fields.push(("jacobian_evaluations",Output::encode(x.njev)?));},SolutionData::Trajectory(_)=>{}}Ok(Dynamic(api::record(fields)))}));
 
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    extrapolation::install(i)?;
     geometric::install(i)?;
     extended::install(i)?;
     dae::install(i)?;

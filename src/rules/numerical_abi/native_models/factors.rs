@@ -566,7 +566,7 @@ impl EvalDyn for Adapter {
         runtime_dimensions::finish(&self.signature, &dims, value)
     }
 }
-fn method_doc(method: Method) -> &'static str {
+const fn method_doc(method: Method) -> &'static str {
     use Method as M;
     match method {
         | M::CsrFromTriplets => {
@@ -804,7 +804,11 @@ mod tests {
             .call_value("num_sparse_lu_model_build", &[csr], &ctx)
             .expect("num_sparse_lu_model_build should accept 5-field CSR");
         let dim = s
-            .call_value("num_sparse_lu_model_dim", &[factor.clone()], &ctx)
+            .call_value(
+                "num_sparse_lu_model_dim",
+                std::slice::from_ref(&factor),
+                &ctx,
+            )
             .expect("dim");
         assert_eq!(dim, Value::int(3));
         let sol = s

@@ -92,3 +92,34 @@ fn native_statistics_expose_tails_moments_and_checked_ownership() {
         Value::Float(f64::INFINITY)
     );
 }
+
+#[test]
+fn quantile_operators_share_type_seven_interpolation_for_short_samples() {
+    let session = Session::new();
+    let ctx = CallCtx::new();
+    for (sample, q1, q3) in [
+        (&[1.0, 2.0][..], 1.25, 1.75),
+        (&[3.0, 1.0, 2.0], 1.5, 2.5),
+        (&[0.0, 0.0, 0.0, 0.0, 10.0], 0.0, 0.0),
+        (
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+            3.25,
+            7.75,
+        ),
+    ] {
+        for name in ["num_iqr", "num_robust_iqr"] {
+            let value = session.call_value(name, &[vector(sample)], &ctx).unwrap();
+            assert_eq!(value.as_f64(), Some(q3 - q1), "{name}: {sample:?}");
+        }
+        for (p, expected) in [(25.0, q1), (75.0, q3)] {
+            let value = session
+                .call_value(
+                    "num_stats_percentile",
+                    &[vector(sample), Value::Float(p)],
+                    &ctx,
+                )
+                .unwrap();
+            assert_eq!(value.as_f64(), Some(expected), "p={p}: {sample:?}");
+        }
+    }
+}

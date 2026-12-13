@@ -208,9 +208,9 @@ impl State {
 
     fn possible_float(
         &self,
-        value: Value,
+        register: Reg,
     ) -> FloatClasses {
-        match value {
+        match self.registers[register.0 as usize] {
             | Value::Float(Float::Literal(literal)) => FloatClasses::literal(literal),
             | Value::Float(Float::Tracked(id)) => self.classes[id],
             | Value::Float(Float::Magnitude(id)) => {
@@ -280,6 +280,10 @@ impl State {
     }
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "Replay must match the LIR IEEE equality and inequality instructions exactly, including NaNs and signed zeros."
+)]
 fn comparison_test(
     comparison: Cmp,
     a: Value,
@@ -477,7 +481,7 @@ impl<'a> Search<'a> {
                 if let Some(claims) = self.requirements.get(dst) {
                     for claim in claims {
                         if !state
-                            .possible_float(state.get(claim.argument))
+                            .possible_float(claim.argument)
                             .confined_to(claim.allowed)
                         {
                             return None;
@@ -502,10 +506,7 @@ impl<'a> Search<'a> {
                         let [result] = values.as_slice() else {
                             return None;
                         };
-                        if !state
-                            .possible_float(state.get(*result))
-                            .confined_to(allowed)
-                        {
+                        if !state.possible_float(*result).confined_to(allowed) {
                             return None;
                         }
                     }
@@ -571,7 +572,7 @@ fn cycle_cuts(function: &Function) -> Option<BTreeSet<(BlockId, BlockId)>> {
             | Visit::Enter(parent, node) => {
                 let current = color.get_mut(node.0 as usize)?;
                 match *current {
-                    | Color::Done => continue,
+                    | Color::Done => {},
                     | Color::Active => {
                         cuts.insert((parent?, node));
                     },

@@ -27,6 +27,7 @@ use super::product;
 use super::scale;
 use crate::kernels::bsr;
 use crate::kernels::krylov;
+use crate::kernels::krylov_ext;
 use crate::kernels::numeric_common::NumericError;
 use crate::kernels::sparse_native;
 #[derive(Clone)]
@@ -233,6 +234,10 @@ static BINDINGS: &[&api::Binding] = &[
     &sparse_bicgstab_with::BINDING,
     &sparse_gmres_with::BINDING,
     &sparse_fgmres::BINDING,
+    &recycle_new::BINDING,
+    &recycle_directions::BINDING,
+    &recycle_clear::BINDING,
+    &sparse_fgcrot::BINDING,
     &sparse_bicgstab_l::BINDING,
     &sparse_idr_s::BINDING,
     &sparse_idr_s_with::BINDING,
@@ -533,3 +538,98 @@ object_binding!(sparse_idr_s,"num_linear_idr_s","crate::kernels::krylov_ext::idr
 object_binding!(sparse_idr_s_with,"num_linear_idr_s_with","crate::kernels::krylov_ext::idr_s_with","Native sparse solver with explicit matrix/RHS reference domains. Solutions retain RHS/matrix units; initial vectors use that normalized solution reference. Native method/preconditioner choices, residuals and convergence reports are preserved; shape and work budgets are checked.",true,(a:Handle<Csr>,rhs:Handle<Array>,initial:Option<Vec<f64>>,tolerance:f64,max_iterations:usize,space:usize,seed:u64)->Dynamic,|ctx,a,rhs,initial,tolerance,max_iterations,space,seed|{let _=ctx;let d=product(dim(ctx,&rhs.value)?,inverse(dim(ctx,&a.value)?)?)?;a.with(ctx,|a|rhs.with(ctx,|b|{iterative_budget(&a.data,tolerance,max_iterations)?;if space==0||space>64||initial.as_ref().is_some_and(|v|v.len()!=a.data.rows){return Err(err("Krylov space/initial shape budget invalid"));}let input=vector(b,a.data.rows)?;let apply=|x:&[f64],y:&mut[f64]|a.data.matvec(x,y);let pre=krylov::identity_precond;let options=crate::kernels::krylov_ext::IdrOptions{s:space,tol:tolerance,max_iter:max_iterations,seed};let out=crate::kernels::krylov_ext::idr_s_with(apply,pre,input,initial.as_deref(),&options);iter_output(out,scale(b.scale,1.0/a.scale)?,d)}))});
 
 object_binding!(sparse_ilut_stats,"num_linear_ilut_stats","crate::kernels::krylov::Ilut::stats","Actual retained ILUT storage/drop diagnostics, with dimensionless counts.",true,(a:Handle<Factor<krylov::Ilut>>)->Dynamic,|ctx,a|a.with(ctx,|a|{let s=a.data.stats();Ok(Dynamic(api::record(vec![("lower_entries",s.lower_entries.encode()?),("upper_entries",s.upper_entries.encode()?),("dropped_entries",s.dropped_entries.encode()?)])))}));
+
+impl NativeType for krylov_ext::RecycleSpace {
+    const KIND: &'static str = "rssn/native/gcrot-space/v1";
+    const MAX_BYTES: usize = 64 * 512 * 8 + 4096;
+
+    fn validate(&self) -> Result<(), OpError> {
+        let columns = self.directions();
+        if columns.len() > 64
+            || columns
+                .iter()
+                .any(|v| v.is_empty() || v.len() > 512 || !v.iter().all(|x| x.is_finite()))
+        {
+            return Err(err("invalid GCROT direction or storage budget exceeded"));
+        }
+        Ok(())
+    }
+}
+
+object_binding!(
+    recycle_new,
+    "num_linear_recycle_space",
+    "crate::kernels::krylov_ext::RecycleSpace::from_directions",
+    "Create a session-local GCROT checkpoint. Each row is a normalized solution direction. Supply zero rows for a fresh space. Up to 64 directions of length 1 through 512 are supported.",
+    true,
+    (directions:Vec<Vec<f64>>)->NewObject<krylov_ext::RecycleSpace>,
+    |_,directions| Ok(NewObject::normalized(krylov_ext::RecycleSpace::from_directions(directions)))
+);
+object_binding!(
+    recycle_directions,
+    "num_linear_recycle_directions",
+    "crate::kernels::krylov_ext::RecycleSpace::directions",
+    "Export the normalized solution directions of a GCROT checkpoint as matrix rows. An empty checkpoint returns a zero-by-zero matrix.",
+    true,
+    (space:Handle<krylov_ext::RecycleSpace>)->Vec<Vec<f64>>,
+    |ctx,space|space.with(ctx,|s|Ok(s.directions().to_vec()))
+);
+object_binding!(
+    recycle_clear,
+    "num_linear_recycle_clear",
+    "crate::kernels::krylov_ext::RecycleSpace::clear",
+    "Discard stored GCROT directions before a change of problem dimension. Returns the number of discarded directions.",
+    true,
+    (space:Handle<krylov_ext::RecycleSpace>)->usize,
+    |ctx,space|space.with_mut(ctx,|s| {
+        let removed=s.directions().len();
+        s.clear();
+        Ok(removed)
+    })
+);
+object_binding!(
+    sparse_fgcrot,
+    "num_linear_fgcrot",
+    "crate::kernels::krylov_ext::fgcrot",
+    "Restarted flexible GCROT for a square CSR matrix and vector with identity preconditioning. Supports zero new iterations for recycle-only projection. On success updates the checkpoint and returns a solve record (normalized solution, RHS/matrix reference, iterations, residual, converged), stop reason and work counters.",
+    true,
+    (a:Handle<Csr>,rhs:Handle<Array>,space:Handle<krylov_ext::RecycleSpace>,initial:Option<Vec<f64>>,tolerance:f64,max_iterations:usize,restart:usize,recycle:usize,preserve_correction:bool)->Dynamic,
+    |ctx,a,rhs,space,initial,tolerance,max_iterations,restart,recycle,preserve_correction|{
+        let d=product(dim(ctx,&rhs.value)?,inverse(dim(ctx,&a.value)?)?)?;
+        a.with(ctx,|a|rhs.with(ctx,|b|{
+            square(&a.data)?;
+            let n=a.data.rows;
+            if restart==0 || restart>64 || recycle>64 || max_iterations>4096 {
+                return Err(err("GCROT restart, recycle or iteration budget exceeded"));
+            }
+            let work=a.data.values.len().saturating_add(n*(restart+recycle));
+            if work.saturating_mul(max_iterations+recycle+1)>WORK {
+                return Err(err("GCROT work budget exceeded"));
+            }
+            let input=vector(b,n)?;
+            let reference=scale(b.scale,1.0/a.scale)?;
+            let options=krylov_ext::GcrotOptions {restart,recycle,preserve_correction,tol:tolerance,max_iter:max_iterations};
+            space.with_mut(ctx,|stored|{
+                if stored.directions().iter().any(|column|column.len()!=n) {
+                    return Err(err("clear the GCROT space before changing dimension"));
+                }
+                let mut next=stored.clone();
+                let report=krylov_ext::fgcrot(
+                    |x,y|a.data.matvec(x,y),krylov::identity_precond,input,initial.as_deref(),&options,&mut next
+                ).map_err(err)?;
+                next.validate()?;
+                let output=api::record(vec![
+                    ("solve",iter_output(report.solution,reference,d)?.0),
+                    ("stop",Value::String(format!("{:?}",report.stop))),
+                    ("matvecs",report.matvecs.encode()?),
+                    ("cycles",report.cycles.encode()?),
+                    ("loaded",report.loaded.encode()?),
+                    ("rejected",report.rejected.encode()?),
+                    ("resets",report.resets.encode()?),
+                ]);
+                *stored=next;
+                Ok(Dynamic(output))
+            })
+        }))
+    }
+);

@@ -246,3 +246,134 @@ binding!(
     (coefficients: Vec<num_complex::Complex64>, tolerance: f64) -> Result<super::VerifiedPolynomialRootSet, OpError>,
     |coefficients: Vec<num_complex::Complex64>, tolerance: f64| super::verified_polynomial_root_set(&coefficients, tolerance)
 );
+
+struct PolynomialCount {
+    disk: [f64; 3],
+    evidence: [usize; 3],
+}
+record!(PolynomialCount {
+    disk: [f64; 3],
+    evidence: [usize; 3]
+});
+impl From<polynomial_roots::RootCountCertificate> for PolynomialCount {
+    fn from(c: polynomial_roots::RootCountCertificate) -> Self {
+        let center = c.disk.center();
+        Self {
+            disk: [center.re, center.im, c.disk.radius()],
+            evidence: [c.count, c.center_multiplicity, usize::from(c.graeffe_steps)],
+        }
+    }
+}
+struct PolynomialClusters {
+    disks: Vec<[f64; 3]>,
+    evidence: Vec<[usize; 3]>,
+    unresolved: usize,
+}
+record!(PolynomialClusters{disks:Vec<[f64;3]>,evidence:Vec<[usize;3]>,unresolved:usize});
+fn polynomial_disk(
+    [re, im, radius]: [f64; 3]
+) -> Result<crate::kernels::complex_ball::ComplexBall, OpError> {
+    crate::kernels::complex_ball::ComplexBall::new(PolynomialComplex::new(re, im), radius)
+        .ok_or_else(|| OpError::Domain("invalid polynomial disk".into()))
+}
+fn polynomial_count_claim(
+    disk: [f64; 3],
+    [count, center_multiplicity, steps]: [usize; 3],
+) -> Result<polynomial_roots::RootCountCertificate, OpError> {
+    Ok(polynomial_roots::RootCountCertificate {
+        disk: polynomial_disk(disk)?,
+        count,
+        center_multiplicity,
+        graeffe_steps: u8::try_from(steps)
+            .map_err(|_| OpError::Domain("Graeffe step count must fit u8".into()))?,
+    })
+}
+binding!(
+    polynomial_count_verified,
+    "num_complex_polynomial_count_verified",
+    "numerical_vector",
+    "Counts roots with multiplicity in a dimensionless disk [real, imaginary, radius] using ascending coefficients. None means inconclusive. Evidence is [count, center multiplicity, Graeffe steps].",
+    "crate::kernels::complex_roots::count_roots_verified",
+    DimensionPolicy::Dimensionless,
+    (coefficients:Vec<num_complex::Complex64>,disk:[f64;3],steps:u8)->Result<Option<super::PolynomialCount>,OpError>,
+    |coefficients: Vec<num_complex::Complex64>, disk, steps| {
+        crate::kernels::complex_roots::count_roots_verified(
+            &coefficients,
+            super::polynomial_disk(disk)?,
+            steps,
+        )
+        .map(|c| c.map(Into::into))
+        .map_err(OpError::Domain)
+    }
+);
+binding!(
+    polynomial_verify_count,
+    "num_complex_polynomial_verify_count",
+    "numerical_vector",
+    "Replays a dimensionless polynomial root count on [real, imaginary, radius] using evidence [count, center multiplicity, Graeffe steps].",
+    "crate::kernels::complex_roots::RootCountCertificate::verify",
+    DimensionPolicy::Dimensionless,
+    (coefficients:Vec<num_complex::Complex64>,disk:[f64;3],evidence:[usize;3])->Result<bool,OpError>,
+    |coefficients: Vec<num_complex::Complex64>, disk, evidence| {
+        super::polynomial_count_claim(disk, evidence)?
+            .verify(&coefficients)
+            .map_err(OpError::Domain)
+    }
+);
+binding!(
+    polynomial_isolate_clusters_verified,
+    "num_complex_polynomial_isolate_clusters_verified",
+    "numerical_vector",
+    "Returns certified disjoint dimensionless disks [real, imaginary, radius], evidence rows [count, center multiplicity, Graeffe steps] and unresolved multiplicity for an ascending polynomial of degree at most 256.",
+    "crate::kernels::complex_roots::isolate_root_clusters_verified",
+    DimensionPolicy::Dimensionless,
+    (coefficients:Vec<num_complex::Complex64>,iterations:usize,tolerance:f64)->Result<super::PolynomialClusters,OpError>,
+    |coefficients: Vec<num_complex::Complex64>, iterations: usize, tolerance| {
+        let degree = coefficients.len().saturating_sub(1).max(1);
+        if degree.saturating_pow(2).saturating_mul(iterations) > 4_194_304 {
+            return Err(OpError::BudgetExceeded);
+        }
+        let report = crate::kernels::complex_roots::isolate_root_clusters_verified(
+            &coefficients,
+            iterations,
+            tolerance,
+        )
+        .map_err(OpError::Domain)?;
+        let (disks, evidence) = report
+            .clusters
+            .into_iter()
+            .map(super::PolynomialCount::from)
+            .map(|c| (c.disk, c.evidence))
+            .unzip();
+        Ok(super::PolynomialClusters {
+            disks,
+            evidence,
+            unresolved: report.unresolved,
+        })
+    }
+);
+binding!(
+    polynomial_verify_clusters,
+    "num_complex_polynomial_verify_clusters",
+    "numerical_vector",
+    "Replays disk counts, pairwise separation and unresolved multiplicity from the dimensionless cluster report. A valid partial cover can have unresolved roots.",
+    "crate::kernels::complex_roots::RootClusterIsolation::verify",
+    DimensionPolicy::Dimensionless,
+    (coefficients:Vec<num_complex::Complex64>,disks:Vec<[f64;3]>,evidence:Vec<[usize;3]>,unresolved:usize)->Result<bool,OpError>,
+    |coefficients: Vec<num_complex::Complex64>,
+                disks: Vec<[f64; 3]>,
+                evidence: Vec<[usize; 3]>,
+                unresolved| {
+        if disks.len() != evidence.len() || disks.len() > 256 {
+            return Ok(false);
+        }
+        let clusters = disks
+            .into_iter()
+            .zip(evidence)
+            .map(|(disk, claim)| super::polynomial_count_claim(disk, claim))
+            .collect::<Result<_, _>>()?;
+        crate::kernels::complex_roots::RootClusterIsolation { clusters, unresolved }
+            .verify(&coefficients)
+            .map_err(OpError::Domain)
+    }
+);

@@ -1726,3 +1726,84 @@ fn native_jump_batch_preserves_stream_order_and_rolls_back_on_error() {
         call(next, &[scalar_stream]).unwrap()
     );
 }
+
+#[test]
+fn adaptive_quadrature_preserves_sides_volume_and_callback_budgets() {
+    let session = rssn::Session::new();
+    let mut ctx = CallCtx::new();
+    let x = TypeExpr::Float;
+    let coords = TypeExpr::Tensor {
+        rank: rssn::kernel::signature::NatExpr::Lit(1),
+        shape: None,
+        elem: Box::new(x.clone()),
+    };
+    for (name, parameters, inputs, expected) in [
+        (
+            "integrate_hp",
+            vec![0., 1., 1e-10, 1e-10],
+            vec![x.clone()],
+            2.,
+        ),
+        (
+            "integrate_hp_breakpoints",
+            vec![0., 1., 1e-10, 1e-10, 0.25],
+            vec![x.clone(), TypeExpr::Int],
+            4.5,
+        ),
+        (
+            "cubature_smolyak",
+            vec![1e-10, 1e-10, 0., 0., 1., 1.],
+            vec![coords],
+            1.5,
+        ),
+    ] {
+        let op = format!("num_analysis_quadrature_{name}_scaled");
+        let callback = ctx
+            .add_callback(Arc::new(NativeCallback::new(
+                |args: &[Value]| {
+                    let v = match args {
+                        | [point @ Value::Tensor(_)] => values(point).iter().product(),
+                        | [v] => coherent(v).powi(2),
+                        | [v, side] => {
+                            let t = coherent(v);
+                            if t > 0.25 || (t == 0.25 && side == &Value::int(1)) {
+                                1.
+                            } else {
+                                0.
+                            }
+                        },
+                        | _ => panic!("unexpected callback arguments"),
+                    };
+                    Ok(Value::Float(v))
+                },
+                Signature::new(inputs, TypeExpr::Float),
+            )))
+            .unwrap();
+        let args = |budget| {
+            [
+                tensor(&parameters, DimExpr::Dimless),
+                integers(&[4096]),
+                scalar(2., DimExpr::base("Time")),
+                scalar(3., DimExpr::base("Length")),
+                Value::int(budget),
+            ]
+        };
+        let result = session
+            .call_ho(&op, &args(4096), &[callback], &ctx)
+            .unwrap();
+        let Value::Record(report) = result else {
+            panic!("expected report")
+        };
+        assert!(
+            (coherent(report.get("value").unwrap()) - expected).abs() < 1e-10,
+            "{op}: {report:?}"
+        );
+        assert!(
+            matches!(report.get("converged"), Some(Value::Variant(v)) if v.payload == [Value::Bool(true)])
+        );
+        assert!(matches!(
+            session.call_ho(&op, &args(1), &[callback], &ctx),
+            Err(OpError::BudgetExceeded)
+        ));
+    }
+}
