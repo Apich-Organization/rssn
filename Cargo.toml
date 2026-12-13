@@ -60,14 +60,14 @@ crate-type = ["rlib"]
 name = "signature-audit"
 path = "src/bin/signature_audit.rs"
 doc = false
-test = false
+test = true
 
 # Turns sort traces into `signatures.witnessed.json` (`rssn::kernel::sort`).
 [[bin]]
 name = "signature-mine"
 path = "src/bin/signature_mine.rs"
 doc = false
-test = false
+test = true
 
 [profile.dev]
 lto = false

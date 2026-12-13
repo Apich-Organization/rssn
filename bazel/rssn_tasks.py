@@ -188,6 +188,7 @@ SDK_PACKAGE_FILES = (
     "bindings/julia/README*.md",
     "bindings/julia/src/*.jl",
     "bindings/julia/test/*.jl",
+    "bindings/julia/test/cases.tsv",
     "bindings/python/pyproject.toml",
     "bindings/python/README*.md",
     "bindings/python/setup.py",
@@ -386,6 +387,7 @@ stopifnot(normalizePath(rssn_library(), mustWork = TRUE) ==
 
 
 def package_ffi(build, args, *, artifacts=None, headers=None, from_binaries=False):
+    build.python("bindings/tests/make_cases.py", "--check")
     parser = argparse.ArgumentParser(description="Package the Bazel-built RSSN C distribution")
     parser.add_argument("--dist-name")
     parser.add_argument("--dist-dir", type=Path, default=build.workspace / "dist")
@@ -1027,7 +1029,9 @@ def bindings(build, check_only, library=None):
         library = directory / shared
     if not library.is_file():
         raise ValueError(f"RSSN shared library does not exist at {library}")
+    build.python("bindings/tests/make_cases.py", "--check")
     if check_only:
+        build.python("bindings/tests/test_conformance_table.py", env={"RSSN_LIB": str(library)})
         build.python("bindings/tools/extract_api.py", "--library", library)
         build.python("bindings/tools/generate.py", "--check")
         return
@@ -1061,15 +1065,27 @@ def refresh_bindings(build, args, *, from_manifest=False):
         manifest_file = (caller / options.manifest).resolve()
     else:
         (manifest_file,) = build.extra
-    # Binding generator chooses these output paths itself. Keep the transient
-    # API description in the build mirror, and publish the generated veneers.
     patterns = [
         "rssn/bindings/python/**/*.py", "rssn/bindings/julia/**/*.jl",
         "rssn/bindings/r/**/*.R", "rssn/bindings/r/NAMESPACE", "rssn/bindings/r/**/*.Rd",
         "rssn/bindings/cpp/**/*.hpp",
     ]
+    extract = ["bindings/tools/extract_api.py", "--manifest", manifest_file]
+    if not options.check:
+        # The local JSON snapshots are ignored and excluded from Bazel inputs.
+        # Seed the mirror so refresh() detects concurrent changes and never
+        # compares a new manifest with an unrelated previous build's snapshot.
+        for name in ("manifest.json", "rssn_api.json"):
+            relative = Path("bindings/api") / name
+            current = build.checkout("rssn") / relative
+            snapshot = build.root / relative
+            snapshot.unlink(missing_ok=True)
+            if current.is_file():
+                shutil.copyfile(current, snapshot)
+            patterns.append(f"rssn/{relative.as_posix()}")
+        extract.extend(["--write-manifest", "bindings/api/manifest.json"])
     with build.refresh(patterns):
-        build.python("bindings/tools/extract_api.py", "--manifest", manifest_file)
+        build.python(*extract)
         build.python("bindings/tools/generate.py", *(["--check"] if options.check else []))
 
 
@@ -1181,6 +1197,11 @@ def dispatch(build, workflow, args):
             raise ValueError(f"simulation tests did not execute on a wgpu adapter: {', '.join(missing)}")
     elif workflow == "generated-sources-check":
         generate_contracts(build, "check")
+    elif workflow == "attributions-check":
+        build.python("scripts/check_attributions.py")
+    elif workflow == "refresh-attributions":
+        with build.refresh(["rssn/ATTRIBUTIONS.md"]):
+            build.python("scripts/check_attributions.py", "--write")
     elif workflow == "contracts":
         verify_sdk_versions(build.root)
         build.assert_native()
