@@ -1,9 +1,19 @@
-//! Tensor-train compression by successive thin SVDs (TT-SVD).
+//! Tensor-train compression by successive thin SVDs (TT-SVD) or adaptive
+//! cross interpolation of a black-box tensor ([`tt_cross`]).
 //!
 //! Storage is `sum_k r[k] n[k] r[k+1]`. Reconstruction is optional: entries,
 //! inner products and norms can be evaluated directly on the compressed cores.
-//! The discarded singular-value norms give an a posteriori Frobenius error
+//! For [`tt_svd`], discarded singular-value norms give an a posteriori Frobenius error
 //! estimate; floating-point SVD roundoff is additional to this estimate.
+
+mod cross;
+
+pub use cross::CrossError;
+pub use cross::CrossOptions;
+pub use cross::CrossReport;
+pub use cross::CrossStop;
+pub use cross::tt_cross;
+pub use cross::tt_cross_with_anchors;
 
 use super::dense::Mat;
 use super::dense::svd;
@@ -430,6 +440,58 @@ impl TensorTrain {
             return Err(TrainError::Overflow);
         }
         Ok(value)
+    }
+
+    /// Sum over all multi-indices with separable weights, e.g. a product quadrature.
+    ///
+    /// The result is `sum_i self[i] * product_k weights[k][i[k]]`. Each core
+    /// is visited once, even when the size of the full grid overflows `usize`.
+    /// Physical and bond contractions use separately rounded dot products.
+    ///
+    /// # Errors
+    /// Returns an error for inconsistent or non-finite weights, or when
+    /// intermediate contractions exceed the finite floating-point range.
+    #[allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "validated weights and core extents bound all row and bond offsets"
+    )]
+    pub fn contract_product(
+        &self,
+        weights: &[&[f64]],
+    ) -> Result<f64, TrainError> {
+        if weights.len() != self.cores.len()
+            || weights.iter().zip(&self.shape).any(|(w, &n)| w.len() != n)
+        {
+            return Err(TrainError::InvalidInput);
+        }
+        if weights.iter().any(|w| w.iter().any(|x| !x.is_finite())) {
+            return Err(TrainError::NonFinite);
+        }
+        let mut state = vec![1.0];
+        let mut next = Vec::new();
+        let mut column = Vec::new();
+        for (core, &weight) in self.cores.iter().zip(weights) {
+            next.clear();
+            column.resize(core.left, 0.0);
+            for right in 0..core.right {
+                for (left, slot) in column.iter_mut().enumerate() {
+                    *slot = dot_exact(weight.iter().enumerate().map(|(i, &w)| {
+                        (w, core.data[(left * core.mode + i) * core.right + right])
+                    }));
+                    if !slot.is_finite() {
+                        return Err(TrainError::Overflow);
+                    }
+                }
+                let value = dot_exact(state.iter().copied().zip(column.iter().copied()));
+                if !value.is_finite() {
+                    return Err(TrainError::Overflow);
+                }
+                next.push(value);
+            }
+            std::mem::swap(&mut state, &mut next);
+        }
+        Ok(state[0])
     }
 
     /// Reconstruct the dense, row-major tensor. Allocates prod(shape) elements.

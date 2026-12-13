@@ -17,6 +17,11 @@
 //! one sign on the interval. [`levin_adaptive`] compares successive rules
 //! and may fail to converge near a stationary point.
 //!
+//! For stationary points use [`levin_stationary`]. For coupled oscillators
+//! use [`levin_system`] or [`levin_bessel_j01`]. The [`system`] module derives
+//! the differential defect estimator and explains how [`levin_system_batch`]
+//! shares the adaptive mesh and factorizations between amplitudes.
+//!
 //! [`LevinPlan`] prepares endpoint weights for a fixed interval and phase.
 //! A new amplitude then takes one weighted pass over the nodes. Slowly
 //! varying phases use Gauss–Legendre quadrature on the same interval.
@@ -42,9 +47,17 @@ use crate::kernels::quadrature::gauss_legendre_rule;
 use num_complex::Complex64;
 
 mod delaminating;
+pub mod filon;
+pub mod system;
 
 pub use delaminating::Levin2dOptions;
 pub use delaminating::levin_2d;
+pub use system::LevinReport;
+pub use system::LevinSystemOptions;
+pub use system::levin_bessel_j01;
+pub use system::levin_stationary;
+pub use system::levin_system;
+pub use system::levin_system_batch;
 
 /// A complex integral with an error estimate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,8 +66,8 @@ pub struct Oscillatory {
     pub re: f64,
     /// Imaginary part.
     pub im: f64,
-    /// An estimate of the absolute error from refinement, or `NAN` when the
-    /// method has no refinement estimate.
+    /// Absolute error estimated from refinement or differential defects,
+    /// or `NAN` when the method has no estimate.
     pub error: f64,
 }
 

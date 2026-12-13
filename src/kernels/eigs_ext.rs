@@ -90,7 +90,17 @@ fn cdot(
 }
 
 fn cnrm(a: &[C]) -> f64 {
-    crate::kernels::simd::complex_norm2_sq(a).sqrt()
+    let square = crate::kernels::simd::complex_norm2_sq(a);
+    if square.is_normal() || square.is_nan() {
+        return square.sqrt();
+    }
+    let peak = a
+        .iter()
+        .fold(0.0_f64, |s, z| s.max(z.re.abs()).max(z.im.abs()));
+    if peak == 0.0 || !peak.is_finite() {
+        return peak;
+    }
+    peak * a.iter().map(|z| (*z / peak).norm_sqr()).sum::<f64>().sqrt()
 }
 
 fn random_vec(
@@ -102,21 +112,27 @@ fn random_vec(
 
 // ------------------------------------------------------- complex Schur form
 
+mod schur_qr;
+
 /// Complex Givens rotation `[[c, s], [-conj(s), c]]` (`c` real) mapping
 /// `(a, b)` to `(r, 0)`.
 fn givens(
     a: C,
     b: C,
 ) -> (f64, C) {
-    let (na, nb) = (a.norm(), b.norm());
-    if nb == 0.0 {
-        return (1.0, C::new(0.0, 0.0));
+    if b == C::default() {
+        return (1.0, C::default());
     }
-    let r = na.hypot(nb);
-    if na == 0.0 {
-        return (0.0, b.conj() / nb);
+    // Normalize by a component before either norm. This also handles a
+    // subnormal pair whose rounded hypot would give a non-unitary rotation.
+    let scale = a.re.abs().max(a.im.abs()).max(b.re.abs()).max(b.im.abs());
+    let (x, y) = (a / scale, b / scale);
+    let (nx, ny) = (x.norm(), y.norm());
+    if nx == 0.0 {
+        return (0.0, y.conj() / ny);
     }
-    (na / r, (a / na) * b.conj() / r)
+    let r = nx.hypot(ny);
+    (nx / r, schur_qr::phase(a) * (y.conj() / r))
 }
 
 /// `rows k, k+1 <- G rows`, columns `c0..ncols`.
@@ -152,138 +168,13 @@ fn rot_cols(
 
 /// Complex Schur decomposition `A = Q T Q^H` (`T` upper triangular, `Q`
 /// unitary) of a dense square matrix by Householder reduction to Hessenberg
-/// form and Wilkinson-shifted QR iterations with deflation.
+/// form and implicit Wilkinson-shifted QR with early deflation.
 ///
-/// Returns `None` if the iteration does not converge.
+/// Returns `None` on malformed or non-finite input, cancellation, failure
+/// to converge, or non-representable arithmetic.
 #[must_use]
 pub fn complex_schur(a: &[Vec<C>]) -> Option<Schur> {
-    let n = a.len();
-    let mut h: Vec<Vec<C>> = a.to_vec();
-    let mut q: Vec<Vec<C>> = (0..n)
-        .map(|i| {
-            (0..n)
-                .map(|j| {
-                    if i == j {
-                        C::new(1.0, 0.0)
-                    } else {
-                        C::new(0.0, 0.0)
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    // Householder reduction to Hessenberg form
-    let mut x: Vec<C> = Vec::with_capacity(n);
-    for k in 0..n.saturating_sub(2) {
-        x.clear();
-        for row in h.iter().skip(k + 1) {
-            x.push(row[k]);
-        }
-        let xn = cnrm(&x);
-        if xn == 0.0 {
-            continue;
-        }
-        let phase = if x[0].norm() == 0.0 {
-            C::new(1.0, 0.0)
-        } else {
-            x[0] / x[0].norm()
-        };
-        x[0] += phase * xn;
-        let vn = cnrm(&x);
-        if vn == 0.0 {
-            continue;
-        }
-        crate::kernels::simd::complex_scale_in_place(1.0 / vn, &mut x);
-        // H <- P H P with P = I - 2 v v^H acting on indices k+1..n
-        for j in 0..n {
-            let s: C = (0..x.len()).map(|i| x[i].conj() * h[k + 1 + i][j]).sum();
-            for i in 0..x.len() {
-                h[k + 1 + i][j] -= 2.0 * x[i] * s;
-            }
-        }
-        for row in &mut h {
-            let s: C = (0..x.len()).map(|i| row[k + 1 + i] * x[i]).sum();
-            for i in 0..x.len() {
-                row[k + 1 + i] -= 2.0 * s * x[i].conj();
-            }
-        }
-        for row in &mut q {
-            let s: C = (0..x.len()).map(|i| row[k + 1 + i] * x[i]).sum();
-            for i in 0..x.len() {
-                row[k + 1 + i] -= 2.0 * s * x[i].conj();
-            }
-        }
-        for i in k + 2..n {
-            h[i][k] = C::new(0.0, 0.0);
-        }
-    }
-    // shifted QR on the Hessenberg matrix
-    let eps = f64::EPSILON;
-    let mut hi = n.saturating_sub(1);
-    let mut iter = 0usize;
-    let mut total = 0usize;
-    let mut rots: Vec<(f64, C)> = Vec::with_capacity(n);
-    while hi > 0 {
-        total += 1;
-        if total > 100 * n.max(10) {
-            return None;
-        }
-        let mut l = hi;
-        while l > 0 {
-            let s = h[l - 1][l - 1].norm() + h[l][l].norm();
-            let s = if s == 0.0 { 1.0 } else { s };
-            if h[l][l - 1].norm() <= eps * s {
-                h[l][l - 1] = C::new(0.0, 0.0);
-                break;
-            }
-            l -= 1;
-        }
-        if l == hi {
-            hi -= 1;
-            iter = 0;
-            continue;
-        }
-        iter += 1;
-        // Wilkinson shift from the trailing 2x2 block
-        let (a11, a12, a21, a22) = (h[hi - 1][hi - 1], h[hi - 1][hi], h[hi][hi - 1], h[hi][hi]);
-        let mu = if iter.is_multiple_of(10) {
-            a22 + C::new(h[hi][hi - 1].norm(), 0.0)
-        } else {
-            let tr_half = (a11 + a22) * 0.5;
-            let det = a11 * a22 - a12 * a21;
-            let disc = (tr_half * tr_half - det).sqrt();
-            let (l1, l2) = (tr_half + disc, tr_half - disc);
-            if (l1 - a22).norm() < (l2 - a22).norm() {
-                l1
-            } else {
-                l2
-            }
-        };
-        for i in l..=hi {
-            h[i][i] -= mu;
-        }
-        rots.clear();
-        for k in l..hi {
-            let (c, s) = givens(h[k][k], h[k + 1][k]);
-            rot_rows(&mut h, k, c, s, k);
-            h[k + 1][k] = C::new(0.0, 0.0);
-            rots.push((c, s));
-        }
-        for (idx, &(c, s)) in rots.iter().enumerate() {
-            let k = l + idx;
-            rot_cols(&mut h, k, c, s, (k + 2).min(hi + 1));
-            rot_cols(&mut q, k, c, s, n);
-        }
-        for i in l..=hi {
-            h[i][i] += mu;
-        }
-    }
-    for (i, row) in h.iter_mut().enumerate() {
-        for e in row.iter_mut().take(i) {
-            *e = C::new(0.0, 0.0);
-        }
-    }
-    Some((h, q))
+    schur_qr::reduce(a)
 }
 
 /// Swaps the adjacent diagonal entries `i, i+1` of a Schur form by a Givens
@@ -331,23 +222,27 @@ fn apply_complex<A: Fn(&[f64], &mut [f64])>(
     apply: &A,
     v: &[C],
     out: &mut [C],
-    re: &mut [f64],
-    im: &mut [f64],
+    input: &mut [f64],
+    output: &mut [f64],
 ) {
-    let n = v.len();
-    let (mut xr, mut xi) = (vec![0.0; n], vec![0.0; n]);
-    for i in 0..n {
-        xr[i] = v[i].re;
-        xi[i] = v[i].im;
+    // Reuse the same two real buffers for both parts of the action.
+    let mut imaginary = false;
+    for (x, z) in input.iter_mut().zip(v) {
+        *x = z.re;
+        imaginary |= z.im != 0.0;
     }
-    apply(&xr, re);
-    if xi.iter().any(|e| *e != 0.0) {
-        apply(&xi, im);
-    } else {
-        im.fill(0.0);
+    apply(input, output);
+    for (z, &x) in out.iter_mut().zip(output.iter()) {
+        *z = C::new(x, 0.0);
     }
-    for i in 0..n {
-        out[i] = C::new(re[i], im[i]);
+    if imaginary {
+        for (x, z) in input.iter_mut().zip(v) {
+            *x = z.im;
+        }
+        apply(input, output);
+        for (z, &x) in out.iter_mut().zip(output.iter()) {
+            z.im = x;
+        }
     }
 }
 
@@ -385,19 +280,43 @@ fn random_complex_orth(
     r
 }
 
+// Apply a short coefficient vector to a large Arnoldi basis. Workers
+// own disjoint output strips, each accumulating in the same basis order.
+fn lift_basis(
+    v: &[Vec<C>],
+    coefficients: &[C],
+) -> Vec<C> {
+    const STRIP: usize = 1024;
+    let mut x = vec![C::default(); v[0].len()];
+    let grain = crate::execution::host_environment()
+        .parallel_min_work()
+        .div_ceil(STRIP * coefficients.len().max(1));
+    crate::kernels::par::for_chunks_mut(&mut x, STRIP, grain, |chunk, dst| {
+        let first = chunk * STRIP;
+        for (vector, &c) in v.iter().zip(coefficients) {
+            for (value, basis_entry) in dst.iter_mut().zip(&vector[first..]) {
+                *value += c * basis_entry;
+            }
+        }
+    });
+    x
+}
+
 /// Krylov-Schur eigensolver for a general real operator: the `k` eigenpairs
 /// selected by `which`.
 ///
 /// The Arnoldi factorisation `A V = V B + beta v e^T` of dimension `m`
 /// (`opts.ncv`, default `max(2k + 1, 20)`) is contracted by computing the
 /// Schur form of `B`, moving the wanted eigenvalues to the leading block and
-/// truncating; the factorisation is then extended again. Ritz residuals come
-/// from the last row of the Schur vectors and are exact for the Arnoldi
-/// relation. Conjugate pairs are kept together.
+/// truncating. The last row of the Schur vectors supplies the cheap Ritz
+/// estimate. Before returning, the solver reapplies the operator to each
+/// normalized vector and reports the measured residual. The restart tries
+/// to retain adjacent conjugate pairs together. `matvecs` counts complex
+/// actions, each requiring one or two real callback evaluations.
 ///
 /// # Errors
 /// [`EigsError::Invalid`] for `k == 0` or `k > n`; [`EigsError::Dense`] if
-/// the Schur iteration fails.
+/// a projected solve fails or the iteration encounters non-finite arithmetic.
 pub fn eigs_krylov_schur<A: Fn(&[f64], &mut [f64])>(
     apply: A,
     n: usize,
@@ -430,31 +349,51 @@ pub fn eigs_krylov_schur<A: Fn(&[f64], &mut [f64])>(
     let (mut wr, mut wi) = (vec![0.0; n], vec![0.0; n]);
     let mut w = vec![zero; n];
     let key = |z: C| key_of(which, (z.re, z.im));
+    let mut action_scale = 0.0_f64;
     loop {
         let mut beta = 0.0;
         for j in kept..m {
             apply_complex(&apply, &v[j], &mut w, &mut wr, &mut wi);
             matvecs += 1;
+            let action = cnrm(&w);
+            if !action.is_finite() {
+                return Err(EigsError::Dense);
+            }
+            action_scale = action_scale.max(action);
+            let scale = if action != 0.0 && !(1e-150..=1e150).contains(&action) {
+                for value in &mut w {
+                    *value /= action;
+                }
+                action
+            } else {
+                1.0
+            };
             let h = orth_complex(&mut w, &v, j + 1);
             for (i, hv) in h.iter().enumerate() {
-                b[i][j] = *hv;
+                b[i][j] = *hv * scale;
             }
-            beta = cnrm(&w);
-            if beta > 1e-13 {
-                v.push(w.iter().map(|e| e / beta).collect());
-                if j + 1 < m {
-                    b[j + 1][j] = C::new(beta, 0.0);
-                }
+            let length = cnrm(&w);
+            beta = length * scale;
+            if !beta.is_finite() {
+                return Err(EigsError::Dense);
+            }
+            if beta > 8.0 * f64::EPSILON * action {
+                v.push(w.iter().map(|e| e / length).collect());
             } else {
                 beta = 0.0;
-                if j + 1 < m {
-                    b[j + 1][j] = zero;
+                // At a happy breakdown keep an independent direction even
+                // at the restart boundary, in case verification rejects a pair.
+                if j + 1 < n {
                     let r =
                         random_complex_orth(n, &v, j + 1, opts.seed.wrapping_add(j as u64 + 31));
+                    if r.iter().any(|z| !z.re.is_finite() || !z.im.is_finite()) {
+                        return Err(EigsError::Dense);
+                    }
                     v.push(r);
-                } else {
-                    v.push(vec![zero; n]);
                 }
+            }
+            if j + 1 < m {
+                b[j + 1][j] = C::new(beta, 0.0);
             }
         }
         let (mut t, mut q) = complex_schur(&b).ok_or(EigsError::Dense)?;
@@ -464,102 +403,91 @@ pub fn eigs_krylov_schur<A: Fn(&[f64], &mut [f64])>(
         let mut res = vec![0.0; kk_eval];
         let mut ys: Vec<Vec<C>> = Vec::with_capacity(kk_eval);
         for i in 0..kk_eval {
-            let mut y = vec![zero; i + 1];
-            y[i] = C::new(1.0, 0.0);
-            let lam = t[i][i];
-            for r in (0..i).rev() {
-                let mut s = zero;
-                for c in r + 1..=i {
-                    s += t[r][c] * y[c];
-                }
-                let d = t[r][r] - lam;
-                let d = if d.norm() < 1e-14 * lam.norm().max(1.0) {
-                    C::new(1e-14 * lam.norm().max(1.0), 0.0)
-                } else {
-                    d
-                };
-                y[r] = -s / d;
-            }
-            let yn = cnrm(&y);
+            let y = triangular_eigvec(&t, i);
             let cy: C = (0..=i).map(|j| q[m - 1][j] * y[j]).sum();
-            res[i] = beta * cy.norm() / yn;
+            res[i] = beta * cy.norm();
             ys.push(y);
         }
-        let conv = |i: usize| res[i] <= opts.tol * t[i][i].norm().max(1e-12);
-        let mut kk_out = k;
-        // do not split a conjugate pair at the boundary
-        if k < m && t[k - 1][k - 1].im.abs() > 1e-12 * t[k - 1][k - 1].norm().max(1.0) {
-            let d = (t[k - 1][k - 1] - t[k][k].conj()).norm();
-            if d < 1e-8 * t[k][k].norm().max(1.0) {
-                kk_out = k + 1;
-            }
-        }
-        let all_conv = (0..k).all(&conv) && (kk_out == k || conv(k));
-        if all_conv || restarts >= opts.max_restarts || m >= n {
+        let tolerance = |i: usize| opts.tol * t[i][i].norm().max(action_scale * 1e-12);
+        let pair_at = |cut: usize| {
+            let first = t[cut - 1][cut - 1];
+            let next = t[cut][cut];
+            first.im.abs() > 1e-12 * first.norm()
+                && (first - next.conj()).norm() < 1e-8 * next.norm()
+        };
+        let kk_out = if k < m && pair_at(k) {
+            k + 1
+        } else {
+            k
+        };
+        let all_conv = (0..kk_out).all(|i| res[i] <= tolerance(i));
+        let exhausted = restarts >= opts.max_restarts || m >= n;
+        if all_conv || exhausted {
             let mut out = EigsResult {
                 values: Vec::new(),
                 vectors_re: Vec::new(),
                 vectors_im: Vec::new(),
                 residuals: Vec::new(),
-                converged: all_conv || m >= n,
+                converged: true,
                 restarts,
                 matvecs,
             };
-            for i in 0..k.min(kk_eval) {
-                let y = &ys[i];
-                let yn = cnrm(y);
-                let mut x = vec![zero; n];
-                for j in 0..=i {
-                    // Schur vector j = V q[:, j]
-                    let coef = y[j] / yn;
-                    for c in 0..m {
-                        let qc = q[c][j] * coef;
-                        for (xe, ve) in x.iter_mut().zip(&v[c]) {
-                            *xe += qc * ve;
-                        }
-                    }
-                }
+            for i in 0..k {
+                // V (Q y) reduces each lift from O(n m i) to O(m i + n m).
+                let coeffs: Vec<C> = q
+                    .iter()
+                    .map(|row| row.iter().zip(&ys[i]).map(|(z, y)| z * y).sum())
+                    .collect();
+                let mut x = lift_basis(&v, &coeffs);
                 let xn = cnrm(&x);
+                if xn == 0.0 || !xn.is_finite() {
+                    return Err(EigsError::Dense);
+                }
                 let big = x
                     .iter()
                     .copied()
                     .max_by(|p, r| p.norm().total_cmp(&r.norm()))
                     .unwrap_or(zero);
-                let phase = if big.norm() == 0.0 {
-                    C::new(1.0, 0.0)
-                } else {
-                    big.conj() / big.norm()
-                };
-                out.values.push((t[i][i].re, t[i][i].im));
-                out.vectors_re
-                    .push(x.iter().map(|e| (e * phase / xn).re).collect());
-                out.vectors_im
-                    .push(x.iter().map(|e| (e * phase / xn).im).collect());
-                out.residuals.push(if m >= n { 0.0 } else { res[i] });
+                let phase = schur_qr::phase(big).conj();
+                for entry in &mut x {
+                    *entry = *entry * phase / xn;
+                }
+                let lambda = t[i][i];
+                apply_complex(&apply, &x, &mut w, &mut wr, &mut wi);
+                matvecs += 1;
+                for (ax, z) in w.iter_mut().zip(&x) {
+                    *ax -= lambda * z;
+                }
+                let residual = cnrm(&w);
+                if !residual.is_finite() {
+                    return Err(EigsError::Dense);
+                }
+                out.converged &= residual <= tolerance(i);
+                out.values.push((lambda.re, lambda.im));
+                out.vectors_re.push(x.iter().map(|z| z.re).collect());
+                out.vectors_im.push(x.iter().map(|z| z.im).collect());
+                out.residuals.push(residual);
             }
-            return Ok(out);
+            out.matvecs = matvecs;
+            if out.converged || exhausted {
+                return Ok(out);
+            }
         }
-        // contraction to kk Schur vectors (never splitting a conjugate pair)
+        // Leave at least one free column and avoid splitting a conjugate
+        // pair even when increasing keep would exhaust the restart space.
         let mut keep = (k + (m - k) / 2).clamp(k + 1, m - 1);
-        if keep < m
-            && t[keep - 1][keep - 1].im.abs() > 1e-12 * t[keep - 1][keep - 1].norm().max(1.0)
-            && (t[keep - 1][keep - 1] - t[keep][keep].conj()).norm()
-                < 1e-8 * t[keep][keep].norm().max(1.0)
-        {
-            keep += 1;
+        if pair_at(keep) {
+            if keep + 1 < m {
+                keep += 1;
+            } else {
+                keep -= 1;
+            }
         }
-        let keep = keep.min(m - 1);
         let vnext = v[m].clone();
         let mut nv: Vec<Vec<C>> = Vec::with_capacity(keep + 1);
         for i in 0..keep {
-            let mut x = vec![zero; n];
-            for c in 0..m {
-                let qc = q[c][i];
-                for (xe, ve) in x.iter_mut().zip(&v[c]) {
-                    *xe += qc * ve;
-                }
-            }
-            nv.push(x);
+            let coeffs: Vec<C> = q.iter().map(|row| row[i]).collect();
+            nv.push(lift_basis(&v, &coeffs));
         }
         nv.push(vnext);
         v = nv;
@@ -1587,17 +1515,38 @@ fn triangular_eigvec(
     let mut y = vec![C::new(0.0, 0.0); i + 1];
     y[i] = C::new(1.0, 0.0);
     let lam = t[i][i];
-    let floor = 1e-14 * lam.norm().max(1.0);
     for r in (0..i).rev() {
-        let mut s = C::new(0.0, 0.0);
-        for c in r + 1..=i {
-            s += t[r][c] * y[c];
+        // Scale a row before taking its dot product. Keep max |y_j| <= 1
+        // by scaling the known suffix whenever a quotient would exceed one.
+        let peak = t[r][r..=i]
+            .iter()
+            .chain([&lam])
+            .fold(0.0_f64, |s, z| s.max(z.re.abs()).max(z.im.abs()));
+        if peak == 0.0 {
+            continue;
         }
-        let mut d = t[r][r] - lam;
-        if d.norm() < floor {
-            d = C::new(floor, 0.0);
+        let sum: C = (r + 1..=i).map(|c| (t[r][c] / peak) * y[c]).sum();
+        let gap = t[r][r] - lam;
+        let mut d = if gap.re.is_finite() && gap.im.is_finite() {
+            gap / peak
+        } else {
+            t[r][r] / peak - lam / peak
+        };
+        if d == C::default() {
+            // A repeated eigenvalue may be defective. Perturb an exact
+            // zero pivot by one unit roundoff at the current row scale.
+            d = C::new(f64::EPSILON, 0.0);
         }
-        y[r] = -s / d;
+        let (num, den) = (sum.norm(), d.norm());
+        if num > den {
+            for value in &mut y[r + 1..] {
+                *value *= den / num;
+            }
+            y[r] = -schur_qr::phase(sum) * schur_qr::phase(d).conj();
+        } else {
+            // Complex division via d.re²+d.im² can underflow for tiny d.
+            y[r] = -(sum / den) * schur_qr::phase(d).conj();
+        }
     }
     let yn = cnrm(&y);
     y.iter().map(|e| e / yn).collect()

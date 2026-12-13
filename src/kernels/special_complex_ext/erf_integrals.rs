@@ -258,17 +258,36 @@ pub fn exp_integral_en_signed_complex(
     if z == ZERO {
         return Complex64::new(f64::INFINITY, 0.0);
     }
-    let k = (-n) as u32;
-    let mut fact = 1.0_f64;
-    let mut sum = ONE;
-    let mut term = ONE;
-    for j in 1..=k {
-        let jf = f64::from(j);
-        fact *= jf;
-        term *= z / jf;
-        sum += term;
+    // E_{-j} = (exp(-z) + j E_{1-j}) / z. Carry exp(-z) separately
+    // so the intermediate factorial never overflows (even when j > 170).
+    let inverse = scaled_reciprocal(z);
+    let mut coefficient = inverse;
+    let mut unit = 1.0;
+    let mut log_scale = -z.re;
+    for j in 1..=n.unsigned_abs() {
+        if coefficient.re.abs().max(coefficient.im.abs()) > 1e200 {
+            coefficient *= 1e-200;
+            unit *= 1e-200;
+            log_scale += 200.0 * std::f64::consts::LN_10;
+        }
+        let next = (unit + f64::from(j) * coefficient) * inverse;
+        if !next.is_finite() {
+            return next;
+        }
+        coefficient = next;
     }
-    fact * (-z).exp() * z.powi(-(k as i32) - 1) * sum
+    let rotated = coefficient * Complex64::from_polar(1.0, -z.im);
+    if log_scale.abs() < 600.0 {
+        return rotated * log_scale.exp();
+    }
+    let scale = |x: f64| {
+        if x == 0.0 {
+            x
+        } else {
+            (x.abs().ln() + log_scale).exp().copysign(x)
+        }
+    };
+    Complex64::new(scale(rotated.re), scale(rotated.im))
 }
 
 /// Complex exponential integral `Ei(z) = -E_1(-z) + i * pi * sign` (principal branch).

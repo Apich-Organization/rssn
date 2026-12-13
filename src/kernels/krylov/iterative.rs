@@ -2,6 +2,9 @@
 //! residual correction and verifies convergence against the original system.
 use super::IterResult;
 
+#[path = "block.rs"]
+pub mod block;
+
 // A signed mantissa and an unbounded (for f64 products) binary exponent.
 // Dot products and coefficient ratios stay here until applied to a vector;
 // a harmless underflowing r'z never masquerades as Krylov breakdown.

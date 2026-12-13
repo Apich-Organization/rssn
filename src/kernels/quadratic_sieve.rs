@@ -27,6 +27,9 @@
 //! factor `a = q^2` is a square and only enters a relation through `q`);
 //! the sign of `g` is the `-1` exponent of the relation. Both parities of
 //! `x` are sieved: `g(x)` is even for one parity and odd for the other.
+//! Each root is scheduled in the next 32 KiB tile it hits. The same
+//! arithmetic progressions mark the logarithmic sieve and identify the
+//! candidate divisors, with only one initial shift per prime and range.
 //! Candidates whose accumulated `log p` is close to `log |g(x)|` are
 //! factored exactly over the factor base; a cofactor below
 //! `large_prime_factor * bound` becomes a partial relation and is combined
@@ -629,32 +632,24 @@ fn sieve_polynomial(
     let mut roots_buf = global_pool().scratch_usize(fb_len * 2);
     roots_buf.resize(fb_len * 2, 0);
     let (roots1_slice, roots2_slice) = roots_buf.split_at_mut(fb_len);
-    sieve_roots_into(
-        &polynomial,
-        factor_base,
-        skip,
-        divisors,
-        roots1_slice,
-        roots2_slice,
-    );
+    sieve_roots_into(&polynomial, factor_base, skip, roots1_slice, roots2_slice);
 
+    let inputs = SieveInputs {
+        n,
+        polynomial: &polynomial,
+        factor_base,
+        divisors,
+        roots1: roots1_slice,
+        roots2: roots2_slice,
+        skip,
+        params,
+    };
     if split_interval && params.length > SIEVE_BLOCK_LEN {
         let num_blocks = params.length.div_ceil(SIEVE_BLOCK_LEN);
         let blocks = crate::kernels::par::map_indexed(num_blocks, 2, |block_idx| {
             let start_idx = block_idx * SIEVE_BLOCK_LEN;
             let end_idx = (start_idx + SIEVE_BLOCK_LEN).min(params.length);
-            sieve_range(
-                n,
-                &polynomial,
-                factor_base,
-                divisors,
-                roots1_slice,
-                roots2_slice,
-                skip,
-                params,
-                start_idx,
-                end_idx,
-            )
+            sieve_range(&inputs, start_idx, end_idx)
         });
         let cap = 4 * divisors.len() + 256;
         let mut merged = SieveOutput {
@@ -689,18 +684,7 @@ fn sieve_polynomial(
         return merged;
     }
 
-    let mut output = sieve_range(
-        n,
-        &polynomial,
-        factor_base,
-        divisors,
-        roots1_slice,
-        roots2_slice,
-        skip,
-        params,
-        0,
-        params.length,
-    );
+    let mut output = sieve_range(&inputs, 0, params.length);
     if output.factor.is_none() {
         output.polynomial = true;
         output.stats.polynomials = 1;
@@ -708,78 +692,148 @@ fn sieve_polynomial(
     output
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "solver/kernel signature matches mathematical parameterization"
-)]
-fn sieve_range(
-    n: &BigInt,
-    polynomial: &Polynomial,
-    factor_base: &[FbPrime],
-    divisors: &[BigUint],
-    roots1: &[usize],
-    roots2: &[usize],
+/// Shared read-only data for all tiles of a single polynomial.
+struct SieveInputs<'a> {
+    n: &'a BigInt,
+    polynomial: &'a Polynomial,
+    factor_base: &'a [FbPrime],
+    divisors: &'a [BigUint],
+    roots1: &'a [usize],
+    roots2: &'a [usize],
     skip: Option<usize>,
     params: SieveParams,
+}
+
+/// One root's first hit in a tile. The two fields fit in one word:
+/// offsets are below `SIEVE_BLOCK_LEN` and indices below `MAX_FACTOR_BASE_COLUMNS`.
+#[derive(Clone, Copy)]
+struct Strike {
+    index: u16,
+    offset: u16,
+}
+
+const _: () = assert!(SIEVE_BLOCK_LEN <= 65_536 && MAX_FACTOR_BASE_COLUMNS <= 65_536);
+
+/// Schedule only the next tile containing a hit. Even for a long interval
+/// the number of pending entries is bounded by twice the factor-base size.
+fn schedule_strike(
+    buckets: &mut [Vec<Strike>],
+    index: usize,
+    position: usize,
+) {
+    if let Some(bucket) = buckets.get_mut(position / SIEVE_BLOCK_LEN) {
+        bucket.push(Strike {
+            index: index as u16,
+            offset: (position % SIEVE_BLOCK_LEN) as u16,
+        });
+    }
+}
+
+/// Shift the roots to this range once per prime. A parallel range may
+/// start on either side of x = 0, including in the last, short tile.
+fn schedule_roots(
+    inputs: &SieveInputs<'_>,
+    start: usize,
+    buckets: &mut [Vec<Strike>],
+) {
+    let interval = inputs.params.interval;
+    for (index, entry) in inputs.factor_base.iter().enumerate().skip(1) {
+        if Some(index) == inputs.skip {
+            continue;
+        }
+        let prime = entry.prime as usize;
+        let delta = interval.abs_diff(start) % prime;
+        let shift = if start > interval {
+            prime - delta
+        } else {
+            delta
+        };
+        let first = inputs.roots1[index];
+        let second = inputs.roots2[index];
+        let mut schedule = |root: usize| {
+            let position = root + shift;
+            schedule_strike(
+                buckets,
+                index,
+                if position >= prime {
+                    position - prime
+                } else {
+                    position
+                },
+            );
+        };
+        schedule(first);
+        if second != first {
+            schedule(second);
+        }
+    }
+}
+
+/// Carry the next hit across tile boundaries by addition. A prime larger
+/// than a tile skips every intervening tile without a scan or division.
+fn mark_strikes(
+    base: &[FbPrime],
+    active: &[Strike],
+    future: &mut [Vec<Strike>],
+    sieve: &mut [u8],
+) {
+    for strike in active {
+        let index = usize::from(strike.index);
+        let entry = &base[index];
+        let mut pos = usize::from(strike.offset);
+        while pos < sieve.len() {
+            sieve[pos] = sieve[pos].saturating_add(entry.log);
+            pos += entry.prime as usize;
+        }
+        schedule_strike(future, index, pos - sieve.len());
+    }
+}
+
+fn sieve_range(
+    inputs: &SieveInputs<'_>,
     start_idx: usize,
     end_idx: usize,
 ) -> SieveOutput {
-    const L1_TILE: usize = 32_768;
-    let total_len = end_idx.saturating_sub(start_idx);
-    if total_len <= L1_TILE {
-        return sieve_tile(
-            n,
-            polynomial,
-            factor_base,
-            divisors,
-            roots1,
-            roots2,
-            skip,
-            params,
-            start_idx,
-            end_idx,
-        );
-    }
+    let count = end_idx.saturating_sub(start_idx).div_ceil(SIEVE_BLOCK_LEN);
+    let mut buckets = vec![Vec::new(); count];
+    schedule_roots(inputs, start_idx, &mut buckets);
     let mut combined = SieveOutput::default();
-    let mut tile_start = start_idx;
-    while tile_start < end_idx {
-        let tile_end = (tile_start + L1_TILE).min(end_idx);
-        let tile = sieve_tile(
-            n,
-            polynomial,
-            factor_base,
-            divisors,
-            roots1,
-            roots2,
-            skip,
-            params,
-            tile_start,
-            tile_end,
-        );
+    for block in 0..count {
+        let start = start_idx + block * SIEVE_BLOCK_LEN;
+        let end = (start + SIEVE_BLOCK_LEN).min(end_idx);
+        let active = std::mem::take(&mut buckets[block]);
+        let tile = sieve_tile(inputs, start, end, &active, &mut buckets[block + 1..]);
+        if count == 1 {
+            return tile;
+        }
         combined.stats.candidates += tile.stats.candidates;
+        combined.stats.full_relations += tile.stats.full_relations;
+        combined.stats.partial_relations += tile.stats.partial_relations;
         combined.full.extend(tile.full);
         combined.partial.extend(tile.partial);
         if tile.factor.is_some() {
             combined.factor = tile.factor;
             return combined;
         }
-        tile_start = tile_end;
     }
     combined
 }
 
 fn sieve_tile(
-    n: &BigInt,
-    polynomial: &Polynomial,
-    factor_base: &[FbPrime],
-    divisors: &[BigUint],
-    roots1: &[usize],
-    roots2: &[usize],
-    skip: Option<usize>,
-    params: SieveParams,
+    inputs: &SieveInputs<'_>,
     start_idx: usize,
     end_idx: usize,
+    active: &[Strike],
+    future: &mut [Vec<Strike>],
 ) -> SieveOutput {
+    let SieveInputs {
+        n,
+        polynomial,
+        factor_base,
+        divisors,
+        params,
+        ..
+    } = *inputs;
     let mut output = SieveOutput::default();
     let sub_len = end_idx.saturating_sub(start_idx);
     if sub_len == 0 {
@@ -799,39 +853,7 @@ fn sieve_tile(
         sieve[local_idx] = sieve[local_idx].saturating_add(two_log);
     }
 
-    for (index, entry) in factor_base.iter().enumerate().skip(1) {
-        if Some(index) == skip {
-            continue;
-        }
-        let prime = usize::try_from(entry.prime).unwrap_or(0);
-        if prime == 0 {
-            break;
-        }
-        let log = entry.log;
-        let r1 = roots1[index];
-        let r2 = roots2[index];
-        let positions = if r1 == r2 {
-            [r1, usize::MAX]
-        } else {
-            [r1, r2]
-        };
-        for root in positions {
-            if root == usize::MAX {
-                continue;
-            }
-            let global_first = (root + interval) % prime;
-            let mut local_pos = if global_first >= start_idx {
-                global_first - start_idx
-            } else {
-                let rem = (start_idx - global_first) % prime;
-                if rem == 0 { 0 } else { prime - rem }
-            };
-            while local_pos < sub_len {
-                sieve[local_pos] = sieve[local_pos].saturating_add(log);
-                local_pos += prime;
-            }
-        }
-    }
+    mark_strikes(factor_base, active, future, &mut sieve);
 
     let cand_word_count = sub_len.div_ceil(64);
     let mut cand_words = global_pool().scratch_i64(cand_word_count);
@@ -934,38 +956,17 @@ fn sieve_tile(
             }
         }
     }
-    for (index, entry) in factor_base.iter().enumerate().skip(1) {
-        if Some(index) == skip {
-            continue;
-        }
-        let prime = usize::try_from(entry.prime).unwrap_or(0);
-        if prime == 0 {
-            break;
-        }
-        let r1 = roots1[index];
-        let r2 = roots2[index];
-        let positions = if r1 == r2 {
-            [r1, usize::MAX]
-        } else {
-            [r1, r2]
-        };
-        for root in positions {
-            if root == usize::MAX {
-                continue;
+    // Reuse the exact same progressions for candidate factoring. Sorting
+    // restores factor-base order regardless of the order of bucket arrivals.
+    for strike in active {
+        let index = usize::from(strike.index);
+        let prime = factor_base[index].prime as usize;
+        let mut local_pos = usize::from(strike.offset);
+        while local_pos < sub_len {
+            if ((cand_words[local_pos >> 6] as u64 >> (local_pos & 63)) & 1) != 0 {
+                hits.push(((local_pos as i64) << 32) | (index as i64));
             }
-            let global_first = (root + interval) % prime;
-            let mut local_pos = if global_first >= start_idx {
-                global_first - start_idx
-            } else {
-                let rem = (start_idx - global_first) % prime;
-                if rem == 0 { 0 } else { prime - rem }
-            };
-            while local_pos < sub_len {
-                if ((cand_words[local_pos >> 6] as u64 >> (local_pos & 63)) & 1) != 0 {
-                    hits.push(((local_pos as i64) << 32) | (index as i64));
-                }
-                local_pos += prime;
-            }
+            local_pos += prime;
         }
     }
     hits.sort_unstable();
@@ -998,8 +999,11 @@ fn sieve_tile(
                 continue;
             }
             let negative = value.is_negative();
-            let mut mag = value.magnitude().clone();
-            let mut rem_u64 = mag.to_u64();
+            // At the usual 60-digit scale |g(x)| fits in u128 even when
+            // n does not. Wider values switch to word arithmetic as soon
+            // as exact division brings the cofactor into range.
+            let (_, mut mag) = value.into_parts();
+            let mut remaining = mag.to_u128();
             let mut exponents: Vec<(u32, u32)> = Vec::new();
             while next_hit < hits.len() && ((hits[next_hit] >> 32) as usize) == local_pos {
                 let prime_index = (hits[next_hit] & 0xffff_ffff) as usize;
@@ -1007,54 +1011,42 @@ fn sieve_tile(
                 if prime_index >= divisors.len() {
                     continue;
                 }
-                let p_u64 = factor_base[prime_index].prime;
+                let prime = u128::from(factor_base[prime_index].prime);
                 let mut exponent = 0_u32;
-                if let Some(ref mut small) = rem_u64 {
-                    while *small > 1 && (*small).is_multiple_of(p_u64) {
-                        *small /= p_u64;
-                        exponent += 1;
+                while remaining.is_none() {
+                    let (quotient, remainder) = mag.div_rem(&divisors[prime_index]);
+                    if !remainder.is_zero() {
+                        break;
                     }
-                } else {
-                    loop {
-                        let (quotient, remainder) = mag.div_rem(&divisors[prime_index]);
-                        if !remainder.is_zero() {
-                            break;
-                        }
-                        mag = quotient;
+                    mag = quotient;
+                    exponent += 1;
+                    remaining = mag.to_u128();
+                }
+                if let Some(small) = &mut remaining {
+                    while *small > 1 && (*small).is_multiple_of(prime) {
+                        *small /= prime;
                         exponent += 1;
-                        if let Some(small) = mag.to_u64() {
-                            rem_u64 = Some(small);
-                            if small == 1 {
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(ref mut small) = rem_u64 {
-                        while *small > 1 && (*small).is_multiple_of(p_u64) {
-                            *small /= p_u64;
-                            exponent += 1;
-                        }
                     }
                 }
                 if exponent > 0 {
                     exponents.push((prime_index as u32, exponent));
                 }
             }
+            let Some(cofactor) = remaining.filter(|&v| v <= u128::from(params.large_bound)) else {
+                continue;
+            };
             let relation = Relation {
-                x: mod_pos(&(&polynomial.a * BigInt::from(x) + &polynomial.b), n),
+                x: mod_pos(&(&polynomial.a * x + &polynomial.b), n),
                 known: known.clone(),
                 negative,
                 exponents,
             };
-            let remaining_u64 = rem_u64.or_else(|| mag.to_u64());
-            if remaining_u64 == Some(1) {
+            if cofactor == 1 {
                 output.stats.full_relations += 1;
                 output.full.push(relation);
-            } else if let Some(cofactor) = remaining_u64.filter(|&v| v <= params.large_bound) {
+            } else if params.large_primes {
                 output.stats.partial_relations += 1;
-                if params.large_primes {
-                    output.partial.push((cofactor, relation));
-                }
+                output.partial.push((cofactor as u64, relation));
             }
             if output.full.len() + output.partial.len() >= cap {
                 break 'cand;
@@ -1386,13 +1378,16 @@ fn sieve_roots_into(
     polynomial: &Polynomial,
     base: &[FbPrime],
     skip: Option<usize>,
-    divisors: &[BigUint],
     roots1: &mut [usize],
     roots2: &mut [usize],
 ) {
     roots1.fill(0);
     roots2.fill(0);
     let q = polynomial.q.to_u64().unwrap_or(0);
+    // All factor-base primes are at most 6_000_000. Reduce the words
+    // of b directly instead of allocating a big integer for every prime.
+    let words = polynomial.b.magnitude().to_u32_digits();
+    let negative = polynomial.b.is_negative();
     for (index, entry) in base.iter().enumerate().skip(1) {
         if Some(index) == skip {
             roots2[index] = roots1[index];
@@ -1401,9 +1396,11 @@ fn sieve_roots_into(
         let prime = entry.prime;
         let inverse_q = inverse(q % prime, prime).unwrap_or(0);
         let inverse_a = mulmod(inverse_q, inverse_q, prime);
-        let b_mod = match divisors.get(index) {
-            | Some(divisor) => mod_pos_u64(&polynomial.b, divisor),
-            | None => mod_pos_u64(&polynomial.b, &BigUint::from(prime)),
+        let residue = small_remainder(&words, prime);
+        let b_mod = if negative && residue != 0 {
+            prime - residue
+        } else {
+            residue
         };
         let t_mod = entry.sqrt_n % prime;
         let first = mulmod(mod_sub(t_mod, b_mod, prime), inverse_a, prime);
@@ -1419,26 +1416,11 @@ fn sieve_roots(
     polynomial: &Polynomial,
     base: &[FbPrime],
     skip: Option<usize>,
-    divisors: &[BigUint],
 ) -> (Vec<usize>, Vec<usize>) {
     let mut roots1 = vec![0_usize; base.len()];
     let mut roots2 = vec![0_usize; base.len()];
-    sieve_roots_into(polynomial, base, skip, divisors, &mut roots1, &mut roots2);
+    sieve_roots_into(polynomial, base, skip, &mut roots1, &mut roots2);
     (roots1, roots2)
-}
-
-/// `x mod m` in `[0, m)` as a `u64`, for `m <= u64::MAX`.
-fn mod_pos_u64(
-    x: &BigInt,
-    m: &BigUint,
-) -> u64 {
-    let residue = x.magnitude() % m;
-    let value = u64::try_from(residue).unwrap_or(0);
-    if x.is_negative() && value != 0 {
-        m.to_u64().unwrap_or(0).saturating_sub(value)
-    } else {
-        value
-    }
 }
 
 /// `a - b mod m` for `0 <= a, b < m`.
@@ -1455,8 +1437,7 @@ fn evaluate_g(
     polynomial: &Polynomial,
     x: i64,
 ) -> BigInt {
-    let x = BigInt::from(x);
-    &polynomial.a * &x * &x + &polynomial.two_b * &x + &polynomial.c
+    (&polynomial.a * x + &polynomial.two_b) * x + &polynomial.c
 }
 
 /// One relation: `X = prod (a x + b)` and the factorisation of `g`.
@@ -1963,14 +1944,16 @@ fn inverse(
         return None;
     }
     let modulus = i128::from(m);
-    let (mut old_r, mut r) = (modulus, i128::from(a));
+    // The Euclidean remainders only decrease, so the division fits in a
+    // machine word. Keep the signed Bézout coefficients wide.
+    let (mut old_r, mut r) = (m, a);
     let (mut old_t, mut t) = (0_i128, 1_i128);
     while r != 0 {
         let quotient = old_r / r;
         let next_r = old_r - quotient * r;
         old_r = r;
         r = next_r;
-        let next_t = old_t - quotient * t;
+        let next_t = old_t - i128::from(quotient) * t;
         old_t = t;
         t = next_t;
     }
@@ -2118,7 +2101,6 @@ mod tests {
         )
         .expect("no factor in the base")
         .expect("the factor base fits");
-        let divisors: Vec<BigUint> = base.iter().map(|p| BigUint::from(p.prime)).collect();
         let q = next_polynomial_prime(&n, polynomial_prime_start(&n, 1_000)).expect("a prime");
         let polynomial = build_polynomial(&n, q).expect("a polynomial");
         // a = q^2, b^2 = n (mod a), c = (b^2 - n)/a.
@@ -2137,7 +2119,7 @@ mod tests {
         }
         // Every stored root is a root of g modulo its factor-base prime.
         let skip = base.iter().position(|entry| entry.prime == q);
-        let (roots1, roots2) = sieve_roots(&polynomial, &base, skip, &divisors);
+        let (roots1, roots2) = sieve_roots(&polynomial, &base, skip);
         for (index, entry) in base.iter().enumerate().skip(1) {
             if Some(index) == skip {
                 continue;
@@ -2151,6 +2133,109 @@ mod tests {
                     entry.prime
                 );
             }
+        }
+    }
+
+    #[test]
+    fn bucketed_strikes_match_direct_congruences_across_partial_tiles() {
+        let n = BigInt::from(91);
+        let polynomial = build_polynomial(&n, 3).expect("91 is a square modulo 3");
+        let base = [2, 3, 7, 32_771, 65_537, 131_071].map(|prime| {
+            FbPrime {
+                prime,
+                sqrt_n: 0,
+                log: 90,
+            }
+        });
+        let roots1 = [0, 1, 2, 32_767, 65_536, 0];
+        let roots2 = [0, 2, 4, 32_767, 0, 131_070];
+        let interval = 100_000;
+        let inputs = SieveInputs {
+            n: &n,
+            polynomial: &polynomial,
+            factor_base: &base,
+            divisors: &[],
+            roots1: &roots1,
+            roots2: &roots2,
+            skip: Some(2),
+            params: SieveParams {
+                interval,
+                length: 2 * interval + 1,
+                large_bound: 1,
+                large_primes: false,
+                log_scale: 1.0,
+                two_log: 1,
+                tolerance: 0.0,
+            },
+        };
+        for start in [0, 1, interval - 1, interval, interval + 3, 2 * interval] {
+            let length = inputs.params.length - start;
+            let mut buckets = vec![Vec::new(); length.div_ceil(SIEVE_BLOCK_LEN)];
+            schedule_roots(&inputs, start, &mut buckets);
+            let mut actual = vec![0_u8; length];
+            for (block, tile) in actual.chunks_mut(SIEVE_BLOCK_LEN).enumerate() {
+                let active = std::mem::take(&mut buckets[block]);
+                mark_strikes(&base, &active, &mut buckets[block + 1..], tile);
+            }
+            for (i, &marked) in actual.iter().enumerate() {
+                let x = (start + i) as i64 - interval as i64;
+                let mut direct = 0_u8;
+                for (j, entry) in base.iter().enumerate().skip(1) {
+                    let residue = x.rem_euclid(entry.prime as i64) as usize;
+                    if j != 2 && (residue == roots1[j] || residue == roots2[j]) {
+                        direct = direct.saturating_add(entry.log);
+                    }
+                }
+                assert_eq!(marked, direct, "start={start}, x={x}");
+            }
+        }
+    }
+
+    #[test]
+    fn tiled_relations_have_exact_counts_and_square_congruences() {
+        let n = BigInt::from(1_000_000_007_u64) * BigInt::from(1_000_000_009_u64);
+        let base = build_factor_base(
+            &n.magnitude().to_u32_digits(),
+            1_000,
+            MAX_FACTOR_BASE_COLUMNS - 1,
+            1.0,
+        )
+        .expect("no small factor")
+        .expect("factor base fits");
+        let divisors: Vec<_> = base.iter().map(|p| BigUint::from(p.prime)).collect();
+        let interval = SIEVE_BLOCK_LEN;
+        let q = next_polynomial_prime(&n, polynomial_prime_start(&n, interval))
+            .expect("polynomial prime");
+        let params = SieveParams {
+            interval,
+            length: 2 * interval + 1,
+            large_bound: 16_000,
+            large_primes: true,
+            log_scale: 1.0,
+            two_log: 1,
+            tolerance: 22.5,
+        };
+        let output = sieve_polynomial(&n, q, &base, &divisors, params, false);
+        // Independent trial division of g(x) over all 65,537 positions.
+        assert_eq!((output.full.len(), output.partial.len()), (19, 233));
+        let split = sieve_polynomial(&n, q, &base, &divisors, params, true);
+        assert_eq!(split.stats, output.stats);
+        assert_eq!(output.stats.full_relations, output.full.len());
+        assert_eq!(output.stats.partial_relations, output.partial.len());
+        for (cofactor, relation) in output
+            .full
+            .iter()
+            .map(|r| (1, r))
+            .chain(output.partial.iter().map(|(p, r)| (*p, r)))
+        {
+            let mut rhs = &relation.known * &relation.known * cofactor;
+            for &(index, exponent) in &relation.exponents {
+                rhs *= BigInt::from(base[index as usize].prime).pow(exponent);
+            }
+            if relation.negative {
+                rhs = -rhs;
+            }
+            assert!((&relation.x * &relation.x - rhs).is_multiple_of(&n));
         }
     }
 

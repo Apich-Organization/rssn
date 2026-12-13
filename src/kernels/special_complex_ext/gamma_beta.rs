@@ -324,7 +324,7 @@ pub fn upper_incomplete_gamma_complex(
         // Compute Gamma(0, z) = E_1(z)
         let mut g = if z.re < 0.0 && z.norm() < 22.0 {
             // Power series: E_1(z) = -gamma_euler - ln(z) - sum_{k=1}^60 (-z)^k / (k * k!)
-            const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+            use std::f64::consts::EULER_GAMMA;
             let mut sum = ZERO;
             let mut term = ONE;
             for k in 1..=80 {

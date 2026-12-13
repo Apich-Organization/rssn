@@ -10,13 +10,18 @@
 //! * [`logm`]: principal logarithm by inverse scaling and squaring with a
 //!   Gauss-Legendre (Pade) partial-fraction evaluation of `log(I + X)`;
 //! * [`powm_psd`]: real powers of a symmetric positive semidefinite matrix;
+//! * [`stieltjes`]: shifted powers and logarithms of matrix-free symmetric
+//!   operators, sharing a projection across a batch of actions or forms;
 //! * [`phi_matrices`]: the exponential-integrator functions
 //!   `phi_k(A)` (`phi_0 = exp`, `phi_{k+1}(z) = (phi_k(z) - 1/k!) / z`)
-//!   through one exponential of an augmented matrix;
+//!   by shared matrix powers and normalized doubling identities;
 //! * [`expm_multiply`]: the action `exp(t A) v` for a sparse [`Csr`]
 //!   matrix by scaled truncated Taylor series, never forming `exp(t A)`;
 //!   [`expm_krylov`] does the same for a matrix-free operator with an
-//!   Arnoldi/Krylov projection and adaptive sub-stepping.
+//!   Arnoldi/Krylov projection and adaptive sub-stepping;
+//! * [`phi_krylov`]: arbitrary linear combinations of exponential-integrator
+//!   actions, with a matrix-free nilpotent extension and an optional
+//!   logarithmic norm bound for propagation of the projection error.
 //!
 //! The general real `sqrtm` and `logm` algorithms require a spectrum off
 //! the closed negative real axis. The symmetric path also admits singular
@@ -28,6 +33,11 @@ use crate::kernels::dense::{
     self,
 };
 use crate::kernels::krylov::Csr;
+
+mod action;
+pub mod stieltjes;
+pub use action::PhiAction;
+pub use action::phi_krylov;
 
 fn mm(
     a: &Mat,
@@ -491,45 +501,124 @@ pub fn powm_psd(
     })
 }
 
-/// The `phi_k(A)` functions, `k = 0..=p`, from one augmented matrix exponential.
+/// The exponential-integrator matrices `phi_k(A)` for `k = 0..=p`.
 ///
-/// The functions `phi_0(A), ..., phi_p(A)` where
-/// `phi_0(z) = e^z` and `phi_k(z) = (phi_{k-1}(z) - 1/(k-1)!) / z`
-/// (so `phi_1(z) = (e^z - 1)/z`), from one matrix exponential of the
-/// augmented matrix `[[A, I, 0, ..], [0, 0, I, ..], ..]` (Sidje).
+/// The entire functions `phi_k(z) = sum_{j>=0} z^j/(j+k)!` include
+/// `phi_0 = exp` and `phi_1(z) = (exp(z) - 1)/z`, continued at zero.
+/// A shared Taylor expansion of `k! phi_k` is followed by structured
+/// doubling with independent matrix products across orders. All matrices
+/// are at most `n x n`. Storage is `O((p+1) n²)` even for singular inputs.
 ///
 /// # Errors
-/// As [`expm`].
+/// Returns [`DenseError::Shape`] for invalid sizes, [`DenseError::NonFinite`]
+/// for non-finite inputs, [`DenseError::NoConvergence`] for arithmetic
+/// failure, or [`DenseError::Cancelled`] on cancellation. For `p = 0`,
+/// errors from [`expm`] also propagate.
 pub fn phi_matrices(
     a: &Mat,
     p: usize,
 ) -> Result<Vec<Mat>, DenseError> {
-    if a.rows != a.cols {
-        return Err(DenseError::Shape);
-    }
+    let structure = matrix_structure(a)?;
+    let count = p.checked_add(1).ok_or(DenseError::Shape)?;
     let n = a.rows;
-    let big = n * (p + 1);
-    let mut m = Mat::zeros(big, big);
-    for i in 0..n {
-        for j in 0..n {
-            m.set(i, j, a.at(i, j));
-        }
-    }
-    for blk in 0..p {
+    let mut out = Vec::new();
+    out.try_reserve_exact(count)
+        .map_err(|_| DenseError::Shape)?;
+    if n > 1 && structure == MatrixStructure::Diagonal {
+        // Independent scales prevent a large entry from rounding a small
+        // diagonal generator to zero before the first doubling.
+        out.resize(count, Mat::zeros(n, n));
+        let mut scalar = Mat::zeros(1, 1);
         for i in 0..n {
-            m.set(blk * n + i, (blk + 1) * n + i, 1.0);
-        }
-    }
-    let e = expm(&m)?;
-    let mut out = Vec::with_capacity(p + 1);
-    for blk in 0..=p {
-        let mut f = Mat::zeros(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                f.set(i, j, e.at(i, blk * n + j));
+            scalar.set(0, 0, a.at(i, i));
+            let values = phi_matrices(&scalar, p)?;
+            for (matrix, value) in out.iter_mut().zip(values) {
+                matrix.set(i, i, value.at(0, 0));
             }
         }
-        out.push(f);
+        return Ok(out);
+    }
+    if p == 0 {
+        return expm(a).map(|e| vec![e]);
+    }
+
+    let mut radius = norm1(a);
+    if !radius.is_finite() {
+        return Err(DenseError::NoConvergence);
+    }
+    let mut scale = 1.0;
+    let mut doublings = 0;
+    while radius > 0.5 {
+        scale *= 0.5;
+        radius *= 0.5;
+        doublings += 1;
+    }
+    let mut small = a.clone();
+    super::simd::scale_f64(scale, &mut small.data);
+    out.resize(count, Mat::identity(n));
+    let mut term = small.clone();
+    let mut bound = radius;
+    let mut degree = 1.0;
+    while bound > 0.0 {
+        crate::cancellation::checkpoint()?;
+        // term = X^j/j!, weight = j! k!/(j+k)! <= 1 for every order k.
+        let mut weight = 1.0;
+        for (k, result) in out.iter_mut().enumerate() {
+            if k != 0 {
+                weight *= k as f64 / (degree + k as f64);
+            }
+            axpy_mat(result, weight, &term);
+        }
+        degree += 1.0;
+        bound *= radius / degree;
+        // The entire omitted tail is at most twice its first term bound.
+        if bound <= f64::EPSILON / 8.0 {
+            break;
+        }
+        term = mm(&term, &small)?;
+        super::simd::scale_f64(1.0 / degree, &mut term.data);
+    }
+    let work = a.data.len().saturating_mul(n).saturating_mul(count);
+    let grain = if work >= 500_000 {
+        2
+    } else {
+        usize::MAX
+    };
+    for _ in 0..doublings {
+        crate::cancellation::checkpoint()?;
+        // With F_k(X) = k! phi_k(X), the exponential addition law gives
+        // F_k(2X) = 2^-k [F_0 F_k + sum_{j=1..k} binom(k,j) F_j].
+        let products = super::par::try_map_indexed(count, grain, |k| mm(&out[0], &out[k]))?;
+        // In-place binomial transform. Each pass averages adjacent orders
+        // backwards, excluding F_0. No large factorials or binomials form.
+        out[0].data.fill(0.0);
+        for start in 1..count {
+            for k in (start..count).rev() {
+                let (left, right) = out.split_at_mut(k);
+                super::simd::axpby_f64(0.5, &left[k - 1].data, 0.5, &mut right[0].data);
+            }
+        }
+        let mut weight = 1.0;
+        for (result, product) in out.iter_mut().zip(products) {
+            axpy_mat(result, weight, &product);
+            if !result.is_finite() {
+                return Err(DenseError::NoConvergence);
+            }
+            weight *= 0.5;
+        }
+    }
+    for (k, result) in out.iter_mut().enumerate().skip(2) {
+        // Divide by k! in chunks. At large k, 1/k! alone may underflow
+        // even though the final phi_k is representable.
+        let mut reciprocal = 1.0;
+        for j in 2..=k {
+            reciprocal /= j as f64;
+            if reciprocal < 1e-200 {
+                super::simd::scale_f64(reciprocal, &mut result.data);
+                reciprocal = 1.0;
+            }
+        }
+        super::simd::scale_f64(reciprocal, &mut result.data);
     }
     Ok(out)
 }
@@ -588,14 +677,15 @@ pub fn expm_multiply(
     w
 }
 
-/// Action `exp(t A) v` for a matrix-free operator by Krylov projection.
+/// Action `exp(t A) v` for a matrix-free operator by adaptive Arnoldi projection.
 ///
-/// The action `exp(t A) v` for a matrix-free operator by Krylov projection:
-/// `exp(t A) v ~ |v| V_m exp(t H_m) e_1` with an Arnoldi basis of dimension
-/// `m`, advancing in sub-steps whose error estimate
-/// `|v| h_{m+1,m} |e_m^T exp(tau H_m) e_1|` stays below `tol` per unit time.
+/// Controls the accumulated integral of the residual in 2-norm with absolute
+/// tolerance `tol`. For an expanding semigroup use [`phi_krylov`] with a
+/// logarithmic norm bound to account for error amplification. As before,
+/// `m` is promoted to at least two directions when the dimension permits.
 ///
-/// Returns `None` if the sub-step shrinks below `1e-12 |t|`.
+/// Returns `None` on invalid input, cancellation, non-finite arithmetic,
+/// or failure to meet the tolerance within the step limits.
 pub fn expm_krylov<A: Fn(&[f64], &mut [f64])>(
     apply: A,
     v: &[f64],
@@ -603,49 +693,7 @@ pub fn expm_krylov<A: Fn(&[f64], &mut [f64])>(
     m: usize,
     tol: f64,
 ) -> Option<Vec<f64>> {
-    let n = v.len();
-    let m = m.clamp(2, n.max(2)).min(n.max(1));
-    let mut w = v.to_vec();
-    let mut done = 0.0;
-    let mut tau = t;
-    let mut guard = 0;
-    while (t - done).abs() > 1e-15 * t.abs() {
-        guard += 1;
-        if guard > 100_000 {
-            return None;
-        }
-        let rem = t - done;
-        if tau.abs() > rem.abs() || tau * rem < 0.0 {
-            tau = rem;
-        }
-        let beta = w.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if beta == 0.0 {
-            return Some(w);
-        }
-        let (basis, mut th, fnorm) = crate::kernels::eigs::arnoldi(&apply, &w, m);
-        for x in &mut th.data {
-            *x *= tau;
-        }
-        let e = expm(&th).ok()?;
-        let est = beta * fnorm * e.at(m - 1, 0).abs();
-        if est > tol * (tau / t).abs().max(1e-300) && tau.abs() > 1e-12 * t.abs() && fnorm > 0.0 {
-            tau *= 0.5;
-            continue;
-        }
-        let mut nw = vec![0.0; n];
-        for j in 0..m {
-            let c = beta * e.at(j, 0);
-            for (x, b) in nw.iter_mut().zip(&basis[j]) {
-                *x += c * b;
-            }
-        }
-        w = nw;
-        done += tau;
-        if fnorm == 0.0 {
-            // invariant subspace: exact for any step
-            continue;
-        }
-        tau *= 1.5;
-    }
-    Some(w)
+    phi_krylov(apply, &[v], t, m.max(2), tol, None)
+        .ok()
+        .map(|report| report.value)
 }

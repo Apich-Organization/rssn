@@ -217,6 +217,110 @@ fn every_vector_ivp_exposes_units_shapes_counters_and_pinned_dispatch() {
 }
 
 #[test]
+fn adaptive_systems_follow_both_state_components() {
+    // A constant RHS cannot detect a scalar broadcast or a stale callback state.
+    let session = Session::new();
+    let mut ctx = CallCtx::new();
+    let callback = ctx
+        .add_callback(Arc::new(NativeCallback::new(
+            |arguments: &[Value]| {
+                let Value::Tensor(state) = &arguments[1] else {
+                    panic!("expected state vector")
+                };
+                assert_eq!(state.shape, [2]);
+                Ok(vector(
+                    &[-number(&state.data[0]), -2.0 * number(&state.data[1])],
+                    rate(),
+                ))
+            },
+            ode_signature(),
+        )))
+        .unwrap();
+    let args = [
+        dimensional(0.0, time()),
+        dimensional(1.0, time()),
+        vector(&[1.0, 1.0], length()),
+        dimensional(1e-8, length()),
+        Value::Float(1e-8),
+        dimensional(1.0, time()),
+        Value::int(100_000),
+    ];
+    for name in methods() {
+        let out = session
+            .call_ho(name, &args, &[callback], &ctx)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let Value::Tensor(states) = field(&out, "states") else {
+            panic!("expected state matrix")
+        };
+        assert_eq!(states.shape, [states.data.len() / 2, 2]);
+        let last = &states.data[states.data.len() - 2..];
+        // The second-order Rosenbrock pair controls local truncation error.
+        let tolerance = if name == "num_ode_rosenbrock23" {
+            2e-6
+        } else {
+            1e-7
+        };
+        for (value, rate) in last.iter().zip([1.0_f64, 2.0]) {
+            assert!(
+                (number(value) - (-rate).exp()).abs() < tolerance,
+                "{name}: {last:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn geometric_rhs_checks_dynamic_width_and_measured_relative_control() {
+    let session = Session::new();
+    let mut ctx = CallCtx::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let callback = ctx
+        .add_callback(Arc::new(NativeCallback::new(
+            move |_: &[Value]| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                Ok(vector(&[1.0, -1.0], rate()))
+            },
+            ode_signature(),
+        )))
+        .unwrap();
+    let name = "num_ode_rk4_adaptive";
+    let mut args = [
+        dimensional(0.0, time()),
+        dimensional(0.5, time()),
+        vector(&[1.0, 2.0], length()),
+        Value::Float(0.0),
+        Value::Float(1e-8),
+        dimensional(0.05, time()),
+        dimensional(1e-8, time()),
+        dimensional(0.25, time()),
+        Value::int(100),
+        Value::int(1000),
+    ];
+    let out = session.call_ho(name, &args, &[callback], &ctx).unwrap();
+    let Value::Tensor(states) = field(&out, "states") else {
+        panic!("expected state matrix")
+    };
+    assert_eq!(states.elem, scalar(length()));
+    assert_eq!(states.shape[1], 2);
+    for value in &states.data[states.data.len() - 2..] {
+        assert!((number(value) - 1.5).abs() < 1e-12);
+    }
+
+    calls.store(0, Ordering::Relaxed);
+    args[3] = dimensional(0.0, time());
+    assert!(session.call_ho(name, &args, &[callback], &ctx).is_err());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    // Inferred returns have no static width. The first call still checks
+    // the actual result against this shorter state and stops on mismatch.
+    args[3] = dimensional(1e-8, length());
+    args[2] = vector(&[1.0], length());
+    assert!(session.call_ho(name, &args, &[callback], &ctx).is_err());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn fixed_width_callbacks_instantiate_the_operator_state_extent() {
     let session = Session::new();
     for name in methods() {

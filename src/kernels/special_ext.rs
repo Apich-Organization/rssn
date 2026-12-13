@@ -1217,13 +1217,19 @@ fn bessel_i_series(
 
 /// Large-order expansion (DLMF 10.41.3). Powers of the Debye parameter
 /// and the order are combined into reciprocal powers of `hypot(n, x)`.
-#[allow(clippy::single_call_fn, reason = "factored helper for readability")]
-fn bessel_i_debye(
-    n: usize,
+/// Returns the scaled and unscaled logarithms, respectively.
+pub(super) fn bessel_i_debye(
+    n: f64,
     x: f64,
-) -> ModifiedBesselI {
-    let n = n as f64;
+) -> (f64, f64) {
     let root = x.hypot(n);
+    if root.is_infinite() {
+        // Factor n out of the exponent when even hypot(n, x) overflows.
+        let z = x / n;
+        let eta = z.hypot(1.0) - z.recip().asinh();
+        let log_normalizer = (2.0 * PI).ln().midpoint(n.ln() + z.hypot(1.0).ln());
+        return (n * (eta - z) - log_normalizer, n * eta - log_normalizer);
+    }
     let inv_root = root.recip();
     let t2 = (n / root).powi(2);
     let u1 = (3.0 - 5.0 * t2) / 24.0;
@@ -1235,10 +1241,10 @@ fn bessel_i_debye(
     let exponent_per_order = -(n / x).asinh();
     let log_normalizer = (2.0 * PI).ln().midpoint(root.ln());
     let log_prefactor = correction.ln_1p() - log_normalizer;
-    ModifiedBesselI::Logarithms {
-        scaled: n.mul_add(exponent_per_order, root_minus_x) + log_prefactor,
-        unscaled: n.mul_add(exponent_per_order, root) + log_prefactor,
-    }
+    (
+        n.mul_add(exponent_per_order, root_minus_x) + log_prefactor,
+        n.mul_add(exponent_per_order, root) + log_prefactor,
+    )
 }
 
 fn bessel_i_positive(
@@ -1261,7 +1267,8 @@ fn bessel_i_positive(
     }
     // Bound the recurrence cost when the fixed-order expansion fails.
     if x.max(n as f64) >= 8192.0 {
-        return bessel_i_debye(n, x);
+        let (scaled, unscaled) = bessel_i_debye(n as f64, x);
+        return ModifiedBesselI::Logarithms { scaled, unscaled };
     }
     bessel_i_miller(n, x)
 }

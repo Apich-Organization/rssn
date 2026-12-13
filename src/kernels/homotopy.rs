@@ -42,6 +42,9 @@
 //!   (counts in [`PathEnd::verified_steps`] and
 //!   [`PathEnd::unverified_steps`]).
 //!
+//! To certify the entire continuous lift of a polygonal path, including
+//! monodromy about singular parameter values, use [`tube`].
+//!
 //! A tracking segment reuses its polynomial and Jacobian workspace across
 //! the Runge–Kutta predictor and Newton corrector evaluations.
 //!
@@ -49,6 +52,9 @@
 //! pass, the adaptive double-double redo and the path-jumping re-tracks) are tracked concurrently
 //! with rayon from four paths on and collected in start-solution order; the endpoints are
 //! bit-identical to a one-thread run.
+
+mod neighbors;
+pub mod tube;
 
 use std::ops::Add;
 use std::ops::AddAssign;
@@ -377,11 +383,12 @@ fn power_and_previous<F: Field>(
     (value, previous)
 }
 
-fn csolve<F: Field>(
+/// Partial pivoting with one or more right-hand sides, stored by column.
+fn solve_columns<F: Field>(
     a: &mut [Vec<F>],
-    b: &mut [F],
-) -> Option<Vec<F>> {
-    let n = b.len();
+    rhs: &mut [&mut [F]],
+) -> Option<()> {
+    let n = a.len();
     for k in 0..n {
         let mut p = k;
         for i in k + 1..n {
@@ -393,7 +400,9 @@ fn csolve<F: Field>(
             return None;
         }
         a.swap(k, p);
-        b.swap(k, p);
+        for b in &mut *rhs {
+            b.swap(k, p);
+        }
         for i in k + 1..n {
             let m = a[i][k] / a[k][k];
             if m.norm() != 0.0 {
@@ -401,24 +410,53 @@ fn csolve<F: Field>(
                     let v = a[k][c];
                     a[i][c] -= m * v;
                 }
-                let bk = b[k];
-                b[i] -= m * bk;
+                for b in &mut *rhs {
+                    let bk = b[k];
+                    b[i] -= m * bk;
+                }
             }
         }
     }
-    let mut x = vec![zero::<F>(); n];
-    for i in (0..n).rev() {
-        let mut s = b[i];
-        for c in i + 1..n {
-            s -= a[i][c] * x[c];
+    for b in rhs {
+        for i in (0..n).rev() {
+            let mut s = b[i];
+            for c in i + 1..n {
+                s -= a[i][c] * b[c];
+            }
+            b[i] = s / a[i][i];
+            if !b[i].finite() {
+                return None;
+            }
         }
-        x[i] = s / a[i][i];
     }
-    if x.iter().all(|v| v.finite()) {
-        Some(x)
-    } else {
-        None
+    Some(())
+}
+
+fn csolve<'b, F: Field>(
+    a: &mut [Vec<F>],
+    b: &'b mut [F],
+) -> Option<&'b [F]> {
+    solve_columns(a, &mut [&mut *b])?;
+    Some(b)
+}
+
+/// One elimination for the complete inverse, used for both condition
+/// estimates and interval preconditioning.
+fn inverse<F: Field>(a: &mut [Vec<F>]) -> Option<Vec<Vec<F>>> {
+    let n = a.len();
+    let mut cols = vec![vec![zero::<F>(); n]; n];
+    for (i, col) in cols.iter_mut().enumerate() {
+        col[i] = one::<F>();
     }
+    let mut rhs: Vec<_> = cols.iter_mut().map(Vec::as_mut_slice).collect();
+    solve_columns(a, &mut rhs)?;
+    for i in 0..n {
+        let (before, after) = cols.split_at_mut(i);
+        for j in 0..i {
+            std::mem::swap(&mut after[0][j], &mut before[j][i]);
+        }
+    }
+    Some(cols)
 }
 
 fn max_norm<F: Field>(v: &[F]) -> f64 {
@@ -491,7 +529,7 @@ impl<F: Field> Problem<F> {
         for value in &mut work.ht {
             *value = -*value;
         }
-        csolve(&mut work.hx, &mut work.ht)
+        Some(csolve(&mut work.hx, &mut work.ht)?.to_vec())
     }
 
     /// Tracks along the straight segment `ta -> tb` in the `t` plane.
@@ -558,7 +596,7 @@ impl<F: Field> Problem<F> {
                     for i in 0..n1 {
                         xn[i] -= dx[i];
                     }
-                    let dn = max_norm(&dx);
+                    let dn = max_norm(dx);
                     if it == 0 && dn > 2e-3 * (1.0 + max_norm(&xn)) {
                         break; // predictor too inaccurate: possible jump, shrink the step
                     }
@@ -631,28 +669,13 @@ impl<F: Field> Problem<F> {
         work: &mut Evaluation<F>,
     ) -> f64 {
         self.eval(x, one::<F>(), work);
-        let hx = &work.hx;
-        let n1 = self.n + 1;
         let nrm = |m: &[Vec<F>]| {
             m.iter()
                 .map(|r| r.iter().map(|c| c.norm()).sum::<f64>())
                 .fold(0.0, f64::max)
         };
-        let a_norm = nrm(hx);
-        let mut inv = vec![vec![zero::<F>(); n1]; n1];
-        for c in 0..n1 {
-            let mut e = vec![zero::<F>(); n1];
-            e[c] = one::<F>();
-            match csolve(&mut hx.clone(), &mut e) {
-                | Some(col) => {
-                    for r in 0..n1 {
-                        inv[r][c] = col[r];
-                    }
-                },
-                | None => return f64::INFINITY,
-            }
-        }
-        a_norm * nrm(&inv)
+        let a_norm = nrm(&work.hx);
+        inverse(&mut work.hx).map_or(f64::INFINITY, |inv| a_norm * nrm(&inv))
     }
 
     fn residual(
@@ -859,7 +882,7 @@ fn classify<F: Field>(
             let Some(dx) = csolve(&mut work.hx, &mut work.h) else {
                 break;
             };
-            let nrm = max_norm(&dx);
+            let nrm = max_norm(dx);
             if nrm > 1e-4 * (1.0 + max_norm(&ended.x)) {
                 break;
             }
@@ -952,6 +975,62 @@ fn run_and_classify<F: Field>(
     classify(pb, run_path(pb, &s, opts, step), opts, retries, extended)
 }
 
+fn prepare_problem(
+    system: &[Vec<PolyTerm>],
+    seed: u64,
+) -> Result<(Problem<Cx>, usize), RootError> {
+    let n = system.len();
+    let (deg, total) = start_degrees(system)?;
+    let homog: Vec<Vec<PolyTerm>> = system
+        .iter()
+        .zip(&deg)
+        .map(|(eq, &d)| {
+            eq.iter()
+                .map(|t| {
+                    // Validation bounded the sum by the equation's degree.
+                    let mut e = vec![d - t.exps.iter().sum::<u32>()];
+                    e.extend_from_slice(&t.exps);
+                    PolyTerm {
+                        coef: t.coef,
+                        exps: e,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mut rng = Rng::new(seed);
+    let gamma = Cx::from_polar(1.0, 2.0 * std::f64::consts::PI * rng.uniform());
+    let patch: Vec<Cx> = (0..=n)
+        .map(|_| Cx::new(rng.uniform() * 2.0 - 1.0, rng.uniform() * 2.0 - 1.0))
+        .collect();
+    Ok((
+        Problem {
+            n,
+            homog,
+            deg,
+            gamma,
+            patch: patch.clone(),
+            gamma_cx: gamma,
+            patch_cx: patch,
+        },
+        total,
+    ))
+}
+
+fn projected_start(
+    pb: &Problem<Cx>,
+    idx: usize,
+) -> Vec<Cx> {
+    let mut x: Vec<_> = std::iter::once(Cx::new(1.0, 0.0))
+        .chain(total_degree_start(idx, &pb.deg))
+        .collect();
+    let s: Cx = (0..=pb.n).map(|i| pb.patch[i] * x[i]).sum();
+    for z in &mut x {
+        *z /= s;
+    }
+    x
+}
+
 /// Solves a square polynomial system by total-degree homotopy continuation.
 ///
 /// Solves the square polynomial system `system[i] = 0` (terms of equation
@@ -973,55 +1052,32 @@ pub fn homotopy_solve(
     system: &[Vec<PolyTerm>],
     opts: &HomotopyOptions,
 ) -> Result<Vec<PathEnd>, RootError> {
-    let n = system.len();
-    let (deg, total) = start_degrees(system)?;
-    let homog: Vec<Vec<PolyTerm>> = system
-        .iter()
-        .zip(&deg)
-        .map(|(eq, &d)| {
-            eq.iter()
-                .map(|t| {
-                    // Validation bounded the sum by the equation's degree.
-                    let mut e = vec![d - t.exps.iter().sum::<u32>()];
-                    e.extend_from_slice(&t.exps);
-                    PolyTerm {
-                        coef: t.coef,
-                        exps: e,
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    let mut rng = Rng::new(opts.seed);
-    let gamma = Cx::from_polar(1.0, 2.0 * std::f64::consts::PI * rng.uniform());
-    let patch: Vec<Cx> = (0..=n)
-        .map(|_| Cx::new(rng.uniform() * 2.0 - 1.0, rng.uniform() * 2.0 - 1.0))
-        .collect();
-    let pb: Problem<Cx> = build_problem(n, &homog, &deg, gamma, &patch);
-    let pb_dd: Problem<Cdd> = build_problem(n, &homog, &deg, gamma, &patch);
-    let starts: Vec<Vec<Cx>> = (0..total)
-        .map(|idx| {
-            let x: Vec<_> = std::iter::once(Cx::new(1.0, 0.0))
-                .chain(total_degree_start(idx, &deg))
-                .collect();
-            let s: Cx = (0..=n).map(|i| patch[i] * x[i]).sum();
-            x.iter().map(|v| v / s).collect()
-        })
-        .collect();
+    let (pb, total) = prepare_problem(system, opts.seed)?;
+    let pb_dd = std::sync::LazyLock::new(|| {
+        build_problem::<Cdd>(pb.n, &pb.homog, &pb.deg, pb.gamma, &pb.patch)
+    });
     let track_one = |i: usize, step: f64, retries: usize, force_dd: bool| -> PathEnd {
+        let start = projected_start(&pb, i);
+        let extended = || {
+            run_and_classify(
+                std::sync::LazyLock::force(&pb_dd),
+                &start,
+                opts,
+                step,
+                retries,
+                true,
+            )
+        };
         match opts.precision {
-            | Precision::DoubleDouble => {
-                run_and_classify(&pb_dd, &starts[i], opts, step, retries, true)
-            },
-            | Precision::Double => run_and_classify(&pb, &starts[i], opts, step, retries, false),
+            | Precision::DoubleDouble => extended(),
+            | Precision::Double => run_and_classify(&pb, &start, opts, step, retries, false),
             | Precision::Adaptive => {
                 if force_dd {
-                    return run_and_classify(&pb_dd, &starts[i], opts, step, retries, true);
+                    return extended();
                 }
-                let r = run_and_classify(&pb, &starts[i], opts, step, retries, false);
-                let ill = !r.converged || (r.singular && !r.at_infinity);
-                if ill {
-                    run_and_classify(&pb_dd, &starts[i], opts, step, retries, true)
+                let r = run_and_classify(&pb, &start, opts, step, retries, false);
+                if !r.converged || (r.singular && !r.at_infinity) {
+                    extended()
                 } else {
                     r
                 }
@@ -1035,25 +1091,7 @@ pub fn homotopy_solve(
     if opts.precision == Precision::Adaptive {
         // finite endpoints that are close to another one may belong to a tight
         // cluster that double precision merged or mis-tracked: redo them
-        let close: Vec<usize> = (0..out.len())
-            .filter(|&i| {
-                let fin = |p: &PathEnd| !p.at_infinity && !p.extended;
-                fin(&out[i])
-                    && (0..out.len()).any(|j| {
-                        j != i && fin(&out[j]) && {
-                            let sc =
-                                1.0 + out[i].x.iter().map(|c| c.0.hypot(c.1)).fold(0.0, f64::max);
-                            out[i]
-                                .x
-                                .iter()
-                                .zip(&out[j].x)
-                                .map(|(u, v)| (u.0 - v.0).hypot(u.1 - v.1))
-                                .fold(0.0, f64::max)
-                                < 1e-3 * sc
-                        }
-                    })
-            })
-            .collect();
+        let close = neighbors::find(&out, neighbors::Query::Escalate);
         let redone = super::par::map_slice(&close, PATH_GRAIN, |&i| {
             track_one(i, opts.max_step, 0, true)
         });
@@ -1062,41 +1100,9 @@ pub fn homotopy_solve(
         }
     }
     // path-jumping protection: regular finite endpoints must be distinct
-    let regular = |p: &PathEnd| p.converged && !p.singular && !p.at_infinity && p.winding == 1;
-    // distance including the low-order parts; two extended endpoints are
-    // duplicates only if they agree to about 20 digits
-    let dist = |a: &PathEnd, b: &PathEnd| {
-        a.x.iter()
-            .zip(&b.x)
-            .zip(a.x_lo.iter().zip(&b.x_lo))
-            .map(|((u, v), (ul, vl))| {
-                ((u.0 - v.0) + (ul.0 - vl.0)).hypot((u.1 - v.1) + (ul.1 - vl.1))
-            })
-            .fold(0.0, f64::max)
-    };
-    let dup_tol = |a: &PathEnd, b: &PathEnd| {
-        if a.extended && b.extended {
-            1e-20
-        } else {
-            1e-7
-        }
-    };
     let mut step = opts.max_step;
     for round in 1..=opts.max_retries {
-        let mut dup: Vec<usize> = Vec::new();
-        for i in 0..out.len() {
-            for j in i + 1..out.len() {
-                if regular(&out[i]) && regular(&out[j]) {
-                    let sc = 1.0 + out[i].x.iter().map(|c| c.0.hypot(c.1)).fold(0.0, f64::max);
-                    if dist(&out[i], &out[j]) < dup_tol(&out[i], &out[j]) * sc {
-                        dup.push(i);
-                        dup.push(j);
-                    }
-                }
-            }
-        }
-        dup.sort_unstable();
-        dup.dedup();
+        let dup = neighbors::find(&out, neighbors::Query::Retry);
         if dup.is_empty() {
             break;
         }
@@ -1107,15 +1113,8 @@ pub fn homotopy_solve(
             out[i] = r;
         }
     }
-    for i in 0..out.len() {
-        for j in 0..out.len() {
-            if i != j && regular(&out[i]) && regular(&out[j]) {
-                let sc = 1.0 + out[i].x.iter().map(|c| c.0.hypot(c.1)).fold(0.0, f64::max);
-                if dist(&out[i], &out[j]) < dup_tol(&out[i], &out[j]) * sc {
-                    out[i].suspect = true;
-                }
-            }
-        }
+    for i in neighbors::find(&out, neighbors::Query::Suspect) {
+        out[i].suspect = true;
     }
     Ok(out)
 }

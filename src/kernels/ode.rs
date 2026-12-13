@@ -1,14 +1,18 @@
 //! # Initial value problems
 //!
 //! Integrators for first-order systems `y' = f(t, y)`. The right-hand side
-//! is a closure writing the derivative into a caller-provided buffer, so the
-//! steppers allocate nothing per step and work the same whether `f` is a
-//! hand-written function, an interpreted term or JIT-compiled code.
+//! is a closure writing the derivative into a caller-provided buffer. It may
+//! be a hand-written function, an interpreted term or JIT-compiled code.
+//! The fixed-step steppers reuse their stage buffers across steps.
 //!
 //! Fixed-step methods return the state at every step. The adaptive
 //! Dormand–Prince 5(4) integrator chooses its own steps to meet a tolerance
-//! and returns the accepted points.
+//! and returns the accepted points. For smooth, nonstiff systems,
+//! [parallel midpoint extrapolation](extrapolation) adapts both order and step.
+//! [Parareal](parareal) also exposes parallelism across time slices.
 
+pub mod extrapolation;
+pub mod parareal;
 pub(super) mod stages;
 
 use crate::kernels::ode_adaptive::Event;

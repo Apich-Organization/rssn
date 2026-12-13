@@ -26,8 +26,12 @@
 //! [`Atom`]); the `holonomic` rule set converts terms to them and leaves
 //! anything else unreduced.
 //!
-//! Everything is exact rational arithmetic. Sizes are bounded by
-//! [`Limits`]; exceeding one returns `None`, never a wrong answer.
+//! [`algebraic`] adds implicit algebraic functions, rational observables and
+//! algebraic pullbacks of differential equations. Its operators feed the same
+//! [`recurrence`] and [`deciding_terms`] as the expression closures above.
+//!
+//! Everything is exact rational arithmetic. Bounded computations return
+//! `None` or a typed error when their [`Limits`] are exceeded.
 
 #![allow(
     clippy::indexing_slicing,
@@ -42,8 +46,13 @@
     reason = "dense polynomial arithmetic over vectors whose lengths are computed alongside"
 )]
 
-use std::cmp::Reverse;
+pub mod algebraic;
+mod content;
 
+use std::cmp::Reverse;
+use std::ops::ControlFlow;
+
+use content::gcd as p_gcd;
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -109,7 +118,9 @@ fn p_mul(
             continue;
         }
         for (j, y) in b.iter().enumerate() {
-            out[i + j] += x * y;
+            if !y.is_zero() {
+                out[i + j] += x * y;
+            }
         }
     }
     trim(out)
@@ -140,6 +151,9 @@ fn p_divrem(
     let Some(lead) = b.last() else {
         return (Vec::new(), r);
     };
+    if b.len() == 1 && lead.is_one() {
+        return (trim(r), vec![]);
+    }
     if r.len() < b.len() {
         return (Vec::new(), trim(r));
     }
@@ -155,23 +169,6 @@ fn p_divrem(
     }
     r.truncate(b.len() - 1);
     (trim(q), trim(r))
-}
-
-/// The monic greatest common divisor (the zero polynomial for two zeros).
-fn p_gcd(
-    a: &[Q],
-    b: &[Q],
-) -> Poly {
-    let (mut x, mut y) = (a.to_vec(), b.to_vec());
-    while !y.is_empty() {
-        let (_, r) = p_divrem(&x, &y);
-        x = y;
-        y = r;
-    }
-    match x.last().cloned() {
-        | Some(lead) => x.iter().map(|c| c / &lead).collect(),
-        | None => x,
-    }
 }
 
 /// A rational function in lowest terms with a monic denominator.
@@ -201,12 +198,18 @@ impl RatFn {
             });
         }
         let g = p_gcd(&num, &den);
-        let (n, _) = p_divrem(&num, &g);
-        let (d, _) = p_divrem(&den, &g);
-        let lead = d.last().cloned().unwrap_or_else(Q::one);
+        let (n, d) = if g.len() == 1 {
+            (num, den)
+        } else {
+            (p_divrem(&num, &g).0, p_divrem(&den, &g).0)
+        };
+        let lead = d.last()?;
+        if lead.is_one() {
+            return Some(Self { num: n, den: d });
+        }
         Some(Self {
-            num: n.iter().map(|c| c / &lead).collect(),
-            den: d.iter().map(|c| c / &lead).collect(),
+            num: n.iter().map(|c| c / lead).collect(),
+            den: d.iter().map(|c| c / lead).collect(),
         })
     }
 
@@ -243,8 +246,13 @@ impl RatFn {
         &self,
         other: &Self,
     ) -> Self {
-        let num = p_add(&p_mul(&self.num, &other.den), &p_mul(&other.num, &self.den));
-        Self::new(num, p_mul(&self.den, &other.den)).unwrap_or_else(Self::zero)
+        let (num, den) = if self.den == other.den {
+            (p_add(&self.num, &other.num), self.den.clone())
+        } else {
+            let num = p_add(&p_mul(&self.num, &other.den), &p_mul(&other.num, &self.den));
+            (num, p_mul(&self.den, &other.den))
+        };
+        Self::new(num, den).unwrap_or_else(Self::zero)
     }
 
     /// The negation.
@@ -287,6 +295,9 @@ impl RatFn {
     /// The derivative.
     #[must_use]
     pub fn deriv(&self) -> Self {
+        if self.den.len() == 1 && self.den[0].is_one() {
+            return Self::poly(p_deriv(&self.num));
+        }
         let num = p_sub(
             &p_mul(&p_deriv(&self.num), &self.den),
             &p_mul(&self.num, &p_deriv(&self.den)),
@@ -764,88 +775,112 @@ fn derive_coordinates(
     Some(out)
 }
 
-/// Solves `sum_k a_k v_k = target` over `Q(x)` for the given vectors, or
-/// returns `None` when `target` is not in their span.
-fn express(
-    vectors: &[Vec<RatFn>],
-    target: &[RatFn],
-) -> Option<Vec<RatFn>> {
-    let rows = target.len();
-    let cols = vectors.len();
-    // Augmented matrix, one row per coordinate.
-    let mut m: Vec<Vec<RatFn>> = (0..rows)
-        .map(|i| {
-            let mut row: Vec<RatFn> = vectors.iter().map(|v| v[i].clone()).collect();
-            row.push(target[i].clone());
-            row
-        })
-        .collect();
-    let mut pivot_cols = Vec::new();
-    let mut at = 0;
-    for col in 0..cols {
-        let Some(found) = (at..rows).find(|&i| !m[i][col].is_zero()) else {
-            continue;
-        };
-        m.swap(at, found);
-        let pivot = m[at][col].clone();
-        for j in col..=cols {
-            m[at][j] = m[at][j].div(&pivot)?;
-        }
-        for i in 0..rows {
-            if i != at && !m[i][col].is_zero() {
-                let factor = m[i][col].clone();
-                for j in col..=cols {
-                    let term = factor.mul(&m[at][j]);
-                    m[i][j] = m[i][j].sub(&term);
+/// A row of an incremental elimination over Q(x). Its coordinates equal
+/// `sum_j witness[j] v_j` for the *unmodified* input vectors. Earlier pivot
+/// coordinates are zero, and this row's pivot coordinate is one.
+struct PivotRow {
+    pivot: usize,
+    coordinates: Vec<RatFn>,
+    witness: Vec<RatFn>,
+}
+
+#[derive(Default)]
+struct DerivativeBasis {
+    rows: Vec<PivotRow>,
+}
+
+fn degree_fits(
+    value: &RatFn,
+    max_degree: usize,
+) -> bool {
+    value.num.len().max(value.den.len()).saturating_sub(1) <= max_degree
+}
+
+impl DerivativeBasis {
+    /// Insert the next jet, or recover its monic dependence. Elimination
+    /// touches each (row, jet) pair once, using O(n r² + r³) field operations
+    /// for dimension n and order r. Differentiation always uses the original
+    /// jets, since D is only Q-linear. The optional degree ceiling is imposed
+    /// on the new reduced row and its witness after each pivot.
+    fn insert(
+        &mut self,
+        jet: &[RatFn],
+        max_degree: usize,
+    ) -> Option<ControlFlow<Vec<RatFn>>> {
+        let mut coordinates = jet.to_vec();
+        let mut witness = vec![RatFn::zero(); self.rows.len()];
+        witness.push(RatFn::constant(Q::one()));
+        for row in &self.rows {
+            let factor = coordinates[row.pivot].clone();
+            if factor.is_zero() {
+                continue;
+            }
+            let targets = coordinates
+                .iter_mut()
+                .zip(&row.coordinates)
+                .chain(witness.iter_mut().zip(&row.witness));
+            for (dst, src) in targets {
+                if !src.is_zero() {
+                    *dst = dst.sub(&factor.mul(src));
+                    if !degree_fits(dst, max_degree) {
+                        return None;
+                    }
                 }
             }
         }
-        pivot_cols.push(col);
-        at += 1;
-        if at == rows {
-            break;
+        // Prefer a small pivot to limit denominator growth. Since the new
+        // witness starts with a fresh unit coordinate, a dependence always
+        // has leading coefficient one.
+        let Some((pivot, scale)) = coordinates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_zero())
+            .min_by_key(|(_, c)| c.num.len().max(c.den.len()))
+        else {
+            return Some(ControlFlow::Break(witness));
+        };
+        let scale = scale.clone();
+        for entry in coordinates.iter_mut().chain(&mut witness) {
+            if !entry.is_zero() {
+                *entry = entry.div(&scale)?;
+                if !degree_fits(entry, max_degree) {
+                    return None;
+                }
+            }
         }
+        self.rows.push(PivotRow {
+            pivot,
+            coordinates,
+            witness,
+        });
+        Some(ControlFlow::Continue(()))
     }
-    if (at..rows).any(|i| !m[i][cols].is_zero()) {
-        return None;
-    }
-    let mut solution = vec![RatFn::zero(); cols];
-    for (row, &col) in pivot_cols.iter().enumerate() {
-        solution[col] = m[row][cols].clone();
-    }
-    Some(solution)
 }
 
 /// Finds the operator of least order annihilating the element whose
 /// successive derivatives (as coordinate vectors) `next` produces, starting
 /// from `start`.
 fn minimal_operator(
-    start: Vec<RatFn>,
+    mut jet: Vec<RatFn>,
     mut next: impl FnMut(&[RatFn]) -> Option<Vec<RatFn>>,
     limits: &Limits,
 ) -> Option<Operator> {
-    if start.iter().all(RatFn::is_zero) {
-        return Some(vec![vec![Q::one()]]);
-    }
-    let mut derivatives = vec![start];
-    loop {
-        let order = derivatives.len();
-        if order > limits.max_order {
-            return None;
+    let mut basis = DerivativeBasis::default();
+    for order in 0..=limits.max_order {
+        // The expression API historically bounds the output degree only.
+        if let ControlFlow::Break(relation) = basis.insert(&jet, usize::MAX)? {
+            let op = primitive(&relation);
+            return op
+                .iter()
+                .all(|p| p.len().saturating_sub(1) <= limits.max_degree)
+                .then_some(op);
         }
-        let candidate = next(&derivatives[order - 1])?;
-        if let Some(combination) = express(&derivatives, &candidate) {
-            // D^order - sum a_k D^k.
-            let mut op: Vec<RatFn> = combination.iter().map(RatFn::neg).collect();
-            op.push(RatFn::constant(Q::one()));
-            let op = primitive(&op);
-            if op.iter().any(|p| p.len() > limits.max_degree + 1) {
-                return None;
-            }
-            return Some(op);
+        if order == limits.max_order {
+            break;
         }
-        derivatives.push(candidate);
+        jet = next(&jet)?;
     }
+    None
 }
 
 /// An operator annihilating `f + g`, given operators for `f` and `g`.

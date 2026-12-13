@@ -1435,7 +1435,7 @@ mod tests {
         assert!(
             run(
                 "split_step",
-                Some(r#"{"dim": 1, "n": 64, "len": 0.0, "mode": "evolve", "steps": 10}"#).unwrap()
+                r#"{"dim": 1, "n": 64, "len": 0.0, "mode": "evolve", "steps": 10}"#
             )
             .unwrap()
             .is_err()

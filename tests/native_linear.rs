@@ -831,3 +831,144 @@ fn independent_csc_handles_charge_retained_storage_per_matrix() {
         assert_eq!(scalar(&norm), 2.0 * (index + 1) as f64);
     }
 }
+
+fn coefficient_rows(
+    rows: usize,
+    cols: usize,
+    values: &[f64],
+) -> Value {
+    Value::Tensor(TensorValue {
+        shape: vec![rows, cols],
+        elem: TypeExpr::Float,
+        data: values.iter().copied().map(Value::Float).collect(),
+    })
+}
+
+#[test]
+fn train_product_contracts_unequal_modes_without_losing_the_reference() {
+    let s = Session::new();
+    let a = array(
+        &s,
+        &[2, 3],
+        &[1., 2., 3., 2., 4., 6.],
+        measured(3., "Length"),
+    );
+    let train = call(
+        &s,
+        "num_linear_tt_svd",
+        &[a, Value::Float(1e-12), Value::int(2)],
+    )
+    .unwrap();
+    let contract = |weights: &[f64]| {
+        call(
+            &s,
+            "num_linear_train_contract_product",
+            &[train.clone(), floats(weights)],
+        )
+    };
+    let Value::Dyn(value) = contract(&[1., 2., 0., 1., 0.]).unwrap() else {
+        panic!("expected a measured scalar")
+    };
+    assert_eq!(value.dim, DimExpr::Base("Length".into()));
+    assert!((scalar(&value.value) - 30.).abs() < 1e-10);
+    assert!(contract(&[0.; 4]).is_err());
+    assert!(contract(&[0.; 6]).is_err());
+}
+
+#[test]
+fn phi_krylov_and_gcrot_reuse_checked_csr_capabilities() {
+    let s = Session::new();
+    let a = call(
+        &s,
+        "num_linear_csr_new",
+        &[
+            Value::int(2),
+            Value::int(2),
+            ints(&[0, 1]),
+            ints(&[0, 1]),
+            floats(&[2., 4.]),
+            Value::Float(1.),
+        ],
+    )
+    .unwrap();
+    let phi = |t| {
+        call(
+            &s,
+            "num_linear_phi_krylov",
+            &[
+                a.clone(),
+                coefficient_rows(3, 2, &[1., 2., 3., 4., 6., 8.]),
+                t,
+                Value::int(4),
+                Value::Float(1e-10),
+            ],
+        )
+    };
+    let action = phi(Value::Float(0.)).unwrap();
+    assert_eq!(field(&action, "value"), &floats(&[7., 10.]));
+    assert_eq!(field(&action, "matvecs"), &Value::int(0));
+    assert!(phi(measured(1., "Time")).is_err());
+    let action = phi(Value::Float(0.25)).unwrap();
+    let Value::Tensor(y) = field(&action, "value") else {
+        panic!("expected phi action")
+    };
+    for (i, (x, b, c, d)) in [(0.5_f64, 1., 3., 6.), (1., 2., 4., 8.)]
+        .into_iter()
+        .enumerate()
+    {
+        let expected = b * x.exp() + c * x.exp_m1() / x + d * (x.exp_m1() - x) / (x * x);
+        assert!((scalar(&y.data[i]) - expected).abs() < 1e-8);
+    }
+
+    let space = call(
+        &s,
+        "num_linear_recycle_space",
+        &[coefficient_rows(1, 2, &[1., 0.])],
+    )
+    .unwrap();
+    let rhs = array(&s, &[2], &[2., 0.], measured(3., "Length"));
+    let solve = |steps| {
+        call(
+            &s,
+            "num_linear_fgcrot",
+            &[
+                a.clone(),
+                rhs.clone(),
+                space.clone(),
+                Value::Variant(rssn::kernel::value::VariantValue {
+                    tag: "None".into(),
+                    payload: vec![],
+                }),
+                Value::Float(1e-10),
+                Value::int(steps),
+                Value::int(2),
+                Value::int(1),
+                Value::Bool(true),
+            ],
+        )
+    };
+    let result = solve(0).unwrap();
+    assert_eq!(field(&result, "loaded"), &Value::int(1));
+    let report = field(&result, "solve");
+    assert_eq!(field(report, "solution"), &floats(&[1., 0.]));
+    assert_eq!(field(report, "reference"), &measured(3., "Length"));
+    assert_eq!(field(report, "iterations"), &Value::int(0));
+    let checkpoint = |name| call(&s, name, std::slice::from_ref(&space)).unwrap();
+    assert_eq!(checkpoint("num_linear_recycle_clear"), Value::int(1));
+    assert_eq!(
+        checkpoint("num_linear_recycle_directions"),
+        coefficient_rows(0, 0, &[])
+    );
+    assert_eq!(
+        field(&solve(0).unwrap(), "stop"),
+        &Value::String("IterationLimit".into())
+    );
+    assert_eq!(
+        field(&solve(2).unwrap(), "stop"),
+        &Value::String("Converged".into())
+    );
+    let Value::Tensor(saved) = checkpoint("num_linear_recycle_directions") else {
+        panic!("expected a checkpoint matrix")
+    };
+    assert_eq!(saved.shape, [1, 2]);
+}

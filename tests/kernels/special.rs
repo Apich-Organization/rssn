@@ -1019,5 +1019,7 @@ fn riemann_zeta_functional_equation_holds() {
         assert!((riemann_zeta(s) - rhs).abs() < 1e-11 * rhs.abs(), "s = {s}");
     }
     assert!(riemann_zeta(-200.0) == 0.0);
-    assert!(riemann_zeta(-201.0).is_infinite());
+    // Gamma(202) overflows on its own, but the reflected zeta value is finite.
+    assert!((riemann_zeta(-201.0) / -1.856_869_081_012_594_5e216 - 1.0).abs() < 1e-12);
+    assert_eq!(riemann_zeta(-261.0), f64::NEG_INFINITY);
 }

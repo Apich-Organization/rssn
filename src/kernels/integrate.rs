@@ -236,10 +236,10 @@ fn refine_simpson(
 
     if limit == 0 || *budget == 0 || !whole.is_finite() {
         *converged = false;
-        if !whole.is_finite() {
-            *error_acc = f64::INFINITY;
-        } else {
+        if whole.is_finite() {
             *error_acc += tolerance.max(f64::MIN_POSITIVE);
+        } else {
+            *error_acc = f64::INFINITY;
         }
         return whole;
     }

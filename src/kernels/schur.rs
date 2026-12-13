@@ -15,6 +15,8 @@ use faer::linalg::gevd::GeneralizedSchurParams;
 use faer::linalg::gevd::qz_real;
 use num_complex::Complex64;
 
+mod wavefront;
+
 /// Infinity norm `max_i sum_j |A_{i,j}|`.
 #[must_use]
 pub fn norm_inf(a: &Mat) -> f64 {
@@ -56,7 +58,8 @@ pub fn schur(a: &Mat) -> Result<Schur, DenseError> {
 ///
 /// Keep the plan when the coefficient matrices are fixed and the right-hand side
 /// changes. [`Self::for_lyapunov`] prepares the case `B = A^T` from one real Schur
-/// decomposition.
+/// decomposition. The reduced equation uses wavefront substitution on
+/// tiles that keep real Schur pairs intact.
 #[derive(Debug)]
 pub struct SylvesterPlan {
     rows: usize,
@@ -72,11 +75,7 @@ struct ReducedSylvester {
     right_transpose: Mat,
     row_blocks: Vec<(usize, usize)>,
     col_blocks: Vec<(usize, usize)>,
-    large_coefficients: bool,
 }
-
-// Allow room for the sum of two coefficients and the growth of a four-row elimination.
-const BLOCK_SCALE_LIMIT: f64 = f64::MAX / 16.0;
 
 impl SylvesterPlan {
     pub(crate) fn heap_bytes(&self) -> usize {
@@ -207,12 +206,6 @@ impl ReducedSylvester {
         let right_transpose = right.q.transpose();
         let row_blocks = schur_blocks(&left.t);
         let col_blocks = schur_blocks(&right.t);
-        let large_coefficients = left
-            .t
-            .data
-            .iter()
-            .chain(&right.t.data)
-            .any(|v| v.abs() >= BLOCK_SCALE_LIMIT);
         Self {
             left,
             left_transpose,
@@ -220,7 +213,6 @@ impl ReducedSylvester {
             right_transpose,
             row_blocks,
             col_blocks,
-            large_coefficients,
         }
     }
 
@@ -229,60 +221,9 @@ impl ReducedSylvester {
         c: &Mat,
     ) -> Result<Mat, DenseError> {
         crate::cancellation::checkpoint()?;
-        let f = self.left_transpose.matmul(c)?.matmul(&self.right.q)?;
-        let r = &self.left.t;
-        let s = &self.right.t;
-        let mut y = Mat::zeros(r.rows, s.rows);
-        for &(c0, cw) in &self.col_blocks {
-            for &(r0, rw) in self.row_blocks.iter().rev() {
-                crate::cancellation::checkpoint()?;
-                let mut rhs = [0.0; 4];
-                for dc in 0..cw {
-                    let col = c0.saturating_add(dc);
-                    for dr in 0..rw {
-                        let row = r0.saturating_add(dr);
-                        let mut value = f.at(row, col);
-                        for k in r0.saturating_add(rw)..r.rows {
-                            value -= r.at(row, k) * y.at(k, col);
-                        }
-                        for l in 0..c0 {
-                            value -= y.at(row, l) * s.at(l, col);
-                        }
-                        if let Some(slot) = rhs.get_mut(dc.saturating_mul(rw).saturating_add(dr)) {
-                            *slot = value;
-                        }
-                    }
-                }
-                if rw == 1 && cw == 1 {
-                    let left = r.at(r0, r0);
-                    let right = s.at(c0, c0);
-                    let coefficient = left + right;
-                    let [value, ..] = rhs;
-                    if !value.is_finite() {
-                        return Err(DenseError::NonFinite);
-                    }
-                    if coefficient == 0.0 {
-                        return Err(DenseError::Singular);
-                    }
-                    let entry = if coefficient.is_finite() {
-                        value / coefficient
-                    } else {
-                        (0.5 * value) / (0.5 * left + 0.5 * right)
-                    };
-                    y.set(r0, c0, entry);
-                } else {
-                    let solution =
-                        solve_schur_block(r, s, (r0, rw), (c0, cw), rhs, self.large_coefficients)?;
-                    for dc in 0..cw {
-                        for dr in 0..rw {
-                            let entry = dc.saturating_mul(rw).saturating_add(dr);
-                            let value = solution.get(entry).copied().ok_or(DenseError::Shape)?;
-                            y.set(r0.saturating_add(dr), c0.saturating_add(dc), value);
-                        }
-                    }
-                }
-            }
-        }
+        let mut y = self.left_transpose.matmul(c)?.matmul(&self.right.q)?;
+        self.solve_reduced(&mut y)?;
+        crate::cancellation::checkpoint()?;
         let result = self.left.q.matmul(&y)?.matmul(&self.right_transpose)?;
         result
             .is_finite()
@@ -351,93 +292,6 @@ fn schur_blocks(t: &Mat) -> Vec<(usize, usize)> {
         i = i.saturating_add(width);
     }
     blocks
-}
-
-#[expect(
-    clippy::single_call_fn,
-    clippy::indexing_slicing,
-    reason = "Schur block widths at most two give at most four equations"
-)]
-fn solve_schur_block(
-    r: &Mat,
-    s: &Mat,
-    (r0, rw): (usize, usize),
-    (c0, cw): (usize, usize),
-    mut rhs: [f64; 4],
-    large_coefficients: bool,
-) -> Result<[f64; 4], DenseError> {
-    let peak = if large_coefficients {
-        (0..rw)
-            .flat_map(|i| (0..rw).map(move |j| r.at(r0.saturating_add(i), r0.saturating_add(j))))
-            .chain((0..cw).flat_map(|i| {
-                (0..cw).map(move |j| s.at(c0.saturating_add(i), c0.saturating_add(j)))
-            }))
-            .fold(0.0_f64, |max, value| max.max(value.abs()))
-    } else {
-        0.0
-    };
-    let scale = if peak >= BLOCK_SCALE_LIMIT {
-        let scale = peak.recip();
-        for value in &mut rhs {
-            *value *= scale;
-        }
-        scale
-    } else {
-        1.0
-    };
-    let dim = rw.saturating_mul(cw);
-    let mut sys = [[0.0; 4]; 4];
-    for dc in 0..cw {
-        for dr in 0..rw {
-            let eq = dc.saturating_mul(rw).saturating_add(dr);
-            for dr2 in 0..rw {
-                let col = dc.saturating_mul(rw).saturating_add(dr2);
-                sys[eq][col] += r.at(r0.saturating_add(dr), r0.saturating_add(dr2)) * scale;
-            }
-            for dc2 in 0..cw {
-                let col = dc2.saturating_mul(rw).saturating_add(dr);
-                sys[eq][col] += s.at(c0.saturating_add(dc2), c0.saturating_add(dc)) * scale;
-            }
-        }
-    }
-    if !sys.iter().flatten().chain(&rhs).all(|v| v.is_finite()) {
-        return Err(DenseError::NonFinite);
-    }
-    // Apply partial pivoting to the right-hand side as the small system is eliminated.
-    for k in 0..dim {
-        crate::cancellation::checkpoint()?;
-        let below = k.saturating_add(1)..dim;
-        let mut pivot = k;
-        for row in below.clone() {
-            if sys[row][k].abs() > sys[pivot][k].abs() {
-                pivot = row;
-            }
-        }
-        if sys[pivot][k] == 0.0 {
-            return Err(DenseError::Singular);
-        }
-        sys.swap(pivot, k);
-        rhs.swap(pivot, k);
-        for row in below.clone() {
-            let multiplier = sys[row][k] / sys[k][k];
-            if multiplier != 0.0 {
-                for col in below.clone() {
-                    sys[row][col] -= multiplier * sys[k][col];
-                }
-                rhs[row] -= multiplier * rhs[k];
-            }
-        }
-    }
-    for row in (0..dim).rev() {
-        for col in row.saturating_add(1)..dim {
-            rhs[row] -= sys[row][col] * rhs[col];
-        }
-        rhs[row] /= sys[row][row];
-    }
-    rhs.iter()
-        .all(|v| v.is_finite())
-        .then_some(rhs)
-        .ok_or(DenseError::NonFinite)
 }
 
 /// Solves the continuous-time Sylvester equation `A X + X B = C` by real
