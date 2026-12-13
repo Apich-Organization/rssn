@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |---|---|
 | [参数积分的微分方程](PERIODS.zh.md) | Picard–Fuchs 算子、Gauss–Manin 系统、移动端点与精确归一化 Euler 级数 |
+| [递归积分](RECURSIVE_INTEGRATION.zh.md) | 微分域塔、精确余项和初等可积性障碍的重放 |
 | [Kummer 覆盖上的代数积分](ALGEBRAIC_INTEGRATION.zh.md) | 分歧极点、无穷远留数和实二次扭曲 |
 | [多频 Filon 求积](FILON.zh.md) | 多个非均匀傅里叶频率共用分段振幅近似 |
 | [块 Krylov 子空间回收](KRYLOV_RECYCLING.zh.md) | 多右端残差最小化、秩选择和跨线性系统子空间迁移 |

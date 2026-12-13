@@ -14,6 +14,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Calculus and algebra
 
+- Direct F4 runs expose matrix sizes, pair counts and reductions through `f4_basis_with_stats_in`, including work completed before a limit stops the run.
+
 - Risch–Trager–Bronstein integration handles mixed differential towers, rational and tangent differential equations, algebraic curves and selected special-function residuals. Hermite reduction handles repeated complex poles. Supported results carry replayable identities or obstructions. [Algebraic integration](docs/ALGEBRAIC_INTEGRATION.md)
 - Parameter integrals include moving endpoints. Newton–Puiseux expansions support local integration. Gosper and Zeilberger summation use exact shift reductions and normalized remainders. Gruntz limits track cancellation and recursion budgets. [Periods](docs/PERIODS.md) · [Local expansions](docs/LOCAL_EXPANSIONS.md) · [Summation](docs/GOSPER.md)
 - Fubini, Tonelli and convergence checks share dependent bounds, weighted products, singularities and finite joint measures. Mixed partial interchange requires `C2Binary`. [Finite joint measures](docs/SYMBOLIC_REASONING.md#check-interchange-and-convergence)
@@ -21,6 +23,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Integer factorization combines close-ratio searches, Pollard–Brent, ECM and a block quadratic sieve. Diophantine solvers handle more variables and signed ordered representations as sums of two squares.
 
 ### Numerical methods and simulation
+
+- AArch64 NEON and RISC-V V now cover time stepping, particle updates and stencils. Linux RV64GC also dispatches real and complex vector kernels at runtime. Direct Cargo builds no longer inherit the host CPU.
 
 - Verified complex root clusters, homotopy paths and loop groups complement mixed Taylor derivatives, implicit adjoints and adaptive tensor-train cross approximation. [Continuation](docs/HOMOTOPY_TUBES.md) · [Tensor trains](docs/TT_CROSS.md)
 - Block Krylov and GCROT reuse subspaces across solves. Lanczos shares projections across matrix functions. Schur and Sylvester kernels improve deflation and parallel execution. Krylov–Schur counts final residual checks in `matvecs`. [Krylov methods](docs/KRYLOV_RECYCLING.md)

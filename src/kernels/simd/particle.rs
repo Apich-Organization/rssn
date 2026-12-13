@@ -12,17 +12,23 @@ pub fn pic_kick(
     assert_eq!(v.len(), field.len());
     assert_eq!(v.len(), charge.len());
     assert_eq!(v.len(), mass.len());
-    #[cfg(target_arch = "x86_64")]
-    if v.len() >= 8 && super::has_avx2_fma() {
-        // SAFETY: the runtime probe covers the AVX2 code emitted for this loop.
-        return unsafe { pic_kick_avx2(v, field, charge, mass, dt) };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if v.len() >= 8 && super::has_avx2_or_neon() {
+        // SAFETY: the CPU probe covers this architecture's vector features.
+        return unsafe { pic_kick_vector(v, field, charge, mass, dt) };
+    }
+    #[cfg(target_arch = "riscv64")]
+    if v.len() >= 8 && super::has_rvv() {
+        // SAFETY: the probe covers V and the kernel bounds VL by the row lengths.
+        return unsafe { super::lanes::pic_kick(v, [field, charge, mass], dt) };
     }
     pic_kick_loop(v, field, charge, mass, dt);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn pic_kick_avx2(
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn pic_kick_vector(
     v: &mut [f64],
     field: &[f64],
     charge: &[f64],
@@ -59,6 +65,27 @@ pub fn direct_four<const D: usize>(
         // SAFETY: the runtime probe covers AVX2. All memory accesses use checked slices.
         return unsafe { direct_four_avx2(pos, src, first, eps) };
     }
+    #[cfg(target_arch = "aarch64")]
+    if super::has_neon() {
+        // SAFETY: the probe covers NEON. The four targets form two FP64 vectors.
+        return unsafe { direct_four_neon(pos, src, first, eps) };
+    }
+    #[cfg(target_arch = "riscv64")]
+    if super::has_rvv() {
+        // SAFETY: V guarantees at least four FP64 lanes with LMUL=2.
+        return unsafe { super::lanes::direct_four(pos, src, first, eps) };
+    }
+    direct_four_loop(pos, src, first, eps)
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn direct_four_neon<const D: usize>(
+    pos: &[[f64; D]],
+    src: &[f64],
+    first: usize,
+    eps: f64,
+) -> Option<[[f64; D]; 4]> {
     direct_four_loop(pos, src, first, eps)
 }
 
@@ -204,17 +231,23 @@ pub fn drift(
 ) {
     assert_eq!(position.len(), unwrapped.len());
     assert_eq!(position.len(), velocity.len());
-    #[cfg(target_arch = "x86_64")]
-    if position.len() >= 8 && super::has_avx2_fma() {
-        // SAFETY: this specialization uses AVX2 only after runtime detection.
-        return unsafe { drift_avx2(position, unwrapped, velocity, dt) };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if position.len() >= 8 && super::has_avx2_or_neon() {
+        // SAFETY: the CPU probe covers this architecture's vector features.
+        return unsafe { drift_vector(position, unwrapped, velocity, dt) };
+    }
+    #[cfg(target_arch = "riscv64")]
+    if position.len() >= 8 && super::has_rvv() {
+        // SAFETY: the probe covers V and the kernel bounds VL by the row lengths.
+        return unsafe { super::lanes::drift(position, unwrapped, velocity, dt) };
     }
     drift_loop(position, unwrapped, velocity, dt);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn drift_avx2(
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn drift_vector(
     position: &mut [f64],
     unwrapped: &mut [f64],
     velocity: &[f64],
@@ -234,5 +267,49 @@ fn drift_loop(
         let delta = dt * v;
         *x += delta;
         *xu += delta;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn particle_updates_match_ordered_loops() {
+        let field: [f64; 37] = std::array::from_fn(|i| (i as f64 - 3.0) * 0.13);
+        let mass = field.map(|e| 1.0 + e.abs());
+        let charge = field.map(|e| 1.0 - e);
+        let mut v = field;
+        let mut want = field;
+        pic_kick(&mut v, &field, &charge, &mass, -0.23);
+        pic_kick_loop(&mut want, &field, &charge, &mass, -0.23);
+        assert_eq!(v, want);
+        let (mut x, mut xu) = (field, mass);
+        let (mut wx, mut wxu) = (field, mass);
+        drift(&mut x, &mut xu, &v, -0.21);
+        drift_loop(&mut wx, &mut wxu, &want, -0.21);
+        assert_eq!((x, xu), (wx, wxu));
+    }
+
+    fn check_field<const D: usize>() {
+        let mut pos: [[f64; D]; 19] =
+            std::array::from_fn(|i| std::array::from_fn(|k| (i * (k + 1)) as f64 * 0.23));
+        let src: [f64; 19] = std::array::from_fn(|i| i as f64 - 5.0);
+        for first in [0, 5, 15, 16] {
+            for eps in [0.0, 0.01, 1e200] {
+                assert_eq!(
+                    direct_four(&pos, &src, first, eps),
+                    direct_four_loop(&pos, &src, first, eps)
+                );
+            }
+        }
+        pos[7] = pos[0];
+        assert_eq!(direct_four(&pos, &src, 4, 0.0), None);
+    }
+
+    #[test]
+    fn target_lanes_preserve_order_and_reject_singular_pairs() {
+        check_field::<2>();
+        check_field::<3>();
     }
 }

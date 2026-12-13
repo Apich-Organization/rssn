@@ -40,7 +40,8 @@ pass for Aevia.
 | `//:integration_test` | Features, contracts, headers, witness replay and all four bindings |
 | `//:rust_ignored_test //:witness_test` | Long numerical regressions and replay of the checked-in signatures |
 | `//:clippy_test` / `//:fmt_test` | Strict Clippy, and nightly rustfmt |
-| `//:docs_test` | Documentation editions, functional examples and doctests of the guides |
+| `//:rustdoc_test` | Check bilingual guides, local file links and the preprint calculation. Build all-feature Rust API docs with strict link diagnostics. |
+| `//:docs_test` | Run the same checks, Rust examples and the `rssn` crate doctests |
 | `//:abelian_certificates_test` | Abelian reduction tests, certificates verified with SymPy 1.14 |
 | `//:ffi_native_clients_test` | Native C and C++ clients: static linkage on Linux, shared elsewhere |
 | `//:bindings_check_test //:bindings_test` | Generated bindings and the Python, Julia, R and C++ suites |
@@ -102,7 +103,8 @@ wgpu. It uses a generic target CPU and unwind semantics so guarded C entries can
 return `RssnStatus::Panic`. FFT planning can still select CPU instructions at
 runtime. C linker flags vary by platform.
 
-The checkout configures `target-cpu=native` for direct Cargo development builds.
+Direct Cargo builds use the Rust target baseline so cross-builds never inherit
+the build machine's CPU. For a local-only benchmark, set `RUSTFLAGS="-C target-cpu=native"`.
 The normal build script uses only the Rust standard library. Header generation
 requires the optional `dev-headers` feature as well as `DEV=1`, which keeps
 cbindgen and its dependencies out of ordinary Rust builds. Setting `DEV=1`

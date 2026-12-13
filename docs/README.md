@@ -10,6 +10,7 @@ below covers one subject end to end; runnable examples live in
 | Document | Subject |
 |---|---|
 | [PERIODS.md](PERIODS.md) · [中文](PERIODS.zh.md) | Picard–Fuchs equations, Gauss–Manin systems, moving endpoints and exact normalized Euler series |
+| [RECURSIVE_INTEGRATION.md](RECURSIVE_INTEGRATION.md) · [中文](RECURSIVE_INTEGRATION.zh.md) | Differential towers, exact residuals and replay of elementary obstructions |
 | [ALGEBRAIC_INTEGRATION.md](ALGEBRAIC_INTEGRATION.md) · [中文](ALGEBRAIC_INTEGRATION.zh.md) | Kummer covers, ramified poles, residues at infinity and real quadratic twists |
 | [FILON.md](FILON.md) · [中文](FILON.zh.md) | Reusable panel approximations for nonuniform Fourier queries |
 | [KRYLOV_RECYCLING.md](KRYLOV_RECYCLING.md) · [中文](KRYLOV_RECYCLING.zh.md) | Block residual minimization, rank selection and subspace transfer between linear systems |

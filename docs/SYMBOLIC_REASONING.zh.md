@@ -31,6 +31,14 @@ print(s.compute(request).text)
 
 `sparse(m,n,list(list(i,j,v),...))` 的行列编号从 1 开始。重复位置相加后，`nnz(S)` 和 `sp_nnz(S)` 都只统计非零项。加法、数乘、转置及乘积保留稀疏表示。乘积对共享维和输出列的有效坐标进行压缩，再还原逻辑索引。构造浮点预条件器时，使用 `num_csr_model_from_triplets` 传入从 0 开始的索引，其五字段记录可直接交给 `num_sparse_{lu,ilu,ic,auto}_model_build`。
 
+## 检查 Gröbner 基计算过程
+
+Rust 函数 [`f4_basis_with_stats_in`](../src/rules/poly/f4.rs) 和 [`f5_basis_with_stats_in`](../src/rules/poly/f5.rs) 接收系数域、生成元、单项式序和各自的资源上限，返回 `(Option<Vec<GPoly>>, stats)`。计算中止时保留计数，基为 `None`。零理想对应的空基是成功结果。
+
+F4 统计出队的临界对、链判据剔除的对、完成消元的矩阵、行减法及新增多项式的数量。行列峰值涵盖所有提交消元的矩阵，即使消元因预算耗尽而中止。F5 统计签名约化与判据剔除次数，并用两个标志区分签名循环耗尽资源（`matrix_fallback`）与 FGLM 无法转换单项式序（`matrix_order_fallback`）。两种情况都可能转用 F4，所需矩阵运算不计入 F5 的计数。
+
+这些诊断仅描述单个系数域上的运行。有理数输入会跳过多素数重构，F4 直接使用指定的单项式序。算子的实际计算路径见 `f4_via_in` 和 `f5_basis_in`。
+
 ## 特殊函数乘积积分
 
 `integral` 和 `Session::analyze_integral` 都可以在求导封闭的有限函数族中寻找有理函数系数的原函数。后一入口对已核查的解报告 `SpecialFunctionIdentity`。例如，令 $A=\operatorname{Ai}$，由 $A''(x)=xA(x)$ 可直接验证 $x A(x)^2-A'(x)^2$ 的导数为 $A(x)^2$。

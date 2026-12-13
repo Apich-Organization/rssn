@@ -67,16 +67,13 @@ def _host_impl(ctx):
         "CMAKE_GENERATOR",
         "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER",
         "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER",
-        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER",
         "CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER",
         "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
         "CC",
         "CC_aarch64_pc_windows_msvc",
-        "CC_aarch64_unknown_linux_gnu",
         "CC_x86_64_pc_windows_msvc",
         "CFLAGS",
         "CFLAGS_aarch64_pc_windows_msvc",
-        "CFLAGS_aarch64_unknown_linux_gnu",
         "CFLAGS_x86_64_pc_windows_msvc",
         "CXX",
         "CLANG_FORMAT",
@@ -98,6 +95,14 @@ def _host_impl(ctx):
         "SYSTEMROOT",
         "USERPROFILE",
     ]}
+    for arch in ["aarch64", "riscv64gc"]:
+        for libc in ["gnu", "musl"]:
+            target = arch + "_unknown_linux_" + libc
+            for tool in ["AR", "CC", "CXX", "CFLAGS", "CXXFLAGS"]:
+                key = tool + "_" + target
+                env[key] = ctx.getenv(key)
+            linker = "CARGO_TARGET_" + target.upper() + "_LINKER"
+            env[linker] = ctx.getenv(linker)
     windows = "windows" in ctx.os.name
     python = None
     candidates = [ctx.path(env["PYTHON"])] if env["PYTHON"] else [ctx.which("python3"), ctx.which("python")]

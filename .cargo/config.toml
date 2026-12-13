@@ -3,6 +3,3 @@ linker = "rust-lld"
 
 [target.aarch64-pc-windows-msvc]
 linker = "rust-lld"
-
-[build]
-rustflags = ["-C", "target-cpu=native"]

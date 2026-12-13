@@ -31,6 +31,42 @@ pub struct SimdSupport {
     pub sse42: bool,
     /// `AArch64` NEON (`neon`).
     pub neon: bool,
+    /// Full RISC-V V 1.0, including vector FP64.
+    #[cfg(target_arch = "riscv64")]
+    pub rvv: bool,
+}
+
+// Stable Rust does not yet expose is_riscv_feature_detected!. Linux only
+// advertises the V bit when it can manage vector state for userspace.
+#[cfg(target_arch = "riscv64")]
+#[allow(unsafe_code, reason = "Read Linux CPU and vector-state capabilities")]
+fn detect_rvv() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn getauxval(key: usize) -> usize;
+            fn prctl(
+                option: std::ffi::c_int,
+                ...
+            ) -> std::ffi::c_int;
+        }
+        const AT_HWCAP: usize = 16;
+        const ISA_V: usize = 1 << (b'V' - b'A');
+        const PR_RISCV_V_GET_CONTROL: i32 = 70;
+        const CURRENT_MASK: i32 = 3;
+        const OFF: i32 = 1;
+        // SAFETY: both queries take only scalar arguments. Older emulators
+        // may not implement the control query. Respect an explicit opt-out.
+        unsafe {
+            getauxval(AT_HWCAP) & ISA_V != 0
+                && prctl(PR_RISCV_V_GET_CONTROL, 0_usize, 0_usize, 0_usize, 0_usize) & CURRENT_MASK
+                    != OFF
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(target_feature = "v")
+    }
 }
 
 impl SimdSupport {
@@ -57,7 +93,19 @@ impl SimdSupport {
                 neon: std::arch::is_aarch64_feature_detected!("neon"),
             }
         }
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(target_arch = "riscv64")]
+        {
+            Self {
+                rvv: detect_rvv(),
+                ..Self::default()
+            }
+        }
+        #[cfg(not(any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        )))]
         {
             Self::default()
         }
@@ -66,6 +114,11 @@ impl SimdSupport {
     /// Preferred `f64` SIMD lane width (`8`, `4`, `2`, or `1`).
     #[must_use]
     pub const fn f64_lanes(self) -> usize {
+        // V guarantees VLEN >= 128. Kernels query the actual VL per chunk.
+        #[cfg(target_arch = "riscv64")]
+        if self.rvv {
+            return 2;
+        }
         if self.avx512f {
             8
         } else if self.avx2 {
@@ -628,12 +681,23 @@ mod tests {
                 fma: true,
                 sse42: true,
                 neon: false,
+                #[cfg(target_arch = "riscv64")]
+                rvv: false,
             }
             .f64_lanes(),
             8
         );
 
         let probed = SimdSupport::detect();
+        #[cfg(target_arch = "riscv64")]
+        if let Ok(expected) = std::env::var("RSSN_EXPECT_RVV") {
+            assert_eq!(u8::from(probed.rvv).to_string(), expected);
+        }
+        #[cfg(target_arch = "riscv64")]
+        if probed.rvv {
+            assert_eq!(probed.f64_lanes(), 2);
+            return;
+        }
         if probed.avx512f {
             assert_eq!(probed.f64_lanes(), 8);
         } else if probed.avx2 {

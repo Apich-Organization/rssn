@@ -14,6 +14,8 @@
 
 ### 微积分与代数
 
+- 直接调用 F4 时可通过 `f4_basis_with_stats_in` 查看矩阵规模、临界对与消元次数，达到资源上限时也能查看已完成的工作。
+
 - Risch–Trager–Bronstein 积分覆盖混合微分塔、有理与正切微分方程、代数曲线和部分特殊函数余项。Hermite 约化处理复有理函数重极点。支持的结果附可回放恒等式或障碍证书。[代数积分](docs/ALGEBRAIC_INTEGRATION.zh.md)
 - 参数积分计入移动端点，Newton–Puiseux 展开支持局部积分。Gosper 和 Zeilberger 求和使用精确移位约化与规范化余式。Gruntz 极限跟踪消去和递归预算。[周期积分](docs/PERIODS.zh.md) · [局部展开](docs/LOCAL_EXPANSIONS.zh.md) · [求和](docs/GOSPER.zh.md)
 - Fubini、Tonelli 与收敛性检查共享依赖边界、加权乘积、奇点和有限联合测度模型。混合偏导换序要求 `C2Binary`。[有限联合测度](docs/SYMBOLIC_REASONING.zh.md#检查换序与收敛)
@@ -21,6 +23,8 @@
 - 整数分解结合近比值搜索、Pollard–Brent、ECM 与分块二次筛。丢番图求解支持更多未知数，并枚举带符号、有顺序的两平方和表示。
 
 ### 数值方法与模拟
+
+- 时间步进、粒子更新和差分模板新增 AArch64 NEON 与 RISC-V V 路径。Linux RV64GC 的实数与复数向量核也会在运行时分派。直接使用 Cargo 构建时不再继承宿主 CPU。
 
 - 新增认证复根簇、同伦路径与回路群验证，以及混合 Taylor 导数、隐式伴随与自适应张量列车交叉近似。[延拓](docs/HOMOTOPY_TUBES.zh.md) · [张量列车](docs/TT_CROSS.zh.md)
 - 分块 Krylov 与 GCROT 跨求解复用子空间，Lanczos 为多个矩阵函数共享投影。Schur 和 Sylvester 内核改进降阶和并行执行。Krylov–Schur 将最终残差校验计入 `matvecs`。[Krylov 方法](docs/KRYLOV_RECYCLING.zh.md)

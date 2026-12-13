@@ -21,7 +21,7 @@ The result is equivalent to $(x-1)e^{\arctan x}/(2\sqrt{1+x^2})$ for real $x$. T
 | `ProvenObstruction` | The certificate rules out the elementary primitive in the reported scope. Call `Session::check_integration_obstruction` with the original integrand, variable and configuration to replay it. |
 | `Unknown` | The algorithms or configured work limits left the problem open. |
 
-Admitted layers share arithmetic, differentiation, branch checks, and exact change of basis. The implementation covers primitive, exponential, tangent and algebraic layers, verified finite algebraic constant embeddings, and several classes of Trager divisor and residue reductions. Registered special-function rules can construct a checked primitive for a supported residual. General singular relative curves, relative models with multiple unconstrained special places, and differential equations without verified complete bounds can remain open. [Mathematical models and certificate boundaries](RECURSIVE_INTEGRATION.zh.md)
+Admitted layers share arithmetic, differentiation, branch checks, and exact change of basis. The implementation covers primitive, exponential, tangent and algebraic layers, verified finite algebraic constant embeddings, and several classes of Trager divisor and residue reductions. Registered special-function rules can construct a checked primitive for a supported residual. General singular relative curves, relative models with multiple unconstrained special places, and differential equations without verified complete bounds can remain open. [Mathematical models and certificate boundaries](RECURSIVE_INTEGRATION.md)
 
 ## Integrate cyclotomic factors
 
@@ -30,6 +30,14 @@ For `integral(1/(1+x^10),x)`, rational partial fractions expose cyclotomic facto
 ## Compute with sparse matrices
 
 `sparse(m,n,list(list(i,j,v),...))` uses one-based row and column indices. Both `nnz(S)` and `sp_nnz(S)` count nonzeros after summing duplicate positions. Addition, scaling, transposition and multiplication preserve sparse storage. Products compress the active shared indices and output columns before restoring logical coordinates. To build floating-point preconditioners, pass zero-based indices to `num_csr_model_from_triplets` and supply the resulting five-field record to `num_sparse_{lu,ilu,ic,auto}_model_build`.
+
+## Inspect a Gröbner basis computation
+
+The Rust functions [`f4_basis_with_stats_in`](../src/rules/poly/f4.rs) and [`f5_basis_with_stats_in`](../src/rules/poly/f5.rs) take a coefficient domain, generators, monomial order and algorithm-specific limits. Each returns `(Option<Vec<GPoly>>, stats)`. A stopped run retains its counters and returns `None` for the basis. An empty basis is a successful result for the zero ideal.
+
+F4 counts dequeued pairs, chain discards, completed matrices, row subtractions and new polynomials. Peak row and column counts include matrices submitted to elimination even if the reduction budget runs out. F5 counts signature reductions and criterion discards. Its two flags distinguish a resource limit in the signature loop (`matrix_fallback`) from an unavailable FGLM order conversion (`matrix_order_fallback`). Both can lead to F4. The F5 counters exclude that matrix work.
+
+These diagnostics describe one domain. For a rational input, they bypass multi-prime reconstruction. F4 measures the requested order directly. For the operator routes, see `f4_via_in` and `f5_basis_in`.
 
 ## Integrate products of special functions
 

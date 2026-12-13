@@ -1427,7 +1427,7 @@ pub fn target_key() -> u64 {
     std::env::consts::OS.hash(&mut hasher);
     // `cfg!(target_feature = ...)` is the feature set this build was compiled
     // for, which is what the generated code may assume.
-    for feature in ["sse2", "sse4.1", "avx", "avx2", "fma", "neon", "sve"] {
+    for feature in ["sse2", "sse4.1", "avx", "avx2", "fma", "neon", "sve", "v"] {
         let present = match feature {
             | "sse2" => cfg!(target_feature = "sse2"),
             | "sse4.1" => cfg!(target_feature = "sse4.1"),
@@ -1436,6 +1436,7 @@ pub fn target_key() -> u64 {
             | "fma" => cfg!(target_feature = "fma"),
             | "neon" => cfg!(target_feature = "neon"),
             | "sve" => cfg!(target_feature = "sve"),
+            | "v" => cfg!(target_feature = "v"),
             | _ => false,
         };
         feature.hash(&mut hasher);
