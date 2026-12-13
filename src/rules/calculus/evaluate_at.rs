@@ -14,12 +14,16 @@ use crate::graph::Outcome;
 use crate::graph::RuleError;
 use crate::graph::Tier;
 use crate::graph::rule::Installer;
+use crate::kernel::infer::term;
+use crate::kernel::signature::Signature;
+use crate::kernel::signature::TypeExpr;
 
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let operator = i.op(OpDescriptor::new("evaluate_at", Arity::Fixed(3))
         .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
         .cost(100)
         .binder(1, 0b1)
+        .signature(Signature::new(vec![term(), TypeExpr::Symbol, term()], term()).with_dim(DimRule::Same(0)))
         .doc("`evaluate_at(expr,x,p)` evaluates a formal calculus result at x=p after its varied-coordinate operations."))?;
     i.graph().mark_point_substitution(operator);
     i.dim(operator, DimRule::Same(0));

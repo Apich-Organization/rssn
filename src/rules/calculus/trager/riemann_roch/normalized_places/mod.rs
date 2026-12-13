@@ -93,7 +93,7 @@ pub(in super::super) enum BasePlace {
 }
 
 impl BasePlace {
-    fn degree(&self) -> usize {
+    const fn degree(&self) -> usize {
         match self {
             | Self::Finite(p) => p.len().saturating_sub(1),
             | Self::Infinity => 1,
@@ -136,12 +136,16 @@ impl Curve {
         })
     }
 
+    pub(in super::super) fn defining(&self) -> &[QPoly] {
+        &self.defining
+    }
+
     /// Exact arithmetic of the admitted finite separable presentation.
     pub(in super::super) const fn extension(&self) -> &Extension {
         &self.extension
     }
 
-    pub(in super::super) fn plane_model(&self) -> Option<&PlaneModel> {
+    pub(in super::super) const fn plane_model(&self) -> Option<&PlaneModel> {
         self.plane.as_ref()
     }
 
@@ -423,14 +427,19 @@ impl Fiber {
         curve: &Curve,
         branch: usize,
         integrand: &Element,
-        first: i64,
-        past_last: i64,
+        interval: std::ops::Range<i64>,
         evidence: &LaurentJet,
         budget: LocalBudget,
     ) -> Result<bool, Stop> {
         Ok(curve.check_fiber(self, budget)?
-            && self.differential_jet(curve, branch, integrand, first, past_last, budget)?
-                == *evidence)
+            && self.differential_jet(
+                curve,
+                branch,
+                integrand,
+                interval.start,
+                interval.end,
+                budget,
+            )? == *evidence)
     }
 
     /// Checks the entire fiber, then checks the exact requested interval.
@@ -441,13 +450,12 @@ impl Fiber {
         curve: &Curve,
         branch: usize,
         element: &Element,
-        first: i64,
-        past_last: i64,
+        interval: std::ops::Range<i64>,
         evidence: &LaurentJet,
         budget: LocalBudget,
     ) -> Result<bool, Stop> {
         Ok(curve.check_fiber(self, budget)?
-            && self.jet(curve, branch, element, first, past_last, budget)? == *evidence)
+            && self.jet(curve, branch, element, interval.start, interval.end, budget)? == *evidence)
     }
 }
 

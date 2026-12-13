@@ -125,7 +125,7 @@ pub(super) fn find_logarithm(
     let proven = || TorsionBound::over_rationals(&model, &mut jacobian::Budget::new(65_536)).ok();
     match solve_divisor(search, proven)? {
         | DivisorDecision::Principal(order, logand) => {
-            render_logand(extension, denominator, unit, order, logand)
+            render_logand(extension, denominator, unit, order, &logand)
         },
         | DivisorDecision::Obstruction(bound, zero_space) => {
             if !bound
@@ -138,7 +138,10 @@ pub(super) fn find_logarithm(
                 return None;
             }
             Some(LogSearch::NonprincipalHyperelliptic(Box::new(
-                Nonprincipal { bound, zero_space },
+                Nonprincipal {
+                    bound: *bound,
+                    zero_space,
+                },
             )))
         },
     }
@@ -149,7 +152,7 @@ fn render_logand(
     denominator: &[Q],
     unit: Q,
     order: BigUint,
-    logand: riemann_roch::Logand,
+    logand: &riemann_roch::Logand,
 ) -> Option<LogSearch> {
     let mut coefficients = logand.argument().coefficients().to_vec();
     if let Some(odd) = coefficients.get_mut(1) {
@@ -344,7 +347,7 @@ pub(super) fn at_infinity_power(
 
 enum DivisorDecision<T, C> {
     Principal(BigUint, riemann_roch::Logand<T, C>),
-    Obstruction(TorsionBound, Principal<T, C>),
+    Obstruction(Box<TorsionBound>, Principal<T, C>),
 }
 
 fn solve_divisor<T, C>(
@@ -374,6 +377,6 @@ fn solve_divisor<T, C>(
     };
     match decision {
         | Principal::Found(logand) => Some(DivisorDecision::Principal(order, logand)),
-        | Principal::Empty(_) => Some(DivisorDecision::Obstruction(bound, decision)),
+        | Principal::Empty(_) => Some(DivisorDecision::Obstruction(Box::new(bound), decision)),
     }
 }

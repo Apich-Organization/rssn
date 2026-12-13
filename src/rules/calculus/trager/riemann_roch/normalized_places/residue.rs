@@ -186,8 +186,8 @@ pub(super) fn closed_points(
         let Some(relation) = unique_solution(&matrix, &target) else {
             continue;
         };
-        let mut old_target = vec![zero.clone(); polynomial_degree];
-        old_target[0] = old_generator.clone();
+        let mut old_target = vec![zero; polynomial_degree];
+        old_target[0] = old_generator;
         let prior =
             unique_solution(&matrix, &flatten(&old_target, old_degree)).ok_or(Stop::Arithmetic)?;
         let mut primitive: Vec<_> = relation.into_iter().map(|q| -q).collect();

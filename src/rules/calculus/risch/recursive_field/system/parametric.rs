@@ -134,14 +134,13 @@ fn decompose(
     slope: &Value,
     rhs: &Value,
 ) -> Exact<Part> {
-    let mut exact = Value::zero();
-    let mut remainder = rhs.clone();
-    if rhs.field() == Some(field)
+    let (exact, remainder) = if rhs.field() == Some(field)
         && let Some(local) = normal::reduce_twisted(rhs, slope)?
     {
-        exact = local.exact;
-        remainder = local.remainder;
-    }
+        (local.exact, local.remainder)
+    } else {
+        (Value::zero(), rhs.clone())
+    };
     let (n, d) = fraction_coordinates(&remainder, field);
     let (polynomial, proper) = poly::divrem(&n, &d).ok_or(FieldError::Arithmetic)?;
     let mut modes = BTreeMap::new();

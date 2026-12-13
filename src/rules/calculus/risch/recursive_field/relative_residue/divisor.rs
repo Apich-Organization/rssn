@@ -467,12 +467,10 @@ impl<'a> Geometry<'a> {
 fn rational_orders(algebra: &ResidueAlgebra) -> Exact<Option<Vec<ResidueOrder>>> {
     let mut characteristic = vec![Q::one()];
     algebra.characteristic_prefix(algebra.dimension(), |_, coefficient| {
-        if let Some(rational) = coefficient.as_q() {
+        Ok(coefficient.as_q().is_some_and(|rational| {
             characteristic.push(rational);
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+            true
+        }))
     })?;
     if characteristic.len() != algebra.dimension() + 1 {
         return Ok(None);
@@ -645,15 +643,15 @@ mod tests {
             panic!("expected a principal divisor");
         };
         assert_eq!(logarithm, Value::one());
-        assert!(
-            source
-                == argument
-                    .differential()
-                    .unwrap()
-                    .quotient(&argument)
-                    .unwrap()
-                    .sum(&remainder)
-                    .unwrap()
+        assert_eq!(
+            source,
+            argument
+                .differential()
+                .unwrap()
+                .quotient(&argument)
+                .unwrap()
+                .sum(&remainder)
+                .unwrap()
         );
         let idempotent_at_one = y
             .power(2)

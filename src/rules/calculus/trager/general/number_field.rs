@@ -56,7 +56,7 @@ pub(super) struct EvidenceOverConstants {
 enum Witness {
     Nonprincipal {
         direction: usize,
-        bound: TorsionBound,
+        bound: Box<TorsionBound>,
         zero_space: Principal,
     },
     HolomorphicDefect {
@@ -231,7 +231,7 @@ pub(super) fn resolve_logarithm(
                     projection,
                     evidence: Witness::Nonprincipal {
                         direction: index,
-                        bound: global.clone(),
+                        bound: Box::new(global.clone()),
                         zero_space,
                     },
                 };

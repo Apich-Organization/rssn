@@ -193,14 +193,22 @@ pub enum IntegrationObstructionScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrationCertificate(ObstructionEvidence);
 
-/// Compact replayable witness for algebraic/tower obstructions that
-/// binds the degree/depth and canonical expression structure without
-/// re-running the full solver on replay.
+// A finite, exact encoding of the concrete DAG. References are numbered by
+// first visit, so local node and symbol handles never cross graph boundaries.
+// In particular, neither a truncated traversal nor a digest is proof evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StatementToken {
+    Reference(usize),
+    Operator(std::sync::Arc<str>, usize),
+    Symbol(String),
+    Payload(Box<crate::graph::Payload>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CompactWitness {
     degree: usize,
-    symbol: Option<crate::graph::SymbolId>,
-    fingerprint: u64,
+    variable: Option<String>,
+    statement: Box<[StatementToken]>,
 }
 
 impl CompactWitness {
@@ -210,10 +218,44 @@ impl CompactWitness {
         x: NodeId,
         degree: usize,
     ) -> Self {
+        let mut stack = vec![input];
+        let mut seen = std::collections::HashMap::new();
+        let mut statement = Vec::new();
+        while let Some(node) = stack.pop() {
+            let index = seen.len();
+            match seen.entry(node) {
+                | std::collections::hash_map::Entry::Occupied(entry) => {
+                    statement.push(StatementToken::Reference(*entry.get()));
+                    continue;
+                },
+                | std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(index);
+                },
+            }
+            let children = graph.children(node);
+            statement.push(StatementToken::Operator(
+                std::sync::Arc::clone(&graph.ops().get(graph.op(node)).name),
+                children.len(),
+            ));
+            match graph.payload(node) {
+                | Some(crate::graph::Payload::Sym(id)) => {
+                    statement.push(StatementToken::Symbol(
+                        graph.interner().symbol_name(*id).to_owned(),
+                    ));
+                },
+                | Some(payload) => {
+                    statement.push(StatementToken::Payload(Box::new(payload.clone())));
+                },
+                | None => {},
+            }
+            stack.extend(children.iter().rev().copied());
+        }
         Self {
             degree,
-            symbol: graph.symbol_of(x),
-            fingerprint: structural_fingerprint(graph, input, x),
+            variable: graph
+                .symbol_of(x)
+                .map(|id| graph.interner().symbol_name(id).to_owned()),
+            statement: statement.into_boxed_slice(),
         }
     }
 
@@ -223,52 +265,24 @@ impl CompactWitness {
         input: NodeId,
         x: NodeId,
     ) -> bool {
-        self.symbol.is_some()
-            && self.symbol == graph.symbol_of(x)
-            && structural_fingerprint(graph, input, x) == self.fingerprint
+        self.variable.is_some() && self == &Self::new(graph, input, x, self.degree)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AlgebraicDifferentialWitness {
-    Trager(Box<trager::TragerObstruction>),
+    Trager {
+        proof: Box<trager::TragerObstruction>,
+        statement: CompactWitness,
+    },
     Explicit(CompactWitness),
-}
-
-fn structural_fingerprint(
-    graph: &crate::graph::Graph,
-    node: NodeId,
-    x: NodeId,
-) -> u64 {
-    use std::hash::Hash as _;
-    use std::hash::Hasher as _;
-    let x_sym = graph.symbol_of(x);
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut stack = vec![node];
-    let mut seen = std::collections::HashSet::new();
-    while let Some(cur) = stack.pop() {
-        if !seen.insert(cur) || seen.len() > 256 {
-            continue;
-        }
-        let cur_sym = graph.symbol_of(cur);
-        (cur_sym.is_some() && cur_sym == x_sym).hash(&mut h);
-        cur_sym.hash(&mut h);
-        graph.op(cur).hash(&mut h);
-        if let Some(num) = graph.as_number(cur) {
-            format!("{num:?}").hash(&mut h);
-        }
-        for &child in graph.children(cur) {
-            stack.push(child);
-        }
-    }
-    h.finish()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ObstructionEvidence {
     Hyperexponential(Box<risch::RationalInconsistency>),
     Fourier(Box<risch::FourierInconsistency>),
-    NonconstantNormalResidue,
+    NonconstantNormalResidue(CompactWitness),
     RecursiveNormalResidue(Box<risch::NormalObstruction>),
     RelativePrincipalDivisor(Box<risch::RelativePrincipalObstruction>),
     RecursiveMonomialEquation(Box<risch::MonomialObstruction>),
@@ -282,11 +296,11 @@ enum ObstructionEvidence {
 }
 
 impl ObstructionEvidence {
-    fn outcome(self) -> IntegrationDecision {
-        let scope = match &self {
+    const fn scope(&self) -> IntegrationObstructionScope {
+        match self {
             | Self::Hyperexponential(_) => IntegrationObstructionScope::RationalHyperexponential,
             | Self::Fourier(_) => IntegrationObstructionScope::RationalFourier,
-            | Self::NonconstantNormalResidue => {
+            | Self::NonconstantNormalResidue(_) => {
                 IntegrationObstructionScope::NonconstantNormalResidue
             },
             | Self::RecursiveNormalResidue(_) => {
@@ -314,15 +328,24 @@ impl ObstructionEvidence {
             | Self::AlgebraicDifferential(_) | Self::AlgebraicPlane(_) => {
                 IntegrationObstructionScope::AlgebraicDifferential
             },
-        };
+        }
+    }
+
+    const fn outcome(self) -> IntegrationDecision {
         IntegrationDecision::ProvenObstruction {
-            scope,
+            scope: self.scope(),
             certificate: IntegrationCertificate(self),
         }
     }
 }
 
 impl IntegrationCertificate {
+    /// The elementary fragment ruled out by the evidence itself.
+    #[must_use]
+    pub const fn scope(&self) -> IntegrationObstructionScope {
+        self.0.scope()
+    }
+
     /// Rechecks the obstruction on the supplied concrete statement.
     /// For rational hyperexponentials and Fourier pairs, replay checks
     /// the pole bounds and a saved linear functional on the bounded
@@ -349,10 +372,11 @@ impl IntegrationCertificate {
                     risch::check_fourier_obstruction(cx.graph, functions, input, x, proof)
                 })
             },
-            | Evidence::NonconstantNormalResidue => {
-                functions(cx).is_some_and(|functions| {
-                    risch::nonconstant_residue(cx, functions, input, x) == Some(true)
-                })
+            | Evidence::NonconstantNormalResidue(statement) => {
+                statement.check(cx.graph, input, x)
+                    && functions(cx).is_some_and(|functions| {
+                        risch::nonconstant_residue(cx, functions, input, x) == Some(true)
+                    })
             },
             | Evidence::RecursiveNormalResidue(proof) => {
                 functions(cx).is_some_and(|functions| {
@@ -369,38 +393,43 @@ impl IntegrationCertificate {
                     risch::check_monomial_obstruction(cx, functions, input, x, proof)
                 })
             },
-            | Evidence::IndependentRationalTower(witness) => {
-                functions(cx).is_some() && witness.check(cx.graph, input, x)
+            | Evidence::IndependentRationalTower(_)
+            | Evidence::KummerExponentialMode(_)
+            | Evidence::AlgebraicExponentialLaurent(_)
+            | Evidence::AlgebraicPrimitivePolynomial(_)
+            | Evidence::AlgebraicPrimitiveNormalResidue(_)
+            | Evidence::AlgebraicDifferential(AlgebraicDifferentialWitness::Explicit(_)) => {
+                // Compact records carry the concrete statement and reduction
+                // degree. Reconstruct the actual obstruction, including its
+                // kind. The analyzer constructs evidence and never calls check.
+                matches!(
+                    analyze_elementary_integral(cx, input, x),
+                    IntegrationDecision::ProvenObstruction { certificate, .. }
+                        if &certificate == self
+                )
             },
-            | Evidence::KummerExponentialMode(witness) => {
-                functions(cx).is_some() && witness.check(cx.graph, input, x)
-            },
-            | Evidence::AlgebraicExponentialLaurent(witness) => {
-                functions(cx).is_some() && witness.check(cx.graph, input, x)
-            },
-            | Evidence::AlgebraicPrimitivePolynomial(witness) => {
-                functions(cx).is_some() && witness.check(cx.graph, input, x)
-            },
-            | Evidence::AlgebraicPrimitiveNormalResidue(witness) => {
-                functions(cx).is_some() && witness.check(cx.graph, input, x)
-            },
-            | Evidence::AlgebraicDifferential(witness) => {
-                match witness {
-                    | AlgebraicDifferentialWitness::Trager(proof) => {
-                        proof.check(cx, input, x)
-                            || functions(cx).is_some_and(|functions| {
-                                matches!(
-                                    risch::analyze_quadratic_curve(cx, functions, input, x),
-                                    Some(trager::TragerDecision::ProvenObstruction(p))
-                                        if p.degree == proof.degree
-                                            && p.radicand_display == proof.radicand_display
-                                )
-                            })
-                    },
-                    | AlgebraicDifferentialWitness::Explicit(w) => {
-                        functions(cx).is_some() && w.check(cx.graph, input, x)
-                    },
+            | Evidence::AlgebraicDifferential(AlgebraicDifferentialWitness::Trager {
+                proof,
+                statement,
+            }) => {
+                if !statement.check(cx.graph, input, x) {
+                    return false;
                 }
+                // Root and degree identify the curve, but many differentials
+                // on the same curve are exact. Recheck the differential too.
+                let replay = if proof.check(cx, input, x) {
+                    trager::analyze(cx, input, x)
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    functions(cx).and_then(|functions| {
+                        risch::analyze_quadratic_curve(cx, functions, input, x)
+                    })
+                });
+                matches!(replay, Some(trager::TragerDecision::ProvenObstruction(checked))
+                    if checked.degree == proof.degree
+                        && checked.radicand_display == proof.radicand_display)
             },
             | Evidence::AlgebraicPlane(proof) => {
                 functions(cx).is_some_and(|functions| {
@@ -521,15 +550,14 @@ fn analyze(
         primitive,
         elementary,
     }) = algebraic
+        && (elementary || allow_special)
     {
-        if elementary || allow_special {
-            let kind = if elementary {
-                IntegrationMethod::AlgebraicFunctionField
-            } else {
-                IntegrationMethod::SpecialFunctionIdentity
-            };
-            return IntegrationDecision::Solved { primitive, kind };
-        }
+        let kind = if elementary {
+            IntegrationMethod::AlgebraicFunctionField
+        } else {
+            IntegrationMethod::SpecialFunctionIdentity
+        };
+        return IntegrationDecision::Solved { primitive, kind };
     }
     if allow_special
         && let Some(primitive) =
@@ -552,7 +580,10 @@ fn analyze(
         },
         | Some(trager::TragerDecision::ProvenObstruction(proof)) => {
             return ObstructionEvidence::AlgebraicDifferential(
-                AlgebraicDifferentialWitness::Trager(Box::new(proof)),
+                AlgebraicDifferentialWitness::Trager {
+                    statement: CompactWitness::new(cx.graph, input, x, proof.degree),
+                    proof: Box::new(proof),
+                },
             )
             .outcome();
         },
@@ -565,7 +596,10 @@ fn analyze(
         return ObstructionEvidence::Fourier(Box::new(proof)).outcome();
     }
     if risch::nonconstant_residue(cx, functions, input, x) == Some(true) {
-        return ObstructionEvidence::NonconstantNormalResidue.outcome();
+        return ObstructionEvidence::NonconstantNormalResidue(CompactWitness::new(
+            cx.graph, input, x, 0,
+        ))
+        .outcome();
     }
     if let Some(Err(obstruction)) = algebraic_primitive {
         return match obstruction {
@@ -674,6 +708,62 @@ mod tests {
     use crate::graph::Graph;
 
     #[test]
+    fn statement_binding_preserves_deep_nodes_and_symbol_names() {
+        let tower = |graph: &mut Graph, mut base: NodeId| {
+            let square = graph.int(2);
+            for _ in 0..300 {
+                base = graph.node(crate::graph::op::core::POW, &[base, square]);
+            }
+            base
+        };
+        let mut graph = Graph::new();
+        let x = graph.sym("x");
+        let y = graph.sym("y");
+        let first = tower(&mut graph, x);
+        let different = tower(&mut graph, y);
+        let witness = CompactWitness::new(&graph, first, x, 2);
+        assert!(witness.check(&graph, first, x));
+        assert!(!witness.check(&graph, different, x));
+        let mut other = Graph::new();
+        let z = other.sym("z");
+        let renamed = tower(&mut other, z);
+        assert!(!witness.check(&other, renamed, z));
+        let x = other.sym("x");
+        let same = tower(&mut other, x);
+        assert!(witness.check(&other, same, x));
+    }
+
+    #[test]
+    fn integration_judgments_require_the_stated_primitive_and_method() {
+        use crate::deduction::Judgment;
+        use crate::deduction::ProofSupport;
+        use crate::deduction::ProofTerm;
+        let session = crate::api::Session::new();
+        let config = crate::api::Config::new();
+        let identity = |variable, primitive| {
+            Judgment::from_differential_identity(
+                "exp(x)",
+                variable,
+                primitive,
+                IntegrationMethod::RationalDifferentialEquation,
+                ProofSupport::default(),
+            )
+        };
+        let mut wrong_method = identity("x", "exp(x)");
+        wrong_method.proof = ProofTerm::DifferentialIdentity {
+            method: IntegrationMethod::SpecialFunctionIdentity,
+        };
+        for bad in [
+            identity("x", "0"),
+            identity("x + 1", "exp(x)"),
+            identity("x", "exp("),
+            wrong_method,
+        ] {
+            assert!(session.verify_judgment(&bad, &config).is_err());
+        }
+    }
+
+    #[test]
     fn hyperexponential_obstruction_replays_and_maps_without_local_handles() {
         let mut graph = Graph::new();
         let engine = Engine::install(&mut graph, &[super::super::calculus()]).unwrap();
@@ -693,6 +783,22 @@ mod tests {
             panic!("expected a qualified obstruction for exp(x^2)");
         };
         assert_eq!(scope, IntegrationObstructionScope::RationalHyperexponential);
+        assert_eq!(certificate.scope(), scope);
+        let session = crate::api::Session::new();
+        let config = crate::api::Config::new();
+        let replay = |input, claimed_scope| {
+            let judgment = crate::deduction::Judgment::from_integration_obstruction(
+                input,
+                "x",
+                claimed_scope,
+                certificate.clone(),
+                crate::deduction::ProofSupport::default(),
+            );
+            session.verify_judgment(&judgment, &config)
+        };
+        assert!(replay("exp(x^2)", scope).is_ok());
+        assert!(replay("x^2", scope).is_err());
+        assert!(replay("exp(x^2)", IntegrationObstructionScope::RationalFourier).is_err());
         assert!(certificate.check(&mut cx, gaussian, x));
         assert!(!certificate.check(&mut cx, polynomial, x));
     }

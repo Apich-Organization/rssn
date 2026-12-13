@@ -62,7 +62,8 @@ pub(super) fn upper_half_plane(
     }
     if let [constant, linear, leading] = p {
         let center = -linear / (leading * Q::from_integer(2.into()));
-        let height = constant / leading - &center * &center;
+        let center_squared = &center * &center;
+        let height = constant / leading - center_squared;
         return height.is_positive().then_some(vec![Embeddings {
             parameter: vec![0.into(), 1.into()],
             real: poly::trim(vec![center]),
@@ -121,7 +122,7 @@ fn selected_embeddings(
     p: &[Q],
     slope: &Q,
     parameter: Vec<BigInt>,
-) -> Option<Option<Embeddings>> {
+) -> super::super::CheckedSearch<Embeddings> {
     let polynomial: QPoly = parameter.iter().cloned().map(Q::from_integer).collect();
     let intervals = isolate(&polynomial);
     if intervals.is_empty() {

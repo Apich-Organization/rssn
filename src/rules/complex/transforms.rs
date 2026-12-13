@@ -420,6 +420,66 @@ impl ComplexTransforms {
         None
     }
 
+    /// Reconstruct the primitive directly over Q before attempting a
+    /// Laurent expansion at individual algebraic poles. The decomposition
+    /// is checked by recombination and every Hermite division is exact.
+    fn rational_primitive(
+        &self,
+        cx: &mut Cx<'_>,
+        f: NodeId,
+        z: NodeId,
+    ) -> Option<NodeId> {
+        use crate::rules::poly::apart;
+        use crate::rules::poly::from_rational;
+        use crate::rules::poly::rational_function_in;
+        use num_rational::BigRational;
+        use num_traits::Zero;
+        let (num, den) = rational_function_in(cx.graph, f, z)?;
+        let fractions = apart::apart(&num, &den)?;
+        let mut terms = Vec::new();
+        if !fractions.quotient.is_empty() {
+            let mut primitive = vec![BigRational::zero()];
+            for (i, coefficient) in fractions.quotient.iter().enumerate() {
+                primitive.push(coefficient / BigRational::from_integer(i.checked_add(1)?.into()));
+            }
+            terms.push(from_rational(cx.graph, &primitive, z));
+        }
+        for piece in fractions.pieces {
+            let base = from_rational(cx.graph, &piece.factor, z);
+            let residue = crate::rules::calculus::hermite_fraction(
+                &piece.factor,
+                piece.power,
+                &piece.numerator,
+                |u, k| {
+                    if !u.is_empty() {
+                        let top = from_rational(cx.graph, u, z);
+                        let reciprocal = build::powi(cx.graph, base, -i64::from(k));
+                        terms.push(build::mul(cx.graph, &[top, reciprocal]));
+                    }
+                    Some(())
+                },
+            )?;
+            if residue.is_empty() {
+                continue;
+            }
+            let solve = cx.graph.ops().lookup("solve_complex")?;
+            let request = build::call(cx.graph, solve, &[base, z]);
+            let roots = cx.simplify(request);
+            let poles = cx.graph.children(roots).to_vec();
+            if cx.graph.op(roots) != core::LIST || poles.len().checked_add(1)? != piece.factor.len()
+            {
+                return None;
+            }
+            for pole in poles {
+                let weight = from_rational(cx.graph, &residue, pole);
+                let delta = build::sub(cx.graph, z, pole);
+                let log = build::call(cx.graph, self.ops.ln, &[delta]);
+                terms.push(build::mul(cx.graph, &[weight, log]));
+            }
+        }
+        Some(build::add(cx.graph, &terms))
+    }
+
     fn complex_risch(
         &self,
         cx: &mut Cx<'_>,
@@ -430,6 +490,10 @@ impl ComplexTransforms {
         let poles_op = cx.graph.ops().lookup("poles")?;
         let residue_op = cx.graph.ops().lookup("residue")?;
         let z_sym = cx.graph.symbol_of(z)?;
+
+        if let Some(primitive) = self.rational_primitive(cx, f, z) {
+            return Some(primitive);
+        }
 
         // 1. Try complex partial-fraction + Laurent integration for rational functions
         //    (handles both simple and repeated poles, plus polynomial quotient part).

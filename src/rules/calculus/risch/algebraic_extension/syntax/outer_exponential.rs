@@ -55,7 +55,7 @@ pub(super) fn analyze(
     }
     let phase = exponential_phase(cx.graph, functions, upper.node, symbol)?;
     over_rational_base(cx, functions, input, x, |cx, domain| {
-        analyze_over_domain(cx, functions, input, x, domain, phase, lower, upper)
+        analyze_over_domain(cx, functions, input, x, domain, phase, [*lower, *upper])
     })
 }
 
@@ -66,8 +66,7 @@ fn analyze_over_domain(
     x: NodeId,
     domain: &Domain,
     phase: NodeId,
-    lower: &risch::Generator,
-    upper: &risch::Generator,
+    [lower, upper]: [risch::Generator; 2],
 ) -> Option<Result<NodeId, usize>> {
     if !domain.generator.algebraic_independence_can_be_certified() {
         return None;
@@ -75,7 +74,7 @@ fn analyze_over_domain(
     let extension = domain.extension()?;
     let field = Field::new(&extension)?;
     let mut decoder = domain.decoder(cx.graph, &extension, x);
-    let rate = field.constant(primitive_rate(&mut decoder, lower)?);
+    let rate = field.constant(&primitive_rate(&mut decoder, lower)?);
     let mut reader = Laurent {
         fraction: FractionReader::new(&field, decoder, lower.node),
         exponential: upper.node,

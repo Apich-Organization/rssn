@@ -187,9 +187,9 @@ fn visit<T>(
             if map.evaluate(defining, value)? != Some(0) {
                 continue;
             }
-            if !map
+            if map
                 .evaluate(&poly::formal_derivative(defining), value)?
-                .is_some_and(|slope| slope != 0)
+                .is_none_or(|slope| slope == 0)
             {
                 continue;
             }

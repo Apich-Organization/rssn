@@ -13,6 +13,37 @@ use num_traits::Zero;
 use crate::rules::poly::univariate as uni;
 use crate::rules::poly::univariate::QPoly;
 
+/// Exact Hermite reduction of N/F^m for a square-free factor F.
+/// Emit U/F^k for the rational part of the primitive, then return the
+/// polynomial whose value at each root of F is its logarithmic residue.
+pub fn hermite_fraction(
+    factor: &[BigRational],
+    power: u32,
+    numerator: &[BigRational],
+    mut emit: impl FnMut(&[BigRational], u32) -> Option<()>,
+) -> Option<QPoly> {
+    if power == 0 || factor.len() < 2 || numerator.len() >= factor.len() {
+        return None;
+    }
+    let prime = derivative(factor);
+    let inverse = inverse_mod(&prime, factor)?;
+    let mut current = numerator.to_vec();
+    for k in (1..power).rev() {
+        if crate::cancellation::is_cancelled() {
+            return None;
+        }
+        // -k U F' = N mod F, so N/F^(k+1) = (U/F^k)' + V/F^k.
+        let coefficient = BigRational::from_integer(BigInt::from(k));
+        let product = rem(&mul(&current, &inverse), factor)?;
+        let u = scale(&product, &-coefficient.recip());
+        let correction = scale(&mul(&u, &prime), &coefficient);
+        let quotient = div_exact(&add(&current, &correction), factor)?;
+        current = sub(&quotient, &derivative(&u));
+        emit(&u, k)?;
+    }
+    rem(&mul(&current, &inverse), factor)
+}
+
 /// Absolute irreducibility of Y^degree = radical over C(x). The order at
 /// infinity is the negative sum of finite geometric orders, so the
 /// finite absolute valuations suffice for the Kummer criterion.

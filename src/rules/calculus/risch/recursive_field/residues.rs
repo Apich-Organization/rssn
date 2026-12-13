@@ -127,33 +127,25 @@ impl ResiduePolynomial {
         Ok(true)
     }
 
-    fn roots_in_coefficient_field(&self) -> Exact<Option<Vec<Value>>> {
+    fn roots_in_coefficient_field(&self) -> Option<Vec<Value>> {
         if let [constant, _] = self.relation.as_slice() {
-            return Ok(Some(vec![constant.neg()]));
+            return Some(vec![constant.neg()]);
         }
-        let Some(rational) = self
+        let rational = self
             .relation
             .iter()
             .map(Value::as_q)
-            .collect::<Option<Vec<_>>>()
-        else {
-            return Ok(None);
-        };
-        let Some((_, factors)) = univariate::factor_checked(&rational) else {
-            return Ok(None);
-        };
+            .collect::<Option<Vec<_>>>()?;
+        let (_, factors) = univariate::factor_checked(&rational)?;
         let mut roots = Vec::new();
         for (factor, exponent) in factors {
             let ([constant, lead], 1) = (factor.as_slice(), exponent) else {
-                return Ok(None);
+                return None;
             };
             let root = Q::new(-constant, lead.clone());
             roots.push(Value::from_q(&root));
         }
-        if roots.len() != rational.len().saturating_sub(1) {
-            return Ok(None);
-        }
-        Ok(Some(roots))
+        (roots.len() == rational.len().saturating_sub(1)).then_some(roots)
     }
 }
 
@@ -174,7 +166,7 @@ pub(super) fn logarithms(
     if !witness.constants_only()? {
         return Ok(None);
     }
-    let Some(roots) = witness.roots_in_coefficient_field()? else {
+    let Some(roots) = witness.roots_in_coefficient_field() else {
         return Ok(None);
     };
     logarithms_with_roots(field, pole, roots).map(Some)
@@ -191,7 +183,7 @@ fn logarithms_with_roots(
         if weight.is_zero() {
             continue;
         }
-        let difference = poly::sub(&pole.residue, &[weight.clone()]);
+        let difference = poly::sub(&pole.residue, std::slice::from_ref(&weight));
         check_polynomial(&difference)?;
         let factor = poly::checked_gcd(&pole.factor, &difference).ok_or(FieldError::Arithmetic)?;
         check_polynomial(&factor)?;

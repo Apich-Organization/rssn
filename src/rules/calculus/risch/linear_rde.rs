@@ -18,6 +18,7 @@
 //! [barkatou]: https://algo.inria.fr/seminars/sem96-97/barkatou.html
 
 mod local;
+mod triangular;
 
 use num_traits::Signed;
 use num_traits::ToPrimitive;
@@ -38,8 +39,11 @@ use crate::rules::poly::univariate::{
 };
 
 pub(super) const MAX_DIMENSION: usize = 12;
-const MAX_DEGREE: usize = 192;
+pub(super) const MAX_DEGREE: usize = 192;
 const MAX_CELLS: usize = 262_144;
+/// A block-triangular orbit can exceed the scalar annihilator rank.
+/// Its matrix and its finite section must each fit the dense-cell budget.
+pub(super) const MAX_ORBIT_DIMENSION: usize = MAX_CELLS.isqrt();
 
 type Checked<T> = Result<T, RdeError>;
 
@@ -51,6 +55,60 @@ pub(super) fn solve(
     b: &[Frac],
 ) -> Checked<Option<Vec<Frac>>> {
     solve_constrained(a, b, &[])
+}
+
+/// A short positive-certificate search before computing all the scalar
+/// annihilators of a tensor module. Try the common denominator of b and
+/// permit one extra degree of growth at infinity. A miss says nothing
+/// about the pole orders of c, so the complete solver must still run.
+pub(super) fn solve_primitive(
+    a: &[Vec<Frac>],
+    b: &[Frac],
+) -> Checked<Option<Vec<Frac>>> {
+    checkpoint()?;
+    if b.len() > MAX_DIMENSION {
+        if b.len() > MAX_ORBIT_DIMENSION {
+            return Err(RdeError::Budget);
+        }
+        if a.len() != b.len() || a.iter().any(|row| row.len() != b.len()) {
+            return Err(RdeError::Arithmetic);
+        }
+        let section = triangular::blocks(a, b)?;
+        let solution = solve_bounded(a, b, &[], &section)?;
+        if let Some(value) = &solution {
+            verify_solution(a, b, &[], value)?;
+        }
+        return Ok(solution);
+    }
+    proof_input(a, b, &[])?;
+    let denominator = b.iter().try_fold(vec![Q::one()], |common, value| {
+        include_denominator(&common, &value.den)
+    });
+    let growth = b
+        .iter()
+        .map(|value| value.num.len().saturating_sub(value.den.len()))
+        .max()
+        .unwrap_or_default();
+    if let Ok(denominator) = denominator
+        && let Some(numerator_degree) = denominator.len().checked_add(growth)
+        && numerator_degree <= MAX_DEGREE
+    {
+        let trial: Vec<_> = b
+            .iter()
+            .map(|_| {
+                Bound {
+                    numerator_degree,
+                    denominator: denominator.clone(),
+                }
+            })
+            .collect();
+        if let Ok(Some(solution)) = solve_bounded(a, b, &[], &trial) {
+            verify_solution(a, b, &[], &solution)?;
+            return Ok(Some(solution));
+        }
+    }
+    checkpoint()?;
+    solve(a, b)
 }
 
 /// An additional algebraic equality between coordinates of a solution.
@@ -89,6 +147,15 @@ pub(super) fn solve_constrained(
     {
         return Ok(rational_rde::solve(&row[0].neg(), rhs, MAX_DEGREE)?.map(|value| vec![value]));
     }
+    if let Ok(Some(bounds)) = triangular::bounds(a, b)
+        && let Ok(solution) = solve_bounded(a, b, constraints, &bounds)
+    {
+        if let Some(value) = &solution {
+            verify_solution(a, b, constraints, value)?;
+        }
+        return Ok(solution);
+    }
+    checkpoint()?;
     let factors = pole_factors(a, b)?;
     let direct = local::bounds(a, b, &factors)
         .ok()
@@ -116,6 +183,7 @@ pub(super) struct SystemInconsistency {
 
 #[derive(Clone, Copy, Debug)]
 enum BoundMethod {
+    Triangular,
     Direct,
     Annihilator,
 }
@@ -128,6 +196,7 @@ impl BoundMethod {
         factors: &[QPoly],
     ) -> Checked<Option<Vec<Bound>>> {
         match self {
+            | Self::Triangular => triangular::bounds(a, b),
             | Self::Direct => local::bounds(a, b, factors),
             | Self::Annihilator => system_bounds(a, b, factors).map(Some),
         }
@@ -161,7 +230,11 @@ impl SystemInconsistency {
     ) -> Checked<Option<Self>> {
         proof_input(a, b, constraints)?;
         let factors = pole_factors(a, b)?;
-        for bounds in [BoundMethod::Direct, BoundMethod::Annihilator] {
+        for bounds in [
+            BoundMethod::Triangular,
+            BoundMethod::Direct,
+            BoundMethod::Annihilator,
+        ] {
             let Ok(Some(section)) = bounds.bounds(a, b, &factors) else {
                 continue;
             };
@@ -239,7 +312,11 @@ fn pole_factors(
         check_fraction(entry)?;
         common = include_denominator(&common, &entry.den)?;
     }
-    Ok(univariate::factor_checked(&common)
+    denominator_factors(&common)
+}
+
+fn denominator_factors(common: &[Q]) -> Checked<Vec<QPoly>> {
+    Ok(univariate::factor_checked(common)
         .ok_or(RdeError::Arithmetic)?
         .1
         .into_iter()
@@ -263,12 +340,17 @@ fn system_bounds(
         })
         .collect::<Vec<_>>();
     system.push(vec![Frac::zero(); dimension + 1]);
-    (0..dimension)
-        .map(|index| {
-            let operator = annihilator(&system, index)?;
-            coordinate_bound(&operator, factors)
-        })
-        .collect::<Checked<Vec<_>>>()
+    // Every coordinate annihilator depends only on the same immutable
+    // augmented system. Inside an outer batch leave the workers to it.
+    let grain = if crate::execution::nested_thread_limit(dimension) > 1 {
+        3
+    } else {
+        usize::MAX
+    };
+    crate::kernels::par::try_map_indexed(dimension, grain, |index| {
+        let operator = annihilator(&system, index)?;
+        coordinate_bound(&operator, factors)
+    })
 }
 
 fn verify_solution(
@@ -281,6 +363,7 @@ fn verify_solution(
         let expected = row
             .iter()
             .zip(solution)
+            .filter(|(coefficient, value)| !coefficient.is_zero() && !value.is_zero())
             .try_fold(rhs.clone(), |sum, (coefficient, value)| {
                 check(sum.add(&check(coefficient.mul(value))?))
             })?;
@@ -309,6 +392,16 @@ fn verify_solution(
 fn annihilator(
     system: &[Vec<Frac>],
     coordinate: usize,
+) -> Checked<Vec<Frac>> {
+    annihilator_rows(system, coordinate, |_| {})
+}
+
+/// The homogeneous row sequence also determines the inhomogeneous
+/// forcing after elimination in a diagonal block.
+fn annihilator_rows(
+    system: &[Vec<Frac>],
+    coordinate: usize,
+    mut record: impl FnMut(&[Frac]),
 ) -> Checked<Vec<Frac>> {
     struct Row {
         pivot: usize,
@@ -341,6 +434,7 @@ fn annihilator(
         let Some(pivot) = entries.iter().position(|entry| !entry.is_zero()) else {
             return Ok(combination);
         };
+        record(&derivative);
         let inverse = check(Frac::constant(Q::one()).div(&entries[pivot]))?;
         for entry in entries.iter_mut().chain(&mut combination) {
             *entry = check(entry.mul(&inverse))?;
@@ -379,11 +473,29 @@ fn coordinate_bound(
     operator: &[Frac],
     factors: &[QPoly],
 ) -> Checked<Bound> {
+    coordinate_with_forcing(operator, factors, |_| Ok(None))
+}
+
+/// Compare the possible leading pole of L(y) with that of the forcing.
+/// A larger pole must cancel in the indicial equation. At infinity use
+/// degree in x, so the exact same comparison applies.
+fn coordinate_with_forcing(
+    operator: &[Frac],
+    factors: &[QPoly],
+    forcing: impl Fn(Option<&[Q]>) -> Checked<Option<i64>>,
+) -> Checked<Bound> {
+    let order_at = |(polynomial, shift): (QPoly, i64), place: Option<&[Q]>| -> Checked<usize> {
+        let resonant = largest_positive_root(&polynomial)?;
+        let Some(rhs) = forcing(place)? else {
+            return Ok(resonant);
+        };
+        let forced = rhs.checked_sub(shift).ok_or(RdeError::Budget)?.max(0);
+        Ok(resonant.max(usize::try_from(forced).map_err(|_| RdeError::Budget)?))
+    };
     let mut denominator = vec![Q::one()];
     for p in factors {
         checkpoint()?;
-        let polynomial = finite_indicial(operator, p)?;
-        let order = largest_positive_root(&polynomial)?;
+        let order = order_at(finite_indicial(operator, p)?, Some(p))?;
         if order == 0 {
             continue;
         }
@@ -400,7 +512,7 @@ fn coordinate_bound(
             &x::pow(p, u32::try_from(order).map_err(|_| RdeError::Budget)?),
         );
     }
-    let infinity = largest_positive_root(&infinity_indicial(operator)?)?;
+    let infinity = order_at(infinity_indicial(operator)?, None)?;
     let numerator_degree = denominator.len().saturating_sub(1).saturating_add(infinity);
     if numerator_degree > MAX_DEGREE {
         return Err(RdeError::Budget);
@@ -418,7 +530,7 @@ fn coordinate_bound(
 fn finite_indicial(
     operator: &[Frac],
     p: &[Q],
-) -> Checked<QPoly> {
+) -> Checked<(QPoly, i64)> {
     let mut initial = Vec::new();
     for (k, coefficient) in operator.iter().enumerate().filter(|(_, c)| !c.is_zero()) {
         let (num_order, numerator) = split_off(&coefficient.num, p)?;
@@ -450,10 +562,10 @@ fn finite_indicial(
     if common.is_empty() {
         return Err(RdeError::Arithmetic);
     }
-    Ok(common)
+    Ok((common, -minimum))
 }
 
-fn infinity_indicial(operator: &[Frac]) -> Checked<QPoly> {
+fn infinity_indicial(operator: &[Frac]) -> Checked<(QPoly, i64)> {
     let degree = |k: usize, value: &Frac| {
         rational_rde::degree_at_infinity(value).map(|degree| degree - k as i64)
     };
@@ -478,7 +590,7 @@ fn infinity_indicial(operator: &[Frac]) -> Checked<QPoly> {
     if polynomial.is_empty() {
         return Err(RdeError::Arithmetic);
     }
-    Ok(polynomial)
+    Ok((polynomial, maximum))
 }
 
 fn factorial_polynomial(
@@ -590,6 +702,9 @@ impl<'a> BoundedSystem<'a> {
             .iter()
             .zip(self.bounds)
             .map(|(coefficient, bound)| {
+                if coefficient.is_zero() {
+                    return Ok(Frac::zero());
+                }
                 check(coefficient.div(&Frac::polynomial(&bound.denominator)))
             })
             .collect::<Checked<Vec<_>>>()?;
@@ -601,10 +716,13 @@ impl<'a> BoundedSystem<'a> {
             weights[index] = check(weights[index].sub(&check(log_derivative.mul(&derivative))?))?;
         }
         let mut common = include_denominator(&derivative.den, &value.den)?;
-        for coefficient in &weights {
+        for coefficient in weights.iter().filter(|value| !value.is_zero()) {
             common = include_denominator(&common, &coefficient.den)?;
         }
         let clear = |coefficient: &Frac| {
+            if coefficient.is_zero() {
+                return Ok(Vec::new());
+            }
             Ok(x::mul(
                 &coefficient.num,
                 &check(x::div_exact(&common, &coefficient.den))?,
@@ -635,6 +753,9 @@ impl<'a> BoundedSystem<'a> {
         }
         let mut block = vec![vec![Q::zero(); self.columns]; rows];
         for (index, weight) in weights.iter().enumerate() {
+            if weight.is_empty() && differentiated != Some(index) {
+                continue;
+            }
             for power in 0..=self.bounds[index].numerator_degree {
                 let column = self.starts[index] + power;
                 for (shift, coefficient) in weight.iter().enumerate() {

@@ -200,9 +200,9 @@ impl Field {
     /// algebras because base extension can split their defining equations.
     pub(super) fn extend_constants(
         &self,
-        constants: &Field,
+        constants: &Self,
         original_generator: Option<Value>,
-    ) -> Exact<(Field, DifferentialMap)> {
+    ) -> Exact<(Self, DifferentialMap)> {
         if !is_constant_field(constants) {
             return Err(FieldError::InvalidRelation);
         }

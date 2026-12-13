@@ -210,9 +210,7 @@ fn solve_monomial(
     slope: &Value,
     rhs: &Value,
 ) -> Exact<Option<Value>> {
-    let mut exact = Value::zero();
-    let mut remaining = rhs.clone();
-    if rhs.field() == Some(field)
+    let (exact, remaining) = if rhs.field() == Some(field)
         && let Some(local) = super::normal::reduce_twisted(rhs, slope)?
     {
         if local
@@ -222,9 +220,10 @@ fn solve_monomial(
         {
             return Ok(None);
         }
-        exact = local.exact;
-        remaining = local.remainder;
-    }
+        (local.exact, local.remainder)
+    } else {
+        (Value::zero(), rhs.clone())
+    };
     if remaining.is_zero() {
         return Ok(Some(exact));
     }
@@ -302,7 +301,7 @@ impl System {
             return Ok(Some(answer));
         }
         let values = match field.0.as_ref() {
-            | Layer::Rationals => self.solve_rational_constants()?,
+            | Layer::Rationals => self.solve_rational_constants(),
             | Layer::RationalFunction {
                 base,
                 kind: Monomial::Variable,
@@ -566,14 +565,14 @@ impl System {
         })
     }
 
-    fn solve_rational_constants(&self) -> Exact<Option<Vec<Value>>> {
+    fn solve_rational_constants(&self) -> Option<Vec<Value>> {
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
         for row in &self.constraints {
             matrix.push(row.coefficients.clone());
             rhs.push(row.rhs.clone());
         }
-        Ok(solve::solve_field(&mut matrix, &mut rhs, self.rhs.len()))
+        solve::solve_field(&mut matrix, &mut rhs, self.rhs.len())
     }
 
     fn rational_coefficients(
@@ -824,7 +823,8 @@ impl System {
             .map(|(value, _, _)| value.len())
             .max()
             .unwrap_or(0);
-        let width = differentiated.as_ref().map_or(0, std::ops::Range::len);
+        let mut differentiated = differentiated.unwrap_or_default();
+        let width = differentiated.len();
         for row in 0..polynomial_rows.max(width) {
             let rhs = at(&target.0, row);
             let coefficients = polys
@@ -832,10 +832,7 @@ impl System {
                 .skip(1)
                 .map(|(poly, _, _)| at(poly, row))
                 .collect();
-            if let Some(derivative) = differentiated
-                .as_ref()
-                .and_then(|range| range.clone().nth(row))
-            {
+            if let Some(derivative) = differentiated.next() {
                 self.rhs[derivative] = rhs;
                 self.matrix[derivative] = coefficients;
             } else {

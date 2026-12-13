@@ -1,52 +1,20 @@
 //! The logarithmic part of an algebraic integral.
 //!
-//! After Hermite reduction the denominator `C` is square-free.  For an
-//! irreducible factor `w` of `C` with a root `alpha` the residue of
-//! `(A + B y)/C` at the place `(alpha, y_alpha)` is
+//! At an unramified simple pole α of (A + B y)/C, the two residues are
+//! (A(α) ± B(α)y(α))/C'(α). Their average is the base-field residue.
+//! A logarithm of an algebraic function contributes integer valuations
+//! at its poles and zeros. Rational multiples can realize further residues.
+//! Direct polynomial logarithms g=P+Q y are checked by the two identities
+//! g'=f g and N(g)'/N(g)=Tr(f).
 //!
-//! ```text
-//! r = (A(alpha) + B(alpha) y_alpha) / C'(alpha),
-//! ```
-//!
-//! an element of the residue field `Q(alpha, y_alpha)` of the curve.  In the
-//! algebra `Q[alpha, y]/(w(alpha), y^2 - D(alpha))` this is `a + b y` with
-//! `a`, `b` polynomials in `alpha`; `b` is non-zero exactly when `B` is
-//! non-zero, because `C` is co-prime to `B`.
-//!
-//! A logarithm of an *algebraic* function `g` contributes the integer
-//! valuation `ord_P(g)` at every place, so the logarithmic part of an
-//! elementary integral is `log(g)` for some `g` in `Q(x)(y)` when the
-//! residues are integers, and a sum of such logarithms (equivalently a
-//! logarithm of a rational function) when they are rational.  This module
-//! handles three cases:
-//!
-//! * a residue `a` in `Q(alpha)` (no `y` component): the conjugates give
-//!   `sum_sigma a(alpha_sigma) log(x - alpha_sigma)`, which is expressed
-//!   over `Q(x)`; for a linear or quadratic residue field that is the usual
-//!   logarithm / arctangent pair, and a constant residue of a factor of
-//!   degree three or more is a plain logarithm;
-//! * a residue with a `y` component: the full integral is searched for as
-//!   `log(g)` with `g = P + Q y`.  The condition `g' = f g` is *linear* in
-//!   `P` and `Q`, so it becomes an exact linear system over `Q`; a
-//!   non-trivial solution is a genuine (and by differentiation explicitly
-//!   checked) antiderivative.  This is what closes positive-genus cases
-//!   such as `integral(3 D D' / (2 y (1 + y^3)), x) = log(1 + y^3)`,
-//!   `y^2 = D = x^3 + 1`, whose log part is a logarithm of an algebraic
-//!   function; no logarithm of a rational function can represent it.
-//! * either way the `y`-trace of the answer is checked: with
-//!   `N(g) = P^2 - Q^2 D` the norm, `d/dx log N(g) = Tr(g'/g) = 2 A / C`.
-//!   The trace `2 a` of the residue (the sum of the two conjugate residues
-//!   at the same `x = alpha`) is the base-field projection of the
-//!   logarithmic part; it is a *necessary* condition, not the antiderivative
-//!   itself.  For a residue with a `y` component the anti-trace part is
-//!   represented by the non-rational factor `g`, never by `2 a` alone.
-//!
-//! A residue with a non-constant `y` component that is *not* the
-//! logarithmic derivative of an algebraic function (for an elliptic or
-//! hyperelliptic radicand that is the generic situation: the remaining
-//! integral is of the third kind and has non-zero periods) is genuinely
-//! non-elementary.  The caller then keeps the Hermite-reduced identity
-//! rather than inventing a closed form.
+//! After Hermite reduction, [`twists`] also separates odd residues with
+//! rational squares by square class. The corresponding principal multiples
+//! supply independent logarithms and real arctangents. A failed search is
+//! inconclusive and cannot establish non-elementarity.
+
+mod twists;
+
+pub(super) use twists::negative_sheet;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -119,7 +87,6 @@ fn coefficient(
         .unwrap_or_else(Zero::zero)
 }
 
-/// A basis of the nullspace of the rational matrix `rows`.
 /// Solves `g'/g = (a + b y)/c` for `g = P + Q y` with rational polynomials
 /// `P`, `Q`.
 ///
@@ -244,7 +211,7 @@ fn trace_matches(
     let q_squared_d = field::mul(&field::mul(q, q), d);
     let norm = field::sub(&field::mul(p, p), &q_squared_d);
     let Some(log_derivative) = Frac::new(&field::derivative(&norm), &norm) else {
-        return true;
+        return false;
     };
     let two = BigRational::from_integer(BigInt::from(2));
     let Some(trace) = Frac::new(&field::scale(a, &two), c) else {
@@ -257,6 +224,7 @@ fn trace_matches(
 fn logarithmic_antiderivative(
     graph: &mut Graph,
     x: NodeId,
+    sqrt_node: NodeId,
     d: &[BigRational],
     a: &[BigRational],
     b: &[BigRational],
@@ -269,6 +237,29 @@ fn logarithmic_antiderivative(
         // no logarithmic primitive.
         return None;
     }
+    // Necessary local conditions before allocating a dense system.
+    // The odd projection of a dlog has at most simple poles at infinity.
+    let denominator_degree = field::degree(c)?;
+    let curve_degree = field::degree(d)?;
+    if field::degree(&rb)?.checked_add(curve_degree.div_ceil(2))? >= denominator_degree {
+        return None;
+    }
+    if ra.is_empty() {
+        // Constant norm forces a polynomial unit. It has no finite
+        // zeros, and odd-degree curves have only one point at infinity.
+        if curve_degree % 2 == 1 || field::div_exact(&field::mul(d, &rb), c).is_none() {
+            return None;
+        }
+    } else {
+        // The coefficient of 1/x in N'/N is the positive degree of N.
+        if ra.len() != denominator_degree {
+            return None;
+        }
+        let degree = (ra.last()? + ra.last()?) / c.last()?;
+        if !degree.is_positive() || !degree.is_integer() {
+            return None;
+        }
+    }
     let (p, q) = log_derivative(d, &ra, &rb, c)?;
     if !trace_matches(d, &ra, c, &p, &q) {
         return None;
@@ -279,84 +270,84 @@ fn logarithmic_antiderivative(
     }
     let p_node = term::poly_node(graph, x, &p);
     let q_node = term::poly_node(graph, x, &q);
-    let radicand_node = term::poly_node(graph, x, d);
-    let sqrt_node = term::sqrt_node(graph, radicand_node);
     let qy = graph.node(crate::graph::op::core::MUL, &[q_node, sqrt_node]);
     let body = graph.node(crate::graph::op::core::ADD, &[p_node, qy]);
     terms.push(term::log_node(graph, body)?);
     Some(term::add_all(graph, &terms))
 }
 
-/// The complete logarithmic part of `∫ (a + b y)/c dx`, including the
-/// polynomial part, or `None` if some residue cannot be expressed over
-/// `Q(x)`.
+/// The direct polynomial logarithm and ordinary rational cases.
 pub(super) fn complete(
     graph: &mut Graph,
     x: NodeId,
+    y: NodeId,
     d: &[BigRational],
     a: &[BigRational],
     b: &[BigRational],
     c: &[BigRational],
 ) -> Option<NodeId> {
-    if let Some(answer) = logarithmic_antiderivative(graph, x, d, a, b, c) {
-        return Some(answer);
+    if b.is_empty() {
+        return residue_logpart(graph, x, a, c);
     }
-    residue_logpart(graph, x, d, a, b, c)
+    logarithmic_antiderivative(graph, x, y, d, a, b, c)
 }
 
-/// The residue-by-residue logarithmic part for residues without a `y`
-/// component (and the polynomial part of the integrand).
+/// Apply the multi-direction solver only after Hermite reduction. Each
+/// separate denominator must be cancelled before extracting its residues.
+pub(super) fn complete_reduced(
+    graph: &mut Graph,
+    x: NodeId,
+    y: NodeId,
+    d: &[BigRational],
+    reduced: &hermite::Reduced,
+) -> Option<NodeId> {
+    if reduced.b.is_empty() {
+        return None;
+    }
+    let input = Element::quotient(&reduced.a, &reduced.b, &reduced.c)?;
+    let odd = input.b.scale_poly(d)?;
+    let witnesses = twists::recover(d, &odd)?;
+    let mut terms = Vec::new();
+    if !input.a.is_zero() {
+        terms.push(residue_logpart(graph, x, &input.a.num, &input.a.den)?);
+    }
+    for witness in witnesses {
+        terms.push(witness.render(graph, x, y, d)?);
+    }
+    Some(term::add_all(graph, &terms))
+}
+
+/// Integrate the even component on the base line. A branch point is an
+/// ordinary pole here, since this differential pulls back from Q(x).
 fn residue_logpart(
     graph: &mut Graph,
     x: NodeId,
-    d: &[BigRational],
     a: &[BigRational],
-    b: &[BigRational],
     c: &[BigRational],
 ) -> Option<NodeId> {
     let mut terms: Vec<NodeId> = Vec::new();
-    // Polynomial part of the integrand: (q_a + q_b y) + (r_a + r_b y)/c.
     let (qa, ra) = field::divrem(a, c)?;
-    let (qb, rb) = field::divrem(b, c)?;
-    if !qb.is_empty() {
-        return None;
-    }
     if !qa.is_empty() {
         let integrated = integrate_poly(&qa);
         terms.push(term::poly_node(graph, x, &integrated));
     }
-    if field::degree(c).is_none_or(|k| k == 0) {
+    if ra.is_empty() {
         return Some(term::add_all(graph, &terms));
     }
-    let (_, factors) = univariate::factor(c);
+    let (_, factors) = univariate::factor_checked(c)?;
     if factors.iter().any(|(_, e)| *e != 1) {
         return None;
     }
     let cp = field::derivative(c);
+    let mut replay = Frac::zero();
     for (f, _) in &factors {
         let fq = monic_factor(f);
-        let shared = field::gcd(&fq, d);
-        if field::degree(&shared).is_none_or(|k| k > 0) {
-            // A simple pole of `C` at a root of `D` is a ramified place:
-            // `y` vanishes there and the residue needs the confluent
-            // (square-root) case, which is left to the caller's identity.
-            return None;
-        }
-        let cp_mod = field::rem(&cp, &fq)?;
-        let inv = field::inverse_mod(&cp_mod, &fq)?;
-        let residue_a = field::rem(&field::mul(&ra, &inv), &fq)?;
-        let residue_b = field::rem(&field::mul(&rb, &inv), &fq)?;
+        let inv = field::inverse_mod(&cp, &fq)?;
+        let residue = field::rem(&field::mul(&ra, &inv), &fq)?;
+        let local = field::rem(&field::mul(&residue, &field::derivative(&fq)), &fq)?;
+        replay = replay.add(&Frac::new(&local, &fq)?)?;
         let degree = field::degree(&fq);
         let f_node = term::poly_node(graph, x, &fq);
-        if !residue_b.is_empty() {
-            // A genuine `y` component in the residue.  Its trace is the
-            // base-field projection `2 a`; the anti-trace component is not
-            // a logarithm of a rational function, so it is left to the
-            // logarithmic antiderivative above (and otherwise reported as
-            // non-elementary by the caller).
-            return None;
-        }
-        let residue = residue_a;
         let coefficient = residue.first().cloned().unwrap_or_else(Zero::zero);
         match degree {
             | Some(1) => {
@@ -384,16 +375,13 @@ fn residue_logpart(
                     terms.push(graph.node(crate::graph::op::core::MUL, &[scale, log]));
                     continue;
                 }
-                if discriminant.is_zero() || discriminant.is_positive() {
-                    // A repeated or split quadratic would have been split
-                    // by `factor`; be conservative.
+                if discriminant.is_zero() {
                     return None;
                 }
-                let minus_discriminant = -discriminant;
-                let root = term::rat_node(graph, &minus_discriminant);
+                let root = term::rat_node(graph, &discriminant.abs());
                 let m = term::sqrt_node(graph, root);
                 let log = term::log_node(graph, f_node)?;
-                // (u - v p/2) log(f) - v m atan((2x + p)/m)
+                // Sum of the conjugate logs for residue u + v α.
                 let half = BigRational::from_integer(BigInt::from(1))
                     / BigRational::from_integer(BigInt::from(2));
                 let log_coefficient = &coefficient - &v * &p * &half;
@@ -403,10 +391,16 @@ fn residue_logpart(
                 }
                 let slope = BigRational::from_integer(BigInt::from(2));
                 let linear = term::poly_node(graph, x, &[p, slope]);
-                let arg = term::div_node(graph, linear, m);
-                let arc = term::atan_node(graph, arg)?;
-                let minus_v = -v;
-                let scale = term::rat_node(graph, &minus_v);
+                let (weight, arc) = if discriminant.is_positive() {
+                    let numerator = term::sub_node(graph, linear, m);
+                    let denominator = graph.node(crate::graph::op::core::ADD, &[linear, m]);
+                    let ratio = term::div_node(graph, numerator, denominator);
+                    (v * half, term::log_node(graph, ratio)?)
+                } else {
+                    let arg = term::div_node(graph, linear, m);
+                    (-v, term::atan_node(graph, arg)?)
+                };
+                let scale = term::rat_node(graph, &weight);
                 let first = graph.node(crate::graph::op::core::MUL, &[scale, m]);
                 terms.push(graph.node(crate::graph::op::core::MUL, &[first, arc]));
             },
@@ -422,6 +416,9 @@ fn residue_logpart(
                 terms.push(graph.node(crate::graph::op::core::MUL, &[scale, log]));
             },
         }
+    }
+    if replay != Frac::new(&ra, c)? {
+        return None;
     }
     Some(term::add_all(graph, &terms))
 }

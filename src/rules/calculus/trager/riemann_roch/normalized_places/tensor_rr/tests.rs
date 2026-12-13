@@ -80,13 +80,13 @@ fn a_nonrational_direction_with_closed_finite_points_and_split_infinity_has_a_ch
         panic!("expected a unit in the second multiple, got {result:?}");
     };
     assert_eq!(
-        result.check(&curve, &input, &projection, 0, &multiple, algebra, local),
+        result.check(&curve, &input, &projection, 0, &multiple, (algebra, local)),
         Ok(true)
     );
     let weight = projection.logarithm_coefficient(0, &multiple).unwrap();
     let arithmetic = Arithmetic::new(&curve, &field, algebra.entries).unwrap();
-    assert!(!argument.argument().numerator().is_empty());
-    assert!(!argument.argument().denominator().is_empty());
+    assert_ne!(argument.argument().numerator(), [] as [Vec<Number>; 0]);
+    assert_ne!(argument.argument().denominator(), []);
     assert_eq!(
         arithmetic.verifies_logarithmic_derivative(&input, &[(weight, argument.argument())]),
         Ok(true)
@@ -100,11 +100,11 @@ fn a_nonrational_direction_with_closed_finite_points_and_split_infinity_has_a_ch
     let empty = principal_function(&curve, &input, &projection, 0, &one, algebra, local).unwrap();
     assert!(matches!(empty, Principal::Empty(_)));
     assert_eq!(
-        empty.check(&curve, &input, &projection, 0, &one, algebra, local),
+        empty.check(&curve, &input, &projection, 0, &one, (algebra, local)),
         Ok(true)
     );
     assert_eq!(
-        empty.check(&curve, &input, &projection, 0, &multiple, algebra, local),
+        empty.check(&curve, &input, &projection, 0, &multiple, (algebra, local)),
         Ok(false)
     );
     let Principal::Empty(mut proof) = empty else {
@@ -112,7 +112,7 @@ fn a_nonrational_direction_with_closed_finite_points_and_split_infinity_has_a_ch
     };
     proof.rows[0] = usize::MAX;
     assert_eq!(
-        Principal::Empty(proof).check(&curve, &input, &projection, 0, &one, algebra, local),
+        Principal::Empty(proof).check(&curve, &input, &projection, 0, &one, (algebra, local)),
         Ok(false)
     );
 }
@@ -197,7 +197,7 @@ fn finds_a_unit_when_each_initial_kernel_basis_vector_can_vanish_on_a_component(
     let result =
         principal_function(&curve, &input, &projection, 0, &multiple, algebra, local).unwrap();
     assert_eq!(
-        result.check(&curve, &input, &projection, 0, &multiple, algebra, local),
+        result.check(&curve, &input, &projection, 0, &multiple, (algebra, local)),
         Ok(true)
     );
     let Principal::Found(argument) = result else {
@@ -243,7 +243,7 @@ fn a_positive_dimensional_space_with_no_unit_does_not_become_a_zero_space() {
     let result =
         principal_function(&curve, &input, &projection, 0, &multiple, algebra, local).unwrap();
     assert_eq!(
-        result.check(&curve, &input, &projection, 0, &multiple, algebra, local),
+        result.check(&curve, &input, &projection, 0, &multiple, (algebra, local)),
         Ok(true)
     );
     let Principal::Found(logand) = result else {

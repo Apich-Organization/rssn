@@ -1,5 +1,12 @@
 //! Hermite reduction in `Q(x)(y)`, `y^2 = D`, `D` square-free.
 //!
+//! For positive genus use the scalar reduction in [`super::abelian`]. In
+//! the dx/y basis the odd derivative is L(V)=D V'+D' V/2. At a ramified
+//! factor w of D the pivot for V/w^k is (1/2-k)(D/w)w', a unit modulo w.
+//! At infinity the pivot on x^j is (j + deg(D)/2) lc(D). Both reductions
+//! are exact, and the final primitive is replayed in the ordinary dx basis.
+//!
+//! The low-degree and partial-reduction path works as follows.
 //! The integrand is written `(A + B y)/C`.  For an irreducible square-free
 //! factor `w` of `C` with multiplicity `k >= 2` and `gcd(w, D) = 1` the
 //! derivative
@@ -46,9 +53,9 @@ pub(super) struct Piece {
     pub u: QPoly,
     /// Coefficient of `y`.
     pub v: QPoly,
-    /// The irreducible factor.
+    /// A factor or the common denominator of a combined primitive.
     pub w: QPoly,
-    /// The exponent of `w` in the denominator (`k - 1`).
+    /// The exponent of `w` in the denominator.
     pub power: u32,
 }
 
@@ -119,9 +126,27 @@ pub(super) fn reduce(
             steps: 0,
         };
     };
+    if d.len() >= 4
+        && let Some((primitive, residual)) = super::abelian::reduce_algebraic(d, &element)
+        && let Some((u, v, w)) = primitive.to_quotient()
+        && let Some((a, b, c)) = residual.to_quotient()
+    {
+        let pieces = if u.is_empty() && v.is_empty() {
+            Vec::new()
+        } else {
+            vec![Piece { u, v, w, power: 1 }]
+        };
+        return Reduced {
+            steps: pieces.len(),
+            pieces,
+            a,
+            b,
+            c,
+        };
+    }
     let mut pieces = Vec::new();
     let mut steps = 0_usize;
-    while steps < MAX_STEPS {
+    while steps < MAX_STEPS && crate::cancellation::checkpoint().is_ok() {
         let Some((cur_a, cur_b, cur_c)) = element.to_quotient() else {
             break;
         };

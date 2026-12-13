@@ -19,6 +19,8 @@ use super::Q;
 use super::Stop;
 use super::checkpoint;
 
+type QuotientRemainder<C> = (Vec<C>, Vec<C>);
+
 pub(super) trait Coefficients {
     type Value: Clone + Debug + Eq;
 
@@ -78,7 +80,7 @@ pub(super) trait Coefficients {
         &self,
         left: &[Self::Value],
         right: &[Self::Value],
-    ) -> Option<(Vec<Self::Value>, Vec<Self::Value>)> {
+    ) -> Option<QuotientRemainder<Self::Value>> {
         let mut remainder = left.to_vec();
         trim(self, &mut remainder);
         let leading = right.last()?;

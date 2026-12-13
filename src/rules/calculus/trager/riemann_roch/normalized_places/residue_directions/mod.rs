@@ -82,7 +82,7 @@ impl From<Stop> for Failure {
 pub(in super::super::super) type RootTable = BTreeMap<QPoly, Vec<Number>>;
 
 /// Optional caller choice of equivalent residue basis and exact root data.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(in super::super::super) struct Options<'a> {
     /// An ordered basis over Q. Absence selects a deterministic basis.
     pub(in super::super::super) basis: Option<&'a [Number]>,
@@ -153,7 +153,7 @@ impl Stratum<'_> {
             .collect();
         Polynomials(self.field)
             .rem(&polynomial, self.group.factor())
-            .ok_or(Stop::Arithmetic.into())
+            .ok_or_else(|| Failure::from(Stop::Arithmetic))
     }
 }
 

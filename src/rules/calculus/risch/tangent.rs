@@ -82,7 +82,7 @@ fn decide(
         alg::log_part(&normal_residual, level, tower)?
     };
 
-    let mut special = Elem::ratio(level, special_num, special_den.to_vec())?;
+    let mut special = Elem::ratio(level, special_num, special_den.clone())?;
     for (order, power) in powers.iter().enumerate().skip(1).rev() {
         crate::cancellation::checkpoint().ok()?;
         if special.is_polynomial() {
@@ -170,7 +170,7 @@ fn decide(
 }
 
 /// Coupled Real RDE `(D(u) - phase*v, D(v) + phase*u) = (re, im)` over a
-/// general tower level when `Q(x)` rational_rde does not directly apply.
+/// general tower level when `Q(x)` `rational_rde` does not directly apply.
 fn solve_coupled_tower(
     phase: &Elem,
     re: &Elem,

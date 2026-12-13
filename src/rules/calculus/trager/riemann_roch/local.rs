@@ -217,7 +217,7 @@ fn lift_root<F: Coefficients>(
 pub(super) struct Rows<'a, F: Coefficients> {
     field: &'a F,
     lengths: [usize; 2],
-    rows: Vec<Vec<(usize, F::Value)>>,
+    equations: Vec<Vec<(usize, F::Value)>>,
     remaining: usize,
 }
 
@@ -230,7 +230,7 @@ impl<'a, F: Coefficients> Rows<'a, F> {
         Self {
             field,
             lengths,
-            rows: Vec::new(),
+            equations: Vec::new(),
             remaining: budget,
         }
     }
@@ -268,10 +268,12 @@ impl<'a, F: Coefficients> Rows<'a, F> {
         let row_count = self.check_block(p, order)?;
         let modulus = polynomials.pow(p, order);
         self.remaining -= row_count;
-        let offset = self.rows.len();
+        let offset = self.equations.len();
         let total = offset.checked_add(row_count).ok_or(Stop::Budget)?;
-        self.rows.try_reserve(row_count).map_err(|_| Stop::Budget)?;
-        self.rows.resize_with(total, Vec::new);
+        self.equations
+            .try_reserve(row_count)
+            .map_err(|_| Stop::Budget)?;
+        self.equations.resize_with(total, Vec::new);
         for (coordinate, scale) in scales.into_iter().enumerate() {
             if scale.is_empty() {
                 continue;
@@ -298,7 +300,7 @@ impl<'a, F: Coefficients> Rows<'a, F> {
                         continue;
                     }
                     self.remaining = self.remaining.checked_sub(1).ok_or(Stop::Budget)?;
-                    self.rows
+                    self.equations
                         .get_mut(offset + row)
                         .ok_or(Stop::Arithmetic)?
                         .push((index, coefficient.clone()));
@@ -309,7 +311,7 @@ impl<'a, F: Coefficients> Rows<'a, F> {
             }
         }
         if reciprocal {
-            for row in &mut self.rows[offset..] {
+            for row in &mut self.equations[offset..] {
                 row.sort_unstable_by_key(|&(column, _)| column);
             }
         }
@@ -321,9 +323,9 @@ impl<'a, F: Coefficients> Rows<'a, F> {
         cols: usize,
     ) -> SparseMat<F::Value> {
         SparseMat {
-            rows: self.rows.len(),
+            rows: self.equations.len(),
             cols,
-            data: self.rows,
+            data: self.equations,
         }
     }
 }

@@ -177,7 +177,7 @@ pub(in crate::rules::calculus) struct RelativePrincipalObstruction {
 
 #[derive(Clone, Debug)]
 pub(super) enum PrincipalWitness {
-    Rational(super::relative_residue::divisor::PrincipalObstruction),
+    Rational(Box<super::relative_residue::divisor::PrincipalObstruction>),
     Extended(Box<super::relative_residue::divisor::multi::Obstruction>),
 }
 
@@ -248,8 +248,8 @@ enum LayerData {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Coordinates {
     Rational(Q),
-    Fraction(usize, Vec<Coordinates>, Vec<Coordinates>),
-    Algebraic(usize, Vec<Coordinates>),
+    Fraction(usize, Vec<Self>, Vec<Self>),
+    Algebraic(usize, Vec<Self>),
 }
 
 impl Statement {
@@ -375,7 +375,7 @@ impl MonomialObstruction {
             return Ok(None);
         }
         let remainder = normal.map_or(source, |reduction| &reduction.remainder);
-        let modes = ForcedMode::modes(field, remainder)?;
+        let modes = ForcedMode::modes(field, remainder);
         if modes.is_empty() {
             return Ok(None);
         }
@@ -429,13 +429,13 @@ impl ForcedMode {
     fn modes(
         field: &Field,
         remainder: &Value,
-    ) -> Exact<Vec<Self>> {
+    ) -> Vec<Self> {
         use super::arithmetic::fraction_coordinates;
         use crate::rules::calculus::risch::elem::Coeff;
 
         let (numerator, denominator) = fraction_coordinates(remainder, field);
         let shift = denominator.len().saturating_sub(1);
-        let modes = match field.0.as_ref() {
+        match field.0.as_ref() {
             | Layer::RationalFunction {
                 kind: Monomial::Primitive,
                 ..
@@ -454,8 +454,7 @@ impl ForcedMode {
                     .collect()
             },
             | _ => Vec::new(),
-        };
-        Ok(modes)
+        }
     }
 
     fn system(
@@ -466,7 +465,7 @@ impl ForcedMode {
         use super::arithmetic::fraction_coordinates;
         use num_bigint::BigInt;
 
-        if !Self::modes(field, remainder)?.contains(&self) {
+        if !Self::modes(field, remainder).contains(&self) {
             return Ok(None);
         }
         let Layer::RationalFunction { base, rate, .. } = field.0.as_ref() else {

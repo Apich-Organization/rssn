@@ -3,7 +3,7 @@
 //! The basis coordinates are eigenspaces for the action on the radical
 //! generator. After adjoining the roots of unity this action also shows
 //! that the integral elements decompose coordinate by coordinate. For a
-//! factor p of H of multiplicity m, ord_P(Y^j) / ram(P) = j*m/n. Dividing
+//! factor p of H of multiplicity m, `ord_P(Y^j)` / ram(P) = j*m/n. Dividing
 //! by p^floor(j*m/n) gives the p-part of an integral basis element.
 
 use num_rational::BigRational;
@@ -111,7 +111,7 @@ impl RadicalBasis {
             let derivative = self.connection.get(index).ok_or(Stop::Arithmetic)?;
             let coordinate = coefficient.scale_poly(divisor).ok_or(Stop::Arithmetic)?;
             let Some(answer) =
-                integrate_polynomial_coordinate(coordinate, derivative, &slope, &mut fuel)?
+                integrate_polynomial_coordinate(&coordinate, derivative, &slope, &mut fuel)?
             else {
                 return Ok(Exactness::NotExact);
             };
@@ -137,33 +137,10 @@ impl RadicalBasis {
         for (index, power_coefficient) in integrand.coefficients().iter().enumerate() {
             let divisor = self.divisors.get(index).ok_or(Stop::Arithmetic)?;
             let derivative = self.connection.get(index).ok_or(Stop::Arithmetic)?;
-            let mut coefficient = power_coefficient
+            let coordinate = power_coefficient
                 .scale_poly(divisor)
                 .ok_or(Stop::Arithmetic)?;
-            let mut primitive = Frac::zero();
-            while let Some((squarefree, order)) = poly::square_free(&coefficient.den)
-                .into_iter()
-                .rev()
-                .find(|(_, multiplicity)| *multiplicity > 1)
-            {
-                fuel = fuel.checked_sub(1).ok_or(Stop::Budget)?;
-                crate::cancellation::checkpoint().map_err(|_| Stop::Cancelled)?;
-                let (factor, ramification) = self.uniform_multiplicity(squarefree);
-                let piece = self
-                    .step(&coefficient, index, &factor, order, ramification)
-                    .ok_or(Stop::Arithmetic)?;
-                let subtraction = piece
-                    .derivative()
-                    .and_then(|d| d.add(&piece.mul(derivative)?))
-                    .ok_or(Stop::Arithmetic)?;
-                let next = coefficient.sub(&subtraction).ok_or(Stop::Arithmetic)?;
-                let previous_power = rational::pow(&factor, order);
-                if poly::gcd(&next.den, &previous_power) == previous_power {
-                    return Err(Stop::Arithmetic);
-                }
-                coefficient = next;
-                primitive = primitive.add(&piece).ok_or(Stop::Arithmetic)?;
-            }
+            let (primitive, coefficient) = reduce_coordinate(coordinate, derivative, &mut fuel)?;
             let unity = [BigRational::one()];
             let to_power_basis = Frac::new(&unity, divisor).ok_or(Stop::Arithmetic)?;
             exact.push(primitive.mul(&to_power_basis).ok_or(Stop::Arithmetic)?);
@@ -184,100 +161,163 @@ impl RadicalBasis {
             coefficients,
         })
     }
-
-    fn uniform_multiplicity(
-        &self,
-        squarefree: QPoly,
-    ) -> (QPoly, u32) {
-        for (factor, multiplicity) in &self.factors {
-            let common = poly::gcd(&squarefree, factor);
-            if common.len() > 1 {
-                return (common, *multiplicity);
-            }
-        }
-        (squarefree, 0)
-    }
-
-    fn step(
-        &self,
-        f: &Frac,
-        index: usize,
-        factor: &[BigRational],
-        order: u32,
-        multiplicity: u32,
-    ) -> Option<Frac> {
-        let rank = self.divisors.len();
-        let weight = index.checked_mul(usize::try_from(multiplicity).ok()?)? % rank;
-        let residue = BigRational::new(weight.into(), rank.into());
-        let power = order.checked_sub(1)?;
-        let leading = rational::scale(
-            &poly::derivative(factor),
-            &(residue - BigRational::from_integer(power.into())),
-        );
-        let cofactor = rational::div_exact(&f.den, &rational::pow(factor, order))?;
-        // The coefficient of factor^(-order) in D(B/factor^power) plus
-        // the connection term is (residue - power) * factor' * B.
-        // The residue lies in [0,1), and power >= 1.
-        let inverse = rational::inverse_mod(&poly::mul(&cofactor, &leading), factor)?;
-        let numerator = rational::rem(&poly::mul(&f.num, &inverse), factor)?;
-        Frac::new(&numerator, &rational::pow(factor, power))
-    }
 }
 
-/// Solves `DP + aP = f` with `P` polynomial, when `a` has order at
-/// infinity at least one and its x^-1 coefficient is nonnegative. For
-/// a nonconstant P the leading derivative coefficient cannot cancel.
+/// Reduce an entire layer of repeated poles in one quotient algebra.
+///
+/// Write f=N/C, connection=a/b, T=gcd(C,C'), R=C/T and W=gcd(T,R).
+/// The factors of W are precisely the repeated poles, irrespective of
+/// their multiplicities or ramification indices. Write R/b=E/L in lowest
+/// terms. As b is squarefree, L is a unit modulo W. Then
+///
+/// ```text
+/// C L (D + a/b)(P/T) = L R P' + (E a - L Z) P,   Z = C'/T - R'.
+/// ```
+///
+/// At a root of multiplicity k>=2 in C, the second coefficient equals
+/// L R' (rho - (k-1)), where rho is the local connection residue. The
+/// integral basis gives 0 <= rho < 1, hence this is invertible modulo
+/// *all* of W. Removing W from the new numerator and denominator lowers
+/// every repeated pole by at least one. The extension-level reconstruction
+/// independently checks the result before the reduction can escape.
+fn reduce_coordinate(
+    mut coefficient: Frac,
+    connection: &Frac,
+    fuel: &mut usize,
+) -> Result<(Frac, Frac), Stop> {
+    let mut derivative = poly::derivative(&coefficient.den);
+    let mut repeated = poly::gcd(&coefficient.den, &derivative);
+    if repeated.len() == 1 {
+        return Ok((Frac::zero(), coefficient));
+    }
+    let common = repeated.clone();
+    let mut numerator = QPoly::new();
+    while repeated.len() > 1 {
+        *fuel = fuel.checked_sub(1).ok_or(Stop::Budget)?;
+        crate::cancellation::checkpoint().map_err(|_| Stop::Cancelled)?;
+        let exact = |n: &[BigRational], d: &[BigRational]| {
+            rational::div_exact(n, d).ok_or(Stop::Arithmetic)
+        };
+        let radical = exact(&coefficient.den, &repeated)?;
+        let layer = poly::gcd(&repeated, &radical);
+        if layer.len() <= 1 {
+            return Err(Stop::Arithmetic);
+        }
+        let shared = poly::gcd(&radical, &connection.den);
+        let cleared = exact(&connection.den, &shared)?;
+        let reduced_radical = exact(&radical, &shared)?;
+        let z = poly::sub(&exact(&derivative, &repeated)?, &poly::derivative(&radical));
+        let pivot = poly::sub(
+            &poly::mul(&reduced_radical, &connection.num),
+            &poly::mul(&cleared, &z),
+        );
+        let inverse = rational::inverse_mod(&pivot, &layer).ok_or(Stop::Arithmetic)?;
+        let rhs = poly::mul(&cleared, &coefficient.num);
+        let piece = rational::rem(&poly::mul(&rhs, &inverse), &layer).ok_or(Stop::Arithmetic)?;
+        let tail = poly::sub(
+            &poly::sub(&rhs, &poly::mul(&pivot, &piece)),
+            &poly::mul(&poly::mul(&cleared, &radical), &poly::derivative(&piece)),
+        );
+        let next_num = exact(&tail, &layer)?;
+        let next_den = poly::mul(&exact(&coefficient.den, &layer)?, &cleared);
+        coefficient = Frac::new(&next_num, &next_den).ok_or(Stop::Arithmetic)?;
+        // Every later denominator divides the first T. Accumulate over
+        // this fixed denominator without normalizing an expanding sum.
+        numerator = poly::add(&numerator, &poly::mul(&piece, &exact(&common, &repeated)?));
+        derivative = poly::derivative(&coefficient.den);
+        let next = poly::gcd(&coefficient.den, &derivative);
+        // Any poles introduced by the connection are simple. Check that
+        // no repeated factor survived with its previous multiplicity.
+        exact(&exact(&repeated, &layer)?, &next)?;
+        repeated = next;
+    }
+    let primitive = Frac::new(&numerator, &common).ok_or(Stop::Arithmetic)?;
+    Ok((primitive, coefficient))
+}
+
+/// Solve b P' + a P = b f over Q[x] for a proper connection a/b.
+/// The input f is reduced, so den(f) must divide b. After this one
+/// division, each descending step updates only deg(b)+1 entries. There
+/// are no rational-function normalizations inside the triangular solve.
 fn integrate_polynomial_coordinate(
-    mut remainder: Frac,
+    coordinate: &Frac,
     connection: &Frac,
     slope: &BigRational,
     fuel: &mut usize,
 ) -> Result<Option<QPoly>, Stop> {
+    if coordinate.is_zero() {
+        return Ok(Some(Vec::new()));
+    }
+    let a = &connection.num;
+    let b = &connection.den;
+    let degree = b.len().checked_sub(1).ok_or(Stop::Arithmetic)?;
+    if a.len() > degree || !b.last().is_some_and(One::is_one) {
+        return Err(Stop::Arithmetic);
+    }
+    let (scale, rem) = poly::divrem(b, &coordinate.den).ok_or(Stop::Arithmetic)?;
+    if !rem.is_empty() {
+        return Ok(None);
+    }
+    let mut target = poly::mul(&coordinate.num, &scale);
     let mut answer = Vec::new();
-    while let Some(degree) = remainder.num.len().checked_sub(remainder.den.len()) {
-        let power = degree.checked_add(1).ok_or(Stop::Budget)?;
+    while target.len() > degree {
+        crate::cancellation::checkpoint().map_err(|_| Stop::Cancelled)?;
+        let power = target.len().checked_sub(degree).ok_or(Stop::Arithmetic)?;
         if power > *fuel {
             return Err(Stop::Budget);
         }
-        *fuel -= 1;
-        crate::cancellation::checkpoint().map_err(|_| Stop::Cancelled)?;
-        let coefficient = remainder.num.last().ok_or(Stop::Arithmetic)?
-            / (slope + BigRational::from_integer(power.into()));
-        let mut primitive = vec![BigRational::zero(); power];
-        primitive.push(coefficient.clone());
-        let subtraction = connection
-            .scale_poly(&primitive)
-            .and_then(|c| c.add(&Frac::polynomial(&poly::derivative(&primitive))))
-            .ok_or(Stop::Arithmetic)?;
-        let next = remainder.sub(&subtraction).ok_or(Stop::Arithmetic)?;
-        if next
-            .num
-            .len()
-            .checked_sub(next.den.len())
-            .is_some_and(|new_degree| new_degree >= degree)
-        {
+        *fuel = fuel.checked_sub(1).ok_or(Stop::Budget)?;
+        let k = BigRational::from_integer(power.into());
+        // slope is the nonnegative weight at infinity, so k+slope>0.
+        let pivot = slope + &k;
+        if pivot <= BigRational::zero() {
             return Err(Stop::Arithmetic);
         }
-        if answer.len() < primitive.len() {
-            answer.resize(primitive.len(), BigRational::zero());
+        let coefficient = target.last().ok_or(Stop::Arithmetic)? / pivot;
+        let derivative = &coefficient * k;
+        let offset = power.checked_sub(1).ok_or(Stop::Arithmetic)?;
+        for (slot, q) in target
+            .get_mut(offset..)
+            .ok_or(Stop::Arithmetic)?
+            .iter_mut()
+            .zip(b)
+        {
+            *slot -= &derivative * q;
         }
-        *answer.get_mut(power).ok_or(Stop::Arithmetic)? = coefficient;
-        remainder = next;
-    }
-    if !remainder.is_zero() {
-        let Some(constant) = remainder.div(connection) else {
-            return Ok(None);
-        };
-        let [coefficient] = constant.num.as_slice() else {
-            return Ok(None);
-        };
-        if constant.den.len() != 1 {
-            return Ok(None);
+        for (slot, q) in target
+            .get_mut(power..)
+            .ok_or(Stop::Arithmetic)?
+            .iter_mut()
+            .zip(a)
+        {
+            *slot -= &coefficient * q;
+        }
+        if !target.last().is_some_and(Zero::is_zero) {
+            return Err(Stop::Arithmetic);
+        }
+        while target.last().is_some_and(Zero::is_zero) {
+            target.pop();
         }
         if answer.is_empty() {
-            answer.push(coefficient.clone());
+            answer.resize(
+                power.checked_add(1).ok_or(Stop::Budget)?,
+                BigRational::zero(),
+            );
+        }
+        *answer.get_mut(power).ok_or(Stop::Arithmetic)? = coefficient;
+    }
+    if let Some(leading) = target.last() {
+        let Some(pivot) = a.last() else {
+            return Ok(None);
+        };
+        let constant = leading / pivot;
+        if rational::scale(a, &constant) != target {
+            return Ok(None);
+        }
+        if let Some(slot) = answer.first_mut() {
+            *slot = constant;
         } else {
-            *answer.first_mut().ok_or(Stop::Arithmetic)? = coefficient.clone();
+            answer.push(constant);
         }
     }
     Ok(Some(answer))

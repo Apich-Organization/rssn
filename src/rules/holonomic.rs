@@ -23,12 +23,18 @@
 //! `asin` vanishes at `0` (and is a polynomial for the four circular and
 //! hyperbolic functions), the argument of `ln` and the base of a fractional
 //! power equal `1` at `0`. Anything else is left unreduced, as is a
-//! computation that exceeds [`crate::kernels::holonomic::Limits`].
+//! computation that exceeds [`crate::kernels::holonomic::Limits`]. The graph
+//! adapter bounds tree expansion and dense powers during worker execution.
+//!
+//! [`periods`] also reads two-variable graph integrands and returns
+//! Picard–Fuchs equations with local differential certificates. Its Rust
+//! interface keeps the choice of contour explicit.
+
+pub mod periods;
+mod work;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::One;
-use num_traits::ToPrimitive;
 use num_traits::Zero;
 
 use crate::graph::Arity;
@@ -41,22 +47,17 @@ use crate::graph::OpDescriptor;
 use crate::graph::OpFlags;
 use crate::graph::OpId;
 use crate::graph::Outcome;
+use crate::graph::Prepared;
 use crate::graph::RuleError;
 use crate::graph::RuleSet;
-use crate::graph::SymbolId;
 use crate::graph::Tier;
 use crate::graph::dim::DimRule;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
-use crate::kernels::holonomic as hol;
-use crate::kernels::holonomic::Atom;
-use crate::kernels::holonomic::Expr;
-use crate::kernels::holonomic::Limits;
-use crate::kernels::holonomic::Poly;
-use crate::kernels::holonomic::RatFn;
 use crate::rules::linalg;
-use crate::rules::poly::best;
 
+use self::work::Answer;
+use self::work::Job;
 use super::elementary::elementary;
 use super::logic::logic;
 
@@ -82,149 +83,6 @@ struct Holonomic {
     kind: Kind,
 }
 
-/// A purely rational sub-term as a rational function of `x`.
-fn to_rat(
-    graph: &Graph,
-    node: NodeId,
-    x: SymbolId,
-) -> Option<RatFn> {
-    if let Some(number) = graph.as_number(node) {
-        return number.to_rational().map(RatFn::constant);
-    }
-    if let Some(symbol) = graph.as_symbol(node) {
-        return (symbol == x).then(|| RatFn::poly(vec![BigRational::zero(), BigRational::one()]));
-    }
-    let op = graph.op(node);
-    let children = graph.children(node);
-    if op == core::ADD {
-        return children.iter().try_fold(RatFn::zero(), |acc, &c| {
-            Some(acc.add(&to_rat(graph, c, x)?))
-        });
-    }
-    if op == core::MUL {
-        return children
-            .iter()
-            .try_fold(RatFn::constant(BigRational::one()), |acc, &c| {
-                Some(acc.mul(&to_rat(graph, c, x)?))
-            });
-    }
-    if op == core::POW {
-        let [base, exponent] = children else {
-            return None;
-        };
-        let e = integer(graph, *exponent)?;
-        let magnitude = e.unsigned_abs();
-        if magnitude > 4000 {
-            return None;
-        }
-        let base = to_rat(graph, *base, x)?;
-        let one = RatFn::constant(BigRational::one());
-        let positive = (0..magnitude).fold(one.clone(), |acc, _| acc.mul(&base));
-        return if e < 0 {
-            one.div(&positive)
-        } else {
-            Some(positive)
-        };
-    }
-    None
-}
-
-fn integer(
-    graph: &Graph,
-    node: NodeId,
-) -> Option<i64> {
-    let r = graph.as_number(node)?.to_rational()?;
-    r.is_integer().then(|| r.to_integer().to_i64()).flatten()
-}
-
-fn polynomial(r: RatFn) -> Option<Poly> {
-    (r.den.len() == 1).then_some(r.num)
-}
-
-/// The term as a D-finite expression, or `None` when it is outside the
-/// class this rule set handles.
-fn to_expr(
-    graph: &Graph,
-    node: NodeId,
-    x: SymbolId,
-) -> Option<Expr> {
-    if let Some(r) = to_rat(graph, node, x) {
-        return Some(Expr::Atom(Atom::Rational(r)));
-    }
-    let op = graph.op(node);
-    let children = graph.children(node);
-    if op == core::ADD {
-        let mut parts = children.iter().map(|&c| to_expr(graph, c, x));
-        let first = parts.next()??;
-        return parts.try_fold(first, |acc, part| {
-            Some(Expr::Add(Box::new(acc), Box::new(part?)))
-        });
-    }
-    if op == core::MUL {
-        let mut parts = children.iter().map(|&c| to_expr(graph, c, x));
-        let first = parts.next()??;
-        return parts.try_fold(first, |acc, part| {
-            Some(Expr::Mul(Box::new(acc), Box::new(part?)))
-        });
-    }
-    if op == core::POW {
-        let [base, exponent] = children else {
-            return None;
-        };
-        let e = graph.as_number(*exponent)?.to_rational()?;
-        if e.is_integer()
-            && let Some(n) = e.to_integer().to_u32()
-        {
-            return Some(Expr::Pow(Box::new(to_expr(graph, *base, x)?), n));
-        }
-        // A fractional or negative power of a rational function.
-        return Some(Expr::Atom(Atom::Power(to_rat(graph, *base, x)?, e)));
-    }
-    let [argument] = children else {
-        return None;
-    };
-    let g = to_rat(graph, *argument, x)?;
-    let half = BigRational::new(BigInt::one(), BigInt::from(2));
-    let atom = match &*graph.ops().get(op).name {
-        | "exp" => Atom::Exp(g),
-        | "ln" => Atom::Log(g),
-        | "sqrt" => Atom::Power(g, half),
-        | "sin" => Atom::Sin(polynomial(g)?),
-        | "cos" => Atom::Cos(polynomial(g)?),
-        | "sinh" => Atom::Sinh(polynomial(g)?),
-        | "cosh" => Atom::Cosh(polynomial(g)?),
-        | "atan" => Atom::Atan(g),
-        | "atanh" => Atom::Atanh(g),
-        | "asin" => Atom::Asin(g),
-        | _ => return None,
-    };
-    atom.is_valid().then_some(Expr::Atom(atom))
-}
-
-/// Keeps a positive power above the requested series order factored. Its
-/// coefficients below that order depend only on the matching base prefix.
-///
-/// Small powers retain direct rational conversion, which can be cheaper than
-/// the truncated recurrence for a short rational denominator.
-fn to_series_expr(
-    graph: &Graph,
-    node: NodeId,
-    x: SymbolId,
-    terms: usize,
-) -> Option<Expr> {
-    const SMALL_RATIONAL_POWER: usize = 16;
-
-    if graph.op(node) == core::POW
-        && let [base, exponent] = graph.children(node)
-        && let Some(exponent) = integer(graph, *exponent).and_then(|n| u32::try_from(n).ok())
-        && u64::from(exponent) > terms.max(SMALL_RATIONAL_POWER) as u64
-    {
-        let base = to_series_expr(graph, *base, x, terms)?;
-        return Some(Expr::Pow(Box::new(base), exponent));
-    }
-    to_expr(graph, node, x)
-}
-
 /// `sum c_k v^k` as a term in the variable node `v`.
 fn poly_term(
     graph: &mut Graph,
@@ -248,101 +106,36 @@ fn poly_term(
     linalg::add(graph, &terms)
 }
 
-/// A truth value as the kernel's boolean literal (what the dynamic ABI
-/// returns as `Value::Bool`).
-#[allow(clippy::unnecessary_wraps, reason = "intentional lint suppression")]
-fn truth(
-    graph: &mut Graph,
-    value: bool,
-) -> Option<NodeId> {
-    Some(graph.lit(crate::graph::Payload::Bool(value)))
-}
-
-impl Holonomic {
-    fn read_input(
-        graph: &mut Graph,
-        f: NodeId,
-        x: NodeId,
-    ) -> Option<(NodeId, NodeId, SymbolId)> {
-        let x = best(graph, x)?;
-        let symbol = graph.as_symbol(x)?;
-        let f = best(graph, f)?;
-        Some((f, x, symbol))
-    }
-
-    /// The expression of argument `f` in the variable argument `x`, with the
-    /// variable's node.
-    fn read(
-        graph: &mut Graph,
-        f: NodeId,
-        x: NodeId,
-    ) -> Option<(Expr, NodeId)> {
-        let (f, x, symbol) = Self::read_input(graph, f, x)?;
-        Some((to_expr(graph, f, symbol)?, x))
-    }
-
-    fn compute(
-        &self,
-        cx: &mut Cx<'_>,
-        args: &[NodeId],
-    ) -> Option<NodeId> {
-        let limits = Limits::default();
-        let graph = &mut *cx.graph;
-        match (self.kind, args) {
-            | (Kind::Ode, [f, x]) => {
-                let (expr, x) = Self::read(graph, *f, *x)?;
-                let op = hol::annihilator(&expr, &limits)?;
-                let items: Vec<NodeId> = op.iter().map(|p| poly_term(graph, p, x)).collect();
-                Some(linalg::list(graph, &items))
-            },
-            | (Kind::Recurrence, [f, x, n]) => {
-                let (expr, _) = Self::read(graph, *f, *x)?;
-                let n = best(graph, *n)?;
-                graph.as_symbol(n)?;
-                let op = hol::annihilator(&expr, &limits)?;
-                let items: Vec<NodeId> = hol::recurrence(&op)
-                    .iter()
-                    .map(|(shift, c)| {
-                        let s = graph.num(Number::Int(BigInt::from(*shift)));
-                        let c = poly_term(graph, c, n);
-                        linalg::list(graph, &[s, c])
-                    })
-                    .collect();
-                Some(linalg::list(graph, &items))
-            },
-            | (Kind::Series, [f, x, k]) => {
-                let k = best(graph, *k)?;
-                let k = usize::try_from(integer(graph, k)?).ok()?;
-                if k > limits.max_terms.min(4_000) {
-                    return None;
-                }
-                let (f, x, symbol) = Self::read_input(graph, *f, *x)?;
-                let expr = to_series_expr(graph, f, symbol, k)?;
-                let series = expr.series(k)?;
-                Some(poly_term(graph, &series, x))
-            },
-            | (Kind::Zero, [f, x]) => {
-                let (expr, _) = Self::read(graph, *f, *x)?;
-                truth(graph, hol::is_zero(&expr, &limits)?)
-            },
-            | (Kind::Equal, [f, g, x]) => {
-                let (left, _) = Self::read(graph, *f, *x)?;
-                let (right, _) = Self::read(graph, *g, *x)?;
-                let minus = BigRational::from(BigInt::from(-1));
-                let difference = Expr::Add(
-                    Box::new(left),
-                    Box::new(Expr::Scale(minus, Box::new(right))),
-                );
-                truth(graph, hol::is_zero(&difference, &limits)?)
-            },
-            | _ => None,
-        }
-    }
-}
-
 impl Kernel for Holonomic {
     fn ops(&self) -> Vec<OpId> {
         vec![self.op]
+    }
+
+    fn two_phase(&self) -> bool {
+        true
+    }
+
+    fn prepare(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Prepared {
+        Job::read(cx.graph, node, self.kind).map_or(Prepared::Done(Outcome::Pass), |job| {
+            Prepared::Work(Box::new(job))
+        })
+    }
+
+    fn commit(
+        &self,
+        cx: &mut Cx<'_>,
+        _node: NodeId,
+        result: Box<dyn std::any::Any + Send>,
+    ) -> Outcome {
+        result
+            .downcast::<Option<Answer>>()
+            .ok()
+            .and_then(|answer| *answer)
+            .map_or(Outcome::Pass, |answer| answer.commit(cx.graph))
     }
 
     fn reduce(
@@ -350,9 +143,9 @@ impl Kernel for Holonomic {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Outcome {
-        let args = cx.graph.children(node).to_vec();
-        self.compute(cx, &args)
-            .map_or(Outcome::Pass, Outcome::Equal)
+        Job::read(cx.graph, node, self.kind)
+            .and_then(Job::compute)
+            .map_or(Outcome::Pass, |answer| answer.commit(cx.graph))
     }
 }
 

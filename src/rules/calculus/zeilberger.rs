@@ -10,12 +10,13 @@
 //! ```
 //!
 //! with polynomial coefficients `p_j` and a rational *certificate* `G/F`;
-//! summing over `k` makes the right-hand side telescope, so the definite sum
-//! `S(n) = Σ_k F(n, k)` satisfies `Σ_j p_j(n) S(n + j) = 0`.
+//! summing over `k` makes the right-hand side telescope. If the boundary
+//! terms cancel, `S(n) = Σ_k F(n, k)` satisfies `Σ_j p_j(n) S(n + j) = 0`.
 //!
 //! The term is first factorised into a rational part and Gamma and
 //! exponential factors. Its `k`-ratio `F(n, k+1)/F(n, k) = A/B` is then a
-//! rational function, and the certificate is sought with denominator `B`.
+//! rational function, and the certificate is sought with denominator `B Q`
+//! for a common denominator `Q` of the shifts in `n`.
 //! Multiplying the telescoping identity by the common denominator turns it
 //! into a polynomial identity in `n`, `k`, the parameters and the unknown
 //! coefficients of the `p_j` and of the certificate numerator. Collecting
@@ -26,28 +27,23 @@
 //!
 //! | operator | value |
 //! |---|---|
-//! | `zeilberger(F, k, n)` | `list(list(p_0, …, p_J), G/F)`, the recurrence `Σ_j p_j(n) S(n+j) = 0` and the certificate |
+//! | `zeilberger(F, k, n)` | `list(list(p_0, …, p_J), G/F)`, the summand recurrence and the certificate |
 //! | `definite_sum(F, k, n)` | the closed form of `Σ_{k=-oo}^{oo} F(n, k)` when the recurrence of the sum is solvable |
 //!
 //! `sum(F, k, -oo, oo)` also tries this route before the numeric kernel.
 //!
 //! Two searches are used.
 //!
-//! * A parameter-free term is searched exactly over `Q(n)` for orders one to
-//!   six, with no bound on the degrees in `n`: the system is solved for
-//!   integer values of `n` and the solution is recovered as a rational
-//!   function of `n` by Cauchy interpolation (see "The exact search over
-//!   Q(n)" below). The certificate may have poles in `n`. This finds the
-//!   second-order recurrences of Dixon's `Σ (-1)^k C(n,k)³` and Apéry's
-//!   `Σ C(n,k)² C(n+k,k)²`, the third-order recurrence of `Σ C(n,k)⁵`, the
-//!   fourth-order recurrence of `Σ C(n,k)³ C(n+k,k)` and, for a term whose
-//!   minimal recurrence is of higher order, the recurrences up to order six.
-//!   The higher orders are bounded in cost: their certificate degree is
-//!   capped at `HIGH_ORDER_CERTIFICATE_DEGREE` and their reconstruction uses
-//!   a short sample run, and the whole search runs under a wall-clock budget
-//!   (a request that would take minutes stays unevaluated instead of
-//!   blocking). A recurrence whose certificate needs a higher degree at order
-//!   five or six is therefore reported as outside the bound, never guessed.
+//! * For parameter-free terms, search orders one through six over `Q(n)`.
+//!   The indicial equation fixes the regular degree bound and a possible
+//!   exceptional degree. At each integer specialization of `n`, reduce
+//!   all shifts modulo a polynomial difference operator in descending
+//!   degree. The residual system has at most `J+2` columns, independent
+//!   of the certificate degree. Reconstruct the recurrence by simultaneous
+//!   projective interpolation, lift the certificate over `Q(n)`, and
+//!   independently verify the identity in `Q[n,k]`.
+//!   This covers Dixon, Apéry and the Franel recurrences, including poles
+//!   in `n`. The time, degree and sample bounds below limit the search.
 //! * A term with free parameters is searched with a bounded polynomial
 //!   ansatz for orders one and two: the `p_j` and the certificate numerator
 //!   are polynomials in `n`, `k` and the parameters of fixed degree. The
@@ -60,7 +56,7 @@
 //! Every candidate is substituted back into the original summand and checked
 //! numerically at eight `(n, k)` points and three values of each parameter
 //! before it is returned, the tolerance being set by the size of the terms
-//! that cancel; a recurrence that is wrong is never reported. When no
+//! that cancel. This is a numerical cross-check of the graph term. When no
 //! recurrence is found within the bounds the search says so
 //! ([`Search::OrderBoundExceeded`]) and `zeilberger` stays unevaluated rather
 //! than returning a recurrence of its own making.
@@ -92,8 +88,8 @@
 //! polynomial in `k` (`B` the denominator of the `k`-ratio, `Q` a common
 //! multiple of the denominators of the `n`-ratios); a recurrence of order
 //! above six, or whose certificate numerator has degree above
-//! `MAX_CERTIFICATE_DEGREE` in `k` at orders one to four (above
-//! `HIGH_ORDER_CERTIFICATE_DEGREE` at orders five and six), is not searched. Terms with free
+//! `MAX_CERTIFICATE_DEGREE` in `k`, is not searched by the graph operator.
+//! Reconstruction uses at most 64 specialization points. Terms with free
 //! parameters reach order two only, at most three parameters, and the
 //! parameters are searched to degree two; terms whose ratios are not
 //! rational (non-integer Gamma shifts) are not covered. The boundary-term
@@ -111,6 +107,11 @@
     reason = "solver/kernel signature matches mathematical parameterization"
 )]
 
+mod interpolation;
+mod reduction;
+mod verification;
+
+use reduction::exact_search;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use std::time::Instant;
@@ -133,9 +134,11 @@ use crate::graph::Outcome;
 use crate::graph::SymbolId;
 use crate::graph::op::core;
 use crate::rules::poly::best;
+use crate::rules::poly::ratio;
 use crate::rules::poly::repr::Gens;
 use crate::rules::poly::repr::Limits;
 use crate::rules::poly::repr::from_term;
+use crate::rules::poly::repr::to_term;
 use crate::rules::poly::univariate;
 use crate::rules::poly::univariate::QPoly;
 
@@ -154,10 +157,7 @@ const MAX_PARAMETERS: usize = 3;
 /// Largest recurrence order of the bounded ansatz: above it the system is
 /// too large for exact rational elimination.
 const MAX_ANSATZ_ORDER: usize = 2;
-/// Largest recurrence order either search attempts. The certificate of an
-/// order-`J` recurrence carries `J` denominators, so both the system and the
-/// certificate grow with the order; six is the point past which the exact
-/// rational elimination is no longer affordable.
+/// Maximum order of the graph operator. The ratio API has its own bound.
 const MAX_ORDER: usize = 6;
 /// Wall-clock budget of one creative-telescoping search. The order and
 /// certificate-degree bounds already limit the work, but the higher orders
@@ -430,6 +430,9 @@ fn factorize(
     term: NodeId,
     symbols: Symbols,
 ) -> Option<Factored> {
+    if symbols.ks == symbols.ns {
+        return None;
+    }
     let term = best(cx.graph, term)?;
     factor_term(cx, term, symbols)
 }
@@ -539,6 +542,41 @@ fn factor_term(
     }
     let op = cx.graph.op(term);
     let children = cx.graph.children(term).to_vec();
+    if op == core::ADD {
+        // A rational weight such as (k²+n+1) must be shifted as a whole.
+        // An opaque atom depending on an index is not a coefficient.
+        let mut gens = Gens::default();
+        let gn = gens.index(cx.graph, symbols.n);
+        let gk = gens.index(cx.graph, symbols.k);
+        let weight = ratio(
+            cx.graph,
+            &mut gens,
+            term,
+            Limits {
+                terms: 200_000,
+                exponent: 256,
+            },
+        )?;
+        if weight.numer.is_zero() || weight.denom.is_zero() {
+            return None;
+        }
+        for g in weight
+            .numer
+            .support()
+            .into_iter()
+            .chain(weight.denom.support())
+        {
+            if g != gn && g != gk && !free_of(cx.graph, gens.node(g)?, symbols) {
+                return None;
+            }
+        }
+        return Some(Factored {
+            num: to_term(cx.graph, &gens, &weight.numer),
+            den: to_term(cx.graph, &gens, &weight.denom),
+            gammas: Vec::new(),
+            exps: Vec::new(),
+        });
+    }
     if op == core::MUL {
         let mut accumulated = one(cx.graph);
         for child in children {
@@ -1304,34 +1342,19 @@ fn frac_node(
 // system symbolically over `Q(n)` makes the coefficients explode.
 //
 // The search below works the other way round: `n` is specialised to an
-// integer, which turns every ratio into a rational function of `k` alone, the
-// linear system into one over `Q` that is small and cheap, and its (one
-// dimensional) solution space into a vector that is normalised by
-// `p_J = 1`. Repeating this for consecutive integers gives samples of the
-// solution as a function of `n`, and each coordinate is recovered by
-// rational function reconstruction (Cauchy interpolation through the
-// extended Euclidean algorithm) with held-out points as a check. The result
-// is the recurrence and a certificate numerator over `Q(n)`: poles in `n`
-// are allowed. The caller verifies the final identity independently.
+// integer, which turns every ratio into a rational function of k alone.
+// The reduction module streams the difference images and solves only the
+// residual system, normalizing by p_J = 1 even if the kernel has dimension
+// greater than one. Projective reconstruction uses held-out points,
+// then the caller verifies the exact bivariate identity independently.
 
 /// The first integer `n` at which the term is specialised.
 const FIRST_SAMPLE: i64 = 23;
 /// Numbers of samples after which a reconstruction is attempted.
 const SAMPLE_STAGES: [i64; 5] = [12, 20, 32, 48, 64];
-/// Largest degree in `k` of the certificate numerator.
-const MAX_CERTIFICATE_DEGREE: usize = 48;
-/// Largest certificate degree scanned at the higher orders (five and six).
-/// The system of an order-`J` recurrence carries `J` denominators more, so
-/// the exact rational elimination grows quickly with the order; beyond the
-/// fourth order only a bounded certificate is scanned. A recurrence whose
-/// certificate needs a higher degree than this is not found — the search
-/// says so instead of guessing — which keeps the cost of the raised order
-/// bound close to the fourth-order cost.
-const HIGH_ORDER_CERTIFICATE_DEGREE: usize = 12;
-/// Largest number of specialisation points used to reconstruct the higher
-/// orders; a shorter sample run may fail to reconstruct (the search then
-/// reports the order bound) but keeps a pathological high-order case cheap.
-const HIGH_ORDER_SAMPLES: usize = 20;
+/// Maximum degree of the streamed certificate numerator in k, matching
+/// the exponent budget used when converting the input ratios.
+const MAX_CERTIFICATE_DEGREE: usize = 256;
 
 /// A bivariate polynomial in `(n, k)` over `Q`, stored in canonical
 /// ascending `(n_power, k_power)` order with no zero coefficients.
@@ -1567,206 +1590,40 @@ struct Problem {
     dens: Vec<Bivariate>,
 }
 
-/// `p(k + 1)`.
-fn shift_k(p: &[BigRational]) -> QPoly {
-    let step = vec![BigRational::one(), BigRational::one()];
-    let mut out = QPoly::new();
-    for c in p.iter().rev() {
-        out = univariate::add(&univariate::mul(&out, &step), std::slice::from_ref(c));
-    }
-    out
-}
-
 fn product(polys: impl IntoIterator<Item = QPoly>) -> QPoly {
     polys
         .into_iter()
         .fold(vec![BigRational::one()], |acc, p| univariate::mul(&acc, &p))
 }
 
-/// The polynomials of the linear system at one `n`: column `j` of the
-/// recurrence part is `P_j`, column `m` of the certificate part is `V_m`.
-struct Slice {
-    p: Vec<QPoly>,
-    v: Vec<QPoly>,
-}
-
-/// The indices `i ≥ 1` of the denominators `D_i` whose product `Q` is a
-/// common multiple of `D_1 .. D_order`: a `D_i` that divides the product of
-/// the others (checked at two sample values of `n`) is dropped, which keeps
-/// the degrees of the system low (for `C(n,k)^3` all of `D_1` hides in `D_2`).
-fn denominator_set(
-    problem: &Problem,
-    order: usize,
-) -> Vec<usize> {
-    let mut kept: Vec<usize> = (1..=order).collect();
-    for i in 1..=order {
-        let others: Vec<usize> = kept.iter().copied().filter(|&l| l != i).collect();
-        let divides = [FIRST_SAMPLE, FIRST_SAMPLE + 1].iter().all(|&n0| {
-            let n0 = rat(n0);
-            let rest = product(
-                others
-                    .iter()
-                    .filter_map(|&l| problem.dens.get(l - 1))
-                    .map(|d| d.at_n(&n0)),
-            );
-            problem
-                .dens
-                .get(i - 1)
-                .map(|d| d.at_n(&n0))
-                .is_some_and(|d| {
-                    !d.is_empty()
-                        && univariate::divrem(&rest, &d).is_some_and(|(_, r)| r.is_empty())
-                })
-        });
-        if divides && kept.len() > 1 && kept.contains(&i) {
-            kept = others;
-        }
-    }
-    kept
-}
-
-/// The telescoping identity multiplied out for a fixed `n`:
-/// `Σ_j p_j P_j - Σ_m u_m V_m = 0`, with
-/// `P_j = N_j (Q/D_j) B B(k+1) Q(k+1)`,
-/// `V_m = (k+1)^m A Q - k^m B(k+1) Q(k+1)` and `Q = Π_{i ∈ q} D_i`,
-/// the certificate being `Σ_m u_m k^m / (B Q)`.
-fn slice_at(
-    problem: &Problem,
-    order: usize,
-    q_set: &[usize],
-    certificate_degree: usize,
-    n0: i64,
-) -> Option<Slice> {
-    let n0 = rat(n0);
-    let a = problem.a.at_n(&n0);
-    let b = problem.b.at_n(&n0);
-    let mut nums = vec![vec![BigRational::one()]];
-    let mut dens = vec![vec![BigRational::one()]];
-    for j in 0..order {
-        nums.push(problem.nums.get(j)?.at_n(&n0));
-        dens.push(problem.dens.get(j)?.at_n(&n0));
-    }
-    if b.is_empty() || dens.iter().any(Vec::is_empty) {
-        return None;
-    }
-    let q = product(q_set.iter().filter_map(|&i| dens.get(i)).cloned());
-    let (b1, q1) = (shift_k(&b), shift_k(&q));
-    let common = product([b, b1.clone(), q1.clone()]);
-    let mut p = Vec::with_capacity(order.saturating_add(1));
-    for (numerator, denominator) in nums.iter().zip(&dens) {
-        let (cofactor, rest) = univariate::divrem(&q, denominator)?;
-        if !rest.is_empty() {
-            return None;
-        }
-        p.push(univariate::mul(
-            &univariate::mul(numerator, &cofactor),
-            &common,
-        ));
-    }
-    let aq = univariate::mul(&a, &q);
-    let bq = univariate::mul(&b1, &q1);
-    let step = vec![BigRational::one(), BigRational::one()];
-    let mut v = Vec::with_capacity(certificate_degree.saturating_add(1));
-    let mut shifted_power = vec![BigRational::one()];
-    for m in 0..=certificate_degree {
-        let mut monomial = vec![BigRational::zero(); m];
-        monomial.push(BigRational::one());
-        let upper = univariate::mul(&shifted_power, &aq);
-        let lower = univariate::mul(&monomial, &bq);
-        v.push(univariate::sub(&upper, &lower));
-        shifted_power = univariate::mul(&shifted_power, &step);
-    }
-    Some(Slice { p, v })
-}
-
-/// What the specialised system says about a recurrence of the given shape.
-enum Null {
-    /// No recurrence.
-    Absent,
-    /// The solution has `p_J = 0`.
-    Degenerate,
-    /// A single solution, normalised by `p_J = 1`: `(p_0..p_J, u_0..u_d)`.
-    Unique(Vec<BigRational>),
-    /// More than one solution.
-    Many,
-}
-
-fn null_vector(
-    slice: &Slice,
-    order: usize,
-    certificate_degree: usize,
-) -> Null {
-    let columns = order.saturating_add(certificate_degree).saturating_add(2);
-    let height = slice
-        .p
-        .iter()
-        .take(order.saturating_add(1))
-        .chain(slice.v.iter().take(certificate_degree.saturating_add(1)))
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    let mut rows = vec![vec![BigRational::zero(); columns.saturating_add(1)]; height];
-    for (column, poly) in slice.p.iter().take(order.saturating_add(1)).enumerate() {
-        for (s, c) in poly.iter().enumerate() {
-            if let Some(slot) = rows.get_mut(s).and_then(|r| r.get_mut(column)) {
-                *slot = c.clone();
-            }
-        }
-    }
-    for (m, poly) in slice
-        .v
-        .iter()
-        .take(certificate_degree.saturating_add(1))
-        .enumerate()
-    {
-        let column = m.saturating_add(order).saturating_add(1);
-        for (s, c) in poly.iter().enumerate() {
-            if let Some(slot) = rows.get_mut(s).and_then(|r| r.get_mut(column)) {
-                *slot = -c.clone();
-            }
-        }
-    }
-    let Some(system) = solve_system(rows, columns) else {
-        return Null::Absent;
-    };
-    match system.free.as_slice() {
-        | [] => Null::Absent,
-        | [free] => {
-            let x = system.solution(Some((*free, BigRational::one())));
-            let recurrence = x.get(..=order).unwrap_or_default();
-            if recurrence.iter().all(Zero::is_zero) {
-                return Null::Absent;
-            }
-            let Some(lead) = x.get(order).filter(|v| !v.is_zero()).cloned() else {
-                return Null::Degenerate;
-            };
-            Null::Unique(x.iter().map(|v| v / &lead).collect())
-        },
-        | _ => Null::Many,
-    }
-}
-
 /// The polynomial of degree `< xs.len()` through the points (Newton form).
 fn interpolate(
     xs: &[BigRational],
     ys: &[BigRational],
-) -> QPoly {
+    deadline: Option<Instant>,
+) -> Option<QPoly> {
     let mut c = ys.to_vec();
     for j in 1..xs.len() {
+        if expired(deadline) {
+            return None;
+        }
         for i in (j..xs.len()).rev() {
             let step = &xs[i] - &xs[i - j];
+            if step.is_zero() {
+                return None;
+            }
             c[i] = (&c[i] - &c[i - 1]) / step;
         }
     }
     let Some(last) = c.last() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut p = univariate::add(&[], std::slice::from_ref(last));
     for i in (0..xs.len().saturating_sub(1)).rev() {
         let factor = vec![-xs[i].clone(), BigRational::one()];
         p = univariate::add(&univariate::mul(&p, &factor), std::slice::from_ref(&c[i]));
     }
-    p
+    Some(p)
 }
 
 /// The rational function `a/b` through the points, when its degrees leave
@@ -1776,9 +1633,10 @@ fn interpolate(
 fn rational_through(
     xs: &[BigRational],
     ys: &[BigRational],
+    deadline: Option<Instant>,
 ) -> Option<(QPoly, QPoly)> {
     let m = xs.len();
-    if m < 8 {
+    if m < 8 || m != ys.len() || expired(deadline) {
         return None;
     }
     let fit = m - 3;
@@ -1797,10 +1655,22 @@ fn rational_through(
     for x in fit_x {
         modulus = univariate::mul(&modulus, &[-x.clone(), BigRational::one()]);
     }
-    let (mut r_prev, mut r) = (modulus, interpolate(fit_x, fit_y));
+    let (mut r_prev, mut r) = (modulus, interpolate(fit_x, fit_y, deadline)?);
     let (mut t_prev, mut t): (QPoly, QPoly) = (Vec::new(), vec![BigRational::one()]);
     let mut best: Option<(usize, QPoly, QPoly)> = None;
     while !r.is_empty() {
+        if expired(deadline) {
+            return None;
+        }
+        // Keep r = t * interpolant (mod modulus). Without a common
+        // rescaling, rational Euclidean remainders can grow exponentially
+        // even for modest degrees, blocking the next deadline check.
+        let lead = r.last()?.clone();
+        if !lead.is_one() {
+            for c in r.iter_mut().chain(&mut t) {
+                *c /= &lead;
+            }
+        }
         // `score` is the total degree plus two.
         let score = r.len() + t.len();
         let admissible = !t.is_empty()
@@ -1810,6 +1680,9 @@ fn rational_through(
             best = Some((score, r.clone(), t.clone()));
         }
         let (quotient, remainder) = univariate::divrem(&r_prev, &r)?;
+        if remainder.is_empty() {
+            break;
+        }
         let t_next = univariate::sub(&t_prev, &univariate::mul(&quotient, &t));
         r_prev = r;
         r = remainder;
@@ -1840,85 +1713,57 @@ fn quotient_of(
     a: &[BigRational],
     b: &[BigRational],
 ) -> Option<QPoly> {
-    univariate::divrem(a, b).map(|(q, _)| q)
+    let (quotient, remainder) = univariate::divrem(a, b)?;
+    remainder.is_empty().then_some(quotient)
 }
 
-/// The polynomial through the points when its degree leaves room for three
-/// held-out points.
-fn polynomial_through(
-    xs: &[BigRational],
-    ys: &[BigRational],
-) -> Option<QPoly> {
-    let fit = xs.len().checked_sub(3)?;
-    let p = interpolate(xs.get(..fit)?, ys.get(..fit)?);
-    let holds = xs
-        .iter()
-        .zip(ys)
-        .skip(fit)
-        .all(|(x, y)| univariate::eval(&p, x) == *y);
-    (holds && p.len().saturating_add(2) <= fit).then_some(p)
-}
-
-/// Combines the samples into the normalised result: polynomial `p_j`
-/// without common factor, integer and primitive, and the certificate
-/// coefficients over their common denominator, scaled in step.
-///
-/// The recurrence coordinates are reconstructed one by one. The
-/// certificate coordinates share one denominator, found from a fixed
-/// integer combination of them, so that each of them is then a plain
-/// polynomial interpolation.
-fn assemble(
+/// Independent reconstruction is useful when numerator and denominator
+/// degrees are very unequal and a degree-balanced interpolant is ambiguous.
+fn separate_recurrence(
     xs: &[BigRational],
     vectors: &[Vec<BigRational>],
     order: usize,
-    q_set: &[usize],
-) -> Option<Exact> {
-    let columns = vectors.first()?.len();
-    let column = |c: usize| -> Vec<BigRational> {
-        vectors
-            .iter()
-            .map(|v| v.get(c).cloned().unwrap_or_else(BigRational::zero))
-            .collect()
-    };
+    deadline: Option<Instant>,
+) -> Option<Vec<QPoly>> {
     let mut recurrence = Vec::with_capacity(order.saturating_add(1));
     for c in 0..=order {
-        recurrence.push(rational_through(xs, &column(c))?);
-    }
-    let mut combined = vec![BigRational::zero(); xs.len()];
-    for c in order.saturating_add(1)..columns {
-        let weight =
-            rat(i64::try_from(c.saturating_mul(c).saturating_mul(7).saturating_add(3)).ok()?);
-        for (slot, y) in combined.iter_mut().zip(column(c)) {
-            *slot += &weight * y;
+        if expired(deadline) {
+            return None;
         }
-    }
-    let (_, pole) = rational_through(xs, &combined)?;
-    let pole_values: Vec<BigRational> = xs.iter().map(|x| univariate::eval(&pole, x)).collect();
-    let mut u = Vec::with_capacity(columns.saturating_sub(order.saturating_add(1)));
-    for c in order.saturating_add(1)..columns {
-        let scaled: Vec<BigRational> = column(c)
+        let column = vectors
             .iter()
-            .zip(&pole_values)
-            .map(|(y, d)| y * d)
-            .collect();
-        let numerator = polynomial_through(xs, &scaled)?;
-        u.push(
-            Frac {
-                n: numerator,
-                d: pole.clone(),
-            }
-            .reduce(),
-        );
+            .map(|v| v.get(c).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        recurrence.push(rational_through(xs, &column, deadline)?);
     }
     let mut common = vec![BigRational::one()];
     for (_, den) in &recurrence {
         let g = univariate::gcd(&common, den);
         common = univariate::mul(&common, &quotient_of(den, &g)?);
     }
-    let mut scaled = Vec::with_capacity(recurrence.len());
-    for (num, den) in &recurrence {
-        scaled.push(univariate::mul(num, &quotient_of(&common, den)?));
+    recurrence
+        .iter()
+        .map(|(num, den)| Some(univariate::mul(num, &quotient_of(&common, den)?)))
+        .collect()
+}
+
+/// Lift a projective recurrence to primitive integer coefficients, then
+/// scale each certificate sample by `p_J(n)`. Most coordinates are now plain
+/// polynomials. Recover remaining poles individually and reuse their lcm;
+/// a vanishing linear projection cannot hide a pole of one coordinate.
+fn assemble(
+    xs: &[BigRational],
+    vectors: &[Vec<BigRational>],
+    order: usize,
+    q_set: &[usize],
+    deadline: Option<Instant>,
+) -> Option<Exact> {
+    if xs.len() < 8 || vectors.len() != xs.len() {
+        return None;
     }
+    let columns = vectors.first()?.len();
+    let scaled = interpolation::simultaneous(xs, vectors, order, deadline)
+        .or_else(|| separate_recurrence(xs, vectors, order, deadline))?;
     let g = scaled
         .iter()
         .filter(|p| !p.is_empty())
@@ -1951,10 +1796,44 @@ fn assemble(
         .iter()
         .map(|q| q.iter().map(|c| c * &constant).collect())
         .collect();
-    let factor = Frac { n: common, d: g }
-        .reduce()
-        .mul(&Frac::poly(vec![constant]));
-    let u = u.iter().map(|f| f.mul(&factor)).collect();
+    let lead = p.get(order)?;
+    let scales: Vec<_> = xs.iter().map(|x| univariate::eval(lead, x)).collect();
+    if scales.iter().any(Zero::is_zero) {
+        return None;
+    }
+    let newton = interpolation::Newton::new(xs)?;
+    let mut pole = vec![BigRational::one()];
+    let mut pole_values = vec![BigRational::one(); xs.len()];
+    let mut u = Vec::new();
+    for c in order.checked_add(1)?..columns {
+        if expired(deadline) {
+            return None;
+        }
+        let raw = vectors
+            .iter()
+            .map(|v| v.get(c).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        let values: Vec<_> = raw.iter().zip(&scales).map(|(v, s)| v * s).collect();
+        let cleared: Vec<_> = values
+            .iter()
+            .zip(&pole_values)
+            .map(|(v, s)| v * s)
+            .collect();
+        if let Some(n) = newton.polynomial(&cleared) {
+            u.push(Frac { n, d: pole.clone() }.reduce());
+            continue;
+        }
+        let coordinate = if let Some((n, d)) = rational_through(xs, &values, deadline) {
+            Frac { n, d }
+        } else {
+            let (n, d) = rational_through(xs, &raw, deadline)?;
+            Frac { n, d }.mul(&Frac::poly(lead.clone()))
+        };
+        let common = univariate::gcd(&pole, &coordinate.d);
+        pole = univariate::mul(&pole, &quotient_of(&coordinate.d, &common)?);
+        pole_values = xs.iter().map(|x| univariate::eval(&pole, x)).collect();
+        u.push(coordinate);
+    }
     Some(Exact {
         p,
         u,
@@ -1962,142 +1841,9 @@ fn assemble(
     })
 }
 
-/// Samples the specialised system at consecutive `n` and reconstructs.
-fn reconstruct(
-    problem: &Problem,
-    order: usize,
-    q_set: &[usize],
-    degree: usize,
-    deadline: Option<Instant>,
-) -> Option<Exact> {
-    let mut xs = Vec::new();
-    let mut vectors = Vec::new();
-    let mut next = 0_i64;
-    // The higher orders are reconstructed from a shorter sample run: their
-    // linear systems are bigger, and a curve fitted to fewer points is
-    // rejected by the held-out check of `assemble` rather than trusted.
-    let sample_limit = if order > 4 {
-        i64::try_from(HIGH_ORDER_SAMPLES).ok()?
-    } else {
-        *SAMPLE_STAGES.last()?
-    };
-    for stage in SAMPLE_STAGES {
-        if stage > sample_limit {
-            break;
-        }
-        let count = usize::try_from(stage.checked_sub(next)?).ok()?;
-        // Each specialisation is independent. Assemble in index order so
-        // the reconstruction and its held-out points remain deterministic.
-        let samples = crate::kernels::par::map_indexed(count, 4, |index| {
-            if expired(deadline) {
-                return None;
-            }
-            let n0 = FIRST_SAMPLE
-                .checked_add(next)?
-                .checked_add(i64::try_from(index).ok()?)?;
-            let slice = slice_at(problem, order, q_set, degree, n0)?;
-            if let Null::Unique(x) = null_vector(&slice, order, degree) {
-                Some((rat(n0), x))
-            } else {
-                None
-            }
-        });
-        for (n, x) in samples.into_iter().flatten() {
-            xs.push(n);
-            vectors.push(x);
-        }
-        next = stage;
-        if expired(deadline) {
-            return None;
-        }
-        if let Some(found) = assemble(&xs, &vectors, order, q_set) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-/// Finds the first certificate degree worth reconstructing from the
-/// specialised system. Increasing the degree only appends columns: a
-/// unique solution with a nonzero leading recurrence coefficient extends
-/// by zeros, and a multidimensional null space cannot shrink.
-fn first_reconstruction_degree(
-    slice: &Slice,
-    order: usize,
-    limit: usize,
-    deadline: Option<Instant>,
-) -> Option<usize> {
-    let candidate = |degree| {
-        matches!(
-            null_vector(slice, order, degree),
-            Null::Unique(_) | Null::Many
-        )
-    };
-    if expired(deadline) || !candidate(limit) {
-        return None;
-    }
-    let (mut low, mut high) = (0, limit);
-    while low < high {
-        if expired(deadline) {
-            return None;
-        }
-        let degree = low.midpoint(high);
-        if candidate(degree) {
-            high = degree;
-        } else {
-            low = degree.saturating_add(1);
-        }
-    }
-    Some(low)
-}
-
-/// The smallest order, and for it the smallest certificate degree, at which
-/// the specialised system has a solution; then the reconstruction over
-/// `Q(n)`.
-///
-/// The certificate numerator of an order-`J` recurrence is a multiple of
-/// `B·Q` with `Q` a product of `J` denominators, so its degree in `k` grows
-/// with `J`; the scan over the certificate degree is widened accordingly.
-fn exact_search(
-    problem: &Problem,
-    first: usize,
-    last: usize,
-    deadline: Option<Instant>,
-) -> Option<Exact> {
-    for order in first..=last.min(problem.nums.len()) {
-        if expired(deadline) {
-            return None;
-        }
-        let q_set = denominator_set(problem, order);
-        let q_degree = q_set
-            .iter()
-            .filter_map(|&i| problem.dens.get(i - 1))
-            .map(Bivariate::k_degree)
-            .sum::<usize>();
-        let k_degree = problem.b.k_degree() + problem.a.k_degree() + q_degree;
-        let widened = k_degree.saturating_add(order.saturating_mul(q_degree));
-        let certificate_bound = if order > 4 {
-            HIGH_ORDER_CERTIFICATE_DEGREE
-        } else {
-            MAX_CERTIFICATE_DEGREE
-        };
-        let limit = widened.saturating_add(4).min(certificate_bound);
-        // Every degree uses a prefix of this same specialised system.
-        let Some(probe) = slice_at(problem, order, &q_set, limit, FIRST_SAMPLE) else {
-            continue;
-        };
-        if let Some(degree) = first_reconstruction_degree(&probe, order, limit, deadline)
-            && let Some(found) = reconstruct(problem, order, &q_set, degree, deadline)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
 /// Whether the wall-clock budget of a search is used up.
 fn expired(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|end| Instant::now() >= end)
+    crate::cancellation::is_cancelled() || deadline.is_some_and(|end| Instant::now() >= end)
 }
 
 /// Creative telescoping over `Q(n)` for a parameter-free term.
@@ -2113,16 +1859,16 @@ fn telescoping_over_qn(
     let Some(qn) = qn_problem(cx, factors, symbols, last) else {
         return Search::Unsupported;
     };
-    let Some(exact) = exact_search(&qn.problem, first, last, deadline) else {
+    let Some((exact, _)) = exact_search(&qn.problem, first, last, deadline) else {
         return Search::OrderBoundExceeded;
     };
-    if exact_to_certificate(&exact, &qn.problem).is_none_or(|cert| cert.verify().is_err()) {
+    if expired(deadline) {
         return Search::OrderBoundExceeded;
     }
     let Some(found) = qn_telescoping(cx, &exact, &qn, symbols) else {
         return Search::OrderBoundExceeded;
     };
-    if verified(cx, f, &found, symbols, &[]) {
+    if !expired(deadline) && verified(cx, f, &found, symbols, &[]) {
         Search::Found(found)
     } else {
         Search::OrderBoundExceeded
@@ -2134,6 +1880,7 @@ fn telescoping_over_qn(
 fn exact_to_certificate(
     exact: &Exact,
     problem: &Problem,
+    deadline: Option<Instant>,
 ) -> Option<SummationCertificate> {
     let order = exact.p.len().checked_sub(1)?;
     if problem.nums.len() < order || problem.dens.len() < order {
@@ -2152,7 +1899,7 @@ fn exact_to_certificate(
         let g = univariate::gcd(&u_den, &u_m.d);
         u_den = univariate::mul(&u_den, &quotient_of(&u_m.d, &g)?);
     }
-    let mut certificate_num = BiPoly::zero();
+    let mut numerator_terms = Vec::new();
     for (m, u_m) in exact.u.iter().enumerate() {
         if u_m.is_zero() {
             continue;
@@ -2160,17 +1907,27 @@ fn exact_to_certificate(
         let cofactor = quotient_of(&u_den, &u_m.d)?;
         let n_poly = univariate::mul(&u_m.n, &cofactor);
         let k_power = u32::try_from(m).ok()?;
-        let term = BiPoly::from_qpoly_n(&n_poly).mul(&BiPoly::from_terms([(
-            0,
-            k_power,
-            BigRational::one(),
-        )]));
-        certificate_num = certificate_num.add(&term);
+        for (i, coefficient) in n_poly.into_iter().enumerate() {
+            if !coefficient.is_zero() {
+                numerator_terms.push((u32::try_from(i).ok()?, k_power, coefficient));
+            }
+        }
     }
+    let certificate_num = BiPoly::from_terms(numerator_terms);
     let mut certificate_den = BiPoly::from_qpoly_n(&u_den).mul(&problem.b);
     for &i in &exact.q_set {
         certificate_den = certificate_den.mul(problem.dens.get(i.checked_sub(1)?)?);
     }
+    verification::Identity {
+        a: &problem.a,
+        b: &problem.b,
+        ratios: &n_ratios,
+        p: &exact.p,
+        num: &certificate_num,
+        den: &certificate_den,
+    }
+    .verify(deadline)
+    .ok()?;
     Some(SummationCertificate::ZeilbergerTelescoping {
         k_ratio_num: problem.a.clone(),
         k_ratio_den: problem.b.clone(),
@@ -2199,16 +1956,19 @@ pub fn certify_zeilberger(
     }
     let qn = qn_problem(cx, &factors, symbols, MAX_ORDER)?;
     let deadline = Instant::now().checked_add(SEARCH_BUDGET);
-    let exact = exact_search(&qn.problem, 1, MAX_ORDER, deadline)?;
-    let cert = exact_to_certificate(&exact, &qn.problem)?;
-    cert.verify().ok()?;
+    let (_, cert) = exact_search(&qn.problem, 1, MAX_ORDER, deadline)?;
     Some(cert)
 }
 
-/// Runs Zeilberger's creative telescoping directly on graph-independent
+/// Runs creative telescoping on exact shift ratios.
+///
+/// The inputs are graph-independent
 /// bivariate shift ratios `F(n, k+1)/F(n, k) = k_num / k_den` and
 /// `F(n+j, k)/F(n, k) = n_nums[j-1] / n_dens[j-1]` (`j = 1..=max_order`),
 /// returning a verified [`SummationCertificate::ZeilbergerTelescoping`].
+///
+/// The returned shifts must commute and agree with iteration of the
+/// first n-ratio. Inconsistent shifts cannot certify a summand.
 #[must_use]
 pub fn zeilberger_certify_ratios(
     k_num: BiPoly,
@@ -2227,9 +1987,7 @@ pub fn zeilberger_certify_ratios(
         dens: n_dens,
     };
     let bound = max_order.min(problem.nums.len());
-    let exact = exact_search(&problem, 1, bound, None)?;
-    let cert = exact_to_certificate(&exact, &problem)?;
-    cert.verify().ok()?;
+    let (_, cert) = exact_search(&problem, 1, bound, None)?;
     Some(cert)
 }
 
@@ -2241,52 +1999,15 @@ pub(super) fn verify_zeilberger_telescoping(
     certificate_num: &BiPoly,
     certificate_den: &BiPoly,
 ) -> Result<(), String> {
-    if recurrence.is_empty() || n_ratios.len() != recurrence.len() {
-        return Err(
-            "Zeilberger recurrence and n_ratios lengths must match and be non-empty".to_owned(),
-        );
+    verification::Identity {
+        a: k_ratio_num,
+        b: k_ratio_den,
+        ratios: n_ratios,
+        p: recurrence,
+        num: certificate_num,
+        den: certificate_den,
     }
-    if recurrence.iter().all(|c| c.iter().all(Zero::is_zero)) {
-        return Err("Zeilberger recurrence coefficients cannot all be zero".to_owned());
-    }
-    if recurrence
-        .last()
-        .is_none_or(|c| c.iter().all(Zero::is_zero))
-    {
-        return Err("Zeilberger leading recurrence coefficient c_J(n) cannot be zero".to_owned());
-    }
-    if k_ratio_den.is_zero() || certificate_den.is_zero() {
-        return Err("Zeilberger k-ratio or certificate denominator cannot be zero".to_owned());
-    }
-    if n_ratios.iter().any(|(_, d)| d.is_zero()) {
-        return Err("Zeilberger n-ratio denominator cannot be zero".to_owned());
-    }
-    let mut lhs_num = BiPoly::zero();
-    let mut lhs_den = BiPoly::one();
-    for (c_j, (n_j, d_j)) in recurrence.iter().zip(n_ratios.iter()) {
-        let c_poly = BiPoly::from_qpoly_n(c_j);
-        let term_num = c_poly.mul(n_j);
-        if term_num.is_zero() {
-            continue;
-        }
-        if lhs_den == *d_j {
-            lhs_num = lhs_num.add(&term_num);
-        } else {
-            lhs_num = lhs_num.mul(d_j).add(&term_num.mul(&lhs_den));
-            lhs_den = lhs_den.mul(d_j);
-        }
-    }
-    let r_num_shifted = certificate_num.shift_k(1);
-    let r_den_shifted = certificate_den.shift_k(1);
-    let rhs_num = r_num_shifted
-        .mul(k_ratio_num)
-        .mul(certificate_den)
-        .sub(&certificate_num.mul(&r_den_shifted).mul(k_ratio_den));
-    let rhs_den = r_den_shifted.mul(k_ratio_den).mul(certificate_den);
-    if lhs_num.mul(&rhs_den) != rhs_num.mul(&lhs_den) {
-        return Err("Zeilberger exact rational telescoping identity failed".to_owned());
-    }
-    Ok(())
+    .verify(None)
 }
 
 /// The specialised problem of a parameter-free term together with the terms
@@ -2315,7 +2036,11 @@ fn qn_problem(
     let mut den_nodes = Vec::new();
     for j in 1..=bound {
         let shift = i64::try_from(j).ok()?;
-        let ratio = n_ratio(cx, factors, shift, symbols)?;
+        let Some(ratio) = n_ratio(cx, factors, shift, symbols) else {
+            // A large shift may exceed the Gamma expansion limit even
+            // when every ratio of a lower-order recurrence is available.
+            break;
+        };
         let (Some(num), Some(den)) = (
             Bivariate::from_node(cx.graph, ratio.num, symbols.n, symbols.k),
             Bivariate::from_node(cx.graph, ratio.den, symbols.n, symbols.k),
@@ -2359,7 +2084,9 @@ fn qn_telescoping(
     }
     let numerator = add_of(cx.graph, &numerator_terms);
     let mut denominator_factors = vec![qn.k_den];
-    denominator_factors.extend(exact.q_set.iter().filter_map(|&i| qn.den_nodes.get(i - 1)));
+    for &i in &exact.q_set {
+        denominator_factors.push(*qn.den_nodes.get(i.checked_sub(1)?)?);
+    }
     let denominator = mul_of(cx.graph, &denominator_factors);
     let minus_one = cx.graph.int(-1);
     let inverse = cx.graph.node(core::POW, &[denominator, minus_one]);
@@ -2434,33 +2161,6 @@ fn search_with(
     ansatz_search(cx, f, &factors, symbols, &parameters, last, deadline)
 }
 
-/// Creative telescoping restricted to the single order `order`.
-///
-/// `zeilberger` returns the first recurrence it finds, so the higher orders
-/// are reachable only through this door. The candidate is checked exactly
-/// like a production one — it is returned only after [`verified`] has passed
-/// — so the raised bound can be tested against a term whose minimal
-/// recurrence is of low order.
-#[cfg(test)]
-pub(super) fn telescoping_at_order(
-    cx: &mut Cx<'_>,
-    f: NodeId,
-    k: NodeId,
-    n: NodeId,
-    order: usize,
-) -> Search {
-    search_with(
-        cx,
-        f,
-        k,
-        n,
-        order,
-        order,
-        Instant::now().checked_add(SEARCH_BUDGET),
-    )
-}
-
-/// The bounded polynomial ansatz, used when the term has free parameters.
 fn ansatz_search(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -3439,38 +3139,50 @@ mod tests {
     }
 
     #[test]
-    fn certificate_degree_search_matches_linear_scan() {
-        let polynomial = |degree| {
-            let mut coefficients = vec![BigRational::zero(); degree];
-            coefficients.push(BigRational::one());
-            coefficients
+    fn weighted_binomial_accepts_a_polynomial_in_both_indices() {
+        let mut graph = Graph::new();
+        let engine = Engine::install(&mut graph, &crate::rules::standard()).expect("install");
+        let n = graph.sym("n");
+        let k = graph.sym("k");
+        let term = graph.parse("(k^2+n+1)*binomial(n,k)").expect("parse");
+        let env = Env::symbolic();
+        let mut cx = Cx {
+            graph: &mut graph,
+            env: &env,
+            engine: &engine,
         };
-        for (degrees, expected) in [
-            (&[1, 2, 3][..], Some(0)),
-            (&[2, 3, 1, 4][..], Some(2)),
-            (&[2, 3, 4][..], None),
-            (&[0, 2, 3][..], None),
-            (&[0, 2, 2][..], Some(2)),
-        ] {
-            let slice = Slice {
-                p: vec![polynomial(0), polynomial(1)],
-                v: degrees.iter().map(|&degree| polynomial(degree)).collect(),
-            };
-            for (limit, _) in degrees.iter().enumerate() {
-                let linear = (0..=limit).find(|&degree| {
-                    matches!(null_vector(&slice, 1, degree), Null::Unique(_) | Null::Many)
-                });
-                assert_eq!(first_reconstruction_degree(&slice, 1, limit, None), linear);
-            }
-            assert_eq!(
-                first_reconstruction_degree(&slice, 1, degrees.len() - 1, None),
-                expected
-            );
-            assert_eq!(
-                first_reconstruction_degree(&slice, 1, degrees.len() - 1, Some(Instant::now())),
-                None
-            );
-        }
+        let cert = certify_zeilberger(&mut cx, term, k, n).expect("polynomial weight");
+        assert_eq!(cert.verify(), Ok(()));
+        let SummationCertificate::ZeilbergerTelescoping { recurrence, .. } = cert else {
+            panic!("wrong certificate kind");
+        };
+        // S(n) = 2^(n-2) (n+1) (n+4).
+        assert_eq!(
+            recurrence,
+            [
+                vec![rat(-20), rat(-14), rat(-2)],
+                vec![rat(4), rat(5), rat(1)]
+            ]
+        );
+        assert!(certify_zeilberger(&mut cx, term, k, k).is_none());
+    }
+
+    #[test]
+    fn rational_reconstruction_preserves_the_denominator_and_checks_holdouts() {
+        let xs: Vec<_> = (1..=24).map(rat).collect();
+        let numerator = vec![rat(7), rat(-3), rat(5)];
+        let denominator = vec![rat(11), rat(1), rat(0), rat(1)];
+        let mut ys: Vec<_> = xs
+            .iter()
+            .map(|x| univariate::eval(&numerator, x) / univariate::eval(&denominator, x))
+            .collect();
+        assert_eq!(
+            rational_through(&xs, &ys, None),
+            Some((numerator, denominator))
+        );
+        assert!(rational_through(&xs, &ys, Some(Instant::now())).is_none());
+        *ys.last_mut().expect("held-out point") += rat(1);
+        assert!(rational_through(&xs, &ys, None).is_none());
     }
 
     #[test]
@@ -3499,8 +3211,9 @@ mod tests {
                 .install(|| exact_search(&qn.problem, 1, 1, None))
                 .expect("recurrence")
         };
-        let serial = find(1);
-        let parallel = find(4);
+        let (serial, serial_cert) = find(1);
+        let (parallel, parallel_cert) = find(4);
+        assert_eq!(serial_cert, parallel_cert);
         assert_eq!(serial.p, parallel.p);
         assert_eq!(serial.q_set, parallel.q_set);
         assert_eq!(serial.u.len(), parallel.u.len());
@@ -3512,10 +3225,8 @@ mod tests {
 
     /// The raised order bound is bounded in cost: a forced order-five search
     /// of `binomial(n, k)^5` must return a verdict quickly. The minimal
-    /// telescoper of the summand is of order three, and the higher orders are
-    /// searched with a capped certificate degree, so this is a
-    /// seconds-scale computation; an unbounded scan of degree 48 is not an
-    /// acceptance-test-sized computation and is not run.
+    /// telescoper of the summand is of order three, so the order-five
+    /// normalization must handle a multidimensional solution space.
     #[test]
     fn zeilberger_high_order_search_is_bounded() {
         let mut graph = Graph::new();
@@ -3533,7 +3244,10 @@ mod tests {
         };
         let symbols = Symbols { n, k, ns, ks };
         let started = Instant::now();
-        let found = telescoping_at_order(&mut cx, f, k, n, 5);
+        // Exercise the real deadline path. The default five-minute budget
+        // for full certificates exceeds this test's one-minute bound.
+        let deadline = started.checked_add(Duration::from_secs(15));
+        let found = super::search_with(&mut cx, f, k, n, 5, 5, deadline);
         let elapsed = started.elapsed();
         match found {
             | Search::Found(telescoper) => {

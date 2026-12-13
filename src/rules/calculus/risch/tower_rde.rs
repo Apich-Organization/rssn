@@ -472,7 +472,7 @@ pub(super) fn from_fraction(value: Frac) -> Option<Elem> {
 
 fn spend(budget: &mut usize) -> Option<()> {
     *budget = budget.checked_sub(1)?;
-    if *budget % 16 == 0 {
+    if (*budget).is_multiple_of(16) {
         crate::cancellation::checkpoint().ok()?;
     }
     Some(())

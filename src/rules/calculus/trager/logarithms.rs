@@ -1,9 +1,9 @@
 //! Residue divisors and principal-function search on a radical curve.
 //!
-//! This path handles rational residues supported at unramified finite
-//! fibers over rational base points, with no infinity poles. For a fixed
-//! multiple of that divisor the principal-function test is exact. A
-//! bounded search for a torsion multiple can only establish existence.
+//! Rational unramified finite fibers have a direct solver. The normalized
+//! closed-fiber solver also admits ramification and infinity. For a fixed
+//! multiple of the divisor the principal-function test is exact. A bounded
+//! search for a torsion multiple alone can only establish existence.
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -150,11 +150,29 @@ pub(super) fn find_logarithm(
     reduced: &Reduced,
     budget: Budget,
 ) -> Option<LogSearch> {
-    finite_logarithm(extension, basis, reduced, budget)
-        .or_else(|| super::hyperelliptic::find_logarithm(extension, basis, reduced, budget))
+    let hyperelliptic = || super::hyperelliptic::find_logarithm(extension, basis, reduced, budget);
+    let normalized =
+        || closed_fibers::find_logarithm(extension, basis, &reduced.coefficients, budget);
+    // Keep the dedicated degree-two nonprincipal witness on branch
+    // fibers and at infinity. Its empty-space certificate can be replayed
+    // independently of the general Kummer computation.
+    let rational = if extension.degree() == 2
+        && reduced
+            .coefficients
+            .iter()
+            .enumerate()
+            .any(|(j, coefficient)| {
+                !coefficient.is_zero() && residue_denominator(basis, coefficient, j).is_none()
+            }) {
+        hyperelliptic().or_else(normalized)
+    } else {
+        finite_logarithm(extension, basis, reduced, budget).or_else(hyperelliptic)
+    };
+    rational
         .or_else(|| {
             super::hyperelliptic::quadratic::find_logarithm(extension, basis, reduced, budget)
         })
+        .or_else(|| closed_fibers::find_directions(extension, basis, &reduced.coefficients, budget))
 }
 
 fn finite_logarithm(
@@ -189,16 +207,16 @@ fn finite_logarithm(
             | Some(Torsion::RequiredOrder { order, reductions }) => {
                 let argument = principal_function(extension, basis, &fibers, order, budget)?;
                 return Some(match argument {
-                    | Some(argument) => {
+                    | PrincipalSpace::Generator(argument) => {
                         LogSearch::Found(unit / BigRational::from_integer(order.into()), argument)
                     },
-                    | None => LogSearch::NoPrincipalMultiple { order, reductions },
+                    | PrincipalSpace::Empty => LogSearch::NoPrincipalMultiple { order, reductions },
                 });
             },
             | None => {},
         }
     }
-    search_multiples(basis, unit, |multiple| {
+    search_multiples(basis, &unit, |multiple| {
         principal_function(extension, basis, &fibers, multiple, budget)
     })
 }
@@ -209,13 +227,13 @@ fn finite_logarithm(
 /// and the exact fixed-multiple search decides whether that class is torsion.
 pub(super) fn search_multiples(
     basis: &RadicalBasis,
-    unit: BigRational,
-    mut principal: impl FnMut(i64) -> Option<Option<Element>>,
+    unit: &BigRational,
+    mut principal: impl FnMut(i64) -> Option<PrincipalSpace>,
 ) -> Option<LogSearch> {
     let found = |multiple: i64, argument| {
-        LogSearch::Found(&unit / BigRational::from_integer(multiple.into()), argument)
+        LogSearch::Found(unit / BigRational::from_integer(multiple.into()), argument)
     };
-    if let Some(argument) = principal(1)? {
+    if let PrincipalSpace::Generator(argument) = principal(1)? {
         return Some(found(1_i64, argument));
     }
     let bound = good_reduction(basis);
@@ -225,7 +243,7 @@ pub(super) fn search_multiples(
         if known.is_some_and(|order| order % multiple != 0 || order == multiple) {
             continue;
         }
-        if let Some(Some(argument)) = principal(multiple) {
+        if let Some(PrincipalSpace::Generator(argument)) = principal(multiple) {
             return Some(found(multiple, argument));
         }
     }
@@ -233,7 +251,7 @@ pub(super) fn search_multiples(
         return None;
     };
     if order != 1
-        && let Some(argument) = principal(order)?
+        && let PrincipalSpace::Generator(argument) = principal(order)?
     {
         return Some(found(order, argument));
     }
@@ -356,6 +374,30 @@ fn residue_fibers(
     Some(fibers)
 }
 
+/// Check a proposed residue-free remainder independently of the divisor
+/// equations. The deck action permutes places, so zero residues imply
+/// zero residues of every character projection. With squarefree affine
+/// denominators this leaves only non-invariant branch poles. The infinity
+/// coefficient is checked by the reversed series in `residue_denominator`.
+pub(super) fn check_residue_free(
+    basis: &RadicalBasis,
+    remainder: &Element,
+) -> Option<()> {
+    for (j, value) in remainder.coefficients().iter().enumerate() {
+        crate::cancellation::checkpoint().ok()?;
+        if value.is_zero() {
+            continue;
+        }
+        let coordinate = value.scale_poly(basis.divisors().get(j)?)?;
+        if poly::gcd(&coordinate.den, &poly::derivative(&coordinate.den)).len() != 1
+            || residue_denominator(basis, &coordinate, j)?.len() != 1
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 /// Removes fibers where this coordinate cannot contribute a residue.
 /// A nonzero unhandled residue at a ramified place or infinity stops the
 /// finite-support procedure.
@@ -408,15 +450,19 @@ fn radical_polynomial(
     polynomial
 }
 
-/// Returns `Some(None)` when no nonzero function lies in the prescribed
-/// Riemann-Roch space. `None` represents unsupported input or work limits.
+/// A full-rank vanishing system proves the space has no nonzero function.
+/// Unsupported input or exhaustion of the search budget produces no decision.
+pub(super) enum PrincipalSpace {
+    Empty,
+    Generator(Element),
+}
 fn principal_function(
     extension: &Extension,
     basis: &RadicalBasis,
     fibers: &[Fiber],
     multiple: i64,
     budget: Budget,
-) -> Option<Option<Element>> {
+) -> Option<PrincipalSpace> {
     let denominator_orders = fibers
         .iter()
         .map(|fiber| {
@@ -450,8 +496,7 @@ fn principal_function(
             add_place_equations(
                 basis,
                 &variables,
-                &fiber.point,
-                &place.factor,
+                (&fiber.point, &place.factor),
                 zero_order,
                 &mut rows,
                 &mut entries,
@@ -502,7 +547,7 @@ pub(super) fn find_principal_function(
     variables: &[(usize, usize)],
     denominator: &[BigRational],
     rows: Vec<Vec<(usize, BigRational)>>,
-) -> Option<Option<Element>> {
+) -> Option<PrincipalSpace> {
     let rank = extension.degree();
     let matrix = SparseMat {
         rows: rows.len(),
@@ -517,7 +562,7 @@ pub(super) fn find_principal_function(
         {
             // A nonzero full-column minor modulo a prime certifies rank
             // over Q. A rank drop here gives no information in that direction.
-            return Some(None);
+            return Some(PrincipalSpace::Empty);
         }
     }
     let zeros = vec![BigRational::zero(); matrix.rows];
@@ -526,7 +571,7 @@ pub(super) fn find_principal_function(
         return None;
     };
     if nullspace.is_empty() {
-        return Some(None);
+        return Some(PrincipalSpace::Empty);
     }
     for solution in nullspace {
         if solution.len() != matrix.cols
@@ -554,7 +599,7 @@ pub(super) fn find_principal_function(
             .collect::<Option<_>>()?;
         let function = extension.element(coefficients)?;
         if extension.inverse(&function).is_some() {
-            return Some(Some(function));
+            return Some(PrincipalSpace::Generator(function));
         }
     }
     None
@@ -563,8 +608,7 @@ pub(super) fn find_principal_function(
 fn add_place_equations(
     basis: &RadicalBasis,
     variables: &[(usize, usize)],
-    point: &BigRational,
-    place: &[BigRational],
+    (point, place): (&BigRational, &[BigRational]),
     order: usize,
     rows: &mut Vec<Vec<(usize, BigRational)>>,
     entries: &mut usize,

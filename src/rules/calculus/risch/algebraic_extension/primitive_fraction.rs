@@ -155,9 +155,8 @@ fn valid(coordinates: &[Rational]) -> bool {
         .all(|coefficient| coefficient.0.is_some())
 }
 
-fn coordinates(element: Element) -> Option<Vec<Rational>> {
+fn coordinates(element: &[super::Elem]) -> Option<Vec<Rational>> {
     let converted = element
-        .0
         .iter()
         .map(|coefficient| tower_rde::as_fraction(coefficient).map(Rational::from_fraction))
         .collect::<Option<Vec<_>>>()?;
@@ -174,8 +173,8 @@ pub(super) struct Field {
 impl Field {
     pub(super) fn new(extension: &Extension<'_>) -> Option<Self> {
         Some(Self {
-            modulus: coordinates(Element(extension.modulus.clone()))?,
-            d_generator: coordinates(extension.d_generator.clone())?,
+            modulus: coordinates(&extension.modulus)?,
+            d_generator: coordinates(&extension.d_generator.0)?,
             fuel: Cell::new(MAX_PRODUCTS),
             failed: Cell::new(false),
         })
@@ -183,11 +182,11 @@ impl Field {
 
     pub(super) fn constant(
         &self,
-        element: Element,
+        element: &Element,
     ) -> Algebraic<'_> {
         Algebraic {
             field: Some(self),
-            value: self.checked(coordinates(element)),
+            value: self.checked(coordinates(&element.0)),
         }
     }
 
@@ -250,21 +249,23 @@ impl PartialEq for Algebraic<'_> {
         &self,
         other: &Self,
     ) -> bool {
-        compatible(self.field, other.field).is_some()
+        compatible(self.field, other.field).is_ok()
             && matches!((&self.value,&other.value),(Some(a),Some(b)) if a == b)
     }
 }
 
+struct IncompatibleFields;
+
 fn compatible<'f>(
     a: Option<&'f Field>,
     b: Option<&'f Field>,
-) -> Option<Option<&'f Field>> {
+) -> Result<Option<&'f Field>, IncompatibleFields> {
     if let (Some(a), Some(b)) = (a, b)
         && !ptr::eq(a, b)
     {
-        return None;
+        return Err(IncompatibleFields);
     }
-    Some(a.or(b))
+    Ok(a.or(b))
 }
 
 impl Algebraic<'_> {
@@ -283,15 +284,16 @@ impl Algebraic<'_> {
 
     pub(super) fn differential(&self) -> Self {
         let value = self.value.as_ref().and_then(|value| {
-            if let Some(field) = self.field {
-                field.work(|| {
-                    let direct = value.iter().map(Rational::differential).collect();
-                    let tail = poly::mul(&poly::formal_derivative(value), &field.d_generator);
-                    Some(poly::add(&field.reduce(direct)?, &field.reduce(tail)?))
-                })
-            } else {
-                Some(Vec::new())
-            }
+            self.field.map_or_else(
+                || Some(Vec::new()),
+                |field| {
+                    field.work(|| {
+                        let direct = value.iter().map(Rational::differential).collect();
+                        let tail = poly::mul(&poly::formal_derivative(value), &field.d_generator);
+                        Some(poly::add(&field.reduce(direct)?, &field.reduce(tail)?))
+                    })
+                },
+            )
         });
         Self {
             field: self.field,
@@ -324,7 +326,7 @@ impl Coeff for Algebraic<'_> {
         &self,
         other: &Self,
     ) -> Self {
-        let field = compatible(self.field, other.field);
+        let field = compatible(self.field, other.field).ok();
         let value = field.and_then(|field| {
             let result = Some(poly::add(self.value.as_ref()?, other.value.as_ref()?));
             if let Some(field) = field {
@@ -350,16 +352,17 @@ impl Coeff for Algebraic<'_> {
         &self,
         other: &Self,
     ) -> Self {
-        let field = compatible(self.field, other.field);
+        let field = compatible(self.field, other.field).ok();
         let value = field.and_then(|field| {
             let a = self.value.as_ref()?;
             let b = other.value.as_ref()?;
-            if let Some(field) = field {
-                field.work(|| field.reduce(poly::mul(a, b)))
-            } else {
-                let value = poly::mul(a, b);
-                valid(&value).then_some(value)
-            }
+            field.map_or_else(
+                || {
+                    let value = poly::mul(a, b);
+                    valid(&value).then_some(value)
+                },
+                |field| field.work(|| field.reduce(poly::mul(a, b))),
+            )
         });
         Self {
             field: field.flatten(),
@@ -660,9 +663,7 @@ impl<'f> Fraction<'f> {
                 power = poly::mul(&power, &factor);
             }
             let cofactor = poly::exact_div(&current.denominator, &poly::mul(&power, &factor))?;
-            let weight = Algebraic::from_q(&Q::from_integer(
-                (1 - i64::try_from(multiplicity).ok()?).into(),
-            ));
+            let weight = Algebraic::from_q(&Q::from_integer((1 - i64::from(multiplicity)).into()));
             let divisor = poly::scale(&poly::mul(&cofactor, &derivative(&factor, rate)), &weight);
             let inverse = poly::inverse_mod(&divisor, &factor)?;
             let numerator = poly::divrem(&poly::mul(&current.numerator, &inverse), &factor)?.1;
@@ -697,7 +698,7 @@ impl<'f> Fraction<'f> {
         &self,
         multiplier: &Self,
         rate: &Algebraic<'f>,
-    ) -> Option<Option<Self>> {
+    ) -> super::super::CheckedSearch<Self> {
         let degree = poly::degree(&multiplier.numerator)?;
         if multiplier.denominator.as_slice() != [Algebraic::one()] || degree == 0 {
             return None;
@@ -759,7 +760,7 @@ impl<'f> Fraction<'f> {
         multiplier: &Self,
         rate: &Algebraic<'f>,
         extension: &Extension<'_>,
-    ) -> Option<Option<Self>> {
+    ) -> super::super::CheckedSearch<Self> {
         if self.numerator.is_empty() {
             return Some(Some(self.clone()));
         }
@@ -881,7 +882,7 @@ impl<'f> Fraction<'f> {
         let field = rate.field?;
         let numerator = numerator
             .into_iter()
-            .map(|coefficient| field.constant(coefficient))
+            .map(|coefficient| field.constant(&coefficient))
             .collect();
         let candidate = Self::new(numerator, denominator)?;
         let checked = candidate.connection(rate, Some(multiplier))?;
@@ -966,7 +967,7 @@ impl<'f> Fraction<'f> {
         let mut logarithms = Vec::new();
         let mut remaining = reduced;
         for weight in roots {
-            let fiber = poly::sub(&residues, &[weight.clone()]);
+            let fiber = poly::sub(&residues, std::slice::from_ref(&weight));
             let argument = poly::checked_gcd(&denominator, &fiber)?;
             if argument.len() < 2 {
                 return None;

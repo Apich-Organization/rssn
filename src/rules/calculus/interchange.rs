@@ -7,6 +7,7 @@ use num_traits::ToPrimitive;
 
 use crate::deduction::AnalyticExpr;
 use crate::deduction::AnalyticOperator;
+use crate::deduction::AnalyticPredicate;
 use crate::deduction::ComposedIntegral;
 use crate::deduction::ComposedInterchangeDecision;
 use crate::deduction::Context;
@@ -17,6 +18,7 @@ use crate::deduction::IntegralInterchangeDecision;
 use crate::deduction::Judgment;
 use crate::deduction::MonotoneConvergenceCertificate;
 use crate::deduction::OperatorCommutativityCertificate;
+use crate::deduction::Predicate;
 use crate::deduction::ProofSupport;
 use crate::deduction::RealForm;
 use crate::deduction::SchwarzSymmetryCertificate;
@@ -31,6 +33,7 @@ use crate::graph::NodeId;
 use crate::graph::OpId;
 use crate::graph::Outcome;
 use crate::graph::ScopedPattern;
+use crate::graph::checked_requirements;
 use crate::graph::op::core;
 use crate::graph::rule::Env;
 
@@ -99,7 +102,16 @@ impl DifferentiateIntegral {
         node: NodeId,
     ) -> Option<NodeId> {
         let graph = &mut *cx.graph;
-        if !graph.is_proof_source(node) {
+        if graph
+            .ops()
+            .attr::<crate::graph::CalculusRole>(self.derivative)
+            != Some(&crate::graph::CalculusRole::Derivative)
+            || graph
+                .ops()
+                .attr::<crate::graph::CalculusRole>(self.integral)
+                != Some(&crate::graph::CalculusRole::Integral)
+            || !graph.is_proof_source(node)
+        {
             return None;
         }
         let context = graph.deduction_context()?;
@@ -136,35 +148,42 @@ impl DifferentiateIntegral {
                 let &[body, variable, lower, upper] = graph.children(integral) else {
                     return None;
                 };
-                let has_oo = |n: NodeId| {
-                    graph.ops().get(graph.op(n)).name.as_ref() == "oo"
-                        || graph
-                            .children(n)
-                            .iter()
-                            .any(|&c| graph.ops().get(graph.op(c)).name.as_ref() == "oo")
-                };
-                if !has_oo(lower) && !has_oo(upper) {
+                let oo = graph.ops().lookup("oo")?;
+                if graph.ops().attr::<crate::graph::CalculusRole>(oo)
+                    != Some(&crate::graph::CalculusRole::Infinity)
+                {
                     return None;
                 }
-                let param_name = graph
-                    .interner()
-                    .symbol_name(graph.as_symbol(parameter)?)
-                    .to_owned();
-                let var_name = graph
-                    .interner()
-                    .symbol_name(graph.as_symbol(variable)?)
-                    .to_owned();
-                let fn_name = call_fn_name(graph, body)?;
-                let Ok(cert) = ImproperLeibnizCertificate::check(
-                    context,
-                    &fn_name,
-                    &param_name,
-                    &var_name,
-                    true,
-                    true,
-                ) else {
+                let infinite = |n| super::general_measure::infinity_sign(graph, n, oo).is_some();
+                if !infinite(lower) && !infinite(upper) {
                     return None;
-                };
+                }
+                let param_name = graph.interner().symbol_name(graph.as_symbol(parameter)?);
+                let var_name = graph.interner().symbol_name(graph.as_symbol(variable)?);
+                let fn_name = binary_name(graph, body, parameter, variable)?;
+                // This global premise covers every fixed half-line and
+                // the full line, with local uniformity in the parameter.
+                let requirements = [
+                    Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::clone(&fn_name))),
+                    Predicate::Custom {
+                        name: Arc::from("UniformLeibnizFirst"),
+                        args: vec![Arc::clone(&fn_name)],
+                    },
+                ];
+                let mut support =
+                    EqualitySupport::from(checked_requirements(context, &requirements)?);
+                for bound in [lower, upper] {
+                    if !infinite(bound) {
+                        graph.exact_real_form(bound, |name| {
+                            support.real_inputs.insert(Arc::from(name));
+                            name != param_name && name != var_name && context.declares_real(name)
+                        })?;
+                    }
+                }
+                let cert = ImproperLeibnizCertificate::check(
+                    context, &fn_name, param_name, var_name, true, true,
+                )
+                .ok()?;
                 let derivative = graph.try_node(self.derivative, &[body, parameter])?;
                 let answer =
                     graph.try_node(self.integral, &[derivative, variable, lower, upper])?;
@@ -174,12 +193,7 @@ impl DifferentiateIntegral {
                         OperatorCommutativityCertificate::ImproperLeibniz(cert),
                         ProofSupport::default(),
                     );
-                    graph.union_certified_judgment(
-                        node,
-                        answer,
-                        judgment.id,
-                        EqualitySupport::default(),
-                    );
+                    graph.propose_judgment(node, answer, judgment.id, support);
                 }
                 return Some(answer);
             };
@@ -365,6 +379,7 @@ pub(super) fn lower_analytic_from(
     fuel: &mut usize,
     depth: usize,
 ) -> Option<Arc<AnalyticExpr>> {
+    use AnalyticOperator as Op;
     *fuel = fuel.checked_sub(1)?;
     let depth = depth.checked_sub(1)?;
     let visible = coordinates.get(first..)?;
@@ -399,7 +414,6 @@ pub(super) fn lower_analytic_from(
             [lower(left, fuel)?, lower(right, fuel)?],
         )));
     }
-    use AnalyticOperator as Op;
     let (operator, children) = match op {
         | core::ADD => (Op::Add, children),
         | core::MUL => (Op::Multiply, children),
@@ -440,7 +454,7 @@ pub(super) fn lower_analytic_from(
     Some(Arc::new(AnalyticExpr::Primitive(operator, arguments)))
 }
 
-pub(crate) fn explain_integral_interchange(
+pub fn explain_integral_interchange(
     graph: &Graph,
     node: NodeId,
     context: &Context,
@@ -453,7 +467,7 @@ pub(crate) fn explain_integral_interchange(
     DifferentiateIntegral { derivative, integral }.decide(graph, node, context)
 }
 
-pub(crate) fn explain_composed_interchange(
+pub fn explain_composed_interchange(
     graph: &Graph,
     node: NodeId,
     context: &Context,
@@ -466,17 +480,26 @@ pub(crate) fn explain_composed_interchange(
     DifferentiateIntegral { derivative, integral }.decide_composed(graph, node, context)
 }
 
-fn call_fn_name(
+fn binary_name(
     graph: &Graph,
     node: NodeId,
-) -> Option<String> {
-    if graph.op(node) == core::APPLY {
-        let head = *graph.children(node).first()?;
-        let sym = graph.as_symbol(head)?;
-        Some(graph.interner().symbol_name(sym).to_owned())
-    } else {
-        Some(graph.ops().get(graph.op(node)).name.to_string())
+    first: NodeId,
+    second: NodeId,
+) -> Option<Arc<str>> {
+    let &[head, a, b] = graph.children(node) else {
+        return None;
+    };
+    if graph.op(node) != core::APPLY
+        || (a, b) != (first, second)
+        || head == a
+        || head == b
+        || a == b
+    {
+        return None;
     }
+    Some(Arc::from(
+        graph.interner().symbol_name(graph.as_symbol(head)?),
+    ))
 }
 
 /// Canonicalizes mixed partial derivatives `diff(diff(f(x, y), b), a)` into
@@ -515,7 +538,8 @@ impl CertifiedKernel for SchwarzSymmetry {
             return None;
         }
         let context = graph.deduction_context()?;
-        let fn_name = call_fn_name(graph, call)?;
+        let fn_name = binary_name(graph, call, var_a, var_b)
+            .or_else(|| binary_name(graph, call, var_b, var_a))?;
         let cert = SchwarzSymmetryCertificate::check(context, &fn_name, &a_name, &b_name).ok()?;
         let inner_swapped = graph.node(self.derivative, &[call, var_a]);
         let swapped = graph.node(self.derivative, &[inner_swapped, var_b]);
@@ -567,17 +591,44 @@ impl CertifiedKernel for LimitIntegralInterchange {
             return None;
         }
         let context = graph.deduction_context()?;
-        let fn_name = call_fn_name(graph, body)?;
-        let comm_cert = if let Ok(mct) =
-            MonotoneConvergenceCertificate::check(context, &fn_name, "lebesgue", true)
+        let fn_name = binary_name(graph, body, param, x)?;
+        if graph.op(target) != graph.ops().lookup("oo")? || !graph.children(target).is_empty() {
+            return None;
+        }
+        let established = |name: &str| {
+            checked_requirements(
+                context,
+                &[Predicate::Custom {
+                    name: Arc::from(name),
+                    args: vec![Arc::clone(&fn_name), Arc::from("lebesgue")],
+                }],
+            )
+            .is_some()
+        };
+        let comm_cert = if established("MonotoneIntegrableLimitFirst")
+            && let Ok(mct) =
+                MonotoneConvergenceCertificate::check(context, &fn_name, "lebesgue", true)
         {
             OperatorCommutativityCertificate::MonotoneConvergence(mct)
-        } else if let Ok(dct) = DominatedConvergenceCertificate::check(
-            context, &fn_name, &fn_name, "lebesgue", true, true,
-        ) {
-            OperatorCommutativityCertificate::DominatedConvergence(dct)
         } else {
-            return None;
+            // The supplied domination relation names its witness. Do not
+            // infer a uniform envelope from pointwise integrability of f.
+            let dct = context.predicates().iter().find_map(|predicate| {
+                let Predicate::Custom { name, args } = predicate else {
+                    return None;
+                };
+                let [f, g, measure] = args.as_slice() else {
+                    return None;
+                };
+                if name.as_ref() != "DominatedLimitFirst"
+                    || f != &fn_name
+                    || measure.as_ref() != "lebesgue"
+                {
+                    return None;
+                }
+                DominatedConvergenceCertificate::check(context, f, g, measure, true, true).ok()
+            })?;
+            OperatorCommutativityCertificate::DominatedConvergence(dct)
         };
         let lim_body = graph.node(self.limit, &[body, param, target]);
         let interchanged = graph.node(self.defint, &[lim_body, x, lo, hi]);

@@ -67,6 +67,10 @@ struct MeasureChain {
 }
 
 impl MeasureChain {
+    #[allow(
+        clippy::result_large_err,
+        reason = "Only unit rejection variants are returned here, the common decision type also carries successful proofs"
+    )]
     fn parse(
         graph: &Graph,
         root: NodeId,
@@ -222,6 +226,10 @@ impl MeasureIntegrals {
         })
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "Only unit rejection variants are returned here, the common decision type also carries successful proofs"
+    )]
     fn request(
         &self,
         graph: &Graph,
@@ -417,7 +425,7 @@ impl Kernel for MeasureConstants {
     }
 }
 
-pub(crate) fn explain_product_interchange(
+pub fn explain_product_interchange(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -441,7 +449,7 @@ pub(crate) fn explain_product_interchange(
     }
 }
 
-pub(crate) fn explain_convergence(
+pub fn explain_convergence(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -499,13 +507,12 @@ fn convergence_request(
             // as empty. A symbolic order requires additional evidence.
             if let (Some(BoxEndpoint::Closed(lower)), Some(BoxEndpoint::Closed(upper))) =
                 (&axis.lower, &axis.upper)
+                && lower != upper
             {
-                if lower != upper {
-                    let lower = lower.constant_value().ok_or(Unknown::UnsupportedBounds)?;
-                    let upper = upper.constant_value().ok_or(Unknown::UnsupportedBounds)?;
-                    if lower > upper {
-                        std::mem::swap(&mut axis.lower, &mut axis.upper);
-                    }
+                let lower = lower.constant_value().ok_or(Unknown::UnsupportedBounds)?;
+                let upper = upper.constant_value().ok_or(Unknown::UnsupportedBounds)?;
+                if lower > upper {
+                    std::mem::swap(&mut axis.lower, &mut axis.upper);
                 }
             }
             // This diagnostic interprets a definite integral as improper

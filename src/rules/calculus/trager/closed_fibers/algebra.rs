@@ -1,4 +1,4 @@
-//! Arithmetic in Q[A,Y]/(p(A), Y^n-H(A)), in its tensor power basis.
+//! Arithmetic in the étale algebra of normalized places, in its tensor power basis.
 
 use num_rational::BigRational;
 use num_traits::One;
@@ -26,7 +26,7 @@ impl FiberAlgebra {
         rank: usize,
     ) -> Option<Self> {
         let base_degree = modulus.len().checked_sub(1)?;
-        if rank < 2
+        if rank == 0
             || base_degree == 0
             || !modulus.last()?.is_one()
             || poly::gcd(&modulus, &poly::derivative(&modulus)).len() != 1
@@ -53,7 +53,7 @@ impl FiberAlgebra {
         self.base_degree
     }
 
-    pub(super) fn dimension(&self) -> Option<usize> {
+    pub(super) const fn dimension(&self) -> Option<usize> {
         self.base_degree.checked_mul(self.rank)
     }
 
@@ -134,6 +134,60 @@ impl FiberAlgebra {
         Some(trace * BigRational::from_integer(self.rank.into()))
     }
 
+    /// Pick exactly rank(P) scalar coordinates that detect vanishing on
+    /// im(P). Each column P*A^i*W^j is reduced against previous columns.
+    /// On the chosen coordinates the resulting columns form a triangular
+    /// nonsingular minor. Since the trace of the checked idempotent equals
+    /// its rank, reaching that rank proves the restriction injective.
+    pub(super) fn detecting_coordinates(
+        &self,
+        projection: &FiberElement,
+        degree: usize,
+        workspace: usize,
+    ) -> Option<Vec<Option<usize>>> {
+        let dimension = self.dimension()?;
+        if dimension == degree {
+            return Some((0..dimension).map(Some).collect());
+        }
+        if degree.checked_mul(dimension)? > workspace {
+            return None;
+        }
+        let mut selected = vec![None; dimension];
+        let mut pivots = Vec::<(usize, Vec<BigRational>)>::with_capacity(degree);
+        for j in 0..self.rank {
+            let mut column = self.mul(projection, &self.generator_power(j)?)?;
+            for i in 0..self.base_degree {
+                crate::cancellation::checkpoint().ok()?;
+                if i != 0 {
+                    for coefficient in &mut column {
+                        *coefficient = self.mul_scalar(coefficient, &self.alpha)?;
+                    }
+                }
+                let mut vector = self.coordinates(&column)?;
+                for (pivot, basis) in &pivots {
+                    let multiplier = vector.get(*pivot)?.clone();
+                    if !multiplier.is_zero() {
+                        for (slot, q) in vector.iter_mut().zip(basis) {
+                            *slot -= &multiplier * q;
+                        }
+                    }
+                }
+                if let Some(index) = vector.iter().position(|q| !q.is_zero()) {
+                    let scale = vector.get(index)?.recip();
+                    for entry in &mut vector {
+                        *entry *= &scale;
+                    }
+                    *selected.get_mut(index)? = Some(pivots.len());
+                    pivots.push((index, vector));
+                    if pivots.len() == degree {
+                        return Some(selected);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// One Horner step with multiplication by `A+s` on a truncated jet.
     pub(super) fn jet_step(
         &self,
@@ -171,8 +225,10 @@ impl FiberAlgebra {
         workspace: usize,
     ) -> Option<QPoly> {
         let dimension = self.dimension()?;
-        if value.iter().all(Vec::is_empty) {
-            return Some(vec![BigRational::zero(), BigRational::one()]);
+        let (constant, higher) = value.split_first()?;
+        if constant.len() <= 1 && higher.iter().all(Vec::is_empty) {
+            let scalar = constant.first().cloned().unwrap_or_else(BigRational::zero);
+            return Some(vec![-scalar, BigRational::one()]);
         }
         // Each stored row has a coordinate vector and a polynomial in r.
         if dimension.checked_mul(dimension)?.checked_mul(2)? > workspace {

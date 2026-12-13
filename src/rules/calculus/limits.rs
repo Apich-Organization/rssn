@@ -1545,6 +1545,8 @@ pub(super) fn limit_at(
     if !cx.graph.depends_on(cx.graph.find(term), symbol) {
         return Some(term);
     }
+    let approximate =
+        target.is_finite() && cx.graph.number_of(point).is_some_and(|n| !n.is_exact());
     let mut limiter = Limiter {
         cx,
         f: functions,
@@ -1555,42 +1557,63 @@ pub(super) fn limit_at(
         target,
         side,
     };
-    if target.is_infinite()
-        && let Some(exact_point) = limiter
-            .cx
-            .graph
-            .number_of(point)
-            .and_then(Number::to_rational)
-    {
-        return limiter.rational_at_large_finite_point(term, &exact_point);
+    let candidate = limiter.resolve(term)?;
+    // Growth comparison and recursive quotient rules can bypass the
+    // direct-substitution checks. Reject a residual singularity such as
+    // (exp(float(pi)) - exp(pi))/(float(pi) - pi), while preserving
+    // successful cancellations such as sin(x)/x at a floating zero.
+    if approximate && has_singular_subterm(limiter.cx.graph, candidate, &env) {
+        return None;
     }
-    // Gruntz's growth comparison decides the limits of nested exp-log
-    // expressions that the other heuristics cannot see.
-    if let Some(candidate) =
-        super::gruntz::limit(limiter.cx, infinity, term, x, point, target, side)
-    {
-        return Some(candidate);
-    }
-    if let Some(exact) = limiter
-        .exponential_quotient_at_point(term)
-        .or_else(|| limiter.exponential_product_at_infinity(term))
-    {
-        return Some(exact);
-    }
-    let candidate = limiter.limit(term, 0)?;
-    if limiter.verified(term, candidate)? {
-        return Some(candidate);
-    }
-    if side == Side::Both {
-        let env = generic_env(limiter.cx.graph, term, symbol, &Env::numeric(0.0));
-        if sides_disagree(limiter.cx.graph, term, symbol, target, &env) {
-            return None;
+    Some(candidate)
+}
+
+impl Limiter<'_, '_> {
+    fn resolve(
+        &mut self,
+        term: NodeId,
+    ) -> Option<NodeId> {
+        let (target, infinity, x, point, side, symbol) = (
+            self.target,
+            self.infinity,
+            self.x,
+            self.point,
+            self.side,
+            self.symbol,
+        );
+        if target.is_infinite()
+            && let Some(exact_point) = self.cx.graph.number_of(point).and_then(Number::to_rational)
+        {
+            return self.rational_at_large_finite_point(term, &exact_point);
         }
+        // Gruntz's growth comparison decides the limits of nested exp-log
+        // expressions that the other heuristics cannot see.
+        if let Some(candidate) =
+            super::gruntz::limit(self.cx, infinity, term, x, point, target, side)
+        {
+            return Some(candidate);
+        }
+        if let Some(exact) = self
+            .exponential_quotient_at_point(term)
+            .or_else(|| self.exponential_product_at_infinity(term))
+        {
+            return Some(exact);
+        }
+        let candidate = self.limit(term, 0)?;
+        if self.verified(term, candidate)? {
+            return Some(candidate);
+        }
+        if side == Side::Both {
+            let env = generic_env(self.cx.graph, term, symbol, &Env::numeric(0.0));
+            if sides_disagree(self.cx.graph, term, symbol, target, &env) {
+                return None;
+            }
+        }
+        // The numeric probe cannot see a finite limit that is hidden behind
+        // catastrophic cancellation near the point; the exact Laurent expansion
+        // can, and it is accepted when the probe is unusable.
+        self.series_limit(term, 0)
     }
-    // The numeric probe cannot see a finite limit that is hidden behind
-    // catastrophic cancellation near the point; the exact Laurent expansion
-    // can, and it is accepted when the probe is unusable.
-    limiter.series_limit(term, 0)
 }
 
 /// Numeric kernel for `limit`: the extrapolated probe.
@@ -1623,11 +1646,10 @@ impl Kernel for NumericLimit {
         let Some((f, x, a, side)) = arguments(graph, node) else {
             return Outcome::Pass;
         };
-        let a = if let Some(oo) = graph.ops().lookup("oo") {
-            super::normalize_inf_bound(graph, a, Some(x), oo)
-        } else {
-            a
-        };
+        let a = graph
+            .ops()
+            .lookup("oo")
+            .map_or(a, |oo| super::normalize_inf_bound(graph, a, Some(x), oo));
         let (Some(symbol), Some(term), Some(point)) =
             (graph.symbol_of(x), best(graph, f), best(graph, a))
         else {

@@ -119,18 +119,23 @@ pub(super) fn render_polynomial<F: Coeff>(
             | [offset, scale] => graph.num(Number::rat(Q::new(-offset.clone(), scale.clone()))),
             | _ => rootof::make(graph, &chart.parameter, index)?,
         };
-        let u = coordinate(graph, generator, root, &[real_part.clone()], render_coeff)?;
+        let u = coordinate(
+            graph,
+            generator,
+            root,
+            std::slice::from_ref(&real_part),
+            render_coeff,
+        )?;
         let w = coordinate(
             graph,
             generator,
             root,
-            &[imaginary_square.clone()],
+            std::slice::from_ref(&imaginary_square),
             render_coeff,
         )?;
         let beta = graph.node(sqrt, &[w]);
         let scale = graph.node(core::MUL, &[minus_two, beta]);
-        let mut real = None;
-        if norm || angles.is_none() {
+        let real = if norm || angles.is_none() {
             let re = coordinate(graph, generator, root, &a, render_coeff)?;
             let im = coordinate(graph, generator, root, &b, render_coeff)?;
             let im = graph.node(core::MUL, &[beta, im]);
@@ -141,8 +146,10 @@ pub(super) fn render_polynomial<F: Coeff>(
                 let log = graph.node(logarithm, &[norm_square]);
                 terms.push(graph.node(core::MUL, &[u, log]));
             }
-            real = Some((re, im));
-        }
+            Some((re, im))
+        } else {
+            None
+        };
         if let Some(angles) = &angles {
             for polynomial in angles {
                 let angle = coordinate(graph, generator, root, polynomial, render_coeff)?;

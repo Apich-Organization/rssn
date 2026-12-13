@@ -69,7 +69,7 @@ impl GaussianFrac {
         }
     }
 
-    fn is_zero(&self) -> bool {
+    const fn is_zero(&self) -> bool {
         self.re.is_zero() && self.im.is_zero()
     }
 
@@ -180,6 +180,49 @@ pub(in crate::rules::calculus) fn integrate_elementary(
     solve(cx, functions, input, x, false)
 }
 
+/// A mode is independent of every other coefficient once conjugate
+/// partners have been validated and the common log derivatives cached.
+/// Only exact rational data are needed by the linear solver.
+struct Mode {
+    amplitude: Powers,
+    phase: Vec<(NodeId, Q)>,
+    slope: Frac,
+    phase_slope: Frac,
+    coefficient: GaussianFrac,
+}
+
+impl Mode {
+    fn solve(
+        &self,
+        allow_special: bool,
+    ) -> Result<Option<GaussianFrac>, ()> {
+        crate::cancellation::checkpoint().map_err(|_| ())?;
+        let answer = if self.phase.is_empty() {
+            rational_rde::solve(&self.slope, &self.coefficient.re, MAX_DEGREE)
+                .map_err(|_| ())?
+                .map(GaussianFrac::real)
+        } else {
+            rational_rde::solve_rational_phase(
+                &self.slope,
+                &self.phase_slope,
+                &self.coefficient.re,
+                &self.coefficient.im,
+                MAX_DEGREE,
+            )
+            .map_err(|_| ())?
+            .map(|(re, im)| GaussianFrac { re, im })
+        };
+        // A missing rational solution can still admit an Ei, Si or Ci
+        // reduction. Arithmetic and resource errors never enter that path.
+        if answer.is_none()
+            && !(allow_special && (self.phase.is_empty() || self.amplitude.is_empty()))
+        {
+            return Err(());
+        }
+        Ok(answer)
+    }
+}
+
 fn solve(
     cx: &mut Cx<'_>,
     functions: Functions,
@@ -197,8 +240,9 @@ fn solve(
         return None;
     }
     let mut logarithmic_derivatives = HashMap::new();
-    let mut pieces = Vec::new();
+    let mut modes = Vec::with_capacity(expansion.len());
     while let Some((basis, coefficient)) = expansion.pop_first() {
+        crate::cancellation::checkpoint().ok()?;
         let mut slope = Frac::zero();
         let mut phase_slope = Frac::zero();
         let mut phase = Vec::new();
@@ -212,7 +256,7 @@ fn solve(
             }
             let term = logarithmic_derivatives
                 .get(&generator)?
-                .scale_poly(&[exponent.clone()])?;
+                .scale_poly(std::slice::from_ref(exponent))?;
             if let Generator::Phase(argument) = generator {
                 phase.push((argument, exponent.clone()));
                 phase_slope = phase_slope.add(&term)?;
@@ -225,11 +269,44 @@ fn solve(
             if !coefficient.im.is_zero() {
                 return None;
             }
-            if let Some(solution) = rational_rde::solve(&slope, &coefficient.re, MAX_DEGREE).ok()? {
-                if !solution.is_zero() {
-                    pieces.push(render(cx.graph, amplitude, &solution, x));
+        } else {
+            // Validate paired Laurent coefficients before dispatch. One
+            // Gaussian solve recovers both signs of the phase.
+            let conjugate = conjugate_basis(basis);
+            if expansion.remove(&conjugate)? != coefficient.conjugate() {
+                return None;
+            }
+        }
+        modes.push(Mode {
+            amplitude,
+            phase,
+            slope,
+            phase_slope,
+            coefficient,
+        });
+    }
+    // Workers inherit cancellation and never construct graph nodes.
+    // The ordered commit preserves the basis order and the canonical
+    // orientation of each paired sine/cosine contribution.
+    let answers = crate::kernels::par::try_map_indexed(modes.len(), 3, |i| {
+        modes.get(i).ok_or(())?.solve(allow_special)
+    })
+    .ok()?;
+    let mut pieces = Vec::new();
+    for (mode, solution) in modes.into_iter().zip(answers) {
+        crate::cancellation::checkpoint().ok()?;
+        let Mode {
+            amplitude,
+            phase,
+            coefficient,
+            ..
+        } = mode;
+        if phase.is_empty() {
+            if let Some(value) = solution {
+                if !value.re.is_zero() {
+                    pieces.push(render(cx.graph, amplitude, &value.re, x));
                 }
-            } else if allow_special {
+            } else {
                 pieces.extend(special_exp(
                     cx.graph,
                     functions,
@@ -237,25 +314,8 @@ fn solve(
                     &coefficient.re,
                     x,
                 )?);
-            } else {
-                return None;
             }
         } else {
-            // Laurent terms in a real input come in conjugate pairs. Solve
-            // once, then recover the real result through sin and cos without
-            // constructing complex graph nodes or choosing an angle chart.
-            let conjugate = conjugate_basis(basis);
-            if expansion.remove(&conjugate)? != coefficient.conjugate() {
-                return None;
-            }
-            let solution = rational_rde::solve_rational_phase(
-                &slope,
-                &phase_slope,
-                &coefficient.re,
-                &coefficient.im,
-                MAX_DEGREE,
-            )
-            .ok()?;
             let mut summands = Vec::new();
             for (argument, factor) in phase {
                 if factor.is_one() {
@@ -267,8 +327,8 @@ fn solve(
             }
             let angle = algebraic_term::add_all(cx.graph, &summands);
             let (re, im) = match solution {
-                | Some(solution) => solution,
-                | None if allow_special && amplitude.is_empty() => {
+                | Some(GaussianFrac { re, im }) => (re, im),
+                | None => {
                     let rational_angle = Lower::new(cx.graph, functions, x).rational(angle)?;
                     let (solution, shifts) = super::ei::reduce_wave(
                         &rational_angle,
@@ -284,7 +344,6 @@ fn solve(
                     )?);
                     solution
                 },
-                | None => return None,
             };
             for (coefficient, operation, sign) in [(re, functions.cos, 2), (im, functions.sin, -2)]
             {
@@ -575,7 +634,7 @@ fn special_exp(
     };
     let phase = Lower::new(graph, functions, x)
         .rational(argument)?
-        .scale_poly(&[exponent.clone()])?;
+        .scale_poly(std::slice::from_ref(exponent))?;
     let (rational, residues) = ei_reduction(&phase, coefficient)?;
     let mut pieces = Vec::new();
     if !rational.is_zero() {
@@ -678,7 +737,9 @@ pub(in crate::rules::calculus) fn integrate_kummer(
     let &[parameter] = cx.graph.children(*node) else {
         return None;
     };
-    let phase = lower.rational(parameter)?.scale_poly(&[exponent.clone()])?;
+    let phase = lower
+        .rational(parameter)?
+        .scale_poly(std::slice::from_ref(exponent))?;
     if let Some(input) = centered_moments(&phase, &coefficient.re)
         .or_else(|| pulled_moments(&mut lower, parameter, &phase, &coefficient.re))
     {
@@ -735,7 +796,7 @@ fn render_moments(
     } = input;
     let n = Q::from_integer(degree.into());
     let divisor = &n * &rate;
-    let (elementary, residual) = moments::laurent_reduction(coefficients, &divisor, degree)?;
+    let (elementary, residual) = moments::laurent_reduction(&coefficients, &divisor, degree)?;
 
     let variable = algebraic_term::frac_node(graph, x, &coordinate);
     let variable_to_n = signed_power(graph, variable, degree);
@@ -979,7 +1040,7 @@ impl<'g> Lower<'g> {
         work: usize,
     ) -> Option<()> {
         self.fuel = self.fuel.checked_sub(work)?;
-        if self.fuel % 64 == 0 {
+        if self.fuel.is_multiple_of(64) {
             crate::cancellation::checkpoint().ok()?;
         }
         Some(())

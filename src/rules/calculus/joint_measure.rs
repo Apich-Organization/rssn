@@ -21,12 +21,16 @@ use crate::graph::OpDescriptor;
 use crate::graph::OpId;
 use crate::graph::RuleError;
 use crate::graph::rule::Installer;
-use crate::kernel::signature::DynamicReason;
+use crate::kernel::infer::term;
+use crate::kernel::signature::Signature;
+use crate::kernel::signature::TypeExpr;
+use crate::kernel::signature::Variadic;
 
 use super::general_measure::lower_fiber_measure;
 use super::general_measure::node_rational;
 use super::interchange::lower_analytic;
 
+const MAX_FIBERS: u8 = 64;
 const MAX_NODES: usize = 512;
 const MAX_DEPTH: usize = 64;
 
@@ -50,9 +54,27 @@ pub(super) struct JointSwap {
 
 pub(super) fn install(i: &mut Installer<'_>) -> Result<JointSwap, RuleError> {
     let mut tag = |name, arity, syntax, binder: Option<u32>, dim, doc| {
+        let signature = match syntax {
+            | Syntax::Law => {
+                Signature::new(vec![TypeExpr::Real, TypeExpr::Real], term()).variadic(Variadic {
+                    min: 1,
+                    max: Some(MAX_FIBERS),
+                    elem: term(),
+                })
+            },
+            | Syntax::Fiber => {
+                Signature::new(vec![TypeExpr::Real, TypeExpr::Symbol, term()], term())
+            },
+            | Syntax::Labels | Syntax::Observations => {
+                Signature::new(vec![term(), TypeExpr::Symbol, term()], term())
+            },
+            | Syntax::GivenLabel | Syntax::Posterior => {
+                Signature::new(vec![term(), TypeExpr::Symbol], term())
+            },
+        };
         let mut descriptor = OpDescriptor::new(name, arity)
             .doc(doc)
-            .dynamic_reason(DynamicReason::Request);
+            .signature(signature.with_dim(dim));
         if let Some(scope) = binder {
             descriptor = descriptor.binder(1, scope);
         }
@@ -67,7 +89,7 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<JointSwap, RuleError> {
         Syntax::Law,
         None,
         DimRule::NonMetric,
-        "An exact bounded observation interval and a finite list of labeled measure fibers.",
+        "An exact bounded observation interval and 1 to 64 labeled measure fibers.",
     )?;
     tag(
         "measure_fiber",
@@ -163,7 +185,7 @@ fn request(
     let &[lower, upper, ref entries @ ..] = graph.children(law) else {
         return None;
     };
-    if !(1..=64).contains(&entries.len()) {
+    if !(1..=usize::from(MAX_FIBERS)).contains(&entries.len()) {
         return None;
     }
     let endpoint = |node| {
@@ -212,7 +234,7 @@ fn request(
     })
 }
 
-pub(crate) fn explain(
+pub fn explain(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -225,7 +247,7 @@ pub(crate) fn explain(
     context.decide_disintegrated_integral(plan.claim)
 }
 
-pub(crate) fn check(
+pub fn check(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -237,7 +259,6 @@ pub(crate) fn check(
 
 impl JointSwap {
     pub(super) fn accepts(
-        self,
         graph: &Graph,
         node: NodeId,
     ) -> bool {

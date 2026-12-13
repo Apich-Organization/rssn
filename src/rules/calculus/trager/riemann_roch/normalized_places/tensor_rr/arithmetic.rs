@@ -51,7 +51,7 @@ impl TensorFunction {
     }
 
     /// Whether this tensor element vanishes in the whole algebra.
-    pub(in super::super::super::super) fn is_zero(&self) -> bool {
+    pub(in super::super::super::super) const fn is_zero(&self) -> bool {
         self.numerator.is_empty()
     }
 }
@@ -149,7 +149,7 @@ impl<'a> Arithmetic<'a> {
         self.check_shape(left)?;
         self.check_shape(right)?;
         if left.is_zero() || right.is_zero() {
-            return Ok(self.zero());
+            return Ok(Self::zero());
         }
         let denominator = self.multiply_rational(&left.denominator, &right.denominator)?;
         let length = left
@@ -179,7 +179,7 @@ impl<'a> Arithmetic<'a> {
     ) -> Result<TensorFunction, Stop> {
         self.check_shape(value)?;
         if value.is_zero() {
-            return Ok(self.zero());
+            return Ok(Self::zero());
         }
         let polynomials = Polynomials(self.field);
         let b = self.embed_poly(&value.denominator);
@@ -290,7 +290,7 @@ impl<'a> Arithmetic<'a> {
         input: &Element,
         terms: &[(Number, &TensorFunction)],
     ) -> Result<bool, Stop> {
-        let mut numerator = self.zero();
+        let mut numerator = Self::zero();
         let mut denominator = self.constant(Q::one());
         for (weight, argument) in terms {
             checkpoint()?;
@@ -354,7 +354,7 @@ impl<'a> Arithmetic<'a> {
         value: Q,
     ) -> TensorFunction {
         if value.is_zero() {
-            return self.zero();
+            return Self::zero();
         }
         TensorFunction {
             numerator: vec![vec![self.field.embed(value)]],
@@ -362,7 +362,7 @@ impl<'a> Arithmetic<'a> {
         }
     }
 
-    fn zero(&self) -> TensorFunction {
+    fn zero() -> TensorFunction {
         TensorFunction {
             numerator: Vec::new(),
             denominator: vec![Q::one()],
@@ -378,7 +378,7 @@ impl<'a> Arithmetic<'a> {
             return Err(Stop::Unsupported);
         }
         if self.field.is_zero(factor) {
-            return Ok(self.zero());
+            return Ok(Self::zero());
         }
         let numerator = value
             .numerator
@@ -505,7 +505,7 @@ impl<'a> Arithmetic<'a> {
             numerator.pop();
         }
         if numerator.is_empty() {
-            return Ok(self.zero());
+            return Ok(Self::zero());
         }
         if denominator.len() > 1 {
             let mut common = denominator.clone();

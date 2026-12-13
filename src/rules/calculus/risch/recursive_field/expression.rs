@@ -33,6 +33,8 @@ use super::obstruction::PrincipalWitness;
 use super::obstruction::RelativePrincipalObstruction;
 use super::polar_rde;
 use super::relative_residue;
+use super::relative_residue::divisor::ResultKind;
+use super::relative_residue::divisor::multi;
 use super::residues;
 use super::system;
 
@@ -173,8 +175,6 @@ fn try_relative_divisor(
         || (Value::zero(), value.clone()),
         |normal| (normal.exact.clone(), normal.remainder.clone()),
     );
-    use super::relative_residue::divisor::ResultKind;
-    use super::relative_residue::divisor::multi;
     if let Some(result) = super::relative_residue::divisor::analyze(&remainder)
         .ok()
         .flatten()
@@ -186,7 +186,7 @@ fn try_relative_divisor(
                         value,
                         exact,
                         remainder,
-                        PrincipalWitness::Rational(proof),
+                        PrincipalWitness::Rational(Box::new(proof)),
                     )
                     .ok()?,
                 )))
@@ -253,7 +253,7 @@ fn try_relative_divisor(
                 .collect();
             let reduction = Reduction {
                 exact,
-                remainder: tail,
+                remainder: *tail,
                 logs,
                 log_derivative: derivative,
             };
@@ -380,10 +380,10 @@ impl Reduction {
     fn remove_logs(
         &mut self,
         terms: Vec<residues::Logarithm>,
-        derivative: Value,
+        derivative: &Value,
     ) -> super::Exact<()> {
-        self.remainder = self.remainder.difference(&derivative)?;
-        self.log_derivative = self.log_derivative.sum(&derivative)?;
+        self.remainder = self.remainder.difference(derivative)?;
+        self.log_derivative = self.log_derivative.sum(derivative)?;
         self.logs.extend(terms);
         Ok(())
     }
@@ -583,7 +583,7 @@ fn reduce_layers(
                     .iter()
                     .all(|term| source.regular(graph, &term.argument))
             {
-                reduction.remove_logs(terms, derivative)?;
+                reduction.remove_logs(terms, &derivative)?;
             }
         }
     }
@@ -613,7 +613,7 @@ fn reduce_layers(
             reduction.remainder = reduction
                 .remainder
                 .difference(&inside.exact.differential()?)?;
-            reduction.remove_logs(inside.logs, inside.log_derivative)?;
+            reduction.remove_logs(inside.logs, &inside.log_derivative)?;
         }
     }
     Ok(reduction)
@@ -670,7 +670,7 @@ fn try_split(
         logs: Vec::new(),
         log_derivative: Value::zero(),
     };
-    reduction.remove_logs(split.terms, split.derivative).ok()?;
+    reduction.remove_logs(split.terms, &split.derivative).ok()?;
     reduction.finish(
         graph,
         functions,

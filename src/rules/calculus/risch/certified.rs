@@ -550,9 +550,10 @@ fn add_coefficient(
     powers: Vec<usize>,
     value: Elem,
 ) {
-    let value = terms
-        .remove(&powers)
-        .map_or_else(|| value.clone(), |old| old.add(&value));
+    let value = match terms.remove(&powers) {
+        | Some(old) => old.add(&value),
+        | None => value,
+    };
     if !value.is_zero() {
         terms.insert(powers, value);
     }
@@ -560,7 +561,7 @@ fn add_coefficient(
 
 fn spend(fuel: &mut usize) -> Option<()> {
     *fuel = fuel.checked_sub(1)?;
-    if *fuel % 16 == 0 {
+    if (*fuel).is_multiple_of(16) {
         crate::cancellation::checkpoint().ok()?;
     }
     Some(())

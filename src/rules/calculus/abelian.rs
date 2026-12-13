@@ -305,6 +305,31 @@ fn reduce_polynomial(
     Ok((primitive, p))
 }
 
+/// Reuse the two scalar reductions for ordinary differentiation in Q(x,y).
+/// For f = a + b y, the numerator of the odd differential in dx/y is b D.
+/// Recompose in the input basis and replay d/dx independently before export.
+pub(super) fn reduce_algebraic(
+    d: &[BigRational],
+    input: &Element,
+) -> Option<(Element, Element)> {
+    let curve = Curve::new(d).ok()?;
+    check(input).ok()?;
+    let even = reduce_scalar(input.a.clone(), None).ok()?;
+    let odd = reduce_scalar(input.b.scale_poly(d)?, Some(&curve)).ok()?;
+    let primitive = Element {
+        a: even.primitive,
+        b: odd.primitive,
+    };
+    let remainder = Element {
+        a: even.remainder,
+        b: odd.remainder.div(&Frac::polynomial(d))?,
+    };
+    check(&primitive).ok()?;
+    check(&remainder).ok()?;
+    let reconstructed = element_derivative(&primitive, d)?.add(&remainder)?;
+    (&reconstructed == input).then_some((primitive, remainder))
+}
+
 fn coefficient(
     poly: &[Element],
     i: usize,

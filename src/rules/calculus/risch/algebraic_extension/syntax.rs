@@ -164,35 +164,33 @@ fn analyze_algebraic_form(
         {
             return Some(ExplicitAnalysis::Obstruction(domain.generator.order()));
         }
-        if reduction.residual.is_zero() {
-            if let Some(primitive) = domain.render(
+        if reduction.residual.is_zero()
+            && let Some(primitive) = domain.render(
                 cx.graph,
                 &extension,
                 reduction.exact.clone(),
                 &inverse_bases,
                 x,
-            ) {
-                return Some(ExplicitAnalysis::Solved(primitive));
-            }
+            )
+        {
+            return Some(ExplicitAnalysis::Solved(primitive));
         }
-        if let Some((weight, argument)) = &reduction.logarithm {
-            if let Some(argument) =
+        if let Some((weight, argument)) = &reduction.logarithm
+            && let Some(argument) =
                 domain.render(cx.graph, &extension, argument.clone(), &inverse_bases, x)
-            {
-                if let Some(exact) = domain.render(
-                    cx.graph,
-                    &extension,
-                    reduction.exact.clone(),
-                    &inverse_bases,
-                    x,
-                ) {
-                    let log = cx.graph.node(functions.ln, &[argument]);
-                    let scale = cx.graph.num(Number::rat(weight.clone()));
-                    let logarithm = product(cx.graph, &[scale, log]);
-                    let primitive = super::super::sum(cx.graph, &[exact, logarithm]);
-                    return Some(ExplicitAnalysis::Solved(primitive));
-                }
-            }
+            && let Some(exact) = domain.render(
+                cx.graph,
+                &extension,
+                reduction.exact.clone(),
+                &inverse_bases,
+                x,
+            )
+        {
+            let log = cx.graph.node(functions.ln, &[argument]);
+            let scale = cx.graph.num(Number::rat(weight.clone()));
+            let logarithm = product(cx.graph, &[scale, log]);
+            let primitive = super::super::sum(cx.graph, &[exact, logarithm]);
+            return Some(ExplicitAnalysis::Solved(primitive));
         }
     }
     if let Some((defining, integrand)) = plane
@@ -521,7 +519,7 @@ enum DefiningGenerator {
 }
 
 impl DefiningGenerator {
-    fn order(&self) -> usize {
+    const fn order(&self) -> usize {
         match self {
             | Self::Kummer { root, .. } => root.order,
             | Self::Explicit { polynomial, .. } => polynomial.len() - 1,
@@ -542,7 +540,7 @@ impl DefiningGenerator {
         }
     }
 
-    fn algebraic_independence_can_be_certified(&self) -> bool {
+    const fn algebraic_independence_can_be_certified(&self) -> bool {
         match self {
             // The rational-base constructor has already checked geometric
             // irreducibility or admitted an irreducible number field.
@@ -718,7 +716,7 @@ impl Domain {
         Some((defining, aliases))
     }
 
-    fn rational_coordinate(&self) -> Option<(NodeId, &Frac)> {
+    const fn rational_coordinate(&self) -> Option<(NodeId, &Frac)> {
         if let DefiningGenerator::Explicit {
             node,
             projection: Some(projection),

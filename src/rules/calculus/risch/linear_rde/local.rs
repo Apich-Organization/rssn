@@ -127,11 +127,7 @@ fn infinity(
     a: &[Vec<Frac>],
     b: &[Frac],
 ) -> Checked<Option<usize>> {
-    let degree = |value: &Frac| {
-        rational_rde::degree_at_infinity(value)
-            .map(|n| n + 2)
-            .unwrap_or(0)
-    };
+    let degree = |value: &Frac| rational_rde::degree_at_infinity(value).map_or(0, |n| n + 2);
     let order = a.iter().flatten().map(degree).max().unwrap_or(0).max(0);
     let density = b.iter().map(degree).max().unwrap_or(0).max(0);
     if order == 0 {

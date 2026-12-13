@@ -280,7 +280,7 @@ mod tests {
         let top_dual = envelope.column(2, 0).unwrap();
         assert_eq!(top_dual, extension.trace_dual(2).unwrap());
         let (num, den) = top_dual.over_common_denominator().unwrap();
-        assert!(!num.is_empty());
+        assert_ne!(num, Vec::<QPoly>::new());
         assert_eq!(den, support);
     }
 }

@@ -237,7 +237,7 @@ impl Section {
                             continue;
                         }
                         let mut local = vec![Vec::new(); divisor.rank];
-                        local[*y] = chart[level].clone();
+                        local[*y].clone_from(&chart[level]);
                         let projection = fiber.algebra.product(&local, &order.projector)?;
                         let degree = fiber.factor.len() - 1;
                         for (i, power) in projection.into_iter().enumerate() {
@@ -333,7 +333,7 @@ fn evaluate_series(
     let mut series = vec![Vec::new(); precision];
     for coefficient in polynomial.iter().rev() {
         series = series_mul(&series, at, modulus, precision)?;
-        series[0] = poly::add(&series[0], &[coefficient.clone()]);
+        series[0] = poly::add(&series[0], std::slice::from_ref(coefficient));
     }
     Ok(series)
 }

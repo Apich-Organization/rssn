@@ -46,6 +46,7 @@ mod constant_residue;
 mod ei;
 pub(super) mod elem;
 mod flat;
+pub(super) mod holonomic;
 mod hyper;
 mod linear_rde;
 mod mixed_hyper;
@@ -114,6 +115,14 @@ pub(super) use residue_obstruction::nonconstant_residue;
 
 /// Rational numbers, the constant field of the tower.
 pub(super) type Q = BigRational;
+
+/// Outer absence means the computation was inconclusive. A successful
+/// computation can prove either absence or presence of the requested object.
+#[allow(
+    clippy::option_option,
+    reason = "The outer option propagates an unavailable field operation or exhausted work via ?. The inner option preserves a certified negative answer."
+)]
+pub(super) type CheckedSearch<T> = Option<Option<T>>;
 
 /// Resource ceiling for conversion and recursive reduction of an input DAG.
 const MAX_LEVELS: usize = 16;
@@ -434,8 +443,7 @@ fn build_tower(
                 let value = elem_of(cx.graph, argument, level - 1, x, &index, &mut memo)?;
                 (Elem::zero_at(level - 1), slope.mul(&value.inv()?))
             },
-            | Kind::Primitive => (Elem::zero_at(level - 1), slope),
-            | Kind::Tangent => (Elem::zero_at(level - 1), slope),
+            | Kind::Primitive | Kind::Tangent => (Elem::zero_at(level - 1), slope),
         };
         tower.push(generator.kind, monomial.0, monomial.1);
         index.insert(generator.node, level);

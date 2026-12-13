@@ -123,8 +123,7 @@ impl Principal {
         projection: &Projection,
         index: usize,
         multiple: &BigUint,
-        algebra: Budget,
-        local: LocalBudget,
+        (algebra, local): (Budget, LocalBudget),
     ) -> Result<bool, Failure> {
         match Prepared::new(curve, differential, projection, local) {
             | Ok(prepared) => prepared.check(self, index, multiple, algebra),
@@ -338,14 +337,12 @@ impl<'a> Problem<'a> {
                     .unwrap_or_default();
                 append_rows(
                     curve,
-                    &fiber,
-                    branch,
+                    (&fiber, branch),
                     &orders,
                     &columns,
                     field,
                     local,
-                    &mut remaining,
-                    &mut rows,
+                    (&mut remaining, &mut rows),
                 )?;
             }
         }
@@ -514,21 +511,22 @@ impl<'a> Problem<'a> {
     }
 }
 
+type SparseRow = Vec<(usize, Number)>;
+type EquationRows = BTreeMap<(usize, i64, usize), SparseRow>;
+
 fn append_rows(
     curve: &Curve,
-    fiber: &Fiber,
-    branch: usize,
+    (fiber, branch): (&Fiber, usize),
     orders: &[Order<'_>],
     columns: &[Element],
     field: &NumberField,
     local: LocalBudget,
-    remaining: &mut usize,
-    output: &mut Vec<Vec<(usize, Number)>>,
+    (remaining, output): (&mut usize, &mut Vec<SparseRow>),
 ) -> Result<(), Failure> {
     let place = fiber.branches().get(branch).ok_or(Stop::Arithmetic)?;
     let farthest = orders.iter().map(|order| order.target).max().unwrap_or(0);
     let mut expansion = jets::BranchJets::new(curve, fiber.base(), place, local);
-    let mut rows = BTreeMap::<(usize, i64, usize), Vec<(usize, Number)>>::new();
+    let mut rows = EquationRows::new();
     for (column, element) in columns.iter().enumerate() {
         checkpoint()?;
         let Some(first) = jets::lower_bound(curve, fiber.base(), place, element)? else {
@@ -593,7 +591,7 @@ fn add_equations(
     column: usize,
     field: &NumberField,
     remaining: &mut usize,
-    rows: &mut BTreeMap<(usize, i64, usize), Vec<(usize, Number)>>,
+    rows: &mut EquationRows,
 ) -> Result<(), Stop> {
     for (index, value) in projection
         .iter()

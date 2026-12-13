@@ -804,6 +804,17 @@ impl Integrator<'_, '_> {
         let gx = gens.index(self.cx.graph, x);
         let gs = gens.index(self.cx.graph, s);
         let r = ratio(self.cx.graph, &mut gens, g, Limits::default())?;
+        // ratio() treats unknown expressions as independent generators.
+        // An atom such as exp(atan(x)) is not a constant coefficient, and
+        // a nested function of s must never leak our temporary radical.
+        for index in r.numer.support().into_iter().chain(r.denom.support()) {
+            if index != gx && index != gs {
+                let atom = gens.node(index)?;
+                if self.depends(atom) || self.cx.graph.depends_on(self.cx.graph.find(atom), s_sym) {
+                    return None;
+                }
+            }
+        }
         // Only handle polynomial numerator in x and monomial s^k in denominator.
         if r.denom.degree_in(gx) > 0 {
             return None;
@@ -1984,7 +1995,9 @@ fn laplace_trig_definite(
             && let &[base, e] = graph.children(factor)
         {
             if graph.same(base, x)
-                && let Some(ei) = graph.number_of(e).and_then(|num| num.to_i64())
+                && let Some(ei) = graph
+                    .number_of(e)
+                    .and_then(crate::graph::number::Number::to_i64)
                 && ei >= 0
             {
                 n_pow += u32::try_from(ei).ok()?;

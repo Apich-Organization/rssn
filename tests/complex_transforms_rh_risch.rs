@@ -231,3 +231,33 @@ fn symbolic_phase9_transforms_and_complex_risch() {
         "repeated pole: {r_rep}"
     );
 }
+
+#[test]
+fn rational_complex_primitives_differentiate_back_off_the_poles() {
+    for source in ["1/(z^2+1)^2", "(2*z+3)/(z^2+1)^3", "z^2+1/(z-2)^3+1/(z+1)"] {
+        let session = Session::new();
+        let f = session.parse(source).expect("rational function");
+        let request = session
+            .parse(&format!("complex_risch_integrate({source},z)"))
+            .expect("request");
+        let primitive = session
+            .compute(request, &Config::default())
+            .expect("primitive")
+            .term;
+        assert!(!primitive.to_string().contains("integral"), "{primitive}");
+        for z in [Complex::new(0.35, 0.28), Complex::new(-0.45, 0.63)] {
+            let at = |point| {
+                primitive
+                    .eval_complex(&[("z", point)])
+                    .expect("away from branch cuts")
+            };
+            let h = 1e-5;
+            let derivative = (at(z + h) - at(z - h)) / (2.0 * h);
+            let expected = f.eval_complex(&[("z", z)]).expect("away from poles");
+            assert!(
+                (derivative - expected).norm() < 1e-7 * (1.0 + expected.norm()),
+                "{source}: {primitive} at {z}"
+            );
+        }
+    }
+}

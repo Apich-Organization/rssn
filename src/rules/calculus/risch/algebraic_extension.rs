@@ -48,7 +48,7 @@ pub(super) use syntax::real_constant_at;
 struct Element(Vec<Elem>);
 
 impl Element {
-    fn is_zero(&self) -> bool {
+    const fn is_zero(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -93,7 +93,15 @@ impl<'a> Extension<'a> {
         let relation = extension.derivative_polynomial(&extension.modulus)?;
         relation.is_zero().then_some(extension)
     }
+}
 
+// Elements do not carry a runtime modulus. Keep the four operations that
+// already preserve reduced degree on the same receiver as multiplication.
+#[allow(
+    clippy::unused_self,
+    reason = "Generator, scalar injection, addition and subtraction stay tied to the chosen quotient field even when no modular reduction is required."
+)]
+impl Extension<'_> {
     fn generator(&self) -> Element {
         Element(vec![Elem::zero(), Elem::one()])
     }
@@ -120,7 +128,8 @@ impl<'a> Extension<'a> {
     ) -> Element {
         Element(poly::sub(&a.0, &b.0))
     }
-
+}
+impl Extension<'_> {
     fn mul(
         &self,
         a: &Element,
@@ -230,7 +239,7 @@ impl<'a> Extension<'a> {
     }
 
     /// Solves Dv + a*v = b over a finite separable extension of Q(x).
-    /// A column of the connection is D(e_j)+a*e_j in the power basis.
+    /// A column of the connection is `D(e_j) + a * e_j` in the power basis.
     /// The exact rational system supplies both the positive identity and
     /// a qualified inconsistency when all local bounds were established.
     fn rational_connection(

@@ -764,17 +764,17 @@ fn canonical_terms(
 /// function has no Laurent/Puiseux expansion with a monomial factor at the
 /// point and the request must stay unevaluated.
 fn same_expansion(
-    _graph: &Graph,
+    graph: &Graph,
     first: &[Term],
     first_order: &[usize],
     second: &[Term],
     second_order: &[usize],
     divisor: i64,
 ) -> bool {
-    let Some(a) = canonical_terms(_graph, first, first_order, divisor) else {
+    let Some(a) = canonical_terms(graph, first, first_order, divisor) else {
         return false;
     };
-    let Some(b) = canonical_terms(_graph, second, second_order, divisor) else {
+    let Some(b) = canonical_terms(graph, second, second_order, divisor) else {
         return false;
     };
     a.len() == b.len()

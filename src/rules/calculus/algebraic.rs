@@ -3,7 +3,7 @@
 //!
 //! An integrand `R(x, sqrt(D))` is written as `(A + B sqrt(D)) / C` with
 //! polynomials `A`, `B`, `C`.  The radicand is first made square-free
-//! (`D = d s^2`, `sqrt(D) = s sqrt(d)`), and then:
+//! (`D = d s^2`, normalized generator `y = sqrt(D)/s`), and then:
 //!
 //! * a constant radicand is a rational function once the square root is a
 //!   rational number;
@@ -18,41 +18,19 @@
 //!
 //! # The logarithmic part and its limit
 //!
-//! After Hermite reduction the remaining denominator is square-free, so the
-//! only residues are at its roots `alpha`, where the residue is an element of
-//! the residue field `Q(alpha, y_alpha)` of the curve.  It is computed
-//! exactly in the algebra `Q[alpha, y]/(w(alpha), y^2 - D(alpha))` as
-//! `a + b y`.  The logarithmic part is then found in two complementary ways:
+//! At an unramified finite pole the two residues have the form a ± b y.
+//! The trace 2a comes from the even differential. A nonzero b requires
+//! an independent odd term. The direct logarithm path solves the linear
+//! system `g' = f g` for `g = P + Q y` over the rationals and checks the
+//! trace via `N'/N = 2a/c` for the norm `N = P² − D Q²`. A typical example
+//! is `integral(3 D' (y - D²) / (2 (1 - D³)), x) = log(1 + D y)`.
 //!
-//! * a residue without a `y` component (`b = 0`) is summed over the
-//!   conjugates of `alpha`, which gives an element of `Q(x)`: linear factors
-//!   give logarithms, an irreducible quadratic gives a logarithm/arctangent
-//!   pair, and a constant residue of a factor of degree three or more gives
-//!   a logarithm;
-//! * a residue with a `y` component is the generic positive-genus case.  Its
-//!   `y`-trace `2a` is the base-field projection (the sum of the two
-//!   conjugate residues at the same `x = alpha`), and it is *not* an
-//!   antiderivative by itself: the anti-trace component is not a logarithm
-//!   of a rational function.  When the primitive is nevertheless elementary
-//!   it is a logarithm `log(g)` of an algebraic function `g` (for instance
-//!   `integral(3 D' (y - D^2) / (2 (1 - D^3)), x) = log(1 + D y)`,
-//!   `y^2 = D`).  [`logpart`] solves the linear system `g' = f g` for
-//!   `g = P + Q y` exactly and checks the trace of the answer
-//!   (`N'/N = 2a/c` for the norm `N = P^2 - Q^2 D`).
-//!
-//! A residue with a `y` component that is not such a logarithmic derivative
-//! is genuinely non-elementary: for a radicand of degree three or four the
-//! curve has positive genus and the remaining differential of the second or
-//! third kind has non-zero periods.  In that case the kernel returns the
-//! Hermite-reduced integral `rational_part + integral((A0 + B0 y)/C0, x)`,
-//! which is a correct identity with the lowest possible denominator
-//! multiplicities, rather than a wrong closed form.  Repeated factors that
-//! divide `D` (ramified places) and non-square constant radicands likewise
-//! stay unevaluated.
-//!
-//! Every candidate answer is differentiated and compared with the
-//! integrand at sample points before it is returned; a mismatch yields
-//! [`Outcome::Pass`](crate::graph::Outcome::Pass) instead.
+//! On the Hermite remainder we also split odd residues by rational square
+//! class and recover their logarithms via principal multiples on quadratic
+//! twists. Every candidate must reproduce the full odd differential. When
+//! the search cannot close a primitive the kernel can still return a
+//! verified Hermite identity with one remaining integral. Neither a search
+//! failure nor a resource ceiling is a proof of non-elementarity.
 
 use std::cell::Cell;
 
@@ -108,13 +86,7 @@ fn integrate_algebraic_table(
     f: NodeId,
     x: NodeId,
 ) -> Option<NodeId> {
-    let radicand = find_radicand(cx.graph, f, x)?;
-    let d = polynomial_of(cx.graph, radicand, x)?;
-    let (d, _) = normalise(&d);
-    if field::degree(&d)? < 3 {
-        return None;
-    }
-    let answer = integrate_algebraic(cx, f, x)?;
+    let answer = attempt(cx, f, x, Request::Table)?;
     if contains_integral(cx.graph, answer) {
         return None;
     }
@@ -130,12 +102,11 @@ fn contains_integral(
         return false;
     };
     let mut stack = vec![term];
-    let mut seen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     while let Some(node) = stack.pop() {
-        if seen.contains(&node) {
+        if !seen.insert(node) {
             continue;
         }
-        seen.push(node);
         if graph.op(node) == integral {
             return true;
         }
@@ -164,43 +135,57 @@ impl Drop for Running {
 /// algebraic function `R(x, sqrt(D))`, or `None`.
 ///
 /// The result may still contain an `integral` when Hermite reduction
-/// succeeded but the remaining integral is not elementary (see the module
-/// documentation); it is always an identity, verified by differentiation.
+/// succeeded but the remaining integral could not be closed. The result
+/// is checked by differentiation.
 #[allow(clippy::redundant_pub_crate, reason = "intentional lint suppression")] // the entry point is crate-visible by design
 pub(crate) fn integrate_algebraic(
     cx: &mut Cx<'_>,
     f: NodeId,
     x: NodeId,
 ) -> Option<NodeId> {
+    attempt(cx, f, x, Request::Standalone)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    Table,
+    Standalone,
+}
+
+/// Share parsing and square-free decomposition across both entry points.
+fn attempt(
+    cx: &mut Cx<'_>,
+    f: NodeId,
+    x: NodeId,
+    request: Request,
+) -> Option<NodeId> {
     if RUNNING.with(Cell::get) > 0 {
         return None;
     }
     RUNNING.with(|depth| depth.set(depth.get().saturating_add(1)));
     let _running = Running;
-    attempt(cx, f, x)
-}
-
-/// The body of [`integrate_algebraic`], with the recursion guard active.
-fn attempt(
-    cx: &mut Cx<'_>,
-    f: NodeId,
-    x: NodeId,
-) -> Option<NodeId> {
     let radicand_node = find_radicand(cx.graph, f, x)?;
-    let d = polynomial_of(cx.graph, radicand_node, x)?;
-    let element = parse_term(cx.graph, f, x, radicand_node, &d)?;
-    let (d, s) = normalise(&d);
+    let polynomial = polynomial_of(cx.graph, radicand_node, x)?;
+    let (d, s) = normalise(&polynomial);
+    let degree = field::degree(&d)?;
+    if request == Request::Table && degree < 3 {
+        return None;
+    }
+    let element = parse_term(cx.graph, f, x, radicand_node, &polynomial)?;
     let one = BigRational::from_integer(BigInt::from(1));
     let element = if s.len() == 1 && s.first() == Some(&one) {
         element
     } else {
         let s_frac = Frac::polynomial(&s);
-        Element {
-            a: element.a,
-            b: element.b.mul(&s_frac)?,
+        let mut b = element.b.mul(&s_frac)?;
+        // Conic parametrizations and the constant path use the positive
+        // square root. A monic square factor need not itself be positive
+        // over the real locus. Higher degrees restore the sheet directly.
+        if degree < 3 && !b.is_zero() && logpart::negative_sheet(&s, &d)? {
+            b = b.neg();
         }
+        Element { a: element.a, b }
     };
-    let degree = field::degree(&d)?;
     if degree == 0 {
         return constant_radicand(cx, f, x, &d, &element);
     }
@@ -209,10 +194,13 @@ fn attempt(
         | 1 => low_degree(cx, f, x, &d, &a, &b, &c, false),
         | 2 => low_degree(cx, f, x, &d, &a, &b, &c, true),
         | _ => {
-            let radicand = term::poly_node(cx.graph, x, &d);
-            let sqrt_term = term::sqrt_node(cx.graph, radicand);
-            let candidate = higher_degree(cx, f, x, &d, sqrt_term, &a, &b, &c)?;
-            accept(cx, f, x, candidate)
+            // Preserve the chosen sheet even when s changes sign.
+            // Replacing sqrt(s²d)/s by sqrt(d) would silently flip the
+            // differential on the intervals where s is negative.
+            let original = term::sqrt_node(cx.graph, radicand_node);
+            let factor = term::poly_node(cx.graph, x, &s);
+            let sqrt_term = term::div_node(cx.graph, original, factor);
+            higher_degree(cx, f, x, &d, sqrt_term, &a, &b, &c, request)
         },
     }
 }
@@ -297,27 +285,36 @@ fn higher_degree(
     a: &[BigRational],
     b: &[BigRational],
     c: &[BigRational],
+    request: Request,
 ) -> Option<NodeId> {
-    // Try the logarithmic part on the original integrand first.  A primitive
-    // that is a logarithm of an algebraic function (the only way a
-    // positive-genus residue with a `y` component can close) is destroyed by
-    // subtracting Hermite pieces from it, because those pieces are
-    // algebraic and not logarithmic derivatives.  Solving the logarithmic
-    // ansatz on the unreduced integrand keeps that primitive available.
-    if let Some(logs) = logpart::complete(cx.graph, x, d, a, b, c)
-        && accept(cx, f, x, logs).is_some()
+    // Prefer a single logarithm where available. Separation of the even
+    // and odd components can produce several terms for the same answer.
+    if let Some(logs) = logpart::complete(cx.graph, x, sqrt_term, d, a, b, c)
+        && let Some(answer) = accept(cx, f, x, logs)
     {
-        return Some(logs);
+        return Some(answer);
     }
+    crate::cancellation::checkpoint().ok()?;
     let reduced = hermite::reduce(d, a, b, c);
+    crate::cancellation::checkpoint().ok()?;
     let rational = rational_part_term(cx, x, sqrt_term, &reduced.pieces);
-    if let Some(logs) = logpart::complete(cx.graph, x, d, &reduced.a, &reduced.b, &reduced.c) {
+    if reduced.steps > 0
+        && let Some(logs) = logpart::complete(
+            cx.graph, x, sqrt_term, d, &reduced.a, &reduced.b, &reduced.c,
+        )
+    {
         let candidate = cx.graph.node(core::ADD, &[rational, logs]);
-        if accept(cx, f, x, candidate).is_some() {
-            return Some(candidate);
+        if let Some(answer) = accept(cx, f, x, candidate) {
+            return Some(answer);
         }
     }
-    if reduced.steps == 0 {
+    if let Some(logs) = logpart::complete_reduced(cx.graph, x, sqrt_term, d, &reduced) {
+        let candidate = cx.graph.node(core::ADD, &[rational, logs]);
+        if let Some(answer) = accept(cx, f, x, candidate) {
+            return Some(answer);
+        }
+    }
+    if request == Request::Table || reduced.steps == 0 {
         return None;
     }
     // The reduction made progress but did not close: return
@@ -330,13 +327,10 @@ fn higher_degree(
     let fraction = term::div_node(cx.graph, body, den);
     let inner = term::integral_node(cx.graph, fraction, x)?;
     let candidate = cx.graph.node(core::ADD, &[rational, inner]);
-    if accept(cx, f, x, candidate).is_some() {
-        return Some(candidate);
-    }
-    None
+    accept(cx, f, x, candidate)
 }
 
-/// A radicand that became a constant: `sqrt(D) = s sqrt(c)`.
+/// A constant reduced radicand. The coefficient includes the sheet sign.
 fn constant_radicand(
     cx: &mut Cx<'_>,
     f: NodeId,
@@ -364,12 +358,11 @@ fn find_radicand(
     let symbol = graph.symbol_of(x)?;
     let mut found: Option<NodeId> = None;
     let mut stack = vec![f];
-    let mut seen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     while let Some(node) = stack.pop() {
-        if seen.contains(&node) {
+        if !seen.insert(node) {
             continue;
         }
-        seen.push(node);
         let children = graph.children(node);
         let op = graph.op(node);
         let radicand = if Some(op) == sqrt && children.len() == 1 {
@@ -511,27 +504,20 @@ fn parse_term(
 /// (from `D^(3/2)`), so the bound is generous.
 const MAX_EXTENSION_POWER: u64 = 64;
 
-/// Splits `D = unit * radical * s^2` with `radical` square-free, returning
-/// `unit * radical` and `s`.
+/// D = lc(D) ∏ `W_k^k` in monic square-free blocks. The radical and
+/// square part need only multiplicities, never irreducible factors.
 fn normalise(d: &[BigRational]) -> (QPoly, QPoly) {
-    let one = BigRational::from_integer(BigInt::from(1));
-    let mut radical: QPoly = vec![one.clone()];
-    let mut s: QPoly = vec![one];
-    let (unit, factors) = univariate::factor(d);
-    for (f, e) in &factors {
-        let fq: QPoly = f
-            .iter()
-            .map(|c| BigRational::from_integer(c.clone()))
-            .collect();
-        for _ in 0..(e / 2) {
-            s = field::mul(&s, &fq);
+    let mut radical = field::leading(d).cloned().into_iter().collect::<QPoly>();
+    let mut s = vec![field::one()];
+    for (block, k) in univariate::square_free(d) {
+        if k >= 2 {
+            s = field::mul(&s, &field::pow(&block, k / 2));
         }
-        if e % 2 == 1 {
-            radical = field::mul(&radical, &fq);
+        if k % 2 == 1 {
+            radical = field::mul(&radical, &block);
         }
     }
-    let new_d = field::scale(&radical, &unit);
-    (new_d, s)
+    (radical, s)
 }
 
 /// Accepts `candidate` when its derivative agrees with `f`, returning the
@@ -1026,7 +1012,9 @@ mod tests {
                 one(),
             ];
             let b = Vec::new();
-            let Some(terms) = logpart::complete(&mut graph, x, &d, &a, &b, &c) else {
+            let radicand = term::poly_node(&mut graph, x, &d);
+            let y = term::sqrt_node(&mut graph, radicand);
+            let Some(terms) = logpart::complete(&mut graph, x, y, &d, &a, &b, &c) else {
                 panic!("no logarithmic part for c = {c:?}");
             };
             let num = term::poly_node(&mut graph, x, &a);

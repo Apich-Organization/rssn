@@ -2999,7 +2999,10 @@ mod tests {
         );
         let trig = run("residue_trig_integral(1/(2 + sin(theta)), theta)");
         assert!(!trig.contains("residue_trig_integral("), "{trig}");
+    }
 
+    #[test]
+    fn surface_arithmetic_preserves_poles_and_zeros() {
         // #229: surface arithmetic operators (`divide`, `sub`, `neg`) work identically
         use crate::graph::Budget;
         use crate::graph::Engine;

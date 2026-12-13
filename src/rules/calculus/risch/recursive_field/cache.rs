@@ -20,13 +20,20 @@ use super::check_polynomial;
 
 const MAX_CACHE_ENTRIES: usize = 512;
 
+// Hash collisions are resolved by comparing each complete key in its bucket.
+type Buckets<K, V> = HashMap<u64, Vec<(K, V)>>;
+type Factors = Vec<(Polynomial, u32)>;
+// The outer option denotes a cache miss. An entry can itself contain a
+// negative answer without forcing another exact computation.
+type Lookup<T> = Exact<Option<T>>;
+
 #[derive(Default, Debug)]
 pub(in crate::rules::calculus) struct TowerCache {
-    gcd: HashMap<u64, Vec<((Polynomial, Polynomial), Polynomial)>>,
-    sqfree: HashMap<u64, Vec<(Polynomial, Vec<(Polynomial, u32)>)>>,
-    factor: HashMap<u64, Vec<((usize, Polynomial), Option<Vec<(Polynomial, u32)>>)>>,
-    laurent_jet: HashMap<u64, Vec<((usize, Value, usize), Option<Vec<Value>>)>>,
-    sub_rde: HashMap<u64, Vec<((usize, Value, Value), Option<Value>)>>,
+    gcd: Buckets<(Polynomial, Polynomial), Polynomial>,
+    sqfree: Buckets<Polynomial, Factors>,
+    factor: Buckets<(usize, Polynomial), Option<Factors>>,
+    laurent_jet: Buckets<(usize, Value, usize), Option<Vec<Value>>>,
+    sub_rde: Buckets<(usize, Value, Value), Option<Value>>,
 }
 
 pub(super) type SharedCache = Arc<Mutex<TowerCache>>;
@@ -206,7 +213,7 @@ impl TowerCache {
         &self,
         field: &Field,
         poly: &[Value],
-    ) -> Exact<Option<Option<Vec<(Polynomial, u32)>>>> {
+    ) -> Lookup<Option<Factors>> {
         check_polynomial(poly)?;
         let fid = field.ptr_id();
         let key = hash_field_poly(fid, poly);
@@ -245,7 +252,7 @@ impl TowerCache {
         field: &Field,
         value: &Value,
         order: usize,
-    ) -> Exact<Option<Option<Vec<Value>>>> {
+    ) -> Lookup<Option<Vec<Value>>> {
         value.ensure_finished()?;
         let fid = field.ptr_id();
         let key = hash_jet_key(fid, value, order);
@@ -286,7 +293,7 @@ impl TowerCache {
         field: &Field,
         multiplier: &Value,
         rhs: &Value,
-    ) -> Exact<Option<Option<Value>>> {
+    ) -> Lookup<Option<Value>> {
         multiplier.ensure_finished()?;
         rhs.ensure_finished()?;
         let fid = field.ptr_id();
