@@ -50,6 +50,21 @@ CI 以 `--test_arg=--batches=4` 运行默认、最小与全特性套件，以限
 | `bazel run //:refresh_bindings_from_manifest -- --manifest manifest.json` | 从已链接的构建刷新门面 |
 | `bazel run //:refresh_witness` | 采集新测试轨迹并挖掘 `signatures.witnessed.json` |
 
+## 第三方许可清单
+
+修改依赖、`Cargo.lock`、`about.toml` 或 `about.hbs` 后，在仓库根目录重新生成
+`ATTRIBUTIONS.md` 并核对差异。
+
+```sh
+cargo install --locked cargo-about@0.9.3
+cargo fetch --locked
+bazel run //:refresh_attributions
+bazel test //:attributions_check_test
+```
+
+CI 在 `//:test` 之外单独执行此项检查。检查使用 `cargo about generate --frozen`
+在临时目录重新生成清单，入库文件缺失或过期都会报错。
+
 ## Rust 与 C 产物
 
 `bazel build //:rustlib` 构建供下游 crate 使用的 `rlib`；`cargo check` 生成用于类型检查的 Rust 元数据。准备 C 产物时需显式构建 C 静态库与动态库：

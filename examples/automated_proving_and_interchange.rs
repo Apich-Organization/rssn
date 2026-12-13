@@ -49,16 +49,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("abs(x^2 + 1) with x: Real      = {}", abs_out.term);
     assert!(!abs_out.term.to_string().contains("abs("));
 
-    //    (b) Automatic Schwarz symmetry cancels mixed partials when K is C1.
+    //    (b) Automatic Schwarz symmetry cancels mixed partials when K is C2.
     let smooth_ctx = Context::default()
         .with_real("x")
         .with_real("y")
-        .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from(
-            "K",
-        ))));
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("C2Binary"),
+            args: vec![Arc::from("K")],
+        });
     let mixed = s.parse("diff(diff(K(x, y), y), x) - diff(diff(K(x, y), x), y)")?;
     let schwarz_out = s.compute(mixed, &Config::new().with_deduction(smooth_ctx.clone()))?;
-    println!("mixed partial diff under C1(K) = {}", schwarz_out.term);
+    println!("mixed partial diff under C2(K) = {}", schwarz_out.term);
     assert_eq!(schwarz_out.term.to_string().trim(), "0");
 
     //    (c) Equal-arm conditional collapses automatically.
@@ -92,6 +93,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from(
             "K",
         ))))
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("C2Binary"),
+            args: vec![Arc::from("K")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("DominatedLimitFirst"),
+            args: vec![Arc::from("f_n"), Arc::from("g_dom"), Arc::from("mu")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("MonotoneIntegrableLimitFirst"),
+            args: vec![Arc::from("f_n"), Arc::from("mu")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("UniformLeibnizFirst"),
+            args: vec![Arc::from("K")],
+        })
         .assuming_predicate(Predicate::Analytic(AnalyticPredicate::MeasurableBinary(
             Arc::from("f_n"),
         )))
@@ -133,7 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("All 4 analytic operator-commutativity certificates verified by TPK.");
 
     let missing = SchwarzSymmetryCertificate::check(&Context::default(), "K", "t", "x")
-        .expect_err("missing C1Binary should fail");
+        .expect_err("missing C2Binary should fail");
     println!(
         "Unverified Schwarz missing premises: {:?}",
         missing.minimal_missing_premises

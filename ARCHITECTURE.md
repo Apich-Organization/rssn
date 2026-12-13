@@ -27,6 +27,12 @@ Non-identity computations (time stepping, discretized fields, particle systems) 
                       dim/ (units, constants, unit systems — facade over graph::dim)
 ```
 
+## Session-bound numerical adapters
+
+The numerical registry publishes a Rust source path and a typed signature for each adapter. Reusable objects such as Taylor plans and certified continuation paths use session-owned handles. The callback layer restores the units of normalized estimates and tracks the number of host invocations independently from the solver budget. Parallel quadrature requires a Rust integrand implementing `Sync`.
+
+The same manifest drives the Python, Julia, R and C++ generators. The local JSON snapshots are refreshed alongside the wrappers. Checked generation compares the wrappers without publishing new files.
+
 ## Module Map
 
 | Module | Role |
@@ -55,7 +61,7 @@ Standard sessions share an installed rule template and immutable manifest for th
 
 Each rule set defines **operators**, guarded **rewrites**, **definitions**, **kernels** (returning `Equal`, `Pinned`, `Approx`, or `Pass`), and operator **attributes** (dimensions, signatures, lowerings, integral tables).
 
-Number-theoretic kernels use a two-tier design: a `u64` word-sized fast path (`kernels::modular` Montgomery/Barrett/NTT) and a generic exact path over the same `Domain` interface, differentially tested against each other. Heavy algorithms (Risch–Bronstein/Risch–Norman, Hermite reduction, Meijer G, Gosper, Zassenhaus/Kronecker factorization, Gröbner/F4/F5/FGLM/CAD, ODE/PDE solvers, quadratic sieve, Schreier–Sims/Todd–Coxeter, `kernels::permgroup`) are implemented as kernels that write results back as equalities.
+Number-theoretic kernels use a two-tier design: a `u64` word-sized fast path (`kernels::modular` Montgomery/Barrett/NTT) and a generic exact path over the same `Domain` interface, differentially tested against each other. Heavy algorithms (Risch–Bronstein/Risch–Norman, Hermite reduction, Meijer G, Gosper, Zassenhaus/Kronecker factorization, Gröbner/F4/F5/FGLM/CAD, ODE/PDE solvers, quadratic sieve, Schreier–Sims/Todd–Coxeter, `kernels::permgroup`) are implemented as kernels that write results back as equalities. The multiple-polynomial quadratic sieve schedules each modular root in the next 32 KiB tile it hits. Scoring and exact trial division reuse the same arithmetic progression. Each polynomial contributes its full and partial relation counts across all tiles, including the final short tile.
 
 ## Phases
 
@@ -68,7 +74,7 @@ Each `Session::compute` call clones the rule-configuration template graph, impor
 
 - **Caching (`api::cache`, `CachePolicy`)**: Answers are memoized by request node, template, and result-relevant `Config` fingerprint (wall-clock timeouts are not cached). Opt-in **lemmas** cache closed forms of heavy sub-requests. Registering a plugin or unit clears both tables.
 - **Batching (`Session::compute_all`)**: Snapshots hits/lemmas at entry, runs misses on worker clones (at most 2 private jobs per Rayon worker), and imports answers in input order. `execution` honors `RAYON_NUM_THREADS`; `kernels::reuse` pools bounded FFT plans and scratch buffers.
-- **Incremental Matching & Indexing**: Classes track `Graph::touched` epochs so depth-`d` rewrites and window passes skip unchanged subgraphs (`RSSN_FULL_SEARCH=1` disables skipping). `Engine` builds a `TierIndex` once per program, lazily indexes operators for inspection, and memoizes `Graph::facts`, `looks_reduced`, and failed window cells by graph revision.
+- **Incremental Matching & Indexing**: Classes track `Graph::touched` epochs so depth-`d` rewrites and window passes skip unchanged subgraphs (`RSSN_FULL_SEARCH=1` disables skipping). `Engine` builds a `TierIndex` once per program, lazily indexes operators for inspection, and memoizes `Graph::facts`, `looks_reduced`, and failed window cells by graph revision. For a commutative window with at least 16 operands, a binary rewrite that repeats a variable can reject impossible placements before backtracking. The matcher indexes candidate bindings by their source operand. It also accounts for a trailing variable that absorbs several children. A fingerprint collision only admits extra candidates for the exact matcher.
 - **Parallel Tiers & Profiling**: `Engine::apply_tier` searches rewrite batches in parallel (from 512 candidate nodes) and commits serially in deterministic order. Opt-in two-phase kernels (`Kernel::two_phase`) prepare work, run `PreparedWork` in parallel, and commit in node order. Set `RSSN_PROFILE_RULES=1` for per-rule accounting (`graph::profile`, `examples/engine_timing.rs`).
 - **Cancellation**: Runs terminate at a fixpoint, budget limit, or cooperative `rssn::cancellation` checkpoint.
 
@@ -90,24 +96,38 @@ Numeric evaluation visits the selected arm only. A `guarded` refinement chooses 
 
 ### Unified CERG–TPK Architecture (Default-Compute Integration)
 
+Congruence repair freezes a partition for each wave of parallel probes. A finer proof partition indexes sibling justifications before the next wave. Only replay determines the premises and certification level of a result. The AC matcher filters operand injections and joins rigid shared variables before solving nested goals. [Invariants and complexity](docs/CONGRUENCE.md)
+
 The deduction kernel and e-graph are fused into one closed loop during normal `Session::compute`:
 
 ```mermaid
 flowchart LR
-    Graph["Graph (E-Graph + Prop Co-Graph)"] -->|"Facts::derive_facts + O(n) SOS"| Facts["Revision-Cached Facts"]
+    Graph["Graph (E-Graph + Prop Co-Graph)"] -->|"Facts::derive_facts + SOS + Gram"| Facts["Revision-Cached Facts"]
     Facts -->|"schedule::propagate_props"| CoGraph["Prop True/False Co-Graph"]
     Ctx["deduction::Context + DecisionCache"] -->|"exact_condition / decide_predicate"| CoGraph
     CoGraph -->|"try_case_merge"| Cond["Conditional Kernel (exact_ite / guarded)"]
     CoGraph -->|"unlocks guarded rewrites"| Rules["Conditional Rules (abs, sqrt, atan, ln)"]
     Ctx -->|"DifferentiateIntegral / Schwarz / LimitIntegral"| Interchange["Default Calculus Interchange Kernels"]
-    Interchange -->|"Judgment::from_operator_commutativity"| TPK["Proof Trace DAG (union_certified_judgment)"]
+    Interchange -->|"Judgment::from_operator_commutativity"| TPK["Proof Trace DAG (propose_judgment)"]
     Rules -->|"PolySignChecker (SOS/CAD) & ProofDiagnostic"| TPK
 ```
 
-- **Polynomial SOS Fact Inference (`graph/deduction.rs`, `graph/facts.rs`)**: `Graph::derive_facts` runs bounded `O(n)` diagonal sum-of-squares (`try_diagonal_sos`) on polynomial e-nodes whose leaves are known real, caching `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` facts per graph revision so conditional rewrites (`abs`, `sqrt`, `atan`, `ln`) fire automatically.
+- **Polynomial SOS Fact Inference (`graph/deduction.rs`, `graph/facts.rs`)**: `Graph::derive_facts` runs bounded diagonal and sparse Gram sum-of-squares search on polynomial e-nodes whose leaves are known real, caching `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` facts per graph revision so conditional rewrites (`abs`, `sqrt`, `atan`, `ln`) fire automatically.
 - **Co-Graph & Branch Case-Merge (`graph/schedule.rs`, `deduction/branch.rs`, `rules/logic.rs`)**: `propagate_props` incrementally bridges `deduction::Context` into the `Prop` co-graph, and `Conditional` invokes `try_case_merge` to collapse `exact_ite`/`guarded` whenever the guard is decided or both arms share an e-class.
 - **Default Interchange Kernels (`rules/calculus/interchange.rs`, `deduction/interchange_ext.rs`)**: `DifferentiateIntegral` (fixed-interval & `ImproperLeibnizCertificate`), `SchwarzSymmetry` (lexical-order mixed-partial canonicalization), and `LimitIntegralInterchange` (MCT/DCT) run in `Tier::Reduce`. `SchwarzSymmetry` and `LimitIntegralInterchange` implement `CertifiedKernel` and are installed via `Installer::certified_kernel` (`CertifiedKernelBridge`), which automatically verifies `Judgment`s and records certified proof-trace edges in the Trusted Proof Kernel (`deduction/kernel.rs`).
 - **Unified Risch–Trager–Bronstein Tower (`rules/calculus/risch/`, `trager/`)**: Shares `TowerCache`, small-matrix `rref_small` / `modular_linear` Dixon lifting, `SpecialResidualRegistry`, and `Session::diagnose_integral`.
+
+#### Proof dependencies and parallel commits
+
+Let $S$ contain the lexical premises, domain declarations and real inputs needed by an equality. Several incomparable sets may suffice. Write $m$ for removal of strict supersets. Alternatives add as $m(A\cup B)$ and joint obligations multiply as $m(\{a\cup b:a\in A,b\in B\})$. Since $a\subseteq b$ implies $a\cup c\subseteq b\cup c$, removing dominated labels preserves optimal continuations. Choosing the cheapest child paths independently can lose shared premises. A congruence uses only child edges preceding it. Cache keys include both endpoints, the historical cutoff and remaining depth. Search and replay apply the same downward-closed filter for protected coordinates. The antichain may grow exponentially. Exhaustion or cancellation supplies no proof.
+
+A rule matches consecutive shards of roots on a frozen graph. Each shard returns the matches and cost of complete roots only. A coordinator consumes the prefixes in order and resumes any unfinished tails with the remaining budget. The checker compares concrete terms, operator identities, arguments and current premises before staging a reason. The scheduler publishes the edge on commit. Judgment DAG replay deduplicates by object identity and checks independent certificates in parallel batches. Integration claims return to the owning session. A free-form composition name can group checked results but cannot establish a scalar proposition.
+
+A match cap and a fuel budget have different retry semantics. The cap grows after a ban. Fuel stays fixed. On an unchanged symbolic graph, the scheduler advances to the earliest pending retry, preserving its logical iteration number. When every pending rule exhausted fuel in that same stationary round, it reports iteration exhaustion. An older ban may precede a graph change and must be reconsidered. Numeric propagation keeps its ordinary rounds.
+
+The context lazily allocates eight independently locked predicate cache shards of at most 16 entries each. Routing hashes narrow the search and a hit requires full predicate equality. Scope projection, declarations and retained lemmas invalidate old decisions. Ground implications use a reverse index by conclusion. Breadth-first layers search for provable starting facts in parallel, resolving ties by registration order. Replay requires the base certificate and every registered edge in the chain.
+
+For a sparse rational polynomial, square roots of positive even monomials form a candidate basis $z$. Each mixed coefficient $c_m$ is distributed among symmetric entries with $uv=m$ in proportion to the diagonal products, preserving $2\sum_{u<v}G_{uv}=c_m$. Independent vertices in the elimination graph form a diagonal block $D$. Remaining rows of $C-BD^{-1}B^T$ update in parallel, reserving the constant coordinate for last. Sign inference requires exact reconstruction from nonnegative weighted squares and a checked constant bound. Basis selection is incomplete and may leave the problem to CAD.
 
 `Installer::scoped_theorem` registers a binder-aware pattern, template and optional conditions for bounded search. Installation validates the schema. Each application constructs capture-free terms and derives the proposed equality from independently checked exact-real, substitution or congruence evidence. The search can try lower-cost e-class representatives with a matching operator head and replay a certified path to the original operand. Calculus interchanges also publish edges after their own checkers replay the theorem. Ordinary rewrites carry a separate dependency trace. Aevia publishes the same schemas from literal `@rule` declarations with `verified = true`.
 

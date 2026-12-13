@@ -26,6 +26,12 @@
                       dim/（单位、物理常数、单位制 — graph::dim 的门面）
 ```
 
+## 会话内的数值适配器
+
+数值注册表为每个适配器发布 Rust 源码路径和类型签名。Taylor 计划、带证书的延拓路径等可复用对象由会话句柄持有。回调层恢复归一化估计值的物理单位，并独立于求解器预算记录宿主调用次数。并行积分要求 Rust 被积函数实现 `Sync`。
+
+Python、Julia、R 和 C++ 生成器共用同一份清单。本地 JSON 快照与各语言封装同步刷新。检查模式比对封装，不会写入工作区。
+
 ## 模块结构
 
 | 模块 | 职责 |
@@ -54,7 +60,7 @@
 
 每个规则集包含**算子**、带守卫的**重写规则**、**定义**、**内核**（返回 `Equal`、`Pinned`、`Approx` 或 `Pass`）及算子**属性**（量纲规则、签名、后端降级、积分表）。
 
-数论内核采用两层设计：`u64` 字长快速路径（`kernels::modular` Montgomery/Barrett/NTT）与同一 `Domain` 接口下的通用精确路径，二者相互进行差分测试。重型算法（Risch–Bronstein/Risch–Norman、Hermite 归约、Meijer G、Gosper、Zassenhaus/Kronecker 分解、Gröbner/F4/F5/FGLM/CAD、ODE/PDE 求解器、二次筛、Schreier–Sims/Todd–Coxeter、`kernels::permgroup`）均作为内核实现并将结果以等式写回等价图。
+数论内核采用两层设计：`u64` 字长快速路径（`kernels::modular` Montgomery/Barrett/NTT）与同一 `Domain` 接口下的通用精确路径，二者相互进行差分测试。重型算法（Risch–Bronstein/Risch–Norman、Hermite 归约、Meijer G、Gosper、Zassenhaus/Kronecker 分解、Gröbner/F4/F5/FGLM/CAD、ODE/PDE 求解器、二次筛、Schreier–Sims/Todd–Coxeter、`kernels::permgroup`）均作为内核实现并将结果以等式写回等价图。多项式二次筛将每个模根调度到下一次命中的 32 KiB 分块。对数评分和精确试除复用同一等差数列。每个多项式的完整关系和部分关系计数汇总所有分块，包括末尾不足一块的区间。
 
 ## 阶段
 
@@ -67,7 +73,7 @@
 
 - **缓存（`api::cache`、`CachePolicy`）**：答案按请求节点、模板及影响结果的 `Config` 指纹记忆化（超时运行不缓存）。可选**引理（Lemmas）**缓存重型子请求的闭式。注册插件或单位会清空两张表。
 - **批处理（`Session::compute_all`）**：入口处快照命中与引理，在工作线程克隆上并行执行未命中项（每个 Rayon worker 最多保留 2 个私有任务），按输入顺序导入答案。`execution` 遵循 `RAYON_NUM_THREADS`；`kernels::reuse` 池化有界 FFT 计划与临时缓冲区。
-- **增量匹配与索引**：等价类记录 `Graph::touched` 纪元，深度 `d` 重写与窗口遍历跳过未变更子图（`RSSN_FULL_SEARCH=1` 可关闭）。`Engine` 构建一次 `TierIndex`，按需构建算子索引，并按图修订号记忆化 `Graph::facts`、`looks_reduced` 与失败窗口单元。
+- **增量匹配与索引**：等价类记录 `Graph::touched` 纪元，深度 `d` 重写与窗口遍历跳过未变更子图（`RSSN_FULL_SEARCH=1` 可关闭）。`Engine` 构建一次 `TierIndex`，按需构建算子索引，并按图修订号记忆化 `Graph::facts`、`looks_reduced` 与失败窗口单元。当交换运算窗口至少有 16 个操作数时，含重复变量的二元重写规则可在回溯前排除不可能的匹配。匹配器按来源操作数索引候选绑定，也考虑末尾变量吸收多个子项的情形。指纹冲突只会让更多候选进入精确匹配。
 - **并行分层与性能剖析**：`Engine::apply_tier` 在 512 个候选节点以上并行搜索重写批次，并按确定性顺序串行提交。两阶段内核（`Kernel::two_phase`）并行执行 `PreparedWork` 后按节点顺序提交。设置 `RSSN_PROFILE_RULES=1` 开启逐规则计时统计（`graph::profile`、`examples/engine_timing.rs`）。
 - **取消机制**：运行在达到不动点、预算上限或协作式 `rssn::cancellation` 检查点时终止。
 
@@ -91,24 +97,38 @@ LIR 前端可以声明一条指令需要的 binary64 值类别。后端根据生
 
 ### CERG–TPK 融合架构（默认计算图原生接入）
 
+同余修复在每轮并行查询时冻结分区，并在下一轮前用更细的证明分区索引同级节点间的同余依据。结果所需前提和认证等级仍由回放器确定。结合交换律匹配器先过滤操作数单射，并按路径确定的共享变量联接候选，再求解嵌套目标。[不变量与复杂度](docs/CONGRUENCE.zh.md)
+
 自动证明与演绎内核已直接融入 `Session::compute` 的默认饱和化闭环中：
 
 ```mermaid
 flowchart LR
-    Graph["Graph (等价图 + Prop 共图)"] -->|"Facts::derive_facts + O(n) SOS"| Facts["按修订号缓存的 Facts"]
+    Graph["Graph (等价图 + Prop 共图)"] -->|"Facts::derive_facts + SOS + Gram"| Facts["按修订号缓存的 Facts"]
     Facts -->|"schedule::propagate_props"| CoGraph["Prop True/False 共图"]
     Ctx["deduction::Context + DecisionCache"] -->|"exact_condition / decide_predicate"| CoGraph
     CoGraph -->|"try_case_merge"| Cond["Conditional 内核 (exact_ite / guarded)"]
     CoGraph -->|"解锁条件重写"| Rules["条件规则 (abs, sqrt, atan, ln)"]
     Ctx -->|"DifferentiateIntegral / Schwarz / LimitIntegral"| Interchange["默认微积分换序内核"]
-    Interchange -->|"Judgment::from_operator_commutativity"| TPK["证明轨迹 DAG (union_certified_judgment)"]
+    Interchange -->|"Judgment::from_operator_commutativity"| TPK["证明轨迹 DAG (propose_judgment)"]
     Rules -->|"PolySignChecker (SOS/CAD) & ProofDiagnostic"| TPK
 ```
 
-- **多项式 SOS 符号自动推断（`graph/deduction.rs`、`graph/facts.rs`）**：`Graph::derive_facts` 对已知实数叶子的有界多项式节点执行 `O(n)` 对角平方和（`try_diagonal_sos`）检查，并将 `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` 结论按图修订号缓存，自动解锁 `abs`、`sqrt`、`atan`、`ln` 等条件规则。
+- **多项式 SOS 符号自动推断（`graph/deduction.rs`、`graph/facts.rs`）**：`Graph::derive_facts` 对已知实数叶子的有界多项式节点执行 对角与稀疏 Gram 平方和检查，并将 `POSITIVE`/`NONNEGATIVE`/`NEGATIVE`/`NONPOSITIVE` 结论按图修订号缓存，自动解锁 `abs`、`sqrt`、`atan`、`ln` 等条件规则。
 - **共图传播与分支合并（`graph/schedule.rs`、`deduction/branch.rs`、`rules/logic.rs`）**：`propagate_props` 增量将 `deduction::Context` 判定同步到 `Prop` 共图，`Conditional` 内核优先通过 `try_case_merge` 折叠真假已决或两臂等价的 `exact_ite`/`guarded`。
 - **默认微积分换序内核（`rules/calculus/interchange.rs`、`deduction/interchange_ext.rs`）**：`DifferentiateIntegral`（固定区间与广义积分 `ImproperLeibnizCertificate`）、`SchwarzSymmetry`（按字典序规范化混合偏导）与 `LimitIntegralInterchange`（MCT/DCT 控制/单调收敛）作为默认 `Tier::Reduce` 内核运行；其中 `SchwarzSymmetry` 与 `LimitIntegralInterchange` 实现 `CertifiedKernel` 并通过 `Installer::certified_kernel`（`CertifiedKernelBridge`）自动完成 `Judgment` 校验与证明轨迹记录。
 - **统一 Risch–Trager–Bronstein 积分塔（`rules/calculus/risch/`、`trager/`）**：共享 `TowerCache`、小矩阵 `rref_small` 与 `modular_linear` Dixon 提升、`SpecialResidualRegistry` 以及 `Session::diagnose_integral` 诊断入口。
+
+#### 证明依赖与并行提交
+
+将等式证明所需的词法前提、域声明与实数输入记为集合 $S$。同一等式可以有多个不可比较的充分条件。用 $m$ 删除真超集，备选推导的和为 $m(A\cup B)$，合取推导的积为 $m(\{a\cup b:a\in A,b\in B\})$。因为 $a\subseteq b$ 推出 $a\cup c\subseteq b\cup c$，删去被支配的标签不会丢失更优延续。若两个子证明共享前提，分别取最短路径则未必最优。回放同余边时，只能使用在该边之前建立的子等式。缓存键包含端点、历史截点与剩余深度。受保护的坐标在搜索和回放时使用同一个向下封闭的前提过滤器。反链最坏可指数增长。耗尽搜索预算或取消时，该路径不能提供证明。
+
+匹配阶段在只读图上按连续根节点分片。各分片仅提交完整根节点的结果与开销，协调线程按原顺序用剩余预算继续未完成的尾部。核查器对比源项、目标项、算子身份、参数与当前词法前提，再暂存合并理由。调度器提交等式时才发布证明边。证明 DAG 按对象身份去重，分批并行重放独立证书。积分声明单独交给原会话重放。自由命名的组合仅能汇总子证明，不能凭空给出标量命题。
+
+匹配数量上限与计算预算的重试条件不同。退避后数量上限会提高，计算预算保持不变。符号图没有变化时，调度器直接前进到最早的重试轮次，保留逻辑轮次编号。如果所有等待重试的规则都在本轮耗尽计算预算，调度器报告迭代预算耗尽。更早的退避可能发生在图变化之前，因此仍需重试。数值传播按原轮次执行。
+
+谓词判定缓存在每个上下文中按需分配，分为 8 个读写锁保护的分片，每片至多 16 项。路由哈希只缩小检索范围，命中必须比较完整命题。作用域投影、增加声明或保留新引理都会清除缓存。具体蕴含规则按结论反向索引，逐层并行搜索可证明的起点，并按注册顺序消解同层平局。回放需要起点证书和仍然有效的完整规则链。
+
+对稀疏有理多项式，以正偶次项的平方根单项式构造基底 $z$。混合系数 $c_m$ 按对角元乘积分配至满足 $uv=m$ 的对称位置，并保持 $2\sum_{u<v}G_{uv}=c_m$。选取消元图的独立顶点作为对角块 $D$，其余各行并行计算 $C-BD^{-1}B^T$。常数坐标最后消去。只有经精确展开等于原多项式且各权重非负的平方和才能推出符号。候选基底不完备，失败时仍可尝试 CAD。
 
 测度层处理有限个独立区间测度的乘积。`lebesgue_integral` 和 `counting_integral` 保留扩展实数语义，并区分连续坐标与整数坐标。Tonelli 需要联合 Borel 可测和非负性。带符号的 Fubini 由有限乘积上的有界性、已声明的绝对可积性，或可重放的绝对收敛比较证明。收敛检查覆盖有限核心、各轴尾部和受支持的反常积分有限奇异端点，可用精确有理多项式、指数或几何比较取得支配证据和有理尾界。一维积分和级数也可依据 Dirichlet 或 Abel 证书判定部分振荡情形。普通收敛、条件收敛、绝对发散和普通发散分别记录。 [Tao《测度论》§1.7.4](https://terrytao.wordpress.com/wp-content/uploads/2012/12/gsm-126-tao5-measure-book.pdf#page=218)
 

@@ -18,6 +18,8 @@ Dimension variables record undeclared symbols and function results. For unificat
 
 `1` denotes the dimensionless empty product. `NonMetric` denotes predicates, labels and containers without a single scalar dimension. `Any` is the polymorphic dimension used for zero, infinity, empty lists and explicit bypass rules. A term class containing zero may use `Any` even if a different member has a concrete dimension.
 
+A partial scalar operation still checks its input dimensions when the answer is absent. For example, `primitive_root(7)` is dimensionless, while `primitive_root(8)` and `mode(list(1,2,2,1))` return the non-metric variant `None`. Strict mode accepts the absence and rejects its use as a scalar argument in `exp(primitive_root(8))`.
+
 ## 3. Units and conversion
 
 A unit carries a dimension, scale and optional affine offset. Coherent SI values are `value × scale + offset`. Exact rational or π-valued scales preserve computations such as `sin(quantity(30, deg)) = sin(π/6)`. Named derived units such as `N` and `Pa` are presentations of products of the same bases.

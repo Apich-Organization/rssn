@@ -93,6 +93,19 @@ stores one row per accepted time point. All four methods support reverse time.
 Separate native operators and Rust solver APIs expose events, mass matrices, DAE
 methods and dense output.
 
+`num_ode_rk4_adaptive` and the other adaptive geometric methods accept
+`atol = 0.0` for relative-only control with positive `rtol`. If a rejected step
+cannot be refined within `h_min`, the solver reports nonconvergence even when
+the minimum step spans the whole interval. Host callbacks for these methods,
+the adaptive DAE solvers and `num_dde_constant_adaptive` may leave the output
+vector length unspecified. The solver checks each returned length against the
+corresponding initial state or algebraic vector.
+
+For `num_analysis_integrate_adaptive_scaled`, the normalized parameter vector
+may mix integers and floats. For example, `[0, pi, 1e-9]` with a numeric value
+of `pi` gives the same interval and tolerance as `[0.0, pi, 1e-9]`. Each cell
+must be finite and dimensionless. Physical units belong on the reference scales.
+
 The first host or callback-result conversion error propagates unchanged,
 including `OpError::HostDiagnostic`'s code. Once it fails, the operation never
 invokes the host again. ODE adapters also stop adaptive retries through an
@@ -132,13 +145,235 @@ decoration from one generated field policy. Generated codec availability and
 callable export coverage are reported separately: a record layout by itself does
 not establish its solver's dimensional contract.
 
+## Adaptive spectral quadrature in Rust
+
+For finite integrands on closed intervals, `kernels::quadrature::integrate_hp`
+chooses between doubling the Clenshaw–Curtis degree and bisecting each
+selected panel. `integrate_hp_par` evaluates new nodes across multiple panels
+concurrently, then computes their transforms in parallel. A pure callback
+gives the same report in either mode.
+The dynamic `num_integrate` operator keeps its Gauss–Kronrod contract.
+
+```rust
+use rssn::kernels::quadrature::{HpError, HpStop, integrate_hp};
+
+let report = integrate_hp(f64::exp, -1.0, 1.0, 1e-12, 1e-12, 256)?;
+assert_eq!(report.stop, HpStop::Converged);
+assert!((report.integral.value - 2.0 * 1.0_f64.sinh()).abs() < 1e-12);
+# Ok::<(), HpError>(())
+```
+
+On the reference interval, let $P_n = \sum_{j=0}^n c_j T_j$ interpolate
+the Lobatto samples. At even nodes $T_j = T_{n-j}$, so
+
+$$P_n - P_{n/2} = \sum_{j>n/2} c_j (T_j - T_{n-j}).$$
+
+One cosine transform gives the difference in integrals and the RMS of this
+polynomial under $dt/(\pi\sqrt{1-t^2})$. Folding again supplies the RMS for
+the preceding pair of grids. Two probes at $t=\pm1/3$ detect some modes
+that alias on both grids. For example, $T_{32}$ looks constant at every
+degree-16 node. The solver compares the larger of the current RMS and the
+maximum probe residual with the preceding RMS. A fourfold drop suggests
+smooth decay and a fourfold increase suggests aliasing. Either favours
+degree doubling up to 128. Other unresolved panels are bisected.
+
+The initial grid uses 19 calls. Raising degree $n$ to $2n$ costs $n$ calls.
+Each split costs 32 calls, since both endpoints, the midpoint and the two
+probes pass to the children. The left probe becomes the right probe of the
+left child, and conversely. The budget counts calls, including both endpoints
+on a nonempty interval. Reversing the bounds changes the sign of the value.
+
+Use `integrate_hp_breakpoints` or `integrate_hp_breakpoints_par` for known
+jumps. Supply strictly increasing interior breakpoints in either orientation.
+The callback `f(x, side)` gives finite one-sided limits at each breakpoint
+(`HpSide::FromLeft` and `HpSide::FromRight`), inward limits at the domain
+endpoints and `HpSide::Interior` values elsewhere. Each initial panel costs
+19 calls. Its two limits at a shared breakpoint count separately.
+
+The priority queue orders panels by descending indicator, breaking ties by
+stable leaf index. Each batch freezes the shortest prefix whose indicators
+cover the current excess over tolerance, limited by the remaining budget
+and a width of 32. The solver commits results in that order to a pairwise
+reduction tree. `refinement_batches` and `peak_batch_panels` count adaptive
+batches and the most parent panels selected together.
+
+Each panel uses the largest of the absolute integral difference, the RMS and
+probe residual scaled by panel width, and a roundoff floor. Convergence means
+their sum over the partition meets `max(abs_tol, rel_tol * |value|)`. This
+heuristic can miss features between samples. `HpStop` distinguishes a spent
+budget, roundoff and grid collapse. Invalid initial grids, nonfinite data and
+host cancellation return `HpError`.
+[Implementation and tests](../src/kernels/quadrature/hp.rs)
+
+## Dimension-adaptive sparse cubature in Rust
+
+For a smooth function on a box with a few dominant axes or mixed interactions,
+use `kernels::quadrature::cubature_smolyak` or `cubature_smolyak_par`. Both
+accept a callback on a coordinate slice, two finite bound slices, absolute
+and relative tolerances and a global evaluation limit. Each reversed axis
+changes the sign. Any zero-width axis gives zero without sampling.
+
+Let $U_0$ be the midpoint rule, $U_{-1}=0$ and $U_\ell$ the normalized
+Clenshaw–Curtis rule of degree $2^\ell$ for $\ell>0$. For a downward-closed
+set $I$ the solver computes
+
+$$A(I)=\sum_{i\in I}\bigotimes_{j=1}^d (U_{i_j}-U_{i_j-1}).$$
+
+Two additional channels use Lobatto interpolation at fixed off-grid points
+in the same formula. The initial grid includes every index of total level
+at most two. Including the two probe evaluations costs $2d^2+2d+3$ calls.
+A mixed term such as $x^2y^2z^2$ vanishes on that entire initial grid on
+$[-1,1]^3$. Disagreement between the actual and predicted probe values
+forces further exploration even when all current surpluses vanish.
+
+Each node belongs to the first level at which it appears on each axis.
+These level tuples and local ordinals index the cache. Each new tensor
+therefore needs only $\prod_j m_{i_j}$ samples with $m_0=1$, $m_1=2$ and
+$m_\ell=2^{\ell-1}$ for $\ell\ge2$. The priority is the largest absolute
+channel contribution per new sample. The solver promotes comparable
+priorities together, admits a new index only after all immediate predecessors
+have been promoted and reserves the full expansion before sampling. The
+parallel path evaluates the new samples and independent tensor sums in two
+stages. Ordered double-double accumulation keeps the reduction reproducible.
+
+`SmolyakReport` gives the highest level per axis and the number of tensor
+differences. The error indicator is the maximum of the sum of maximal-index
+indicators, the largest probe residual and a roundoff floor, all in integral
+units. The convergence threshold is `max(abs_tol, rel_tol * |value|)` for the signed total.
+A feature missed by the grid and both probes can still escape detection.
+Dense high-order interactions can exhaust the sample budget. Inspect
+`SmolyakStop` before using the result.
+[Implementation and tests](../src/kernels/quadrature/smolyak.rs)
+
+## Reusing a linearization for higher derivatives
+
+`krylov_ext::fgcrot` retains solution directions across related systems, rebuilds their images with the current operator and recomputes the original residual on restart and predicted convergence. The linear operator must stay fixed within each solve. The right preconditioner can vary. For mixed derivatives of implicit equations, `implicit_taylor_vjp` shares one linearization between the primal and adjoint solves. [Coefficient layout and assumptions](LOCAL_EXPANSIONS.md)
+
 ## Oscillatory and symbolic integrals
 
 | Input | Method and result |
 |---|---|
 | Repeated amplitudes on one interval with a fixed phase, frequency and endpoints | `LevinPlan` prepares weights for reuse. Pass an amplitude or samples in node order. Slow phases use Gauss–Legendre quadrature. `levin_adaptive` compares at least two rules, starting at eight points, and requires a finite positive tolerance and a maximum of at least nine points. [1D tests](../tests/levin_plan.rs) |
+| Stationary phase, coupled oscillators or several amplitudes sharing a generator | `levin_stationary` allows phase derivatives to cross zero. `levin_bessel_j01` combines J₀ and J₁. `levin_system_batch` shares a truncated SVD per panel. Split at generator denominator zeros. The independent defect samples can miss narrow features. [Error model](../src/kernels/oscillatory/system.rs) |
 | Smooth complex amplitude and phase on an oriented rectangle | The Rust `levin_2d` callback supplies the angle and both partial derivatives. Fiber solves, boundary quadrature and subdivision support nonseparable phases with stationary points. The returned error is a refinement estimate. [2D tests](../tests/levin_2d.rs) |
 | A polynomial in $z$ with coefficients in $\mathbb{Q}(t,y)$, where $y^2=q(t)$ | Rust `Session::reduce_abelian` returns $F=D(G)+R$ for $D(z)=1$, $D(t)=y$, $D(y)=q'(t)/2$ and a square-free rational polynomial $q$ of degree at least three. `Exact` certifies $G$ as a primitive. `NonElementary` certifies an obstruction to an elementary primitive. `NoRationalPrimitive` leaves elementary extensions open. [Symbolic tests](../tests/abelian_reduction.rs) |
+
+## Parallel ODE solvers in Rust
+
+For a smooth nonstiff initial-value problem, use
+[`ode::extrapolation`](../src/kernels/ode/extrapolation.rs) to parallelize
+the independent grids of one step. If you need states at a prescribed
+sequence of times and the fine solves are expensive, use
+[`ode::parareal`](../src/kernels/ode/parareal.rs) to parallelize time slices.
+Both accept a deterministic, thread-safe Rust callback that writes every
+derivative component. The dynamic `num_ode_*` operators retain their
+existing contracts.
+
+```rust
+use rssn::kernels::ode::{extrapolation, parareal};
+
+let rhs = |_: f64, y: &[f64], dy: &mut [f64]| dy[0] = -y[0];
+let fine = extrapolation::ExtrapolationOptions {
+    max_evaluations: 100_000,
+    ..extrapolation::ExtrapolationOptions::default()
+};
+let end = extrapolation::solve_final(rhs, &[1.0], (0.0, 1.0), &fine)?;
+assert!((end.state[0] - (-1.0_f64).exp()).abs() < 1e-8);
+
+let options = parareal::PararealOptions {
+    fine,
+    acceleration: Some(parareal::SecantOptions { memory: 2, max_gain: 1.0 }),
+    max_evaluations: 500_000,
+    ..parareal::PararealOptions::default()
+};
+let times = [0.0, 0.3, 0.7, 1.0];
+let run = parareal::solve(rhs, &[1.0], &times, &options)?;
+assert_eq!(run.trajectory.t.as_slice(), &times);
+assert!((run.trajectory.last()[0] - (-1.0_f64).exp()).abs() < 1e-8);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+### Step and order control
+
+`extrapolation::solve` saves the accepted trajectory, orders and local
+error ratios. `solve_final` uses the same steps and retains the endpoint
+and aggregate diagnostics in $O(nk)$ space for state dimension $n$ and
+maximum order $2k$. Choose even `min_order` and `max_order` between 4 and
+20. Setting them equal fixes the order.
+
+For a trial of order $2k$, take the first $k$ even grid sizes from
+$(2,4,6,8,10,14,18,26,34,46)$. Extrapolating the smoothed modified-midpoint
+endpoints $M_i$ in $m_i^{-2}$ to zero gives
+
+$$T_k=\sum_{i=1}^{k}w_i M_i,\qquad
+w_i=\prod_{j\ne i}\frac{m_i^2}{m_i^2-m_j^2}.$$
+
+Every prefix satisfies $\sum_i|w_i|\le16$, so perturbations of the grid
+endpoints contribute at most $16\max_i\|\delta M_i\|_\infty$ to the exact
+linear combination. This conditioning bound excludes truncation error.
+The solver uses double-double accumulation. It accepts a step when the
+RMS of the components of $T_k-T_{k-1}$, scaled by
+`atol + rtol * max(abs(start), abs(T_k))`, is at most one. A zero scale
+requires zero discrepancy. For a smooth RHS this difference is locally
+$O(h^{2k-1})$. It can miss unresolved oscillations. Limit `ode.hmax` to resolve the forcing, split at known
+discontinuities and use an implicit solver for stiff problems.
+
+The order controller compares projected progress against the geometric
+mean of work $1+\sum_i m_i$ and critical path $1+\max_i m_i$, measured
+in RHS calls. A retry reuses the initial slope. `ode.max_steps` counts
+attempts. `max_evaluations` covers the optional startup probe and rejected
+trials. Each batch must fit before it starts. `OdeError::StepLimit`
+covers budget exhaustion and unrepresentable substeps. An incomplete
+or nonfinite derivative returns `OdeError::NonFinite`.
+
+### Time slices and convergence
+
+Supply at least two finite, strictly increasing or decreasing boundaries.
+The fine map $F_i$ restarts `solve_final` on slice $i$. The coarse map
+$G_i$ takes `coarse_steps` uniform RK4 steps. Workers evaluate changed
+slices with inner grid parallelism disabled. After coarse initialization,
+the classical sequential correction is
+
+$$U_{i+1}^{p+1}=F_i(U_i^p)+G_i(U_i^{p+1})-G_i(U_i^p).$$
+
+The optional [multisecant model](../src/kernels/ode/parareal/secant.rs)
+adds $B_i(U_i^{p+1}-U_i^p)$. It fits $B_i=YS^+$ to recent input
+differences $S$ and corresponding differences $Y$ of $F_i-G_i$ using
+two-pass orthogonalization. It discards unresolved, dependent or
+excessive-gain directions. `max_gain` limits the fitted Frobenius norm.
+The model retains at most `min(memory, state_dimension)` samples per
+active slice. The last endpoint comes directly from the last fine solve.
+
+With the default `Convergence::Exact`, the result agrees bitwise with a
+serial composition of fine solves on **the same grid**. An uninterrupted
+adaptive solve can take different steps. Each correction locks at least
+one additional exact slice, so $N$ slices need at most $N$ verification
+sweeps if the propagators succeed and budgets permit. Speedup requires
+few sweeps and a stable, inexpensive coarse predictor.
+
+For earlier termination, `Convergence::Transport { gain, atol, rtol }`
+requires a finite nonnegative upper bound $L$ on the infinity-norm
+Lipschitz constants of the **numerical fine maps**. The adaptive solver
+can change steps, so a bound on the continuous flow alone can be
+insufficient. For the evaluated interfaces $U_i$ and serial fine
+composition $V_i$, the triangle inequality gives
+
+$$d_0=0,\qquad \|U_{i+1}-V_{i+1}\|_\infty\le d_{i+1}
+=Ld_i+\|F_i(U_i)-U_{i+1}\|_\infty.$$
+
+Every $d_i$ must fit `atol + rtol * norm_inf(U_i)`, including propagation
+through the last slice. The implementation rounds nonzero contributions
+upward and allowances downward. This conditional estimate excludes
+fine-solver discretization error. The verification criterion is unchanged by
+multisecant acceleration.
+
+Fine budgets restart for each slice solve. `PararealOptions::max_evaluations`
+covers **all** coarse and fine calls across sweeps. `nfev` includes
+`coarse_evaluations`. Each `Sweep` reports fresh fine work, its largest
+single-slice call count, exact prefix and worst interface defect. Exhausting
+the aggregate budget returns `EvaluationLimit`. Exhausting `max_iterations`
+returns `IterationLimit` with the last sweep diagnostics.
+[Time-slice tests](../src/kernels/ode/parareal/tests.rs)
 
 ## Structured and exact domains
 
@@ -242,6 +477,12 @@ rank-deficient input. `num_linear_interpolative_decomposition` accepts a native
 matrix handle and returns the selected column indices and the coefficients in
 original column order.
 
+### Shifted powers, logarithms and traces
+
+The Rust module [`kernels::matfun::stieltjes`](../src/kernels/matfun/stieltjes.rs) uses one Lanczos projection of a matrix-free real symmetric operator for all requested shifts and functions. Use `actions` for $f(A+sI)b$, `quadratic_forms` for $b^T f(A+sI)b$, and `traces` for shared random probes. Taking `Function::Log` in the last call estimates the log determinant. Powers range from −1 to 1. Supply $A\succeq aI$ with $a\ge0$, $s\ge0$ and $a+s>0$. Replay mode trades a second operator pass for linear vector storage and requires a reproducible callback.
+
+For the projected tridiagonal $B=T+sI$ and shifted solve residual norm $r$, put $d=1/(k\operatorname{tr}(B^{-1}))$. In exact arithmetic the projection error is bounded by $r^k d |f[a+s,d]|$, using the divided difference, with $k=1$ for actions or 2 for quadratic forms. Roundoff and loss of orthogonality are outside this bound. Trace estimation also requires an upper spectral bound and reports sampling and projection radii separately. With independent random signs and valid bounds, each tail for each of $q$ targets at checkpoint $j\ge1$ spends $\delta/(2qj(j+1))$ of the probability budget. Inspect `converged` when the probe limit is reached.
+
 ## Special functions and certified arithmetic
 
 Pass one rank-one Float tensor to `num_special_gamma_batch` and read back a tensor
@@ -259,6 +500,46 @@ with rssn.Session() as session:
 
 Inputs and outputs are dimensionless. The value ABI reports a domain error when
 the scalar kernel produces a nonfinite value, as it does at a gamma pole.
+
+### Real arguments and analytic continuation
+
+`num_sinc(x)` uses the normalized convention `sin(πx)/(πx)`. Its values at
+zero and one are 1 and 0, respectively. For floating-point inputs,
+`legendre(n, x)`, `chebyshevt(n, x)` and `chebyshevu(n, x)` use three-term
+recurrences. Bind `x` before numeric evaluation to preserve this behavior
+near the endpoints. Expanding high-degree polynomials into monomials can
+lose significant digits there.
+
+`besseli(n, x)` for integer `n` uses a power series, a scaled expansion or
+backward recurrence according to the order and argument. For example,
+`besseli(50, 0.5)` is approximately `2.596915260602652e-95`. Orders outside
+the signed 32-bit range use the large-order Debye expansion. Use the Rust
+kernel `bessel_in_log_abs` for standard integer orders when the magnitude
+falls outside the floating-point range.
+
+For negative real arguments, `zeta(s)` applies the functional equation
+below or at `-1/2` and combines the gamma and power factors in log space.
+The negative even integers give exact zeros. The pole is at precisely
+`s = 1`. For example, `zeta(-201)` is about `-1.8568690810125945e216`
+in floating-point arithmetic.
+
+For positive real `q`, the real and complex Hurwitz kernels share the
+same real-axis evaluation. Near the origin in `q`, the continuation uses
+a Taylor series about one for moderate negative noninteger orders and a
+Fourier expansion for `s <= -6`. The tail estimate accounts for every
+remaining harmonic, including those after a zero summand. For example,
+`hurwitz_zeta(-12.5, 0.5)` is about `0.04056796288289077`.
+
+For negative noninteger `q`, the kernels reflect the entire negative
+prefix in one step. With noninteger `s`, the real kernel returns NaN.
+The complex kernel uses the sign of the imaginary zero of `q` to choose
+the side of the cut. For `q = -1.25 ± 0i` and `s = -12.5`, the imaginary
+part is approximately `±16.26953585652365`. The real kernel rejects
+nonpositive integer `q` and orders below `-10000`. These are floating-point
+estimates. [Reference cases and host calls](../tests/special_continuation.rs)
+exercise the continuation, branch choices and large shifts.
+
+### Extreme inputs
 
 For extreme special-function inputs, the following variants preserve the
 quantity of interest:
@@ -523,7 +804,15 @@ along a circle. Both analytic callbacks enclose their images over each
 arc-covering disk. Use 4 to 4,096 arcs and a budget of at least two callback
 invocations per arc. `false` means the test did not establish the inequality.
 
+### Polynomial root clusters
+
+[`kernels::complex_roots::count_roots_verified`](../src/kernels/complex_roots/pellet.rs) takes a nonzero polynomial of degree at most 256 in ascending order. It treats binary64 components as exact dyadics, forms $Q_0(w)=p(c+rw)$ by Gaussian integer arithmetic and encloses subsequent Graeffe steps $Q_{j+1}(w)=Q_j(\sqrt{w})Q_j(-\sqrt{w})$ with outward rounding. Strict dominance of coefficient $k$ certifies exactly $k$ roots with multiplicity inside the disk and none on the boundary. `Ok(None)` is inconclusive.
+
+`isolate_root_clusters_verified` proposes disks using Jacobi–Aberth iterations and derivative Newton refinement. Only disjoint certified disks count toward coverage. Check `unresolved` and replay `verify` against the original coefficients. A count above one can include distinct roots. Equality of `center_multiplicity` and the count establishes coincidence at the center.
+
 ## Number theory, modular arithmetic and finite fields
+
+The symbolic sieve operators `primes(n)` and `prime_pi(n)` accept integer bounds through 1,000,000 inclusive. The latter returns 78,498 at the upper bound. Below 2 the list is empty and the count is zero. Larger bounds leave the request unevaluated with a domain diagnostic. A symbolic bound remains pending until its value is known. When the unit group is noncyclic, as in `primitive_root(8)`, the request stays unevaluated with `rssn.diag.incompatible` because no generator exists.
 
 Numerical vector operators under `num_finite_field_` use `Tensor<1, Int>`, accept
 the full `u64` range and support any modulus of at least 2, including composite
@@ -782,7 +1071,9 @@ initial state. Release the plan with `num_native_release`.
 
 ## Statistics and survival
 
-`num_descriptive_quantiles` uses type-7 interpolation. `num_robust_quantiles`
+A uniform density takes its full value at both endpoints, including mixed exact and floating inputs. Discrete masses vanish off the integer lattice. `poisson_dist` and `chi2_dist` alias `poisson` and `chi_squared`. Both endpoint quantiles of a degenerate Bernoulli law equal its single support point. `NormalDist` shares its density, CDF and quantile kernels with `Distribution::Normal`.
+
+`num_descriptive_quantiles`, `num_stats_percentile`, `num_iqr` and `num_robust_iqr` use Hyndman–Fan type 7. A percentile of `p` interpolates at zero-based index `(n - 1) * p / 100` in the sorted sample. For `[1, 2]`, the 25th and 75th percentiles are 1.25 and 1.75, so the IQR is 0.5. `num_robust_quantiles`
 accepts all nine Hyndman–Fan definitions, and `num_robust_weighted_quantiles`
 inverts the weighted empirical CDF. Each batch shares an ordered sample, returns
 results in query order, and preserves the sample units. `num_robust_ecdf_batch`
@@ -981,3 +1272,30 @@ The symbolic battery distinguishes exact-value checks from documented requests
 that remain unresolved in symbolic mode. Use the named test as the source of its
 expected behavior. Numerical answers also depend on precision, conditioning and
 the applicable error thresholds.
+
+### Adaptive quadrature with session callbacks
+
+The three scaled entry points below accept a parameter vector, an integer
+vector `[max_evaluations]`, positive reference scales D and E, a callback
+budget and the integrand. Tolerances apply in normalized coordinates. The
+value and absolute error indicator carry D × E. Numerical exhaustion returns
+a convergence flag of false when an initial estimate exists. Exhausting the
+host callback budget raises `BudgetExceeded`.
+
+- `num_analysis_quadrature_integrate_hp_scaled` takes
+  `[a,b,abs_tol,rel_tol]` and a scalar function of x.
+- `num_analysis_quadrature_integrate_hp_breakpoints_scaled` appends sorted
+  interior breakpoints. Its second callback argument is an integer giving
+  the side of approach (−1 from the left, +1 from the right, 0 inside).
+- `num_analysis_quadrature_cubature_smolyak_scaled` takes
+  `[abs_tol,rel_tol,...lower,...upper]` and passes a vector to the callback.
+  D is the product of the coordinate scales, E the integrand scale.
+
+Rust callers can evaluate independent nodes concurrently using the corresponding
+`_par` functions with a `Sync` integrand. Session callbacks run serially.
+
+### Scalar roots and distribution endpoints
+
+`solve_root_newton` accepts an exact zero or requires the last Newton step and the new residual to lie within the requested tolerance. The automatic `solve_root` search also checks the residual after a bracketed fallback. A sign change alone can straddle a pole. The explicit `solve_root_bisection` routine retains its interval contract and may return the remaining midpoint when its budget runs out.
+
+For a continuous density, `pdf` uses the one-sided limit from the support at a finite endpoint. For example, `pdf(gamma_dist(a,3),0)` gives `oo`, `3` and `0` for `a = 1/2`, `1` and `3/2` respectively. The same rule applies at either end of a beta distribution.
