@@ -80,7 +80,7 @@ Each `Session::compute` call clones the rule-configuration template graph, impor
 
 ## Scoped deduction and integration decisions
 
-The [symbolic reasoning guide](docs/SYMBOLIC_REASONING.md) shows the public entry points. The [recursive integration design](docs/RECURSIVE_INTEGRATION.zh.md) records the mathematical scope of the exact solvers and their certificates.
+The [symbolic reasoning guide](docs/SYMBOLIC_REASONING.md) shows the public entry points. The [recursive integration design](docs/RECURSIVE_INTEGRATION.md) records the mathematical scope of the exact solvers and their certificates.
 
 `deduction::Context` holds exact-real premises, scalar domain declarations and analytic declarations. The legacy `Config::assume` entry contributes declarations with explicit sources to that context. A separate checker reconstructs bounded propositional coverage, checks analytic implications and replays the arithmetic and domain certificates. A `Session` installs the context in its private request graph and includes it in the answer cache key. Scope-sensitive definitions are exposed before the graph assigns fresh identities to shadowing binders. Operators such as differentiation and Taylor expansion declare the coordinates they vary. The request keeps domain declarations and projects pointwise premises onto the independent coordinates.
 
