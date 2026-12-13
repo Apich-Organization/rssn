@@ -14,7 +14,7 @@ from typing import Any, Iterable, cast
 from . import _ffi
 from .answer import Answer
 from .config import Config
-from .errors import RssnError, Status, check, error_for_status
+from .errors import RssnError, Status, check, error_for_status, sentinel_error
 from .term import Term, coerce
 
 __all__ = [
@@ -47,7 +47,7 @@ class Session:
     def __init__(self) -> None:
         pointer = _ffi.library().rssn_session_new()
         if not pointer:
-            raise RssnError(Status.RULE, _ffi.last_error() or "rssn_session_new failed")
+            raise sentinel_error(Status.RULE, "rssn_session_new failed")
         self._ptr = pointer
         self._numeric_config: Config | None = None
         self._lock = threading.Lock()
@@ -86,11 +86,22 @@ class Session:
 
     # -- terms ------------------------------------------------------------
     def sym(self, name: str) -> Term:
-        """The symbol `name`."""
+        """A symbol whose printed name parses back to the same symbol."""
         raw = _ffi.c_string(name)
         if not name.isidentifier():
             raise ValueError(f"symbol name must be an identifier, got {name!r}")
-        return Term(self, _ffi.library().rssn_term_sym(self.ptr, raw))
+        # Python identifiers include combining marks the infix lexer can
+        # reject. Constants and nullary operators can also shadow a name.
+        try:
+            parsed = self.parse(name)
+        except RssnError as exc:
+            if exc.status != Status.PARSE:
+                raise
+            raise ValueError(f"invalid rssn symbol name {name!r}") from exc
+        symbol = Term(self, _ffi.library().rssn_term_sym(self.ptr, raw))
+        if parsed != symbol:
+            raise ValueError(f"reserved rssn name {name!r}, use Session.parse for constants")
+        return symbol
 
     def int(self, value: int) -> Term:
         """An exact integer."""
@@ -116,14 +127,14 @@ class Session:
                 return exact.to_term()
         handle = _ffi.library().rssn_term_rational(self.ptr, numerator, denominator)
         if handle == _ffi.RSSN_NO_TERM:
-            raise RssnError(Status.INVALID_ARGUMENT, _ffi.last_error() or "zero denominator")
+            raise sentinel_error(Status.INVALID_ARGUMENT, "zero denominator")
         return Term(self, handle)
 
     def parse(self, source: str) -> Term:
         """Parse infix text such as `"diff(sin(x)^2, x)"`."""
         handle = _ffi.library().rssn_term_parse(self.ptr, _ffi.c_string(source))
         if handle == _ffi.RSSN_NO_TERM:
-            raise RssnError(Status.PARSE, _ffi.last_error() or f"cannot parse {source!r}")
+            raise sentinel_error(Status.PARSE, f"cannot parse {source!r}")
         return Term(self, handle)
 
     def term(self, value: Any) -> Term:
@@ -159,13 +170,28 @@ class Session:
                     f"{op!r} takes a function argument, and a term cannot hold one: "
                     "use Session.call_value, which registers a host callback",
                 )
+        if op == "lit" and len(args) == 1:
+            value = args[0]
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                constructor = getattr(_ffi.library(), "rssn_term_bytes", None)
+                if constructor is None:
+                    raise RssnError(Status.INVALID_ARGUMENT, "this library lacks binary literals")
+                data = bytes(value)
+                return Term(self, constructor(self.ptr, data, len(data)), Status.INVALID_ARGUMENT)
+            if isinstance(value, (str, bool)):
+                from .value import Value
+
+                with Value.of(self, value) as cell:
+                    return cell.to_term()
+        if op == "sym" and len(args) == 1 and isinstance(args[0], str):
+            return self.sym(args[0])
         handles = [coerce(arg, self) for arg in args]
         buffer = _ffi.as_handle_buffer(handles)
         handle = _ffi.library().rssn_term_apply(
             self.ptr, _ffi.c_string(op), buffer, ctypes.c_size_t(len(handles))
         )
         if handle == _ffi.RSSN_NO_TERM:
-            raise RssnError(Status.UNKNOWN_OPERATOR, _ffi.last_error() or f"operator {op!r} failed")
+            raise sentinel_error(Status.UNKNOWN_OPERATOR, f"operator {op!r} failed")
         return Term(self, handle)
 
     # `call` is the name the kernel ABI uses for the same operation.

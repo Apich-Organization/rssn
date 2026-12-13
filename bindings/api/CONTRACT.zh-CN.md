@@ -1,5 +1,8 @@
 # 语言绑定依赖的 ABI 契约
 
+`refresh_bindings` 会从同一个内核同步更新 Git 忽略的本地快照
+`bindings/api/manifest.json` 和 `bindings/api/rssn_api.json`。检查模式不会修改工作区。
+
 [English](CONTRACT.md) | [简体中文](CONTRACT.zh-CN.md)
 
 `python/`、`julia/`、`cpp/` 与 `r/` 均基于 `src/ffi/` 生成的 `rssn.h` C ABI 与内核清单编写。规范性定义见 `src/ffi/mod.rs`、[docs/KERNEL.zh.md](../../docs/KERNEL.zh.md) 与 [docs/DIMENSIONS.zh.md](../../docs/DIMENSIONS.zh.md)。

@@ -192,6 +192,9 @@ def _bind(lib: ctypes.CDLL) -> None:
     # terms
     proto("rssn_term_parse", u32, ptr, c_char_p)
     proto("rssn_term_sym", u32, ptr, c_char_p)
+    if hasattr(lib, "rssn_term_bytes") and hasattr(lib, "rssn_term_to_bytes"):
+        proto("rssn_term_bytes", u32, ptr, c_char_p, size)
+        proto("rssn_term_to_bytes", status, ptr, u32, POINTER(ptr), POINTER(size))
     proto("rssn_term_int", u32, ptr, c_int64)
     proto("rssn_term_float", u32, ptr, double)
     proto("rssn_term_rational", u32, ptr, c_int64, c_int64)
@@ -285,6 +288,8 @@ def _bind(lib: ctypes.CDLL) -> None:
     proto("rssn_string_free", None, ptr)
     proto("rssn_bytes_free", None, ptr, size)
     proto("rssn_last_error", c_char_p)
+    if hasattr(lib, "rssn_last_error_status"):
+        proto("rssn_last_error_status", status)
 
     # deduction, proving, interchange, and open extensions
     if hasattr(lib, "rssn_context_new"):

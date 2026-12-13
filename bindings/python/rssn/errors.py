@@ -70,6 +70,15 @@ def error_for_status(code: int, message: str | None = None) -> RssnError:
     return RssnError(status, message, raw_status=raw_code)
 
 
+def sentinel_error(legacy_status: Status, message: str) -> RssnError:
+    """Read the status immediately after a native constructor returns a sentinel."""
+    from . import _ffi
+
+    read_status = getattr(_ffi.library(), "rssn_last_error_status", None)
+    code = legacy_status if read_status is None else read_status()
+    return error_for_status(code, _ffi.last_error() or message)
+
+
 def check(code: int) -> None:
     """Raise :class:`RssnError` unless `code` is `OK`."""
     if int(code) != 0:

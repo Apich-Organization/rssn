@@ -29,6 +29,11 @@ rssn_N_A <- function(session = NULL) {
     .rssn_apply("N_A", list(), session)
 }
 
+# `None`: an absent result, represented by the empty None variant in the value ABI.
+rssn_None <- function(session = NULL) {
+    .rssn_apply("None", list(), session)
+}
+
 # `R_gas`: molar gas constant `N_A * k_B` in J/(mol*K).
 rssn_R_gas <- function(session = NULL) {
     .rssn_apply("R_gas", list(), session)
@@ -214,7 +219,7 @@ rssn_angerj <- function(nu, x, session = NULL) {
     .rssn_apply("angerj", list(nu, x), session)
 }
 
-# `angle(u, v)`: angle in radians between vectors `u` and `v`.
+# `angle(u, v)`: angle in radians between non-zero vectors `u` and `v` (undefined if either is zero).
 rssn_angle <- function(u, v, session = NULL) {
     .rssn_apply("angle", list(u, v), session)
 }
@@ -344,6 +349,66 @@ rssn_asinh_branch <- function(z, k, session = NULL) {
     .rssn_apply("asinh_branch", list(z, k), session)
 }
 
+# Whether the identified real binary function is measurable and absolutely Lebesgue integrable on the plane.
+rssn_assumption_absolutely_integrable <- function(a0, session = NULL) {
+    .rssn_apply("assumption_absolutely_integrable", list(a0), session)
+}
+
+# Whether the identified real binary function is jointly C1.
+rssn_assumption_c1 <- function(a0, session = NULL) {
+    .rssn_apply("assumption_c1", list(a0), session)
+}
+
+# Whether the identified real binary function is jointly continuous.
+rssn_assumption_continuous <- function(a0, session = NULL) {
+    .rssn_apply("assumption_continuous", list(a0), session)
+}
+
+# Whether the identified binary function obeys a specified uniform geometric majorant.
+rssn_assumption_geometric <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
+    .rssn_apply("assumption_geometric", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Whether a scalar is a finite exact integer.
+rssn_assumption_integer <- function(a0, session = NULL) {
+    .rssn_apply("assumption_integer", list(a0), session)
+}
+
+# Whether the identified real binary function is jointly Borel measurable.
+rssn_assumption_measurable <- function(a0, session = NULL) {
+    .rssn_apply("assumption_measurable", list(a0), session)
+}
+
+# Whether a positive Borel measure is dominated by an exact nonnegative multiple of Lebesgue measure.
+rssn_assumption_measure_lebesgue_dominated <- function(a0, a1, session = NULL) {
+    .rssn_apply("assumption_measure_lebesgue_dominated", list(a0, a1), session)
+}
+
+# Whether a positive Borel measure has total mass bounded by an exact nonnegative number.
+rssn_assumption_measure_mass_at_most <- function(a0, a1, session = NULL) {
+    .rssn_apply("assumption_measure_mass_at_most", list(a0, a1), session)
+}
+
+# Whether the identified positive Borel measure is sigma-finite.
+rssn_assumption_measure_sigma_finite <- function(a0, session = NULL) {
+    .rssn_apply("assumption_measure_sigma_finite", list(a0), session)
+}
+
+# Whether the identified real binary function is everywhere nonnegative.
+rssn_assumption_nonnegative <- function(a0, session = NULL) {
+    .rssn_apply("assumption_nonnegative", list(a0), session)
+}
+
+# Whether a scalar is a finite real.
+rssn_assumption_real <- function(a0, session = NULL) {
+    .rssn_apply("assumption_real", list(a0), session)
+}
+
+# Whether a scalar is distinct from zero.
+rssn_assumption_scalar_nonzero <- function(a0, session = NULL) {
+    .rssn_apply("assumption_scalar_nonzero", list(a0), session)
+}
+
 # `asymptotic(f, x, n)`: asymptotic expansion of `f(x)` as `x -> oo` up to order `n`.
 rssn_asymptotic <- function(f, x, n, session = NULL) {
     .rssn_apply("asymptotic", list(f, x, n), session)
@@ -379,6 +444,11 @@ rssn_atanh_branch <- function(z, k, session = NULL) {
     .rssn_apply("atanh_branch", list(z, k), session)
 }
 
+# `b_wien`: Wien's displacement constant in m*K.
+rssn_b_wien <- function(session = NULL) {
+    .rssn_apply("b_wien", list(), session)
+}
+
 # `baker_campbell_hausdorff(X, Y, n[, coords])`: Baker-Campbell-Hausdorff series `log(exp(X) exp(Y))` truncated at order `n <= 4`.
 rssn_baker_campbell_hausdorff <- function(..., session = NULL) {
     .rssn_apply("baker_campbell_hausdorff", list(...), session)
@@ -404,9 +474,9 @@ rssn_barnes_g_complex <- function(re, im, session = NULL) {
     .rssn_apply("barnes_g_complex", list(re, im), session)
 }
 
-# Computes numeric barycentric coordinates `list(u, v, w)` of point `p` with respect to triangle `(a, b, c)`.
-rssn_barycentric <- function(a0, a1, a2, a3, session = NULL) {
-    .rssn_apply("barycentric", list(a0, a1, a2, a3), session)
+# `barycentric(p, a, b, c)`: Computes numeric barycentric coordinates `list(u, v, w)` for query point `p` in the triangle with vertices `a`, `b`, `c`.
+rssn_barycentric <- function(p, a, b, c, session = NULL) {
+    .rssn_apply("barycentric", list(p, a, b, c), session)
 }
 
 # `bayes_update(prior, likelihood, data)`: conjugate Bayesian posterior distribution given `prior`, `likelihood` model, and `data`.
@@ -415,13 +485,13 @@ rssn_bayes_update <- function(prior, likelihood, data, session = NULL) {
 }
 
 # Decodes a shortened binary BCH codeword `c` correcting up to `t` bit errors.
-rssn_bch_decode <- function(a0, a1, session = NULL) {
-    .rssn_apply("bch_decode", list(a0, a1), session)
+rssn_bch_decode <- function(codeword, t, session = NULL) {
+    .rssn_apply("bch_decode", list(codeword, t), session)
 }
 
 # Encodes `data` bits with a shortened binary BCH code capable of correcting `t` bit errors.
-rssn_bch_encode <- function(a0, a1, session = NULL) {
-    .rssn_apply("bch_encode", list(a0, a1), session)
+rssn_bch_encode <- function(data, t, session = NULL) {
+    .rssn_apply("bch_encode", list(data, t), session)
 }
 
 # `bdd(formula)`: constructs the canonical reduced ordered binary decision diagram (ROBDD) representation of `formula`.
@@ -564,19 +634,19 @@ rssn_betti_at_radius <- function(a0, a1, a2, session = NULL) {
     .rssn_apply("betti_at_radius", list(a0, a1, a2), session)
 }
 
-# Evaluates a Bezier curve with control points `P` at parameter `t` using de Casteljau's algorithm.
-rssn_bezier <- function(a0, a1, session = NULL) {
-    .rssn_apply("bezier", list(a0, a1), session)
+# `bezier(P, t)`: Evaluates a Bezier curve with control points `P` at parameter `t` using de Casteljau's algorithm.
+rssn_bezier <- function(P, t, session = NULL) {
+    .rssn_apply("bezier", list(P, t), session)
 }
 
-# Evaluates the derivative of a Bezier curve with control points `P` at parameter `t`.
-rssn_bezier_derivative <- function(a0, a1, session = NULL) {
-    .rssn_apply("bezier_derivative", list(a0, a1), session)
+# `bezier_derivative(P, t)`: Evaluates the derivative of a Bezier curve with control points `P` at parameter `t`.
+rssn_bezier_derivative <- function(P, t, session = NULL) {
+    .rssn_apply("bezier_derivative", list(P, t), session)
 }
 
-# Splits a Bezier curve with control points `P` at parameter `t0`, returning `list(left, right)` control polygons.
-rssn_bezier_split <- function(a0, a1, session = NULL) {
-    .rssn_apply("bezier_split", list(a0, a1), session)
+# `bezier_split(P, t0)`: Splits a Bezier curve with control points `P` at parameter `t0`, returning `list(left, right)` control polygons.
+rssn_bezier_split <- function(P, t0, session = NULL) {
+    .rssn_apply("bezier_split", list(P, t0), session)
 }
 
 # `bicgstab_l_solve(a, b, tol)`: solve general linear system `A x = b` by BiCGSTAB(l) to relative tolerance `tol`.
@@ -679,9 +749,9 @@ rssn_boundary <- function(M, session = NULL) {
     .rssn_apply("boundary", list(M), session)
 }
 
-# Estimates the box-counting dimension of `points` using `k` automatic scales or an explicit list of box sizes.
-rssn_box_counting <- function(a0, a1, session = NULL) {
-    .rssn_apply("box_counting", list(a0, a1), session)
+# `box_counting(points, k)`: Estimates the box-counting dimension of `points` using `k` automatic scales or an explicit list of box sizes.
+rssn_box_counting <- function(points, k, session = NULL) {
+    .rssn_apply("box_counting", list(points, k), session)
 }
 
 # `bracelets(n, k)`: number of distinct `k`-ary bracelets of length `n` under rotation and reflection.
@@ -779,9 +849,9 @@ rssn_catalan <- function(n, session = NULL) {
     .rssn_apply("catalan", list(n), session)
 }
 
-# Evaluates a Catmull-Rom spline segment between `p1` and `p2` using `(p0, p1, p2, p3, t)`.
-rssn_catmull_rom <- function(a0, a1, a2, a3, a4, session = NULL) {
-    .rssn_apply("catmull_rom", list(a0, a1, a2, a3, a4), session)
+# `catmull_rom(p0, p1, p2, p3, t)`: Evaluates a Catmull-Rom spline segment between `p1` and `p2` using `(p0, p1, p2, p3, t)`.
+rssn_catmull_rom <- function(p0, p1, p2, p3, t, session = NULL) {
+    .rssn_apply("catmull_rom", list(p0, p1, p2, p3, t), session)
 }
 
 # `cauchy(x0, gamma)`: Cauchy-Lorentz distribution with location `x0` and scale `gamma`.
@@ -964,6 +1034,11 @@ rssn_cball_to_cinterval <- function(b, session = NULL) {
     .rssn_apply("cball_to_cinterval", list(b), session)
 }
 
+# `cbrt(x)`: real cube root of a real number `x`.
+rssn_cbrt <- function(x, session = NULL) {
+    .rssn_apply("cbrt", list(x), session)
+}
+
 # `cdf(d, x)`: cumulative distribution function `P(X <= x)` of distribution `d` at point `x`.
 rssn_cdf <- function(d, x, session = NULL) {
     .rssn_apply("cdf", list(d, x), session)
@@ -997,6 +1072,11 @@ rssn_central_moment_of <- function(d, k, session = NULL) {
 # `centripetal_acceleration(v, r)`: centripetal acceleration magnitude `v^2 / r` for speed `v` and radius `r`.
 rssn_centripetal_acceleration <- function(v, r, session = NULL) {
     .rssn_apply("centripetal_acceleration", list(v, r), session)
+}
+
+# `cfactor(expr)`: factors a polynomial over the complex numbers / Gaussian rationals.
+rssn_cfactor <- function(expr, session = NULL) {
+    .rssn_apply("cfactor", list(expr), session)
 }
 
 # `cfrac(x)`: continued fraction expansion `[a0, a1, ...]` of rational or quadratic-irrational `x`.
@@ -1295,8 +1375,8 @@ rssn_code_min_distance <- function(a0, session = NULL) {
 }
 
 # Computes the code rate `k / n` as a rational number for message length `k` and block length `n`.
-rssn_code_rate <- function(a0, a1, session = NULL) {
-    .rssn_apply("code_rate", list(a0, a1), session)
+rssn_code_rate <- function(k, n, session = NULL) {
+    .rssn_apply("code_rate", list(k, n), session)
 }
 
 # `coeff(poly, var, n)`: returns the coefficient of `var^n` in polynomial `poly`.
@@ -1444,7 +1524,7 @@ rssn_convert <- function(qty, target_unit, session = NULL) {
     .rssn_apply("convert", list(qty, target_unit), session)
 }
 
-# `convolution(f, g, t)`: continuous convolution `(f * g)(t)`.
+# `convolution(f, g, t)`: bilateral continuous convolution `int_-oo^oo f(u) * g(t - u) du` (causal `0..t` when both factors carry `heaviside(t)`; use `convolve`…
 rssn_convolution <- function(f, g, t, session = NULL) {
     .rssn_apply("convolution", list(f, g, t), session)
 }
@@ -1559,7 +1639,7 @@ rssn_count_models <- function(formula, session = NULL) {
     .rssn_apply("count_models", list(formula), session)
 }
 
-# `count_real_roots(poly, var, [a, b])`: counts distinct real roots of `poly` in `var` (globally or in `(a, b]`) using Sturm's theorem.
+# `count_real_roots(poly, var, [a, b])`: counts distinct real roots of `poly` in `var` (globally or in `[a, b]`) using Sturm's theorem.
 rssn_count_real_roots <- function(..., session = NULL) {
     .rssn_apply("count_real_roots", list(...), session)
 }
@@ -1567,6 +1647,11 @@ rssn_count_real_roots <- function(..., session = NULL) {
 # `count_zeros_poles(f, z, C)` returns the number of zeros minus poles of `f(z)`, with multiplicity, inside the oriented contour `C`.
 rssn_count_zeros_poles <- function(f, z, C, session = NULL) {
     .rssn_apply("count_zeros_poles", list(f, z, C), session)
+}
+
+# Extended-real integral with counting measure on the integers in an interval.
+rssn_counting_integral <- function(a0, a1, a2, a3, session = NULL) {
+    .rssn_apply("counting_integral", list(a0, a1, a2, a3), session)
 }
 
 # `covariance(xs, ys)`: population covariance `(1/n) sum (x_i - mean_x)(y_i - mean_y)` of lists `xs` and `ys`.
@@ -1659,7 +1744,7 @@ rssn_cross_ratio <- function(z1, z2, z3, z4, session = NULL) {
     .rssn_apply("cross_ratio", list(z1, z2, z3, z4), session)
 }
 
-# `crt(remainders, moduli)` returns the least nonnegative solution for nonempty equal-length lists and positive pairwise coprime moduli.
+# `crt(remainders, moduli)` returns the least nonnegative scalar solution for nonempty equal-length lists and positive pairwise coprime moduli (use `crt_general`…
 rssn_crt <- function(remainders, moduli, session = NULL) {
     .rssn_apply("crt", list(remainders, moduli), session)
 }
@@ -1774,14 +1859,14 @@ rssn_defint <- function(f, x, a, b, session = NULL) {
     .rssn_apply("defint", list(f, x, a, b), session)
 }
 
-# `degree(poly, var)`: returns the polynomial degree of `poly` in `var`.
+# `degree(poly, var)`: returns the polynomial degree of `poly` in `var`, or remains unevaluated for the zero polynomial.
 rssn_degree <- function(poly, var, session = NULL) {
     .rssn_apply("degree", list(poly, var), session)
 }
 
 # Reverses block interleaving of depth `depth` on byte list `data`.
-rssn_deinterleave <- function(a0, a1, session = NULL) {
-    .rssn_apply("deinterleave", list(a0, a1), session)
+rssn_deinterleave <- function(data, depth, session = NULL) {
+    .rssn_apply("deinterleave", list(data, depth), session)
 }
 
 # `delaunay_2d(points)`: the counter-clockwise Delaunay triangulation of a list of `list(x, y)` points, as `list(i, j, k)` index triples.
@@ -1869,7 +1954,7 @@ rssn_dims <- function(A, session = NULL) {
     .rssn_apply("dims", list(A), session)
 }
 
-# `diophantine(eq, vars)`: integer solutions to Diophantine equation `eq` in variables `vars`.
+# `diophantine(eq, vars)`: solve an equation or zero residual over a nonempty list of distinct symbols.
 rssn_diophantine <- function(eq, vars, session = NULL) {
     .rssn_apply("diophantine", list(eq, vars), session)
 }
@@ -1934,7 +2019,7 @@ rssn_divide <- function(a, b, session = NULL) {
     .rssn_apply("divide", list(a, b), session)
 }
 
-# `divisor_count(n)`: number of positive divisors `tau(n)` of positive integer `n`.
+# `divisor_count(n)`: number of positive divisors `tau(n)` of integer `n` (`divisor_count(0) = 0`).
 rssn_divisor_count <- function(n, session = NULL) {
     .rssn_apply("divisor_count", list(n), session)
 }
@@ -2159,6 +2244,11 @@ rssn_electric_field_from_potentials <- function(V, A, vars, t, session = NULL) {
     .rssn_apply("electric_field_from_potentials", list(V, A, vars, t), session)
 }
 
+# `elliptic_e(phi, m)`: incomplete elliptic integral of the second kind, the integral of sqrt(1 - m sin(theta)^2) from 0 to phi.
+rssn_elliptic_e <- function(phi, m, session = NULL) {
+    .rssn_apply("elliptic_e", list(phi, m), session)
+}
+
 # `elliptic_e_complex(re, im)`: `list(re, im)` of `E(m)`.
 rssn_elliptic_e_complex <- function(re, im, session = NULL) {
     .rssn_apply("elliptic_e_complex", list(re, im), session)
@@ -2167,6 +2257,11 @@ rssn_elliptic_e_complex <- function(re, im, session = NULL) {
 # `elliptic_e_inc_complex(pr, pi, mr, mi)`: `list(re, im)` of `E(phi | m)`.
 rssn_elliptic_e_inc_complex <- function(pr, pi, mr, mi, session = NULL) {
     .rssn_apply("elliptic_e_inc_complex", list(pr, pi, mr, mi), session)
+}
+
+# `elliptic_f(phi, m)`: incomplete elliptic integral of the first kind, the integral of 1/sqrt(1 - m sin(theta)^2) from 0 to phi.
+rssn_elliptic_f <- function(phi, m, session = NULL) {
+    .rssn_apply("elliptic_f", list(phi, m), session)
 }
 
 # `elliptic_f_complex(pr, pi, mr, mi)`: `list(re, im)` of `F(phi | m)`.
@@ -2314,6 +2409,16 @@ rssn_eulerian <- function(n, k, session = NULL) {
     .rssn_apply("eulerian", list(n, k), session)
 }
 
+# `evaluate_at(expr,x,p)` evaluates a formal calculus result at x=p after its varied-coordinate operations.
+rssn_evaluate_at <- function(expr, x, p, session = NULL) {
+    .rssn_apply("evaluate_at", list(expr, x, p), session)
+}
+
+# Select a branch only when its exact-real proposition can be decided.
+rssn_exact_ite <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("exact_ite", list(a0, a1, a2), session)
+}
+
 # `exists(var_or_list, formula)`: existentially quantifies Boolean variable(s) out of `formula`.
 rssn_exists <- function(var_or_list, formula, session = NULL) {
     .rssn_apply("exists", list(var_or_list, formula), session)
@@ -2399,7 +2504,7 @@ rssn_factorial <- function(n, session = NULL) {
     .rssn_apply("factorial", list(n), session)
 }
 
-# `factorint(n)`: prime factorization of `n` as `list(list(p, e), ...)`.
+# `factorint(n)`: prime factorization of nonzero integer `n` as `list(list(p, e), ...)` (with `list(-1, 1)` for negative `n`).
 rssn_factorint <- function(n, session = NULL) {
     .rssn_apply("factorint", list(n), session)
 }
@@ -2499,9 +2604,14 @@ rssn_find_constrained_extrema <- function(f, constraints, vars, session = NULL) 
     .rssn_apply("find_constrained_extrema", list(f, constraints, vars), session)
 }
 
-# `find_extrema(f, vars)`: finds unconstrained critical points of `f` with respect to `vars` and classifies them via the Hessian.
+# `find_extrema(f, vars)`: returns concrete stationary representatives as `list(point, kind, value)` rows.
 rssn_find_extrema <- function(f, vars, session = NULL) {
     .rssn_apply("find_extrema", list(f, vars), session)
+}
+
+# An exact bounded observation interval and 1 to 64 labeled measure fibers.
+rssn_finite_joint_measure <- function(..., session = NULL) {
+    .rssn_apply("finite_joint_measure", list(...), session)
 }
 
 # `first_integral(L, y, x)`: computes the Beltrami / energy first integral `L - y' * dL/dy'` for a first-order Lagrangian `L(x, y, y')`.
@@ -2784,6 +2894,11 @@ rssn_gamma_dist <- function(shape, rate, session = NULL) {
     .rssn_apply("gamma_dist", list(shape, rate), session)
 }
 
+# `gamma_inc(s, z)`: upper incomplete gamma function `Gamma(s, z)`.
+rssn_gamma_inc <- function(s, z, session = NULL) {
+    .rssn_apply("gamma_inc", list(s, z), session)
+}
+
 # `gamma_lr(a, x)`: regularized lower incomplete gamma function `P(a, x) = gamma(a, x) / Gamma(a)`.
 rssn_gamma_lr <- function(a, x, session = NULL) {
     .rssn_apply("gamma_lr", list(a, x), session)
@@ -2814,9 +2929,9 @@ rssn_generalized_stokes <- function(omega, vars, M, session = NULL) {
     .rssn_apply("generalized_stokes", list(omega, vars, M), session)
 }
 
-# `geodesic_acceleration(metric, coords)`: geodesic equation acceleration vector `-Gamma^mu_{alpha beta} u^alpha u^beta` for `metric` and `coords`.
-rssn_geodesic_acceleration <- function(metric, coords, session = NULL) {
-    .rssn_apply("geodesic_acceleration", list(metric, coords), session)
+# `geodesic_acceleration(christoffel, velocity)`: geodesic equation acceleration vector `-Gamma^mu_{alpha beta} u^alpha u^beta` for Christoffel symbols `christof…
+rssn_geodesic_acceleration <- function(christoffel, velocity, session = NULL) {
+    .rssn_apply("geodesic_acceleration", list(christoffel, velocity), session)
 }
 
 # `geometric(p)`: geometric distribution with success probability `p`.
@@ -3199,9 +3314,14 @@ rssn_graph_bridges <- function(a0, session = NULL) {
     .rssn_apply("graph_bridges", list(a0), session)
 }
 
-# Computes the canonical labeling `list(order, adjacency)` of graph `g` (up to search budget).
-rssn_graph_canonical_form <- function(a0, session = NULL) {
-    .rssn_apply("graph_canonical_form", list(a0), session)
+# `graph_canonical_form(g)`: isomorphism-invariant list of canonical indices 0 through n-1 and the canonical adjacency matrix.
+rssn_graph_canonical_form <- function(g, session = NULL) {
+    .rssn_apply("graph_canonical_form", list(g), session)
+}
+
+# `graph_canonical_labeling(g)`: list(order, adjacency) where order maps canonical indices back to input vertices.
+rssn_graph_canonical_labeling <- function(g, session = NULL) {
+    .rssn_apply("graph_canonical_labeling", list(g), session)
 }
 
 # Computes the Cartesian product `g □ h` with vertex pairs `(u, v)` numbered `u * |V(h)| + v`.
@@ -3324,12 +3444,12 @@ rssn_graph_is_directed <- function(a0, session = NULL) {
     .rssn_apply("graph_is_directed", list(a0), session)
 }
 
-# Tests whether graphs `g` and `h` are isomorphic (ignoring edge weights) by canonical labeling with exhaustive fallback.
+# Tests whether graphs `g` and `h` are isomorphic (ignoring weights and hyperedges) by joint colour refinement and exact matching of up to 1024 vertices.
 rssn_graph_isomorphic <- function(a0, a1, session = NULL) {
     .rssn_apply("graph_isomorphic", list(a0, a1), session)
 }
 
-# Tests a necessary condition for isomorphism between graphs `g` and `h` using 1-dimensional Weisfeiler-Lehman refinement.
+# Tests a necessary condition for isomorphism between graphs `g` and `h` using sparse 1-dimensional Weisfeiler-Lehman refinement.
 rssn_graph_isomorphic_heuristic <- function(a0, a1, session = NULL) {
     .rssn_apply("graph_isomorphic_heuristic", list(a0, a1), session)
 }
@@ -3694,6 +3814,11 @@ rssn_gt <- function(a, b, session = NULL) {
     .rssn_apply("gt", list(a, b), session)
 }
 
+# Use a verified replacement when its condition holds, otherwise evaluate the original expression.
+rssn_guarded <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("guarded", list(a0, a1, a2), session)
+}
+
 # `gumbel(mu, beta)`: Gumbel (type-I extreme value) distribution with location `mu` and scale `beta`.
 rssn_gumbel <- function(mu, beta, session = NULL) {
     .rssn_apply("gumbel", list(mu, beta), session)
@@ -4009,7 +4134,7 @@ rssn_hyper2f1 <- function(a, b, c, z, session = NULL) {
     .rssn_apply("hyper2f1", list(a, b, c, z), session)
 }
 
-# `hyperpfq(a_list, b_list, z)`: generalized hypergeometric function `_pF_q(a_1..a_p; b_1..b_q; z)`.
+# `hyperpfq(a_list, b_list, z)` or `hyperpfq(p, a_1, ..., a_p, b_1, ..., b_q, z)` evaluates the generalized hypergeometric function.
 rssn_hyperpfq <- function(..., session = NULL) {
     .rssn_apply("hyperpfq", list(...), session)
 }
@@ -4029,7 +4154,7 @@ rssn_ideal_member <- function(poly, generators, vars, session = NULL) {
     .rssn_apply("ideal_member", list(poly, generators, vars), session)
 }
 
-# `identity(n)`: `n x n` identity matrix `I_n`.
+# `identity(n)`: `n x n` identity matrix `I_n` (requires `n * n <= 65536`, i.e.
 rssn_identity <- function(n, session = NULL) {
     .rssn_apply("identity", list(n), session)
 }
@@ -4145,8 +4270,8 @@ rssn_integrate_form <- function(omega, vars, M, session = NULL) {
 }
 
 # Applies block interleaving of depth `depth` to byte list `data`.
-rssn_interleave <- function(a0, a1, session = NULL) {
-    .rssn_apply("interleave", list(a0, a1), session)
+rssn_interleave <- function(data, depth, session = NULL) {
+    .rssn_apply("interleave", list(data, depth), session)
 }
 
 # `internal_energy_from_partition(Z, T)`: internal energy `k_B T^2 d(ln Z)/dT` from partition function `Z`.
@@ -4279,12 +4404,12 @@ rssn_is_meromorphic <- function(f, z, session = NULL) {
     .rssn_apply("is_meromorphic", list(f, z), session)
 }
 
-# `is_orthogonal(A)`: returns `1` if `A^T A = I` and `0` otherwise.
+# `is_orthogonal(A)`: returns `true` if `A` is square and `A^T A = I`, and `false` otherwise.
 rssn_is_orthogonal <- function(A, session = NULL) {
     .rssn_apply("is_orthogonal", list(A), session)
 }
 
-# `is_positive_definite(A)`: returns `1` if `A` is symmetric positive definite and `0` otherwise.
+# `is_positive_definite(A)`: returns `true` if numeric matrix `A` is symmetric positive definite and `false` otherwise.
 rssn_is_positive_definite <- function(A, session = NULL) {
     .rssn_apply("is_positive_definite", list(A), session)
 }
@@ -4299,7 +4424,7 @@ rssn_is_squarefree <- function(n, session = NULL) {
     .rssn_apply("is_squarefree", list(n), session)
 }
 
-# `is_symmetric(A)`: returns `1` if `A = A^T` and `0` otherwise.
+# `is_symmetric(A)`: returns `true` if `A = A^T` and `false` otherwise.
 rssn_is_symmetric <- function(A, session = NULL) {
     .rssn_apply("is_symmetric", list(A), session)
 }
@@ -4317,6 +4442,11 @@ rssn_isprime <- function(n, session = NULL) {
 # `isqrt(n)`: integer square root `floor(sqrt(n))` for `n >= 0`.
 rssn_isqrt <- function(n, session = NULL) {
     .rssn_apply("isqrt", list(n), session)
+}
+
+# Select a branch using the ordinary numerical truth value of the condition.
+rssn_ite <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("ite", list(a0, a1, a2), session)
 }
 
 # `jacobi(x, n)`: Jacobi symbol `(x / n)` for odd positive integer `n`.
@@ -4357,6 +4487,26 @@ rssn_jacobian <- function(F, vars, session = NULL) {
 # `joint_entropy(mat)`: joint Shannon entropy (in nats) of joint probability matrix `mat`.
 rssn_joint_entropy <- function(mat, session = NULL) {
     .rssn_apply("joint_entropy", list(mat), session)
+}
+
+# Integrate the conditional observation integral against the label marginal.
+rssn_joint_label_integral <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("joint_label_integral", list(a0, a1, a2), session)
+}
+
+# Inner label integral under the enclosing observation's posterior measure.
+rssn_joint_label_posterior <- function(a0, a1, session = NULL) {
+    .rssn_apply("joint_label_posterior", list(a0, a1), session)
+}
+
+# Inner observation integral under the enclosing label's conditional measure.
+rssn_joint_observation_given_label <- function(a0, a1, session = NULL) {
+    .rssn_apply("joint_observation_given_label", list(a0, a1), session)
+}
+
+# Integrate the posterior label integral against the observation marginal.
+rssn_joint_observation_integral <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("joint_observation_integral", list(a0, a1, a2), session)
 }
 
 # `jordan(A)`: Jordan canonical form `list(P, J)` with `A = P J P^{-1}`.
@@ -4499,7 +4649,7 @@ rssn_kronecker_symbol <- function(a, n, session = NULL) {
     .rssn_apply("kronecker_symbol", list(a, n), session)
 }
 
-# `kurtosis(xs)`: Pearson kurtosis `m4 / m2^2` of list `xs`.
+# `kurtosis(xs)`: unbiased sample excess kurtosis `G2 = (n-1)/((n-2)(n-3)) * ((n+1)*(m4/m2^2 - 3) + 6)` of list `xs` (`NaN` for `n < 4`, `0` for constant data).
 rssn_kurtosis <- function(xs, session = NULL) {
     .rssn_apply("kurtosis", list(xs), session)
 }
@@ -4649,6 +4799,11 @@ rssn_leading_term <- function(..., session = NULL) {
     .rssn_apply("leading_term", list(...), session)
 }
 
+# Extended-real Lebesgue integral over a possibly unbounded closed interval.
+rssn_lebesgue_integral <- function(a0, a1, a2, a3, session = NULL) {
+    .rssn_apply("lebesgue_integral", list(a0, a1, a2, a3), session)
+}
+
 # `left_nullspace(A)`: basis of the left nullspace `{y : y^T A = 0}` of matrix `A`.
 rssn_left_nullspace <- function(A, session = NULL) {
     .rssn_apply("left_nullspace", list(A), session)
@@ -4674,7 +4829,7 @@ rssn_legendre_rodrigues <- function(n, x, session = NULL) {
     .rssn_apply("legendre_rodrigues", list(n, x), session)
 }
 
-# `legendre_symbol(a, p)`: Legendre symbol `(a / p)` for odd prime `p`.
+# `legendre_symbol(a, p)`: Legendre symbol `(a / p)`, returning `0` if `p < 3`, `p` is composite, or `p` divides `a`.
 rssn_legendre_symbol <- function(a, p, session = NULL) {
     .rssn_apply("legendre_symbol", list(a, p), session)
 }
@@ -4945,8 +5100,8 @@ rssn_list <- function(..., session = NULL) {
 }
 
 # A literal leaf: a number, a truth value, a string or a blob.
-rssn_lit <- function(session = NULL) {
-    .rssn_apply("lit", list(), session)
+rssn_lit <- function(a0, session = NULL) {
+    .rssn_apply("lit", list(a0), session)
 }
 
 # `ln(x)`: natural logarithm (base `e`) of `x`.
@@ -5000,8 +5155,8 @@ rssn_logistic <- function(mu, s, session = NULL) {
 }
 
 # Samples the logistic map bifurcation diagram over `[r_min, r_max]` in `steps` increments, discarding `transient` steps and returning `keep` `list(r, x)` points…
-rssn_logistic_bifurcation <- function(a0, a1, a2, a3, a4, session = NULL) {
-    .rssn_apply("logistic_bifurcation", list(a0, a1, a2, a3, a4), session)
+rssn_logistic_bifurcation <- function(r_range, num_r_values, transient, num_points, x0, session = NULL) {
+    .rssn_apply("logistic_bifurcation", list(r_range, num_r_values, transient, num_points, x0), session)
 }
 
 # Computes the orbit of length `n + 1` of the logistic map `r*x*(1 - x)` starting from `x0`.
@@ -5119,7 +5274,7 @@ rssn_m_p <- function(session = NULL) {
     .rssn_apply("m_p", list(), session)
 }
 
-# `mad(x)`: median absolute deviation of sample `x`.
+# `mad(x)`: raw median absolute deviation of sample `x`.
 rssn_mad <- function(x, session = NULL) {
     .rssn_apply("mad", list(x), session)
 }
@@ -5239,6 +5394,51 @@ rssn_mean_interval <- function(mean, std, n, z, session = NULL) {
     .rssn_apply("mean_interval", list(mean, std, n, z), session)
 }
 
+# An exact real point and a nonnegative rational mass.
+rssn_measure_atom <- function(a0, a1, session = NULL) {
+    .rssn_apply("measure_atom", list(a0, a1), session)
+}
+
+# Finite positive atomic measure from `measure_atom` entries.
+rssn_measure_atomic <- function(..., session = NULL) {
+    .rssn_apply("measure_atomic", list(...), session)
+}
+
+# Counting measure supported on the integers.
+rssn_measure_counting <- function(session = NULL) {
+    .rssn_apply("measure_counting", list(), session)
+}
+
+# A label and an observation binder for its scalar measure descriptor.
+rssn_measure_fiber <- function(a0, a1, a2, session = NULL) {
+    .rssn_apply("measure_fiber", list(a0, a1, a2), session)
+}
+
+# `measure_integral(body, x, measure, lower, upper)` binds `x` in the integrand and in measure restrictions and densities.
+rssn_measure_integral <- function(body, x, measure, lower, upper, session = NULL) {
+    .rssn_apply("measure_integral", list(body, x, measure, lower, upper), session)
+}
+
+# Lebesgue measure on one real coordinate.
+rssn_measure_lebesgue <- function(session = NULL) {
+    .rssn_apply("measure_lebesgue", list(), session)
+}
+
+# A lexical measure with explicitly checked contracts.
+rssn_measure_named <- function(a0, session = NULL) {
+    .rssn_apply("measure_named", list(a0), session)
+}
+
+# Restrict a measure to its indicator region, with zero contribution outside it.
+rssn_measure_restrict <- function(a0, a1, session = NULL) {
+    .rssn_apply("measure_restrict", list(a0, a1), session)
+}
+
+# Weight a measure by a finite nonnegative Borel density in the scope of its integral.
+rssn_measure_weighted <- function(a0, a1, session = NULL) {
+    .rssn_apply("measure_weighted", list(a0, a1), session)
+}
+
 # `median(xs)`: median (50th percentile) of list `xs`.
 rssn_median <- function(xs, session = NULL) {
     .rssn_apply("median", list(xs), session)
@@ -5344,7 +5544,7 @@ rssn_mittag_leffler_expansion <- function(f, z, session = NULL) {
     .rssn_apply("mittag_leffler_expansion", list(f, z), session)
 }
 
-# `mobius(n)`: Möbius function `mu(n)` (`0` if not squarefree, `(-1)^omega(n)` otherwise).
+# `mobius(n)`: Möbius function `mu(n)` (`0` for `n <= 0` or non-squarefree, `(-1)^omega(n)` otherwise).
 rssn_mobius <- function(n, session = NULL) {
     .rssn_apply("mobius", list(n), session)
 }
@@ -5369,7 +5569,7 @@ rssn_mod <- function(x, m, session = NULL) {
     .rssn_apply("mod", list(x, m), session)
 }
 
-# `mode(xs)`: most frequent value (mode) of list `xs`.
+# `mode(xs)`: most frequent value of list `xs`.
 rssn_mode <- function(xs, session = NULL) {
     .rssn_apply("mode", list(xs), session)
 }
@@ -5399,7 +5599,7 @@ rssn_molecule_spectroscopy <- function(..., session = NULL) {
     .rssn_apply("molecule_spectroscopy", list(...), session)
 }
 
-# Finds the 3x3 symmetry operation matrices of molecule `atoms` (optional trailing tolerance, default `1e-3`).
+# Finds the 3x3 symmetry operation matrices of molecule `atoms`.
 rssn_molecule_symmetry_operations <- function(..., session = NULL) {
     .rssn_apply("molecule_symmetry_operations", list(...), session)
 }
@@ -5719,6 +5919,11 @@ rssn_nnf <- function(formula, session = NULL) {
     .rssn_apply("nnf", list(formula), session)
 }
 
+# `nnz(sp)`: counts nonzero entries of a sparse matrix after merging duplicate positions, as in `sp_nnz(sp)`.
+rssn_nnz <- function(sp, session = NULL) {
+    .rssn_apply("nnz", list(sp), session)
+}
+
 # `noether_current(L, u, generator)`: conserved Noether current `list(J^x, J^t)` for Lagrangian `L` and symmetry `generator`.
 rssn_noether_current <- function(L, u, generator, session = NULL) {
     .rssn_apply("noether_current", list(L, u, generator), session)
@@ -5729,7 +5934,7 @@ rssn_nonlinear_regression <- function(xs, ys, model, x, params, session = NULL) 
     .rssn_apply("nonlinear_regression", list(xs, ys, model, x, params), session)
 }
 
-# `norm(v)`: Euclidean (L2) norm `||v||_2` of vector `v`.
+# `norm(v)`: Euclidean (L2) norm `||v||_2` of vector `v`, or Frobenius norm `||A||_F` of matrix `A`.
 rssn_norm <- function(v, session = NULL) {
     .rssn_apply("norm", list(v), session)
 }
@@ -6284,6 +6489,31 @@ rssn_num_analysis_filon2d_complex_compiled <- function(a0, a1, a2, a3, a4, a5, a
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon2d_complex_compiled", list(a0, a1, a2, a3, a4, a5, a6), session)
 }
 
+# Evaluates the retained transform at an angular frequency in the prepared band.
+rssn_num_analysis_filon_plan_evaluate <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon_plan_evaluate", list(a0, a1), session)
+}
+
+# Evaluates a vector of angular frequencies with shared spectral data.
+rssn_num_analysis_filon_plan_evaluate_many <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon_plan_evaluate_many", list(a0, a1), session)
+}
+
+# Prepares a retained Fourier transform on oriented bounds.
+rssn_num_analysis_filon_plan_new <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon_plan_new", list(a0, a1, a2, a3, a4), session)
+}
+
+# Prepares one compiled amplitude or real and imaginary program pair per segment in increasing coordinate order, even for reversed bounds.
+rssn_num_analysis_filon_plan_piecewise <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon_plan_piecewise", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Returns panel and evaluation counts from preparation plus the band-wide estimated_error and roundoff in integral units.
+rssn_num_analysis_filon_plan_report <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_filon_plan_report", list(a0), session)
+}
+
 # Fixed Gauss–Legendre quadrature of a scalar compiled integrand.
 rssn_num_analysis_gauss_legendre_parallel <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_gauss_legendre_parallel", list(a0, a1, a2, a3, a4), session)
@@ -6339,6 +6569,56 @@ rssn_num_analysis_holonomic_atom_series <- function(a0, a1, session = NULL, chec
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_atom_series", list(a0, a1), session)
 }
 
+# Decides equality of a branch germ and an exact holonomic expression.
+rssn_num_analysis_holonomic_branch_equals <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_branch_equals", list(a0, a1), session)
+}
+
+# Returns the branch annihilator as a reusable differential operator.
+rssn_num_analysis_holonomic_branch_operator <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_branch_operator", list(a0), session)
+}
+
+# Returns exact Taylor coefficients of the selected branch.
+rssn_num_analysis_holonomic_branch_series <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_branch_series", list(a0, a1), session)
+}
+
+# Selects the simple exact branch with the supplied rational value at zero.
+rssn_num_analysis_holonomic_curve_branch <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_branch", list(a0, a1), session)
+}
+
+# Counts distinct generic roots of the reduced curve.
+rssn_num_analysis_holonomic_curve_degree <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_degree", list(a0), session)
+}
+
+# Builds a reduced exact curve.
+rssn_num_analysis_holonomic_curve_new <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_new", list(a0, a1), session)
+}
+
+# Starts a Newton chart at zero for the reduced equation.
+rssn_num_analysis_holonomic_curve_newton_chart <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_newton_chart", list(a0), session)
+}
+
+# Pulls back an existing exact differential operator along the algebraic curve.
+rssn_num_analysis_holonomic_curve_pullback <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_pullback", list(a0, a1), session)
+}
+
+# Selects a rational section from ascending bivariate polynomials.
+rssn_num_analysis_holonomic_curve_rational <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_rational", list(a0, a1, a2), session)
+}
+
+# Selects the root coordinate section of the reduced curve.
+rssn_num_analysis_holonomic_curve_root <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_curve_root", list(a0), session)
+}
+
 # Native exact holonomic operation in explicitly normalized rational coordinates.
 rssn_num_analysis_holonomic_deciding_terms <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_deciding_terms", list(a0, a1), session)
@@ -6367,6 +6647,46 @@ rssn_num_analysis_holonomic_expression_unary <- function(a0, a1, a2, a3, session
 # Native exact holonomic operation in explicitly normalized rational coordinates.
 rssn_num_analysis_holonomic_is_zero <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_is_zero", list(a0, a1), session)
+}
+
+# Returns Newton edge exponent fractions, weights and ascending characteristic polynomials.
+rssn_num_analysis_holonomic_newton_edges <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_edges", list(a0), session)
+}
+
+# Tests whether the residual coordinate can vanish identically.
+rssn_num_analysis_holonomic_newton_has_zero_tail <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_has_zero_tail", list(a0), session)
+}
+
+# Tests simplicity of the residual germ at zero.
+rssn_num_analysis_holonomic_newton_is_simple <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_is_simple", list(a0), session)
+}
+
+# Returns the selected Newton edges and exact leading coefficients in path order.
+rssn_num_analysis_holonomic_newton_path <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_path", list(a0), session)
+}
+
+# Enumerates rational leading coefficients with multiplicities for a zero-based edge using native default root limits.
+rssn_num_analysis_holonomic_newton_rational_roots <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_rational_roots", list(a0, a1), session)
+}
+
+# Returns a new chart using the zero-based edge position and a nonzero rational characteristic root.
+rssn_num_analysis_holonomic_newton_refine <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_refine", list(a0, a1, a2), session)
+}
+
+# Returns the first exponent, ramification and exact Laurent coefficients.
+rssn_num_analysis_holonomic_newton_series <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_series", list(a0, a1, a2), session)
+}
+
+# Replays a Laurent report by substitution along this chart path and termination.
+rssn_num_analysis_holonomic_newton_verify_puiseux <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_newton_verify_puiseux", list(a0, a1, a2), session)
 }
 
 # Native exact holonomic operation in explicitly normalized rational coordinates.
@@ -6437,6 +6757,26 @@ rssn_num_analysis_holonomic_rational_zero <- function(session = NULL, checked = 
 # Native exact holonomic operation in explicitly normalized rational coordinates.
 rssn_num_analysis_holonomic_recurrence <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_recurrence", list(a0), session)
+}
+
+# Constructs the exact differential annihilator of the chosen section.
+rssn_num_analysis_holonomic_section_annihilator <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_section_annihilator", list(a0), session)
+}
+
+# Computes a local primitive through the inclusive exponent in the uniformizing parameter with logarithmic residue.
+rssn_num_analysis_holonomic_section_local_primitive <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_section_local_primitive", list(a0, a1, a2, a3), session)
+}
+
+# Checks that an exact differential operator annihilates this section.
+rssn_num_analysis_holonomic_section_verify <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_section_verify", list(a0, a1), session)
+}
+
+# Replays a primitive report against this section, Newton path, termination and inclusive exponent.
+rssn_num_analysis_holonomic_section_verify_local_primitive <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_holonomic_section_verify_local_primitive", list(a0, a1, a2, a3, a4), session)
 }
 
 # Actual native square polynomial homotopy for normalized coefficients/exponent rows/checked polynomial offsets.
@@ -6609,6 +6949,11 @@ rssn_num_analysis_levin_adaptive_compiled <- function(a0, a1, a2, a3, a4, a5, a6
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_levin_adaptive_compiled", list(a0, a1, a2, a3, a4, a5, a6, a7, a8), session)
 }
 
+# Integrates a(x) J0(w x) + b(x) J1(w x) across zero with inverse-coordinate frequency.
+rssn_num_analysis_levin_bessel_j01_compiled <- function(a0, a1, a2, a3, a4, a5, a6, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_levin_bessel_j01_compiled", list(a0, a1, a2, a3, a4, a5, a6), session)
+}
+
 # Actual native Levin collocation with independent physical amplitude,phase,and derivative programs.
 rssn_num_analysis_levin_compiled <- function(a0, a1, a2, a3, a4, a5, a6, a7, a8, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_levin_compiled", list(a0, a1, a2, a3, a4, a5, a6, a7, a8), session)
@@ -6632,6 +6977,11 @@ rssn_num_analysis_levin_plan_new <- function(a0, a1, a2, a3, a4, a5, a6, session
 # Returns the measured quadrature nodes in the order required by the sampled amplitude operator.
 rssn_num_analysis_levin_plan_nodes <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_levin_plan_nodes", list(a0), session)
+}
+
+# Integrates amplitude times exp(i angle) through stationary points.
+rssn_num_analysis_levin_stationary_compiled <- function(a0, a1, a2, a3, a4, a5, a6, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_levin_stationary_compiled", list(a0, a1, a2, a3, a4, a5, a6), session)
 }
 
 # Construct an actual native regression CostFunction with independently measured predictor/response domains and positive reference quantities; coefficients retai…
@@ -6974,6 +7324,16 @@ rssn_num_analysis_ode_exprb32 <- function(a0, a1, a2, a3, a4, a5, session = NULL
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_exprb32", list(a0, a1, a2, a3, a4, a5), session)
 }
 
+# Adaptive midpoint extrapolation on a measured RHS tape.
+rssn_num_analysis_ode_extrapolation <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_extrapolation", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Adaptive midpoint extrapolation retaining only the measured final state, accepted and rejected counts, max_error_ratio and evaluations.
+rssn_num_analysis_ode_extrapolation_final <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_extrapolation_final", list(a0, a1, a2, a3, a4, a5), session)
+}
+
 # Native ode::solve_fixed; independently measured initial components and physical times are normalized by the retained RHS tape references.
 rssn_num_analysis_ode_fixed <- function(a0, a1, a2, a3, a4, a5, a6, a7, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_fixed", list(a0, a1, a2, a3, a4, a5, a6, a7), session)
@@ -7047,6 +7407,11 @@ rssn_num_analysis_ode_leapfrog <- function(a0, a1, a2, a3, a4, session = NULL, c
 # Actual native maximum absolute energy drift on accepted phase nodes.
 rssn_num_analysis_ode_max_energy_drift <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_max_energy_drift", list(a0, a1, a2, a3, a4), session)
+}
+
+# Parallel-in-time Parareal on strictly monotone measured times.
+rssn_num_analysis_ode_parareal <- function(a0, a1, a2, a3, a4, a5, a6, a7, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_ode_parareal", list(a0, a1, a2, a3, a4, a5, a6, a7), session)
 }
 
 # Actual native symplectic trajectory Hermite evaluation.
@@ -7644,6 +8009,11 @@ rssn_num_analysis_qp_active_set_scaled <- function(a0, a1, a2, a3, a4, a5, a6, a
     (if (checked) .rssn_call else .rssn_apply)("num_analysis_qp_active_set_scaled", list(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9), session)
 }
 
+# Adaptive sparse grid cubature.
+rssn_num_analysis_quadrature_cubature_smolyak_scaled <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
+    .rssn_call("num_analysis_quadrature_cubature_smolyak_scaled", list(a0, a1, a2, a3, a4, a5), session)
+}
+
 # Normalized native quadrature::exp_sinh: parameters Float vector length2, exact nonnegative integer controls length0, positive coordinate reference D,positive v…
 rssn_num_analysis_quadrature_exp_sinh_scaled <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
     .rssn_call("num_analysis_quadrature_exp_sinh_scaled", list(a0, a1, a2, a3, a4, a5), session)
@@ -7662,6 +8032,16 @@ rssn_num_analysis_quadrature_gk_breakpoints_scaled <- function(a0, a1, a2, a3, a
 # Normalized native quadrature::gk_panel: parameters Float vector length2, exact nonnegative integer controls length1, positive coordinate reference D,positive v…
 rssn_num_analysis_quadrature_gk_panel_scaled <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
     .rssn_call("num_analysis_quadrature_gk_panel_scaled", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Adaptive hp integration with [a,b,abs_tol,rel_tol,...sorted interior breakpoints].
+rssn_num_analysis_quadrature_integrate_hp_breakpoints_scaled <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
+    .rssn_call("num_analysis_quadrature_integrate_hp_breakpoints_scaled", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Adaptive hp integration of f(x) with parameters [a,b,abs_tol,rel_tol].
+rssn_num_analysis_quadrature_integrate_hp_scaled <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
+    .rssn_call("num_analysis_quadrature_integrate_hp_scaled", list(a0, a1, a2, a3, a4, a5), session)
 }
 
 # Normalized native quadrature::integrate: parameters Float vector length3, exact nonnegative integer controls length0, positive coordinate reference D,positive…
@@ -7910,13 +8290,13 @@ rssn_num_analysis_series_sum_terms <- function(a0, a1, a2, session = NULL, check
 }
 
 # Native signal fft; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_signal_fft <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_signal_fft", list(a0), session)
+rssn_num_analysis_signal_fft <- function(input, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_signal_fft", list(input), session)
 }
 
 # Native signal ifft; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_signal_ifft <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_signal_ifft", list(a0), session)
+rssn_num_analysis_signal_ifft <- function(input, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_signal_ifft", list(input), session)
 }
 
 # Native signal stft; normalized dimensionless arguments unless the declared contract preserves measured signal units.
@@ -8390,8 +8770,8 @@ rssn_num_analysis_symplectic_ttl_step_composed <- function(a0, a1, a2, a3, a4, a
 }
 
 # Native transforms fft; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_transforms_fft <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_fft", list(a0), session)
+rssn_num_analysis_transforms_fft <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_fft", list(data), session)
 }
 
 # Native transforms fft_many_par; normalized dimensionless arguments unless the declared contract preserves measured signal units.
@@ -8400,13 +8780,13 @@ rssn_num_analysis_transforms_fft_many_par <- function(a0, a1, session = NULL, ch
 }
 
 # Native transforms fft_slice; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_transforms_fft_slice <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_fft_slice", list(a0), session)
+rssn_num_analysis_transforms_fft_slice <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_fft_slice", list(data), session)
 }
 
 # Native transforms ifft; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_transforms_ifft <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_ifft", list(a0), session)
+rssn_num_analysis_transforms_ifft <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_ifft", list(data), session)
 }
 
 # Native transforms ifft_many_par; normalized dimensionless arguments unless the declared contract preserves measured signal units.
@@ -8415,8 +8795,8 @@ rssn_num_analysis_transforms_ifft_many_par <- function(a0, a1, session = NULL, c
 }
 
 # Native transforms ifft_slice; normalized dimensionless arguments unless the declared contract preserves measured signal units.
-rssn_num_analysis_transforms_ifft_slice <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_ifft_slice", list(a0), session)
+rssn_num_analysis_transforms_ifft_slice <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_analysis_transforms_ifft_slice", list(data), session)
 }
 
 # Genuine native method with physical point and positive coordinate/output references.
@@ -9034,7 +9414,7 @@ rssn_num_classical_blackbody_power <- function(a0, a1, session = NULL, checked =
     (if (checked) .rssn_call else .rssn_apply)("num_classical_blackbody_power", list(a0, a1), session)
 }
 
-# Compton wavelength of a particle: `λ_C` = h/(mc)
+# Compton wavelength of a particle: `λ_C` = h/(mc).
 rssn_num_classical_compton_wavelength <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_compton_wavelength", list(a0), session)
 }
@@ -9049,7 +9429,7 @@ rssn_num_classical_cyclotron_radius <- function(a0, a1, a2, a3, session = NULL, 
     (if (checked) .rssn_call else .rssn_apply)("num_classical_cyclotron_radius", list(a0, a1, a2, a3), session)
 }
 
-# De Broglie wavelength: λ = h/p # Arguments * `momentum` - Particle momentum (kg·m/s)
+# De Broglie wavelength: λ = h/p.
 rssn_num_classical_de_broglie_wavelength <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_de_broglie_wavelength", list(a0), session)
 }
@@ -9064,7 +9444,7 @@ rssn_num_classical_electric_potential_point_charge <- function(a0, a1, session =
     (if (checked) .rssn_call else .rssn_apply)("num_classical_electric_potential_point_charge", list(a0, a1), session)
 }
 
-# Heisenberg uncertainty principle minimum: Δx·Δp ≥ ħ/2 Returns minimum position uncertainty given momentum uncertainty.
+# Heisenberg uncertainty principle minimum: Δx·Δp ≥ ħ/2.
 rssn_num_classical_heisenberg_position_uncertainty <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_heisenberg_position_uncertainty", list(a0), session)
 }
@@ -9089,12 +9469,12 @@ rssn_num_classical_ideal_gas_volume <- function(a0, a1, a2, session = NULL, chec
     (if (checked) .rssn_call else .rssn_apply)("num_classical_ideal_gas_volume", list(a0, a1, a2), session)
 }
 
-# Length contraction: L = L₀ / γ # Arguments * `proper_length` - Proper length (m) * `velocity` - Relative velocity (m/s)
+# Length contraction: L = L₀ / γ.
 rssn_num_classical_length_contraction <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_length_contraction", list(a0, a1), session)
 }
 
-# Lorentz factor γ = 1 / √(1 - v²/c²) # Arguments * `velocity` - Velocity (m/s)
+# Lorentz factor γ = 1 / √(1 - v²/c²).
 rssn_num_classical_lorentz_factor <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_lorentz_factor", list(a0), session)
 }
@@ -9109,7 +9489,7 @@ rssn_num_classical_magnetic_field_infinite_wire <- function(a0, a1, session = NU
     (if (checked) .rssn_call else .rssn_apply)("num_classical_magnetic_field_infinite_wire", list(a0, a1), session)
 }
 
-# Mass-energy equivalence: E = mc²
+# Mass-energy equivalence: E = mc².
 rssn_num_classical_mass_energy <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_mass_energy", list(a0), session)
 }
@@ -9129,7 +9509,7 @@ rssn_num_classical_maxwell_boltzmann_speed_distribution <- function(a0, a1, a2, 
     (if (checked) .rssn_call else .rssn_apply)("num_classical_maxwell_boltzmann_speed_distribution", list(a0, a1, a2), session)
 }
 
-# Photon energy: E = hf = hc/λ # Arguments * `wavelength` - Wavelength (m)
+# Photon energy: E = hf = hc/λ.
 rssn_num_classical_photon_energy <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_photon_energy", list(a0), session)
 }
@@ -9149,17 +9529,17 @@ rssn_num_classical_relativistic_kinetic_energy <- function(a0, a1, session = NUL
     (if (checked) .rssn_call else .rssn_apply)("num_classical_relativistic_kinetic_energy", list(a0, a1), session)
 }
 
-# Relativistic momentum: p = γmv # Arguments * `mass` - Rest mass (kg) * `velocity` - Velocity (m/s)
+# Relativistic momentum: p = γmv.
 rssn_num_classical_relativistic_momentum <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_relativistic_momentum", list(a0, a1), session)
 }
 
-# Total relativistic energy: E = γmc² # Arguments * `mass` - Rest mass (kg) * `velocity` - Velocity (m/s)
+# Total relativistic energy: E = γmc².
 rssn_num_classical_relativistic_total_energy <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_relativistic_total_energy", list(a0, a1), session)
 }
 
-# Relativistic velocity addition: u = (v + w) / (1 + vw/c²)
+# Relativistic velocity addition: u = (v + w) / (1 + vw/c²).
 rssn_num_classical_relativistic_velocity_addition <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_relativistic_velocity_addition", list(a0, a1), session)
 }
@@ -9169,7 +9549,7 @@ rssn_num_classical_simple_harmonic_oscillator <- function(a0, a1, a2, a3, sessio
     (if (checked) .rssn_call else .rssn_apply)("num_classical_simple_harmonic_oscillator", list(a0, a1, a2, a3), session)
 }
 
-# Time dilation: Δt = γ * Δt₀ # Arguments * `proper_time` - Proper time interval (s) * `velocity` - Relative velocity (m/s)
+# Time dilation: Δt = γ * Δt₀.
 rssn_num_classical_time_dilation <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_classical_time_dilation", list(a0, a1), session)
 }
@@ -9179,7 +9559,7 @@ rssn_num_classical_wien_displacement_wavelength <- function(a0, session = NULL, 
     (if (checked) .rssn_call else .rssn_apply)("num_classical_wien_displacement_wavelength", list(a0), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Fixed-order Clenshaw-Curtis quadrature: a, b, order, max_evaluations, callback.
 rssn_num_clenshaw_curtis <- function(a0, a1, a2, a3, a4, session = NULL) {
     .rssn_call("num_clenshaw_curtis", list(a0, a1, a2, a3, a4), session)
 }
@@ -9225,8 +9605,8 @@ rssn_num_combinatorics_rising_factorial <- function(a0, a1, session = NULL, chec
 }
 
 # Numerically solves a linear recurrence relation by unrolling it.
-rssn_num_combinatorics_solve_recurrence_numerical <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_combinatorics_solve_recurrence_numerical", list(a0, a1, a2), session)
+rssn_num_combinatorics_solve_recurrence_numerical <- function(coeffs, initial_conditions, target_n, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_combinatorics_solve_recurrence_numerical", list(coeffs, initial_conditions, target_n), session)
 }
 
 # Computes the Stirling number of the second kind `S(n, k)` as an `f64`.
@@ -9744,9 +10124,19 @@ rssn_num_complex_polynomial_aberth_ehrlich <- function(a0, a1, a2, session = NUL
     (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_aberth_ehrlich", list(a0, a1, a2), session)
 }
 
+# Counts roots with multiplicity in a dimensionless disk [real, imaginary, radius] using ascending coefficients.
+rssn_num_complex_polynomial_count_verified <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_count_verified", list(a0, a1, a2), session)
+}
+
 # Finds approximate roots with Durand–Kerner in dimensionless coordinates.
 rssn_num_complex_polynomial_durand_kerner <- function(a0, a1, a2, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_durand_kerner", list(a0, a1, a2), session)
+}
+
+# Returns certified disjoint dimensionless disks [real, imaginary, radius], evidence rows [count, center multiplicity, Graeffe steps] and unresolved multiplicity…
+rssn_num_complex_polynomial_isolate_clusters_verified <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_isolate_clusters_verified", list(a0, a1, a2), session)
 }
 
 # Certifies disjoint simple-root disks for an ascending dimensionless polynomial of degree at most 128.
@@ -9757,6 +10147,16 @@ rssn_num_complex_polynomial_isolate_verified <- function(a0, a1, session = NULL,
 # Finds an approximate root of an ascending dimensionless polynomial from the supplied complex seed.
 rssn_num_complex_polynomial_laguerre <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_laguerre", list(a0, a1, a2, a3), session)
+}
+
+# Replays disk counts, pairwise separation and unresolved multiplicity from the dimensionless cluster report.
+rssn_num_complex_polynomial_verify_clusters <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_verify_clusters", list(a0, a1, a2, a3), session)
+}
+
+# Replays a dimensionless polynomial root count on [real, imaginary, radius] using evidence [count, center multiplicity, Graeffe steps].
+rssn_num_complex_polynomial_verify_count <- function(a0, a1, a2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_complex_polynomial_verify_count", list(a0, a1, a2), session)
 }
 
 # Native complex analysis with positive coordinate/value scales, independent D/E physical units and a shared actual callback budget.
@@ -10310,8 +10710,8 @@ rssn_num_convex_solve_lp <- function(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10
 }
 
 # Pearson correlation of equally sized samples.
-rssn_num_correlation <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_correlation", list(a0, a1), session)
+rssn_num_correlation <- function(data1, data2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_correlation", list(data1, data2), session)
 }
 
 # The hyperbolic cosine integral `Chi(x) = γ + ln x + ∫_0^x (cosh t - 1)/t dt` for `x > 0`.
@@ -10330,13 +10730,13 @@ rssn_num_cosine_similarity <- function(a0, a1, session = NULL, checked = FALSE) 
 }
 
 # Sample covariance of equally sized samples.
-rssn_num_covariance <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_covariance", list(a0, a1), session)
+rssn_num_covariance <- function(data1, data2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_covariance", list(data1, data2), session)
 }
 
 # Computes the cross product of two 3D vectors.
-rssn_num_cross_product <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_cross_product", list(a0, a1), session)
+rssn_num_cross_product <- function(v1, v2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_cross_product", list(v1, v2), session)
 }
 
 # Validated sorted structural CSR sparse eigen/AMG adapters.
@@ -10404,52 +10804,52 @@ rssn_num_csr_minres <- function(a0, a1, a2, a3, session = NULL, checked = FALSE)
     (if (checked) .rssn_call else .rssn_apply)("num_csr_minres", list(a0, a1, a2, a3), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_amd <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_amd", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_bandwidth <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_bandwidth", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_diagonal <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_diagonal", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
-rssn_num_csr_model_from_triplets <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_csr_model_from_triplets", list(a0, a1, a2, a3, a4), session)
+# `num_csr_model_from_triplets(rows, cols, row_indices, col_indices, values)`: builds a portable 5-field CSR record `{rows, cols, indptr, indices, values}` for `…
+rssn_num_csr_model_from_triplets <- function(rows, cols, row_indices, col_indices, values, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_csr_model_from_triplets", list(rows, cols, row_indices, col_indices, values), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_jacobi_inverse <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_jacobi_inverse", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_matvec <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_matvec", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_min_degree <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_min_degree", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_nested_dissection <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_nested_dissection", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_permute <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_permute", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_model_from_triplets`).
 rssn_num_csr_model_rcm <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_csr_model_rcm", list(a0), session)
 }
@@ -10499,22 +10899,22 @@ rssn_num_dense_lstsq_svd <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_dense_lstsq_svd", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Validated portable native dense LU factor operation over a square 2D float matrix or `{format, matrix, kind}` factor record.
 rssn_num_dense_lu_model_build <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_dense_lu_model_build", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Validated portable native dense LU factor operation over a square 2D float matrix or `{format, matrix, kind}` factor record.
 rssn_num_dense_lu_model_det <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_dense_lu_model_det", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Validated portable native dense LU factor operation over a square 2D float matrix or `{format, matrix, kind}` factor record.
 rssn_num_dense_lu_model_inverse <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_dense_lu_model_inverse", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Validated portable native dense LU factor operation over a square 2D float matrix or `{format, matrix, kind}` factor record.
 rssn_num_dense_lu_model_solve <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_dense_lu_model_solve", list(a0, a1), session)
 }
@@ -10925,8 +11325,8 @@ rssn_num_dogleg_scaled <- function(a0, a1, a2, session = NULL) {
 }
 
 # Dot product of equal-length vectors.
-rssn_num_dot <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_dot", list(a0, a1), session)
+rssn_num_dot <- function(v1, v2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_dot", list(v1, v2), session)
 }
 
 # Native normalized dual elementary function; rejects nonfinite primal/tangent results.
@@ -11095,8 +11495,8 @@ rssn_num_error_correction_bch_decode <- function(a0, a1, session = NULL, checked
 }
 
 # Encodes data bits with a binary BCH code correcting `t` errors.
-rssn_num_error_correction_bch_encode <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_bch_encode", list(a0, a1), session)
+rssn_num_error_correction_bch_encode <- function(data, t, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_bch_encode", list(data, t), session)
 }
 
 # Calculates the syndromes of a received codeword.
@@ -11110,113 +11510,113 @@ rssn_num_error_correction_chien_search <- function(a0, session = NULL, checked =
 }
 
 # Computes the code rate (number of information bits per coded bit).
-rssn_num_error_correction_code_rate <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_code_rate", list(a0, a1), session)
+rssn_num_error_correction_code_rate <- function(k, n, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_code_rate", list(k, n), session)
 }
 
 # Encodes data using a simple rate-1/2 convolutional code.
-rssn_num_error_correction_convolutional_encode <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_convolutional_encode", list(a0), session)
+rssn_num_error_correction_convolutional_encode <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_convolutional_encode", list(data), session)
 }
 
 # Computes the CRC-16 checksum of the given data.
-rssn_num_error_correction_crc16_compute <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc16_compute", list(a0), session)
+rssn_num_error_correction_crc16_compute <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc16_compute", list(data), session)
 }
 
 # Computes the CRC-32 checksum of the given data.
-rssn_num_error_correction_crc32_compute_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_compute_numerical", list(a0), session)
+rssn_num_error_correction_crc32_compute_numerical <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_compute_numerical", list(data), session)
 }
 
 # Finalizes a CRC-32 computation started with `crc32_update_numerical`.
-rssn_num_error_correction_crc32_finalize_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_finalize_numerical", list(a0), session)
+rssn_num_error_correction_crc32_finalize_numerical <- function(crc, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_finalize_numerical", list(crc), session)
 }
 
 # Updates an existing CRC-32 with additional data (for streaming).
-rssn_num_error_correction_crc32_update_numerical <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_update_numerical", list(a0, a1), session)
+rssn_num_error_correction_crc32_update_numerical <- function(crc, data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_update_numerical", list(crc, data), session)
 }
 
 # Verifies the CRC-32 checksum of data.
-rssn_num_error_correction_crc32_verify_numerical <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_verify_numerical", list(a0, a1), session)
+rssn_num_error_correction_crc32_verify_numerical <- function(data, expected_crc, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc32_verify_numerical", list(data, expected_crc), session)
 }
 
 # Computes the CRC-8 checksum of the given data.
-rssn_num_error_correction_crc8_compute <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc8_compute", list(a0), session)
+rssn_num_error_correction_crc8_compute <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_crc8_compute", list(data), session)
 }
 
 # De-interleaves data (reverses the interleave operation).
-rssn_num_error_correction_deinterleave <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_deinterleave", list(a0, a1), session)
+rssn_num_error_correction_deinterleave <- function(data, depth, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_deinterleave", list(data, depth), session)
 }
 
 # Estimates the error correction capability from the minimum distance.
-rssn_num_error_correction_error_correction_capability <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_error_correction_capability", list(a0), session)
+rssn_num_error_correction_error_correction_capability <- function(min_distance, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_error_correction_capability", list(min_distance), session)
 }
 
 # Estimates the error detection capability from the minimum distance.
-rssn_num_error_correction_error_detection_capability <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_error_detection_capability", list(a0), session)
+rssn_num_error_correction_error_detection_capability <- function(min_distance, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_error_detection_capability", list(min_distance), session)
 }
 
 # Computes error magnitudes using Forney's algorithm.
-rssn_num_error_correction_forney_algorithm <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_forney_algorithm", list(a0, a1, a2), session)
+rssn_num_error_correction_forney_algorithm <- function(omega, sigma, error_locs, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_forney_algorithm", list(omega, sigma, error_locs), session)
 }
 
 # Checks if a Hamming(7,4) codeword is valid.
-rssn_num_error_correction_hamming_check_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_check_numerical", list(a0), session)
+rssn_num_error_correction_hamming_check_numerical <- function(codeword, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_check_numerical", list(codeword), session)
 }
 
 # Decodes a 7-bit Hamming(7,4) codeword, correcting a single-bit error if found.
-rssn_num_error_correction_hamming_decode_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_decode_numerical", list(a0), session)
+rssn_num_error_correction_hamming_decode_numerical <- function(codeword, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_decode_numerical", list(codeword), session)
 }
 
 # Computes the Hamming distance between two byte slices.
-rssn_num_error_correction_hamming_distance_numerical <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_distance_numerical", list(a0, a1), session)
+rssn_num_error_correction_hamming_distance_numerical <- function(a, b, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_distance_numerical", list(a, b), session)
 }
 
 # Encodes a 4-bit data block into a 7-bit Hamming(7,4) codeword.
-rssn_num_error_correction_hamming_encode_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_encode_numerical", list(a0), session)
+rssn_num_error_correction_hamming_encode_numerical <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_encode_numerical", list(data), session)
 }
 
 # Computes the Hamming weight (number of 1s) of a byte slice.
-rssn_num_error_correction_hamming_weight_numerical <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_weight_numerical", list(a0), session)
+rssn_num_error_correction_hamming_weight_numerical <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_hamming_weight_numerical", list(data), session)
 }
 
 # Interleaves data to spread burst errors across multiple codewords.
-rssn_num_error_correction_interleave <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_interleave", list(a0, a1), session)
+rssn_num_error_correction_interleave <- function(data, depth, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_interleave", list(data, depth), session)
 }
 
 # Computes the minimum distance of a code given a set of codewords.
-rssn_num_error_correction_minimum_distance <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_minimum_distance", list(a0), session)
+rssn_num_error_correction_minimum_distance <- function(codewords, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_minimum_distance", list(codewords), session)
 }
 
 # Checks if a Reed-Solomon codeword is valid.
-rssn_num_error_correction_reed_solomon_check <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_check", list(a0, a1), session)
+rssn_num_error_correction_reed_solomon_check <- function(codeword, n_parity, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_check", list(codeword, n_parity), session)
 }
 
 # Decode/correct a finite GF256 Reed-Solomon block, returning a new corrected block.
-rssn_num_error_correction_reed_solomon_decode <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_decode", list(a0, a1), session)
+rssn_num_error_correction_reed_solomon_decode <- function(codeword, n_parity, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_decode", list(codeword, n_parity), session)
 }
 
 # Encodes a message using Reed-Solomon codes over GF(2^8).
-rssn_num_error_correction_reed_solomon_encode <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_encode", list(a0, a1), session)
+rssn_num_error_correction_reed_solomon_encode <- function(message, n_parity, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_error_correction_reed_solomon_encode", list(message, n_parity), session)
 }
 
 # `E1(x) = ∫_x^∞ e^(-t)/t dt` for `x > 0`: the power series for `x <= 1`, Lentz's continued fraction beyond.
@@ -11460,8 +11860,8 @@ rssn_num_fractal_geometry_and_chaos_barnsley_fern_ifs <- function(session = NULL
 }
 
 # Box-counting dimension of a finite N x 2 point tensor; both coordinate axes share units.
-rssn_num_fractal_geometry_and_chaos_box_counting_dimension <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_box_counting_dimension", list(a0, a1), session)
+rssn_num_fractal_geometry_and_chaos_box_counting_dimension <- function(points, num_scales, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_box_counting_dimension", list(points, num_scales), session)
 }
 
 # Correlation dimension of a finite N x 2 coordinate tensor.
@@ -11485,8 +11885,8 @@ rssn_num_fractal_geometry_and_chaos_generate_henon_map <- function(a0, a1, a2, a
 }
 
 # Runs the affine chaos game in dimensionless coordinates with historical seed 12345.
-rssn_num_fractal_geometry_and_chaos_generate_ifs_fractal <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_generate_ifs_fractal", list(a0, a1, a2, a3, a4), session)
+rssn_num_fractal_geometry_and_chaos_generate_ifs_fractal <- function(transforms, probabilities, start_point, num_points, skip, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_generate_ifs_fractal", list(transforms, probabilities, start_point, num_points, skip), session)
 }
 
 # Generates the data for a Julia set image.
@@ -11495,8 +11895,8 @@ rssn_num_fractal_geometry_and_chaos_generate_julia_set <- function(a0, a1, a2, a
 }
 
 # Generates the points for a Lorenz attractor simulation.
-rssn_num_fractal_geometry_and_chaos_generate_lorenz_attractor <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_generate_lorenz_attractor", list(a0, a1, a2), session)
+rssn_num_fractal_geometry_and_chaos_generate_lorenz_attractor <- function(start_point, dt, num_steps, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_generate_lorenz_attractor", list(start_point, dt, num_steps), session)
 }
 
 # Generates a Lorenz attractor with custom parameters.
@@ -11535,18 +11935,18 @@ rssn_num_fractal_geometry_and_chaos_julia_escape_time <- function(a0, a1, a2, a3
 }
 
 # Logistic bifurcation samples in normalized coordinates; transient and retained iterations share a finite work budget.
-rssn_num_fractal_geometry_and_chaos_logistic_bifurcation <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_logistic_bifurcation", list(a0, a1, a2, a3, a4), session)
+rssn_num_fractal_geometry_and_chaos_logistic_bifurcation <- function(r_range, num_r_values, transient, num_points, x0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_logistic_bifurcation", list(r_range, num_r_values, transient, num_points, x0), session)
 }
 
 # Iterates the logistic map.
-rssn_num_fractal_geometry_and_chaos_logistic_map_iterate <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_logistic_map_iterate", list(a0, a1, a2), session)
+rssn_num_fractal_geometry_and_chaos_logistic_map_iterate <- function(x0, r, num_steps, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_logistic_map_iterate", list(x0, r, num_steps), session)
 }
 
 # Computes the Lyapunov exponent for the logistic map.
-rssn_num_fractal_geometry_and_chaos_lyapunov_exponent_logistic <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_lyapunov_exponent_logistic", list(a0, a1, a2, a3), session)
+rssn_num_fractal_geometry_and_chaos_lyapunov_exponent_logistic <- function(r, x0, transient, num_iterations, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_lyapunov_exponent_logistic", list(r, x0, transient, num_iterations), session)
 }
 
 # Computes the largest Lyapunov exponent for a 3D flow (e.g., Lorenz system).
@@ -11555,18 +11955,18 @@ rssn_num_fractal_geometry_and_chaos_lyapunov_exponent_lorenz <- function(a0, a1,
 }
 
 # Computes the escape time for a single point in the Mandelbrot set.
-rssn_num_fractal_geometry_and_chaos_mandelbrot_escape_time <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_mandelbrot_escape_time", list(a0, a1, a2), session)
+rssn_num_fractal_geometry_and_chaos_mandelbrot_escape_time <- function(c_real, c_imag, max_iter, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_mandelbrot_escape_time", list(c_real, c_imag, max_iter), session)
 }
 
 # Normalized phase-space point histogram.
-rssn_num_fractal_geometry_and_chaos_orbit_density <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_orbit_density", list(a0, a1, a2, a3, a4), session)
+rssn_num_fractal_geometry_and_chaos_orbit_density <- function(points, x_bins, y_bins, x_range, y_range, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_orbit_density", list(points, x_bins, y_bins, x_range, y_range), session)
 }
 
 # Computes the entropy of an orbit from its density distribution.
-rssn_num_fractal_geometry_and_chaos_orbit_entropy <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_orbit_entropy", list(a0), session)
+rssn_num_fractal_geometry_and_chaos_orbit_entropy <- function(density, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_fractal_geometry_and_chaos_orbit_entropy", list(density), session)
 }
 
 # Creates the Sierpinski triangle IFS.
@@ -11645,18 +12045,18 @@ rssn_num_functional_gram_schmidt_orthonormal <- function(a0, session = NULL, che
 }
 
 # Calculates the L-infinity norm of a function represented by discrete points.
-rssn_num_functional_infinity_norm <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_functional_infinity_norm", list(a0), session)
+rssn_num_functional_infinity_norm <- function(points, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_functional_infinity_norm", list(points), session)
 }
 
 # Calculates the inner product of two functions, `<f, g> = ∫f(x)g(x)dx`.
-rssn_num_functional_inner_product <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_functional_inner_product", list(a0, a1), session)
+rssn_num_functional_inner_product <- function(f_points, g_points, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_functional_inner_product", list(f_points, g_points), session)
 }
 
 # Calculates the L1 norm of a function represented by discrete points.
-rssn_num_functional_l1_norm <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_functional_l1_norm", list(a0), session)
+rssn_num_functional_l1_norm <- function(points, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_functional_l1_norm", list(points), session)
 }
 
 # Prepares trapezoidal L2 weights for finite nondecreasing coordinates.
@@ -11675,8 +12075,8 @@ rssn_num_functional_l2_grid_norm_and_normalize <- function(a0, a1, session = NUL
 }
 
 # Calculates the L2 norm of a function represented by discrete points.
-rssn_num_functional_l2_norm <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_functional_l2_norm", list(a0), session)
+rssn_num_functional_l2_norm <- function(points, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_functional_l2_norm", list(points), session)
 }
 
 # Normalizes a function relative to its L2 norm.
@@ -11809,7 +12209,7 @@ rssn_num_gamma <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_gamma", list(a0), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Fixed-order Gauss-Legendre quadrature: a, b, order, max_evaluations, callback.
 rssn_num_gauss_legendre <- function(a0, a1, a2, a3, a4, session = NULL) {
     .rssn_call("num_gauss_legendre", list(a0, a1, a2, a3, a4), session)
 }
@@ -14384,17 +14784,17 @@ rssn_num_integrate <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
     .rssn_call("num_integrate", list(a0, a1, a2, a3, a4, a5), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Full-infinite quadrature over (-infinity, +infinity): tolerance, max_evaluations, callback.
 rssn_num_integrate_infinite <- function(a0, a1, a2, session = NULL) {
     .rssn_call("num_integrate_infinite", list(a0, a1, a2), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Left-infinite quadrature over (-infinity, bound] with finite_bound, tolerance, max_evaluations, callback.
 rssn_num_integrate_left_infinite <- function(a0, a1, a2, a3, session = NULL) {
     .rssn_call("num_integrate_left_infinite", list(a0, a1, a2, a3), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Right-infinite quadrature over [bound, +infinity): finite_bound, tolerance, max_evaluations, callback.
 rssn_num_integrate_semi_infinite <- function(a0, a1, a2, a3, session = NULL) {
     .rssn_call("num_integrate_semi_infinite", list(a0, a1, a2, a3), session)
 }
@@ -14490,13 +14890,13 @@ rssn_num_interp_ext_spline <- function(a0, a1, a2, session = NULL, checked = FAL
 }
 
 # Evaluates a point on a B-spline curve.
-rssn_num_interpolate_b_spline <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_interpolate_b_spline", list(a0, a1, a2, a3), session)
+rssn_num_interpolate_b_spline <- function(control_points, degree, knots, t, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_interpolate_b_spline", list(control_points, degree, knots, t), session)
 }
 
 # Evaluates a point on a Bézier curve defined by a set of control points at parameter `t`.
-rssn_num_interpolate_bezier_curve <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_interpolate_bezier_curve", list(a0, a1), session)
+rssn_num_interpolate_bezier_curve <- function(control_points, t, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_interpolate_bezier_curve", list(control_points, t), session)
 }
 
 # Bilinear interpolation on the grid `xs x ys` (`values[i + nx * j]`); the 2D case of [`multilinear_interpolation`].
@@ -14935,8 +15335,8 @@ rssn_num_linear_cp_weights <- function(a0, session = NULL, checked = FALSE) {
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
-rssn_num_linear_csc_cg <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_cg", list(a0, a1, a2, a3, a4), session)
+rssn_num_linear_csc_cg <- function(a, b, x0, max_iter, tolerance, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_cg", list(a, b, x0, max_iter, tolerance), session)
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
@@ -14950,8 +15350,8 @@ rssn_num_linear_csc_from_csr_data <- function(a0, session = NULL, checked = FALS
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
-rssn_num_linear_csc_from_dense <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_from_dense", list(a0), session)
+rssn_num_linear_csc_from_dense <- function(arr, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_from_dense", list(arr), session)
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
@@ -14980,8 +15380,8 @@ rssn_num_linear_csc_linf_norm <- function(a0, session = NULL, checked = FALSE) {
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
-rssn_num_linear_csc_matvec <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_matvec", list(a0, a1), session)
+rssn_num_linear_csc_matvec <- function(matrix, vector, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_matvec", list(matrix, vector), session)
 }
 
 # Writes A times x to an existing native vector.
@@ -14995,13 +15395,13 @@ rssn_num_linear_csc_norms <- function(a0, session = NULL, checked = FALSE) {
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
-rssn_num_linear_csc_rank <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_rank", list(a0), session)
+rssn_num_linear_csc_rank <- function(matrix, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_rank", list(matrix), session)
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
-rssn_num_linear_csc_to_dense <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_to_dense", list(a0), session)
+rssn_num_linear_csc_to_dense <- function(matrix, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_csc_to_dense", list(matrix), session)
 }
 
 # Actual native CSC sparse kernel with explicit entry reference, preserving historical CSR function names without transposing logical rows/columns.
@@ -15244,6 +15644,11 @@ rssn_num_linear_expm_multiply <- function(a0, a1, a2, session = NULL, checked = 
     (if (checked) .rssn_call else .rssn_apply)("num_linear_expm_multiply", list(a0, a1, a2), session)
 }
 
+# Restarted flexible GCROT for a square CSR matrix and vector with identity preconditioning.
+rssn_num_linear_fgcrot <- function(a0, a1, a2, a3, a4, a5, a6, a7, a8, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_fgcrot", list(a0, a1, a2, a3, a4, a5, a6, a7, a8), session)
+}
+
 # Native sparse solver with explicit matrix/RHS reference domains.
 rssn_num_linear_fgmres <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_linear_fgmres", list(a0, a1, a2, a3, a4, a5), session)
@@ -15470,8 +15875,8 @@ rssn_num_linear_interpolative_decomposition <- function(a0, a1, session = NULL, 
 }
 
 # Native normalized-only convenience API: coordinates and ordinates are strictly dimensionless.
-rssn_num_linear_lagrange_interpolation <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_lagrange_interpolation", list(a0), session)
+rssn_num_linear_lagrange_interpolation <- function(points, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_lagrange_interpolation", list(points), session)
 }
 
 # Native Lagrange interpolation with explicit independent X/Y references; normalized data define a polynomial in x/X and y/Y.
@@ -15585,13 +15990,18 @@ rssn_num_linear_optimized_solve <- function(a0, a1, a2, a3, session = NULL, chec
 }
 
 # Native numerical method.
-rssn_num_linear_outer <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_outer", list(a0, a1), session)
+rssn_num_linear_outer <- function(a, b, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_outer", list(a, b), session)
 }
 
 # Native interpolation over normalized samples with explicit coordinate and ordinate references.
 rssn_num_linear_pchip_interpolation <- function(a0, a1, a2, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_linear_pchip_interpolation", list(a0, a1, a2), session)
+}
+
+# Sum phi_j(t A) b_j for the rows of a normalized coefficient matrix and a CSR operator.
+rssn_num_linear_phi_krylov <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_phi_krylov", list(a0, a1, a2, a3, a4), session)
 }
 
 # Checked native linear calculation in normalized reference coordinates.
@@ -15764,6 +16174,21 @@ rssn_num_linear_rational_sparse_zeros <- function(a0, a1, session = NULL, checke
     (if (checked) .rssn_call else .rssn_apply)("num_linear_rational_sparse_zeros", list(a0, a1), session)
 }
 
+# Discard stored GCROT directions before a change of problem dimension.
+rssn_num_linear_recycle_clear <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_recycle_clear", list(a0), session)
+}
+
+# Export the normalized solution directions of a GCROT checkpoint as matrix rows.
+rssn_num_linear_recycle_directions <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_recycle_directions", list(a0), session)
+}
+
+# Create a session-local GCROT checkpoint.
+rssn_num_linear_recycle_space <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_recycle_space", list(a0), session)
+}
+
 # Native row-major linear calculation in explicitly normalized reference coordinates.
 rssn_num_linear_reference_det <- function(a0, a1, a2, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_linear_reference_det", list(a0, a1, a2), session)
@@ -15820,8 +16245,8 @@ rssn_num_linear_simplex_map_volume <- function(a0, session = NULL, checked = FAL
 }
 
 # Native RREF linear solve for normalized matrix/RHS arrays with independent physical references.
-rssn_num_linear_solve_linear_system <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_linear_solve_linear_system", list(a0, a1), session)
+rssn_num_linear_solve_linear_system <- function(a, b, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_solve_linear_system", list(a, b), session)
 }
 
 # Native exact sparse/domain operation specialized to BigRational or a validated prime field.
@@ -16002,6 +16427,11 @@ rssn_num_linear_tensordot <- function(a0, a1, a2, a3, session = NULL, checked = 
 # Native numerical method.
 rssn_num_linear_train_add <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_linear_train_add", list(a0, a1), session)
+}
+
+# Contract a tensor train against dimensionless product weights, concatenated in mode order with one weight per mode entry.
+rssn_num_linear_train_contract_product <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_linear_train_contract_product", list(a0, a1), session)
 }
 
 # Native numerical method.
@@ -16605,13 +17035,13 @@ rssn_num_mcmc_split_rhat <- function(a0, session = NULL, checked = FALSE) {
 }
 
 # Arithmetic mean; zero for an empty sample.
-rssn_num_mean <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_mean", list(a0), session)
+rssn_num_mean <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_mean", list(data), session)
 }
 
 # Computes the median of a slice of data.
-rssn_num_median <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_median", list(a0), session)
+rssn_num_median <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_median", list(data), session)
 }
 
 # Builds a counterclockwise triangle mesh of a simple planar boundary.
@@ -17960,8 +18390,8 @@ rssn_num_native_classical_particle_new <- function(a0, a1, a2, session = NULL, c
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_classical_projectile_motion_with_drag <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_classical_projectile_motion_with_drag", list(a0), session)
+rssn_num_native_classical_projectile_motion_with_drag <- function(params, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_classical_projectile_motion_with_drag", list(params), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -18015,8 +18445,8 @@ rssn_num_native_classical_solve_heat_equation_nd_crank_nicolson <- function(a0, 
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_classical_solve_wave_equation_1d <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_classical_solve_wave_equation_1d", list(a0, a1, a2, a3, a4, a5), session)
+rssn_num_native_classical_solve_wave_equation_1d <- function(initial_u, initial_ut, c, dx, dt, num_steps, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_classical_solve_wave_equation_1d", list(initial_u, initial_ut, c, dx, dt, num_steps), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -18165,8 +18595,8 @@ rssn_num_native_curl_scaled <- function(a0, a1, a2, a3, a4, session = NULL) {
 }
 
 # Actual native damped oscillator.
-rssn_num_native_damped_harmonic_oscillator <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_damped_harmonic_oscillator", list(a0, a1, a2, a3, a4), session)
+rssn_num_native_damped_harmonic_oscillator <- function(amplitude, omega0, gamma, phase, time, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_damped_harmonic_oscillator", list(amplitude, omega0, gamma, phase, time), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -20285,8 +20715,8 @@ rssn_num_native_graph_dag_shortest_paths <- function(a0, a1, session = NULL, che
 }
 
 # Native Dijkstra with nonnegative coherent edge weights; infinity denotes unreachable vertices, and predecessor entries are native Options.
-rssn_num_native_graph_dijkstra <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_graph_dijkstra", list(a0, a1), session)
+rssn_num_native_graph_dijkstra <- function(graph, start_node, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_graph_dijkstra", list(graph, start_node), session)
 }
 
 # Returns a row-major all-pairs distance matrix in the graph’s edge units.
@@ -20335,8 +20765,8 @@ rssn_num_native_graph_num_nodes <- function(a0, session = NULL, checked = FALSE)
 }
 
 # Returns dimensionless PageRank scores.
-rssn_num_native_graph_page_rank <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_graph_page_rank", list(a0, a1, a2, a3), session)
+rssn_num_native_graph_page_rank <- function(graph, damping_factor, tolerance, max_iter, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_graph_page_rank", list(graph, damping_factor, tolerance, max_iter), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -20770,8 +21200,8 @@ rssn_num_native_graphics_scaling_matrix <- function(a0, a1, a2, session = NULL, 
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_graphics_shearing_matrix <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_graphics_shearing_matrix", list(a0, a1, a2, a3, a4, a5), session)
+rssn_num_native_graphics_shearing_matrix <- function(xy, xz, yx, yz, zx, zy, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_graphics_shearing_matrix", list(xy, xz, yx, yz, zx, zy), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -21680,8 +22110,8 @@ rssn_num_native_md_apply_pbc <- function(a0, a1, a2, session = NULL, checked = F
 }
 
 # Physical particle adapter.
-rssn_num_native_md_berendsen_thermostat <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_md_berendsen_thermostat", list(a0, a1, a2, a3), session)
+rssn_num_native_md_berendsen_thermostat <- function(particles, target_temp, tau, dt, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_md_berendsen_thermostat", list(particles, target_temp, tau, dt), session)
 }
 
 # Physical particle adapter.
@@ -21830,8 +22260,8 @@ rssn_num_native_md_pressure <- function(a0, a1, a2, session = NULL, checked = FA
 }
 
 # Physical particle adapter.
-rssn_num_native_md_radial_distribution_function <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_md_radial_distribution_function", list(a0, a1, a2, a3), session)
+rssn_num_native_md_radial_distribution_function <- function(particles, box_size, num_bins, r_max, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_md_radial_distribution_function", list(particles, box_size, num_bins, r_max), session)
 }
 
 # Physical particle adapter.
@@ -22380,8 +22810,8 @@ rssn_num_native_poly_gf256_eval <- function(a0, a1, session = NULL, checked = FA
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_poly_gf256_new <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_poly_gf256_new", list(a0), session)
+rssn_num_native_poly_gf256_new <- function(coeffs, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_poly_gf256_new", list(coeffs), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -22435,8 +22865,8 @@ rssn_num_native_prime_field_is_agnostic <- function(a0, session = NULL, checked 
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_prime_field_new <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_prime_field_new", list(a0, a1), session)
+rssn_num_native_prime_field_new <- function(value, modulus, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_prime_field_new", list(value, modulus), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -22650,8 +23080,8 @@ rssn_num_native_real_roots_refine_root_bisection <- function(a0, a1, a2, a3, ses
 }
 
 # Checked native method over explicitly normalized values.
-rssn_num_native_real_roots_sturm_sequence <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_real_roots_sturm_sequence", list(a0), session)
+rssn_num_native_real_roots_sturm_sequence <- function(poly, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_real_roots_sturm_sequence", list(poly), session)
 }
 
 # Native geometrized relativity with positive length reference.
@@ -23335,8 +23765,8 @@ rssn_num_native_sim_elliptic_jacobi_int_sn2 <- function(a0, a1, session = NULL, 
 }
 
 # Calculates the CFL (Courant-Friedrichs-Lewy) number.
-rssn_num_native_sim_physics_cfd_cfl_number <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_cfl_number", list(a0, a1, a2), session)
+rssn_num_native_sim_physics_cfd_cfl_number <- function(velocity, dt, dx, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_cfl_number", list(velocity, dt, dx), session)
 }
 
 # Checks if the CFL condition is satisfied for stability.
@@ -23350,18 +23780,18 @@ rssn_num_native_sim_physics_cfd_diffusion_number <- function(a0, a1, a2, session
 }
 
 # Calculates the Froude number: Fr = V/√(gL) # Arguments * `velocity` - Flow velocity (m/s) * `length` - Characteristic length (m) * `gravity` - Gravitational ac…
-rssn_num_native_sim_physics_cfd_froude_number <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_froude_number", list(a0, a1, a2), session)
+rssn_num_native_sim_physics_cfd_froude_number <- function(velocity, length, gravity, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_froude_number", list(velocity, length, gravity), session)
 }
 
 # Calculates the Mach number: Ma = V/c # Arguments * `velocity` - Flow velocity (m/s) * `speed_of_sound` - Speed of sound in the medium (m/s)
-rssn_num_native_sim_physics_cfd_mach_number <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_mach_number", list(a0, a1), session)
+rssn_num_native_sim_physics_cfd_mach_number <- function(velocity, speed_of_sound, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_mach_number", list(velocity, speed_of_sound), session)
 }
 
 # Calculates the Reynolds number: Re = ρVL/μ = VL/ν # Arguments * `velocity` - Characteristic velocity (m/s) * `length` - Characteristic length (m) * `kinematic_…
-rssn_num_native_sim_physics_cfd_reynolds_number <- function(a0, a1, a2, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_reynolds_number", list(a0, a1, a2), session)
+rssn_num_native_sim_physics_cfd_reynolds_number <- function(velocity, length, kinematic_viscosity, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_sim_physics_cfd_reynolds_number", list(velocity, length, kinematic_viscosity), session)
 }
 
 # Computes the maximum shear stress from principal stresses.
@@ -25264,6 +25694,136 @@ rssn_num_native_tape_vjp <- function(a0, a1, a2, a3, a4, session = NULL, checked
     (if (checked) .rssn_call else .rssn_apply)("num_native_tape_vjp", list(a0, a1, a2, a3, a4), session)
 }
 
+# Zero-based coefficient index for an exponent vector with the first axis varying fastest.
+rssn_num_native_taylor_index <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_taylor_index", list(a0, a1), session)
+}
+
+# Differentiate the weighted tape gradient along one row of normalized input increments per Taylor axis, repeated according to its order.
+rssn_num_native_taylor_mixed_gradient <- function(a0, a1, a2, a3, a4, a5, a6, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_taylor_mixed_gradient", list(a0, a1, a2, a3, a4, a5, a6), session)
+}
+
+# Create a session-local Taylor plan from positive per-axis orders.
+rssn_num_native_taylor_plan <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_taylor_plan", list(a0, a1), session)
+}
+
+# Total degree at a zero-based coefficient index, or None outside the plan.
+rssn_num_native_taylor_total_degree <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_taylor_total_degree", list(a0, a1), session)
+}
+
+# Coefficient count per Taylor block, including the constant.
+rssn_num_native_taylor_width <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_taylor_width", list(a0), session)
+}
+
+# Returns affine interval enclosures in physical coordinate units.
+rssn_num_native_tube_affine <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_affine", list(a0), session)
+}
+
+# Returns the path at the supplied zero-based position or reports that lift’s proof failure.
+rssn_num_native_tube_batch_path <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_batch_path", list(a0, a1), session)
+}
+
+# Returns normal blocks with start indices and the alternating factor flag.
+rssn_num_native_tube_blocks <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_blocks", list(a0), session)
+}
+
+# Certifies the first return of one branch around the target square.
+rssn_num_native_tube_certify_cycle <- function(a0, a1, a2, a3, a4, a5, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_certify_cycle", list(a0, a1, a2, a3, a4, a5), session)
+}
+
+# Certifies one continuous polygon lift from a zero-based start.
+rssn_num_native_tube_certify_path <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_certify_path", list(a0, a1, a2, a3, a4), session)
+}
+
+# Certifies selected starts in order with independent path errors.
+rssn_num_native_tube_certify_paths <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_certify_paths", list(a0, a1, a2, a3, a4), session)
+}
+
+# Certifies a closed polygon ending at zero from every start using at most 32768 total attempts.
+rssn_num_native_tube_certify_permutation <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_certify_permutation", list(a0, a1, a2, a3), session)
+}
+
+# Returns the certified first-return traversal count.
+rssn_num_native_tube_cycle_turns <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_cycle_turns", list(a0), session)
+}
+
+# Returns the disjoint cycles of a certified permutation in start indices.
+rssn_num_native_tube_cycles <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_cycles", list(a0), session)
+}
+
+# Replays a family and extracts the exact orbit, normal block and quotient decomposition.
+rssn_num_native_tube_family_decompose <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_family_decompose", list(a0), session)
+}
+
+# Rechecks a closed-loop proof against the family system and seed and returns an extended family of at most 64 loops.
+rssn_num_native_tube_family_insert <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_family_insert", list(a0, a1), session)
+}
+
+# Starts an immutable loop family for a normalized polynomial system and seed.
+rssn_num_native_tube_family_new <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_family_new", list(a0, a1), session)
+}
+
+# Checks a quotient degree limit and constructs an exact loop group capability.
+rssn_num_native_tube_group <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_group", list(a0, a1), session)
+}
+
+# Tests membership of zero-based images acting on the original start fiber.
+rssn_num_native_tube_group_contains <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_group_contains", list(a0, a1), session)
+}
+
+# Computes the exact order of the verified loop group.
+rssn_num_native_tube_group_order <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_group_order", list(a0), session)
+}
+
+# Returns the exact normal subgroup order.
+rssn_num_native_tube_kernel_order <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_kernel_order", list(a0), session)
+}
+
+# Returns action orbits in order of least start position.
+rssn_num_native_tube_orbits <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_orbits", list(a0), session)
+}
+
+# Returns the degree of the faithful quotient action.
+rssn_num_native_tube_quotient_degree <- function(a0, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_quotient_degree", list(a0), session)
+}
+
+# Checks the entire cycle proof against the supplied inputs and returns a certified projective endpoint.
+rssn_num_native_tube_replay_cycle <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_replay_cycle", list(a0, a1, a2, a3, a4), session)
+}
+
+# Checks the entire path proof against the supplied inputs and returns a certified projective endpoint.
+rssn_num_native_tube_replay_path <- function(a0, a1, a2, a3, a4, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_replay_path", list(a0, a1, a2, a3, a4), session)
+}
+
+# Replays all lifts and returns zero-based images only after proving bijectivity and the return links.
+rssn_num_native_tube_replay_permutation <- function(a0, a1, a2, a3, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_tube_replay_permutation", list(a0, a1, a2, a3), session)
+}
+
 # Checked native method over explicitly normalized values.
 rssn_num_native_uniform_dist_cdf <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_native_uniform_dist_cdf", list(a0, a1), session)
@@ -25275,8 +25835,8 @@ rssn_num_native_uniform_dist_inverse_cdf <- function(a0, a1, session = NULL, che
 }
 
 # Checked native legacy distribution.
-rssn_num_native_uniform_dist_new <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_native_uniform_dist_new", list(a0, a1), session)
+rssn_num_native_uniform_dist_new <- function(min, max, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_native_uniform_dist_new", list(min, max), session)
 }
 
 # Checked native method over explicitly normalized values.
@@ -26549,7 +27109,7 @@ rssn_num_robust_winsorized_mean <- function(a0, a1, session = NULL, checked = FA
     (if (checked) .rssn_call else .rssn_apply)("num_robust_winsorized_mean", list(a0, a1), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Adaptive Romberg quadrature: a, b, tolerance, max_levels, max_evaluations, callback.
 rssn_num_romberg <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
     .rssn_call("num_romberg", list(a0, a1, a2, a3, a4, a5), session)
 }
@@ -26575,8 +27135,8 @@ rssn_num_saddle_order2 <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
 }
 
 # Multiplies a vector by a scalar.
-rssn_num_scalar_mul <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_scalar_mul", list(a0, a1), session)
+rssn_num_scalar_mul <- function(v, s, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_scalar_mul", list(v, s), session)
 }
 
 # Generalized eigenvalues `alpha_i / beta_i` of `A v = lambda B v`.
@@ -26670,8 +27230,8 @@ rssn_num_signal_autocovariance <- function(a0, a1, session = NULL, checked = FAL
 }
 
 # Generates a Blackman window of length `n`.
-rssn_num_signal_blackman_window <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_signal_blackman_window", list(a0), session)
+rssn_num_signal_blackman_window <- function(n, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_signal_blackman_window", list(n), session)
 }
 
 # Digital low-pass Butterworth filter `(b, a)` of order `order` with normalized cutoff `cutoff` in `(0, 1)` (where `1.0` is Nyquist).
@@ -26680,13 +27240,13 @@ rssn_num_signal_butterworth_lowpass <- function(a0, a1, session = NULL, checked 
 }
 
 # Computes the one-dimensional discrete linear convolution of two sequences.
-rssn_num_signal_convolve <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_signal_convolve", list(a0, a1), session)
+rssn_num_signal_convolve <- function(a, v, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_signal_convolve", list(a, v), session)
 }
 
 # Computes the discrete cross-correlation of two sequences.
-rssn_num_signal_cross_correlation <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_signal_cross_correlation", list(a0, a1), session)
+rssn_num_signal_cross_correlation <- function(a, v, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_signal_cross_correlation", list(a, v), session)
 }
 
 # Orthonormal Type-II Discrete Cosine Transform (DCT-II) in `O(n log n)`.
@@ -26720,13 +27280,13 @@ rssn_num_signal_frequency_response <- function(a0, a1, a2, session = NULL, check
 }
 
 # Generates a Hamming window of length `n`.
-rssn_num_signal_hamming_window <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_signal_hamming_window", list(a0), session)
+rssn_num_signal_hamming_window <- function(n, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_signal_hamming_window", list(n), session)
 }
 
 # Generates a Hann window of length `n`.
-rssn_num_signal_hann_window <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_signal_hann_window", list(a0), session)
+rssn_num_signal_hann_window <- function(n, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_signal_hann_window", list(n), session)
 }
 
 # Returns the discrete Hilbert transform of real periodic samples.
@@ -26809,7 +27369,7 @@ rssn_num_signal_zoom_fft <- function(a0, a1, a2, a3, session = NULL, checked = F
     (if (checked) .rssn_call else .rssn_apply)("num_signal_zoom_fft", list(a0, a1, a2, a3), session)
 }
 
-# Unnormalised sinc, sin(x)/x.
+# Normalised sinc, sin(pi*x)/(pi*x).
 rssn_num_sinc <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sinc", list(a0), session)
 }
@@ -26859,67 +27419,67 @@ rssn_num_solve_linear_rows <- function(a0, a1, session = NULL, checked = FALSE) 
     (if (checked) .rssn_call else .rssn_apply)("num_solve_linear_rows", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_auto_model_apply <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_auto_model_apply", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_auto_model_borrow_apply <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_auto_model_borrow_apply", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Builds a portable sparse factor record `{format, matrix, kind}` from a 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_mod…
 rssn_num_sparse_auto_model_build <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_auto_model_build", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_auto_model_kind <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_auto_model_kind", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_ic_model_apply <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_ic_model_apply", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Builds a portable sparse factor record `{format, matrix, kind}` from a 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_mod…
 rssn_num_sparse_ic_model_build <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_ic_model_build", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_ilu_model_apply <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_ilu_model_apply", list(a0, a1), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Builds a portable sparse factor record `{format, matrix, kind}` from a 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_mod…
 rssn_num_sparse_ilu_model_build <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_ilu_model_build", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Builds a portable sparse factor record `{format, matrix, kind}` from a 5-field CSR record `{rows, cols, indptr, indices, values}` (constructed via `num_csr_mod…
 rssn_num_sparse_lu_model_build <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_lu_model_build", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_lu_model_dim <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_lu_model_dim", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_lu_model_nnz <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_lu_model_nnz", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_lu_model_permutation <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_lu_model_permutation", list(a0), session)
 }
 
-# Validated portable native dense/sparse factor definition.
+# Operates on a portable sparse factor record `{format, matrix, kind}` produced by `num_sparse_*_model_build` (from a 5-field CSR record built by `num_csr_model_…
 rssn_num_sparse_lu_model_solve <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_sparse_lu_model_solve", list(a0, a1), session)
 }
@@ -27062,6 +27622,11 @@ rssn_num_special_complex_euler <- function(a0, a1, session = NULL, checked = FAL
 # Generalized exponential integral E_n for nonnegative integer orders up to 4096.
 rssn_num_special_complex_exp_integral_en <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_special_complex_exp_integral_en", list(a0, a1), session)
+}
+
+# Generalized exponential integral E_n for signed integer orders from -4096 to 4096.
+rssn_num_special_complex_exp_integral_en_signed <- function(a0, a1, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_special_complex_exp_integral_en_signed", list(a0, a1), session)
 }
 
 # Fresnel auxiliary functions f and g, returned as the named components of a record.
@@ -27424,7 +27989,7 @@ rssn_num_special_lower_incomplete_gamma <- function(a0, a1, session = NULL, chec
     (if (checked) .rssn_call else .rssn_apply)("num_special_lower_incomplete_gamma", list(a0, a1), session)
 }
 
-# Computes the polygamma function ψ^(n)(z) for real z > 0 and integer n >= 0.
+# Computes the polygamma function ψ^(n)(z) for real z (not a non-positive integer) and integer n >= 0.
 rssn_num_special_polygamma_numerical <- function(a0, a1, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_special_polygamma_numerical", list(a0, a1), session)
 }
@@ -27665,13 +28230,13 @@ rssn_num_stats_mode <- function(a0, a1, session = NULL, checked = FALSE) {
 }
 
 # One-way ANOVA on independently sized groups encoded as CSR offsets/values.
-rssn_num_stats_one_way_anova <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_stats_one_way_anova", list(a0), session)
+rssn_num_stats_one_way_anova <- function(groups, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_stats_one_way_anova", list(groups), session)
 }
 
 # Measured percentile with a private mutable copy of the input.
-rssn_num_stats_percentile <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_stats_percentile", list(a0, a1), session)
+rssn_num_stats_percentile <- function(data, p, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_stats_percentile", list(data, p), session)
 }
 
 # Least-squares regression on separately measured equal-length predictors and responses.
@@ -27685,8 +28250,8 @@ rssn_num_stats_two_sample_t_test <- function(a0, a1, session = NULL, checked = F
 }
 
 # Computes the variance of a slice of data with a specified variance type (Population or Sample).
-rssn_num_stats_variance_with_type <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_stats_variance_with_type", list(a0, a1), session)
+rssn_num_stats_variance_with_type <- function(data, var_type, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_stats_variance_with_type", list(data, var_type), session)
 }
 
 # Performs Welch's t-test for two samples with potentially unequal variances.
@@ -27695,8 +28260,8 @@ rssn_num_stats_welch_t_test <- function(a0, a1, session = NULL, checked = FALSE)
 }
 
 # Sample standard deviation.
-rssn_num_std_dev <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_std_dev", list(a0), session)
+rssn_num_std_dev <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_std_dev", list(data), session)
 }
 
 # Fits a Cox proportional-hazards model for observed times, event flags and finite dimensionless covariate rows without an intercept.
@@ -27724,7 +28289,7 @@ rssn_num_svd <- function(a0, session = NULL, checked = FALSE) {
     (if (checked) .rssn_call else .rssn_apply)("num_svd", list(a0), session)
 }
 
-# Dimension-aware serial quadrature with a strict callback evaluation budget.
+# Adaptive tanh-sinh quadrature: a, b, tolerance, max_levels, max_evaluations, callback.
 rssn_num_tanh_sinh <- function(a0, a1, a2, a3, a4, a5, session = NULL) {
     .rssn_call("num_tanh_sinh", list(a0, a1, a2, a3, a4, a5), session)
 }
@@ -28095,13 +28660,13 @@ rssn_num_univalent_starlikeness_radius_sampled <- function(a0, a1, a2, a3, a4, s
 }
 
 # Population variance; zero for an empty sample.
-rssn_num_variance <- function(a0, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_variance", list(a0), session)
+rssn_num_variance <- function(data, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_variance", list(data), session)
 }
 
 # Element-wise sum of equal-length vectors.
-rssn_num_vector_add <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_vector_add", list(a0, a1), session)
+rssn_num_vector_add <- function(v1, v2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_vector_add", list(v1, v2), session)
 }
 
 # `num_vector_axpby(alpha, x, beta, y)` computes alpha*x + beta*y with the native SIMD kernel.
@@ -28145,8 +28710,8 @@ rssn_num_vector_outer_product <- function(left, right, session = NULL, checked =
 }
 
 # Element-wise difference of equal-length vectors.
-rssn_num_vector_sub <- function(a0, a1, session = NULL, checked = FALSE) {
-    (if (checked) .rssn_call else .rssn_apply)("num_vector_sub", list(a0, a1), session)
+rssn_num_vector_sub <- function(v1, v2, session = NULL, checked = FALSE) {
+    (if (checked) .rssn_call else .rssn_apply)("num_vector_sub", list(v1, v2), session)
 }
 
 # Planar Voronoi diagram dual to Delaunay, with measured vertices and dimensionless topology/unit ray directions.
@@ -28269,7 +28834,7 @@ rssn_ode_jacobi_last_multiplier <- function(..., session = NULL) {
     .rssn_apply("ode_jacobi_last_multiplier", list(...), session)
 }
 
-# `ode_series(ode, y, x0, order)`: computes a power-series solution `y(x) = ...` of `ode` about `x0` up to `order`.
+# `ode_series(ode, y, x0, order)`: computes a power-series solution `y(x) = ...` of `ode` about `x0` up to `order` (up to 60).
 rssn_ode_series <- function(ode, y, x0, order, session = NULL) {
     .rssn_apply("ode_series", list(ode, y, x0, order), session)
 }
@@ -28380,8 +28945,8 @@ rssn_orbit_density <- function(a0, a1, a2, a3, a4, a5, a6, session = NULL) {
 }
 
 # Computes the Shannon entropy of a 2D occupancy histogram `density`.
-rssn_orbit_entropy <- function(a0, session = NULL) {
-    .rssn_apply("orbit_entropy", list(a0), session)
+rssn_orbit_entropy <- function(density, session = NULL) {
+    .rssn_apply("orbit_entropy", list(density), session)
 }
 
 # `orbit_iterate(f, z, z0, n)`: symbolic `n`-fold iterate `f^{o n}(z0)`.
@@ -28624,7 +29189,7 @@ rssn_pde_traveling_wave <- function(pde, u, c, session = NULL) {
     .rssn_apply("pde_traveling_wave", list(pde, u, c), session)
 }
 
-# `pdf(d, x)`: probability density function (or probability mass function) of distribution `d` at point `x`.
+# `pdf(d, x)`: probability density or mass of distribution `d` at `x`.
 rssn_pdf <- function(d, x, session = NULL) {
     .rssn_apply("pdf", list(d, x), session)
 }
@@ -29039,6 +29604,11 @@ rssn_poles <- function(f, z, session = NULL) {
     .rssn_apply("poles", list(f, z), session)
 }
 
+# `poly_eval(x, c0, …, cn)`: evaluates the polynomial with ascending coefficients at x.
+rssn_poly_eval <- function(..., session = NULL) {
+    .rssn_apply("poly_eval", list(...), session)
+}
+
 # `polygamma(n, x)`: `n`-th derivative of the digamma function `psi^(n)(x)`.
 rssn_polygamma <- function(n, x, session = NULL) {
     .rssn_apply("polygamma", list(n, x), session)
@@ -29149,17 +29719,17 @@ rssn_prime_implicants <- function(formula, session = NULL) {
     .rssn_apply("prime_implicants", list(formula), session)
 }
 
-# `prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n`.
+# `prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n` (`n <= 1000000`; `0` for `n < 2`).
 rssn_prime_pi <- function(n, session = NULL) {
     .rssn_apply("prime_pi", list(n), session)
 }
 
-# `primes(n)`: list of all prime numbers `<= n`.
+# `primes(n)`: list of all prime numbers `<= n` (`n <= 1000000`; negative limits yield `list()`).
 rssn_primes <- function(n, session = NULL) {
     .rssn_apply("primes", list(n), session)
 }
 
-# `primitive_root(n)`: smallest primitive root modulo `n`, if `(Z/nZ)^*` is cyclic.
+# `primitive_root(n)`: smallest primitive root modulo `n` if `(Z/nZ)^*` is cyclic.
 rssn_primitive_root <- function(n, session = NULL) {
     .rssn_apply("primitive_root", list(n), session)
 }
@@ -29704,6 +30274,11 @@ rssn_rsolve_z <- function(..., session = NULL) {
     .rssn_apply("rsolve_z", list(...), session)
 }
 
+# `rur(polys, vars)`: computes Rouillier's Rational Univariate Representation `list(f(t), df(t), list(g1(t), ..., gn(t)), t_form)` for a 0-dimensional polynomial…
+rssn_rur <- function(polys, vars, session = NULL) {
+    .rssn_apply("rur", list(polys, vars), session)
+}
+
 # `saddle_point_asymptotic(g, phi, z, z0, lambda)`: leading saddle-point asymptotic approximation of `int g(z) exp(lambda * phi(z)) dz` near `z0`.
 rssn_saddle_point_asymptotic <- function(g, phi, z, z0, lambda, session = NULL) {
     .rssn_apply("saddle_point_asymptotic", list(g, phi, z, z0, lambda), session)
@@ -30114,6 +30689,11 @@ rssn_similarity_dimension <- function(a0, session = NULL) {
     .rssn_apply("similarity_dimension", list(a0), session)
 }
 
+# `simplify(expr)`: simplifies `expr` to normal form.
+rssn_simplify <- function(expr, session = NULL) {
+    .rssn_apply("simplify", list(expr), session)
+}
+
 # `simplify_logic(formula)`: simplifies propositional `formula` using Quine-McCluskey minimization.
 rssn_simplify_logic <- function(formula, session = NULL) {
     .rssn_apply("simplify_logic", list(formula), session)
@@ -30164,7 +30744,7 @@ rssn_sinh_integral_complex <- function(re, im, session = NULL) {
     .rssn_apply("sinh_integral_complex", list(re, im), session)
 }
 
-# `skewness(xs)`: Pearson skewness `m3 / m2^(3/2)` of list `xs`.
+# `skewness(xs)`: adjusted Fisher-Pearson sample skewness `G1 = sqrt(n(n-1))/(n-2) * m3 / m2^(3/2)` of list `xs` (`NaN` for `n < 3`, `0` for constant data).
 rssn_skewness <- function(xs, session = NULL) {
     .rssn_apply("skewness", list(xs), session)
 }
@@ -30229,7 +30809,7 @@ rssn_sl_weight <- function(..., session = NULL) {
     .rssn_apply("sl_weight", list(...), session)
 }
 
-# `smith(A)`: Smith normal form `list(S, U, V)` of integer matrix `A` with `U A V = S`.
+# `smith(A)`: Smith normal form `list(U, S, V)` of integer matrix `A` with `U A V = S`.
 rssn_smith <- function(A, session = NULL) {
     .rssn_apply("smith", list(A), session)
 }
@@ -30259,7 +30839,7 @@ rssn_socp_solve <- function(c, a, rel, b, cones, bounds, max_iter, session = NUL
     .rssn_apply("socp_solve", list(c, a, rel, b, cones, bounds, max_iter), session)
 }
 
-# `solve(eq_or_system, var_or_vars)`: symbolically solves an equation, inequality, or system for `var_or_vars`.
+# `solve(eq_or_system, var_or_vars)`: symbolically solves an equation, inequality, or system for real values of `var_or_vars` (use `solve_complex` for all comple…
 rssn_solve <- function(eq_or_system, var_or_vars, session = NULL) {
     .rssn_apply("solve", list(eq_or_system, var_or_vars), session)
 }
@@ -30529,7 +31109,7 @@ rssn_sp_transpose <- function(sp, session = NULL) {
     .rssn_apply("sp_transpose", list(sp), session)
 }
 
-# `sparse(rows, cols, entries)`: canonical sparse matrix constructor with dimensions `rows x cols` and sorted nonzero `[row, col, value]` triples.
+# `sparse(rows, cols, entries)`: canonical sparse matrix constructor with dimensions `rows x cols` and sorted nonzero 1-based `[row, col, value]` triples (`1 <=…
 rssn_sparse <- function(rows, cols, entries, session = NULL) {
     .rssn_apply("sparse", list(rows, cols, entries), session)
 }
@@ -30734,9 +31314,14 @@ rssn_svd <- function(A, session = NULL) {
     .rssn_apply("svd", list(A), session)
 }
 
+# Reverse the nested measure integrals after checking Tonelli or Fubini, keeping the original indicator domain.
+rssn_swap_measure_integrals <- function(a0, session = NULL) {
+    .rssn_apply("swap_measure_integrals", list(a0), session)
+}
+
 # A symbol leaf.
-rssn_sym <- function(session = NULL) {
-    .rssn_apply("sym", list(), session)
+rssn_sym <- function(a0, session = NULL) {
+    .rssn_apply("sym", list(a0), session)
 }
 
 # Constructs the symmetric group `S_n` (`n <= 6`) of permutations in lexicographic order.
@@ -30779,7 +31364,7 @@ rssn_tensor_add <- function(A, B, session = NULL) {
     .rssn_apply("tensor_add", list(A, B), session)
 }
 
-# `tensor_contract(t, i, j)`: self-contraction (generalized trace) of tensor `t` over axes `i` and `j`.
+# `tensor_contract(t, i, j)`: self-contraction (generalized trace) of tensor `t` over 0-based axes `i` and `j` (unlike `contract`, which uses 1-based index slots…
 rssn_tensor_contract <- function(t, i, j, session = NULL) {
     .rssn_apply("tensor_contract", list(t, i, j), session)
 }
@@ -30944,6 +31529,11 @@ rssn_transpose <- function(A, session = NULL) {
     .rssn_apply("transpose", list(A), session)
 }
 
+# `trigsimp(expr)`: simplifies trigonometric expressions using Pythagorean and rational identities.
+rssn_trigsimp <- function(expr, session = NULL) {
+    .rssn_apply("trigsimp", list(expr), session)
+}
+
 # `trimmed_mean(x, alpha)`: symmetric trimmed mean of `x`, discarding fraction `alpha` from each tail.
 rssn_trimmed_mean <- function(x, alpha, session = NULL) {
     .rssn_apply("trimmed_mean", list(x, alpha), session)
@@ -31094,7 +31684,7 @@ rssn_volume_element <- function(g, vars, session = NULL) {
     .rssn_apply("volume_element", list(g, vars), session)
 }
 
-# `volume_integral(f, vars, bounds)`: iterated multiple integral of `f` over `vars` with `bounds = list(list(a, b), ...)`.
+# `volume_integral(f, vars, bounds)`: iterated multiple integral of `f` over `vars` (outer-first: `vars[0]` is outermost, `vars[n-1]` is innermost) with `bounds…
 rssn_volume_integral <- function(f, vars, bounds, session = NULL) {
     .rssn_apply("volume_integral", list(f, vars, bounds), session)
 }
@@ -31254,7 +31844,7 @@ rssn_zeilberger <- function(F, k, n, session = NULL) {
     .rssn_apply("zeilberger", list(F, k, n), session)
 }
 
-# `zeros(m, n)`: `m x n` zero matrix.
+# `zeros(m, n)`: `m x n` zero matrix (requires `m * n <= 65536` and `m, n <= 65536`).
 rssn_zeros <- function(m, n, session = NULL) {
     .rssn_apply("zeros", list(m, n), session)
 }
@@ -31317,6 +31907,9 @@ rssn_chebyshev_t <- rssn_chebyshevt
 # Alias of `chebyshevu`.
 rssn_chebyshev_u <- rssn_chebyshevu
 
+# Alias of `chi_squared`.
+rssn_chi2_dist <- rssn_chi_squared
+
 # Alias of `erfcinv`.
 rssn_erfc_inv <- rssn_erfcinv
 
@@ -31331,6 +31924,9 @@ rssn_lambert_w <- rssn_lambertw
 
 # Alias of `lambertw_m1`.
 rssn_lambert_w_m1 <- rssn_lambertw_m1
+
+# Alias of `poisson`.
+rssn_poisson_dist <- rssn_poisson
 
 # Alias of `webere`.
 rssn_weber_e <- rssn_webere

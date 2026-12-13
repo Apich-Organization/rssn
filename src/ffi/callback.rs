@@ -213,7 +213,7 @@ thread_local! {
     static CALLBACK_STATUS: Cell<Option<RssnStatus>> = const { Cell::new(None) };
 }
 
-pub(crate) fn take_callback_status() -> Option<RssnStatus> {
+pub(super) fn take_callback_status() -> Option<RssnStatus> {
     CALLBACK_STATUS.with(Cell::take)
 }
 

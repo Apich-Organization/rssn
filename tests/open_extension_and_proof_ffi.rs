@@ -159,6 +159,13 @@ fn ffi_proof_and_extension_roundtrip() {
         assert!(poly_json.contains("\"proven\":true"), "{poly_json}");
         assert!(poly_json.contains("\"SOS\""), "{poly_json}");
 
+        // C¹ alone does not justify mixed partial symmetry.
+        let c2 = CString::new("C2Binary").unwrap();
+        let subject = CString::new(r#"["K"]"#).unwrap();
+        assert_eq!(
+            rssn_context_assume_predicate(ctx, c2.as_ptr(), subject.as_ptr()),
+            RssnStatus::Ok
+        );
         // Interchange check (Schwarz) over FFI
         let schwarz_req =
             CString::new(r#"{"kind":"schwarz","function":"K","var_a":"x","var_b":"y"}"#).unwrap();

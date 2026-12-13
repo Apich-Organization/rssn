@@ -35,12 +35,12 @@ const SCENARIO_NAMES = [
 
 #: Scenario name => the parameters its request type reads.
 const SCENARIO_PARAMS = Dict{String, Vector{Tuple{String, String, Any}}}(
-    "fdtd" => [],
-    "geodesic" => [],
-    "gpe" => [],
-    "ising" => [("params", "ising_statistical::IsingParameters", nothing), ("seed", "int|null", nothing)],
-    "elasticity" => [],
-    "lid_driven_cavity" => [],
+    "fdtd" => [("width", "int", nothing), ("height", "int", nothing), ("time_steps", "int", nothing), ("source_pos", "int[2]", nothing), ("source_freq", "float", nothing)],
+    "geodesic" => [("black_hole_mass", "float", nothing), ("initial_state", "float[4]", nothing), ("proper_time_end", "float", nothing), ("initial_dt", "float", nothing)],
+    "gpe" => [("nx", "int", nothing), ("ny", "int", nothing), ("lx", "float", nothing), ("ly", "float", nothing), ("d_tau", "float", nothing), ("time_steps", "int", nothing), ("g", "float", nothing), ("trap_strength", "float", nothing)],
+    "ising" => [("width", "int", nothing), ("height", "int", nothing), ("temperature", "float", nothing), ("mc_steps", "int", nothing), ("seed", "int|null", nothing)],
+    "elasticity" => [("nodes", "float[][2]", nothing), ("elements", "int[][4]", nothing), ("youngs_modulus", "float", nothing), ("poissons_ratio", "float", nothing), ("fixed_nodes", "int[]", nothing), ("loads", "float[][3]", nothing)],
+    "lid_driven_cavity" => [("nx", "int", nothing), ("ny", "int", nothing), ("re", "float", nothing), ("dt", "float", nothing), ("n_iter", "int", nothing), ("lid_velocity", "float", nothing)],
     "channel_flow" => [("nx", "int", nothing), ("ny", "int", nothing), ("re", "float", nothing), ("dt", "float", nothing), ("n_iter", "int", nothing), ("obstacle_mask", "nested list", nothing)],
     "schrodinger" => [("params", "schrodinger_quantum::SchrodingerParameters", nothing), ("initial_psi", "list[Complex<f64>]", nothing)],
     "ising_wolff" => [("width", "int", nothing), ("height", "int", nothing), ("temperature", "float", nothing), ("thermalisation", "int", nothing), ("sweeps", "int", nothing), ("seed", "int|null", nothing)],
@@ -62,6 +62,6 @@ const SCENARIO_PARAMS = Dict{String, Vector{Tuple{String, String, Any}}}(
     "dpd" => [("dim", "int", 3), ("box_len", "float", 6.0), ("density", "float", 3.0), ("steps", "int", 400), ("dt", "float", 0.04), ("a", "float", 25.0), ("seed", "int", 1)],
     "md_lj" => [("dim", "int", 3), ("cells", "int", 6), ("density", "float", 0.8), ("temperature", "float", 1.0), ("steps", "int", 200), ("dt", "float", 0.004), ("thermostat", "str", "nve"), ("seed", "int", 1)],
     "spin_model" => [("dim", "int", 2), ("n", "int", 16), ("beta", "float", 0.5), ("sweeps", "int", 200), ("model", "str", "ising"), ("update", "str", "wolff"), ("seed", "int", 1)],
-    "nbody_gravity" => [],
+    "nbody_gravity" => [("positions", "float[][3]", nothing), ("masses", "float[]", nothing), ("g", "float", nothing), ("softening", "float", nothing), ("theta", "float", nothing)],
     "kerr_geodesic" => [("mass", "float", 1.0), ("spin", "float", 0.5), ("charge", "float", 0.0), ("radius", "float", 10.0), ("prograde", "bool", true), ("step", "float", 0.5), ("steps", "int", 400)],
 )

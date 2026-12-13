@@ -189,6 +189,68 @@ pub unsafe extern "C" fn rssn_term_parse(
     })
 }
 
+/// Copies a binary literal into a session. Embedded zero bytes are data.
+///
+/// # Safety
+/// `session` must be live. For a nonzero length, `data` must point to
+/// `len` readable bytes in a single allocation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_term_bytes(
+    session: *const RssnSession,
+    data: *const u8,
+    len: usize,
+) -> u32 {
+    make(session, |s| {
+        let bytes = if len == 0 {
+            &[][..]
+        } else if data.is_null() {
+            return Err(fail(RssnStatus::NullArgument, "null byte array"));
+        } else if len > isize::MAX as usize {
+            return Err(fail(
+                RssnStatus::InvalidArgument,
+                "byte array exceeds addressable size",
+            ));
+        } else {
+            // SAFETY: the caller provides a readable, non-null byte slice.
+            unsafe { std::slice::from_raw_parts(data, len) }
+        };
+        Ok(s.byte_literal(bytes).id())
+    })
+}
+
+/// Copies a binary literal into a buffer released by `rssn_bytes_free`.
+/// Neither output is written on failure.
+///
+/// # Safety
+/// `session` must be live. Both output pointers must be writable and disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rssn_term_to_bytes(
+    session: *const RssnSession,
+    term: u32,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> RssnStatus {
+    guard(|| {
+        if out.is_null() || out_len.is_null() {
+            return fail(RssnStatus::NullArgument, "null output pointer");
+        }
+        // SAFETY: the session is live by the caller's contract.
+        let term = match unsafe { borrow_session(session) }.and_then(|s| resolve(s, term)) {
+            | Ok(value) => value,
+            | Err(status) => return status,
+        };
+        let Some(bytes) = term.literal_bytes() else {
+            return fail(RssnStatus::NoValue, "term is not a binary literal");
+        };
+        // SAFETY: validated non-null, writable and disjoint by contract.
+        unsafe {
+            *out_len = bytes.len();
+            *out = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
+        }
+        RssnStatus::Ok
+    })
+}
+
 /// Applies the operator named `op` to `count` argument handles.
 ///
 /// # Safety
@@ -364,8 +426,8 @@ pub unsafe extern "C" fn rssn_term_eval_complex(
     })
 }
 
-/// Simultaneously substitutes `from_terms[i] -> to_terms[i]` in `term` in one
-/// DAG-memoized pass (`O(V + E)`). Returns `RSSN_NO_TERM` on error.
+/// Simultaneously substitutes free keys in `term` without capture.
+/// Outer matches take precedence. Returns `RSSN_NO_TERM` on error.
 ///
 /// # Safety
 /// `session` must be a live session; `from_terms` and `to_terms` must hold

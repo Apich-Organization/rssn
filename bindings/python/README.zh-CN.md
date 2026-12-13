@@ -15,6 +15,10 @@ s.compute(rssn.diff(rssn.sin(x) * rssn.cos(x), x),
           rssn.Config().numeric(1e-12).bind("x", 0.0)).value  # 1.0
 ```
 
+`Session.sym` 接受能解析回同一符号的标识符。请用 `Session.parse` 构造 `pi` 和 `I` 等常量。向 `sym` 传入保留名会引发 `ValueError`。
+
+`rssn.lit("x+1", session=s)` 原样存储文本。用 `s.parse("x+1")` 解析算式。二进制字面量保留内嵌零字节，使用 `rssn.lit(b"a\x00b", session=s).to_bytes()` 读回原始数据。
+
 ## 安装
 
 ```sh

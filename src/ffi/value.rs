@@ -145,12 +145,13 @@ const fn kind_code(kind: ValueKind) -> u8 {
 const fn status_of(error: &OpError) -> RssnStatus {
     match error {
         | OpError::UnknownOp(_) | OpError::Ambiguous { .. } => RssnStatus::UnknownOperator,
-        | OpError::Arity { .. } => RssnStatus::InvalidArgument,
+
         | OpError::Dimension(_) => RssnStatus::Dimension,
         | OpError::NotNumeric(_) => RssnStatus::NotNumeric,
         | OpError::ForeignTerm { .. } => RssnStatus::NoSuchTerm,
         | OpError::BudgetExceeded => RssnStatus::Cancelled,
         | OpError::Internal(_) => RssnStatus::Panic,
+        | OpError::Arity { .. }
         | OpError::NotReduced(_)
         | OpError::Domain(_)
         | OpError::Type { .. }

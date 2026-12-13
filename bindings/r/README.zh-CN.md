@@ -41,7 +41,7 @@ export RSSN_LIB=/path/to/extracted-rssn
 
 ## 常见用法与注意事项
 
-- **张量与 NumPy**：引擎行主序与 R 列主序在进出时自动转置；一维单元素向量请使用 `array(x, dim = 1L)` 保留向量形状；`rssn_encode_npy`/`rssn_decode_npy` 读写 `.npy` 字节。
+- **张量与 NumPy**：引擎行主序与 R 列主序在进出时自动转置；逻辑、字符及复数数组通过 `value_new` 和 `value_tensor` 往返时会保留元素类型及各轴长度，包括单元素矩阵和含零长度轴的数组。一维单元素向量请使用 `array(x, dim = 1L)` 保留向量形状；`rssn_encode_npy`/`rssn_decode_npy` 读写 `.npy` 字节。
 - **整数与回调**：R 数值字面量默认为双精度，`call_value()` 会按引擎提示自动翻转整数/浮点类型；超精度整数使用 `value_integer_decimal()`。189 个高阶算子可直接传入 R `function`（或长生命周期 `rssn_callback()`）。
 - **错误处理与后端**：引擎错误抛出携带 `$status` 与 `$status_name` 的 `rssn_error` 条件；`rssn_available_backends()`/`rssn_current_backend()`/`rssn_set_default_backend()` 管理后端；`checked = TRUE` 直接按声明签名调用动态算子。
 

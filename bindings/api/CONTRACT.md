@@ -1,5 +1,9 @@
 # The contract the bindings rely on
 
+The `refresh_bindings` target also refreshes the local, Git-ignored snapshots
+`bindings/api/manifest.json` and `bindings/api/rssn_api.json` from the same kernel.
+Check mode leaves the checkout unchanged.
+
 [English](CONTRACT.md) | [简体中文](CONTRACT.zh-CN.md)
 
 Everything in `python/`, `julia/`, `cpp/` and `r/` is written against the C ABI in

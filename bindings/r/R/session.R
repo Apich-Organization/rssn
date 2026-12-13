@@ -82,6 +82,8 @@ format.rssn_session <- function(x, ...) "<rssn session>"
 #' @export
 close.rssn_session <- function(con, ...) {
     if (inherits(con, "rssn_session") && !is.null(con$ptr)) {
+        for (cb in con$operator_callbacks) close(cb)
+        con$operator_callbacks <- NULL
         .Call(C_rssn_session_free, con$ptr)
         con$ptr <- NULL
     }

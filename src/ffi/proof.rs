@@ -367,9 +367,9 @@ struct PolySignResponseJson {
     diagnostic: Option<String>,
 }
 
-fn parse_poly_terms(
-    terms: &[PolyTermJson]
-) -> Result<Vec<(Vec<(u32, u32)>, Rational)>, RssnStatus> {
+type PolynomialTerm = (Vec<(u32, u32)>, Rational);
+
+fn parse_poly_terms(terms: &[PolyTermJson]) -> Result<Vec<PolynomialTerm>, RssnStatus> {
     let mut out = Vec::with_capacity(terms.len());
     for t in terms {
         if t.den == 0 {
@@ -597,6 +597,10 @@ pub unsafe extern "C" fn rssn_decide_branch_json(
     })
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each JSON flag represents a separate proof premise in the published interchange schema."
+)]
 #[derive(Deserialize)]
 struct InterchangeRequestJson {
     kind: String,

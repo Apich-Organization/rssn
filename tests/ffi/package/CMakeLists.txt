@@ -63,6 +63,17 @@ if(WIN32)
         IMPORTED_LOCATION "${libraries}/rssn.dll"
         IMPORTED_IMPLIB "${libraries}/rssn.dll.lib")
 elseif(APPLE)
+    # A client can accidentally load the original CI build if the archive
+    # retains an absolute install name. Inspect the shipped file itself.
+    find_program(RSSN_OTOOL otool REQUIRED)
+    execute_process(COMMAND "${RSSN_OTOOL}" -D "${libraries}/librssn.dylib"
+        OUTPUT_VARIABLE install_names OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    string(REPLACE "\n" ";" install_names "${install_names}")
+    list(POP_FRONT install_names)
+    if(NOT install_names STREQUAL "@rpath/librssn.dylib")
+        message(FATAL_ERROR "Unexpected RSSN dylib install name: ${install_names}")
+    endif()
     set_target_properties(rssn_shared PROPERTIES IMPORTED_LOCATION "${libraries}/librssn.dylib")
 else()
     # A Rust cdylib can omit DT_SONAME. Search by library name so the

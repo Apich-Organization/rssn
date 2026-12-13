@@ -52,7 +52,7 @@ dimension_mode
   \item{value}{The number a symbol is bound to.}
   \item{facts}{An \code{\link{assumption}} bit set, a name such as
     \code{"positive"}, or a character vector of names.}
-  \item{max_iterations, max_nodes}{Search limits; zero keeps the current one.}
+  \item{max_iterations, max_nodes}{Outer iteration limit and node threshold for starting exploration. Each outer iteration can perform several reduction rounds. Reduction and cleanup can still add nodes. Zero keeps the corresponding setting.}
   \item{mode}{A \code{\link{dimension_mode}} value or name: \code{"off"},
     \code{"advisory"} or \code{"strict"}.}
   \item{text}{The dimension as text: \code{"m/s"}, \code{"Length/Time"},

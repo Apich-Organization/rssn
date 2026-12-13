@@ -117,13 +117,13 @@ rssn_check_interchange <- function(ctx, request) {
 #' @export
 rssn_analyze_integral <- function(term, var, config = NULL, session = default_session()) {
     json_decode(.Call(C_rssn_analyze_integral_json, session_ptr(session),
-                      as.integer(handle(term)), as.integer(handle(var)), .rssn_config_ptr(config)))
+                      .rssn_handle(term, session), .rssn_handle(var, session), .rssn_config_ptr(config)))
 }
 
 #' @export
 rssn_explain_interchange <- function(term, ctx = NULL, session = default_session()) {
     json_decode(.Call(C_rssn_explain_interchange_json, session_ptr(session),
-                      as.integer(handle(term)), .rssn_context_ptr(ctx)))
+                      .rssn_handle(term, session), .rssn_context_ptr(ctx)))
 }
 
 #' @export
@@ -135,9 +135,17 @@ rssn_register_operator <- function(spec, callback = NULL, signature = NULL, sess
             signature <- list(params = as.list(rep("float", arity)), ret = "float")
         }
         cb <- rssn_callback(callback, session = session, signature = signature)
+        # Registration borrows the callback cell until the session closes.
+        # Release both the cell and the R closure if registration fails.
+        registered <- FALSE
+        on.exit(if (!registered) close(cb), add = TRUE)
         cb_cell <- as.integer(callback_cell(cb))
     }
     .Call(C_rssn_session_register_operator_json, session_ptr(session), json_encode(spec), cb_cell)
+    if (!is.null(callback)) {
+        session$operator_callbacks <- c(session$operator_callbacks, list(cb))
+        registered <- TRUE
+    }
     invisible(session)
 }
 

@@ -7,7 +7,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from . import _ffi
-from .errors import RssnError, Status, check
+from .errors import RssnError, Status, check, sentinel_error
 
 if TYPE_CHECKING:  # pragma: no cover
     from .answer import Answer
@@ -39,10 +39,8 @@ class Term:
     __slots__ = ("_session", "_handle")
 
     def __init__(self, session: "Session", handle: int, status: Status = Status.UNKNOWN_OPERATOR) -> None:
-        # The C constructors report failure as `RSSN_NO_TERM` plus a message;
-        # the code is a caller-supplied hint about what was attempted.
         if handle == _ffi.RSSN_NO_TERM:
-            raise RssnError(status, _ffi.last_error() or "no term")
+            raise sentinel_error(status, "no term")
         self._session = session
         self._handle = int(handle)
 
@@ -70,6 +68,16 @@ class Term:
 
     def __hash__(self) -> int:
         return hash((id(self._session), self._handle))
+
+    def to_bytes(self) -> bytes:
+        """Return the exact bytes stored by ``lit(bytes)``, including zero bytes."""
+        reader = getattr(_ffi.library(), "rssn_term_to_bytes", None)
+        if reader is None:
+            raise RssnError(Status.INVALID_ARGUMENT, "this library lacks binary literals")
+        out = ctypes.c_void_p()
+        size = ctypes.c_size_t()
+        check(reader(self._ptr(), self._handle, ctypes.byref(out), ctypes.byref(size)))
+        return _ffi.take_bytes(out.value, size.value)
 
     # -- renderings -------------------------------------------------------
     @property
@@ -205,7 +213,7 @@ def coerce(value: Any, session: "Session") -> int:
 
     `Term` handles must belong to `session`. Numbers become exact integers or
     floats, `Fraction` becomes an exact rational, and `str` is parsed as infix
-    text (so `"x"` is the symbol `x`).
+    text (so `"x"` is the symbol `x`). Lists and tuples become list terms.
     """
     if isinstance(value, Term):
         if value._session is not session:
@@ -218,7 +226,9 @@ def coerce(value: Any, session: "Session") -> int:
     if isinstance(value, Fraction):
         return session.rational(value.numerator, value.denominator).handle
     if isinstance(value, float):
-        return int(_ffi.library().rssn_term_float(session.ptr, value))
+        return session.float(value).handle
+    if isinstance(value, (list, tuple)):
+        return session.apply("list", *value).handle
     if isinstance(value, str):
         return session.parse(value).handle
     # numpy scalars and anything else with __float__

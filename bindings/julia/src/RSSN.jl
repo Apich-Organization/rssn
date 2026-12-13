@@ -65,7 +65,6 @@ export
     # computation
     Answer, compute, compute_all, simplify, compute_json, compute_bincode,
     compute_all_bincode, eval_term, substitute, CompiledTerm, compile_term, eval_batch!,
-    cfactor, trigsimp, elliptic_f, elliptic_e, gamma_inc, rur,
     dimension, last_error,
     # dynamic values (operators with native-object arguments)
     Value, call_value, call_key, kind, json, value_count, VALUE_KINDS,

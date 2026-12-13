@@ -94,7 +94,11 @@ function assume!(config::Config, name::AbstractString, facts)
     return config
 end
 
-"""Limit the search; zero keeps the current value."""
+"""Limit outer iterations and set the node threshold for exploration.
+
+Each iteration may run several reduction rounds. Reduction and cleanup
+can still add nodes. Zero keeps the corresponding setting.
+"""
 function budget!(config::Config, iterations::Integer = 0, nodes::Integer = 0)
     _check(config_budget(config.ptr, iterations, nodes))
     return config

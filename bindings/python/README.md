@@ -16,6 +16,10 @@ s.compute(rssn.diff(rssn.sin(x) * rssn.cos(x), x),
           rssn.Config().numeric(1e-12).bind("x", 0.0)).value  # 1.0
 ```
 
+Use `Session.sym` for identifiers that parse back to the same symbol. For constants such as `pi` and `I`, use `Session.parse`. Reserved names raise `ValueError` in `sym`.
+
+`rssn.lit("x+1", session=s)` stores text verbatim. Use `s.parse("x+1")` for arithmetic. Binary literals preserve embedded zero bytes. Read them back with `rssn.lit(b"a\x00b", session=s).to_bytes()`.
+
 ## Install
 
 ```sh
@@ -76,7 +80,7 @@ s.compute(rssn.integral(x**2, x)).text                        # '1/3*x^3'
 s.compute("defint(x^2, x, 0, 1)").text                        # '1/3'
 s.compute("taylor(sin(x), x, 0, 5)").text                     # 'x - 1/6*x^3 + 1/120*x^5'
 s.compute("limit(sin(x)/x, x, 0)").text                       # '1'
-s.compute("sum(1/(k*(k+1)), k, 1, n)").text                   # '1 - 1/(n + 1)'
+s.compute("sum(1/(k*(k+1)), k, 1, n)").text                   # 'n/(n + 1)'
 s.simplify("(x^2 - 1)/(x - 1)").text                          # 'x + 1'
 ```
 
