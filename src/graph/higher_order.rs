@@ -22,57 +22,183 @@ enum Constructor {
     Binder(Binder, Scope),
 }
 
-#[derive(Default)]
-struct SlottedEGraph {
-    parents: Vec<u32>,
-    nodes: Vec<(Constructor, Vec<u32>)>,
-    memo: HashMap<(Constructor, Vec<u32>), u32>,
-    uses: Vec<Vec<u32>>,
-    pending: Vec<u32>,
+/// A label records *why* two original terms were linked, never a proof by
+/// representative identity. Input numbers refer to the caller's edge table.
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Input(usize),
+    Congruence,
 }
 
-impl SlottedEGraph {
-    fn find(
+#[derive(Clone, Copy)]
+pub struct Link {
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+    pub(crate) reason: Reason,
+}
+
+impl Link {
+    const fn reverse(self) -> Self {
+        Self {
+            from: self.to,
+            to: self.from,
+            reason: self.reason,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Forest {
+    links: Vec<Vec<Link>>,
+}
+
+impl Forest {
+    fn join(
+        &mut self,
+        from: u32,
+        to: u32,
+        reason: Reason,
+    ) {
+        let link = Link { from, to, reason };
+        self.links[from as usize].push(link);
+        self.links[to as usize].push(link.reverse());
+    }
+
+    // Every successful union connects disjoint trees. Orient each tree once,
+    // independently of the destructive path compression of the union-find.
+    fn orient(self) -> Vec<Ancestor> {
+        let mut index = vec![Ancestor::default(); self.links.len()];
+        let mut stack = Vec::new();
+        for (root, adjacent) in self.links.iter().enumerate() {
+            if adjacent.is_empty() || index[root].up.is_some() {
+                continue;
+            }
+            stack.push(root);
+            while let Some(node) = stack.pop() {
+                let parent = index[node];
+                for &edge in &self.links[node] {
+                    if parent.up.is_some_and(|link| link.to == edge.to) {
+                        continue;
+                    }
+                    let next = edge.to as usize;
+                    index[next] = Ancestor {
+                        level: parent.level + 1,
+                        up: Some(edge.reverse()),
+                    };
+                    stack.push(next);
+                }
+            }
+        }
+        index
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Ancestor {
+    level: usize,
+    up: Option<Link>,
+}
+
+/// Original syntax is preserved separately from the mutable signature table.
+/// A bound position can occur at different de Bruijn depths. Its raw spelling
+/// must therefore never be read out of context as a closed equality endpoint.
+pub struct Syntax<'a> {
+    pub(crate) term: &'a Term,
+    pub(crate) open: bool,
+    pub(crate) children: Vec<u32>,
+}
+
+/// Untrusted search output. A path has no standing until its proof is checked.
+pub struct Closure<'a> {
+    pub(crate) roots: Vec<u32>,
+    pub(crate) classes: Vec<u32>,
+    pub(crate) syntax: Vec<Syntax<'a>>,
+    ancestors: Vec<Ancestor>,
+}
+
+impl Closure<'_> {
+    /// Walk up to the LCA, visiting exactly the links in the explanation.
+    pub(crate) fn path(
         &self,
+        mut a: u32,
+        mut b: u32,
+        steps: &mut usize,
+    ) -> Check<Vec<Link>> {
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        while a != b {
+            *steps = steps.checked_sub(1).ok_or(CheckError::Budget)?;
+            let x = self.ancestors[a as usize];
+            let y = self.ancestors[b as usize];
+            if x.level >= y.level {
+                let edge = x.up.ok_or(CheckError::Rule)?;
+                left.push(edge);
+                a = edge.to;
+            } else {
+                let edge = y.up.ok_or(CheckError::Rule)?;
+                right.push(edge.reverse());
+                b = edge.to;
+            }
+        }
+        left.extend(right.into_iter().rev());
+        Ok(left)
+    }
+}
+
+#[derive(Default)]
+struct SlottedEGraph<'a> {
+    parents: Vec<u32>,
+    sizes: Vec<usize>,
+    heads: Vec<Constructor>,
+    syntax: Vec<Syntax<'a>>,
+    memo: HashMap<(Constructor, Vec<u32>), u32>,
+    uses: Vec<Vec<u32>>,
+    queued: Vec<bool>,
+    pending: Vec<u32>,
+    forest: Forest,
+}
+
+impl<'a> SlottedEGraph<'a> {
+    fn find(
+        &mut self,
         mut id: u32,
     ) -> u32 {
         while self.parents[id as usize] != id {
+            let parent = self.parents[id as usize];
+            self.parents[id as usize] = self.parents[parent as usize];
             id = self.parents[id as usize];
         }
         id
     }
 
-    fn find_compress(
-        &mut self,
-        id: u32,
-    ) -> u32 {
-        let root = self.find(id);
-        let mut cur = id;
-        while cur != root {
-            let next = self.parents[cur as usize];
-            self.parents[cur as usize] = root;
-            cur = next;
-        }
-        root
-    }
-
+    // Interning precedes every union. The children here are the original
+    // endpoints, including positions that later become equal.
     fn intern(
         &mut self,
         head: Constructor,
         children: &[u32],
+        term: &'a Term,
+        open: bool,
     ) -> Check<u32> {
-        let canon: Vec<u32> = children.iter().map(|&c| self.find(c)).collect();
-        let key = (head, canon);
+        let key = (head, children.to_vec());
         if let Some(&existing) = self.memo.get(&key) {
-            return Ok(self.find(existing));
+            return Ok(existing);
         }
         let id = u32::try_from(self.parents.len()).map_err(|_| CheckError::Budget)?;
         self.parents.push(id);
+        self.sizes.push(1);
         self.uses.push(Vec::new());
-        for &c in &key.1 {
+        self.queued.push(false);
+        self.forest.links.push(Vec::new());
+        for &c in children {
             self.uses[c as usize].push(id);
         }
-        self.nodes.push((head, key.1.clone()));
+        self.heads.push(head);
+        self.syntax.push(Syntax {
+            term,
+            open,
+            children: key.1.clone(),
+        });
         self.memo.insert(key, id);
         Ok(id)
     }
@@ -81,50 +207,59 @@ impl SlottedEGraph {
         &mut self,
         a: u32,
         b: u32,
-    ) {
-        let ra = self.find_compress(a);
-        let rb = self.find_compress(b);
-        if ra == rb {
-            return;
+        reason: Reason,
+        steps: &mut usize,
+    ) -> Check<()> {
+        let mut keep = self.find(a);
+        let mut drop = self.find(b);
+        if keep == drop {
+            return Ok(());
         }
-        let (keep, drop) = if ra < rb {
-            (ra, rb)
-        } else {
-            (rb, ra)
-        };
+        if self.sizes[keep as usize] < self.sizes[drop as usize] {
+            std::mem::swap(&mut keep, &mut drop);
+        }
+        // Only uses of the losing representative can have changed signature.
+        // Each occurrence moves at most floor(log2 N) times. Queue a parent
+        // once even when both its children moved before its next inspection.
+        let moved = std::mem::take(&mut self.uses[drop as usize]);
+        *steps = steps.checked_sub(moved.len()).ok_or(CheckError::Budget)?;
+        self.forest.join(a, b, reason);
         self.parents[drop as usize] = keep;
-        let dropped_uses = std::mem::take(&mut self.uses[drop as usize]);
-        self.uses[keep as usize].extend(dropped_uses);
-        self.pending.push(keep);
+        self.sizes[keep as usize] += self.sizes[drop as usize];
+        for &parent in &moved {
+            if !std::mem::replace(&mut self.queued[parent as usize], true) {
+                self.pending.push(parent);
+            }
+        }
+        self.uses[keep as usize].extend(moved);
+        Ok(())
     }
 
-    fn rebuild(&mut self) {
-        while let Some(class) = self.pending.pop() {
-            let root = self.find_compress(class);
-            let parents = std::mem::take(&mut self.uses[root as usize]);
-            let mut merged_uses = Vec::new();
-            for p in parents {
-                let head = self.nodes[p as usize].0;
-                let raw_children = self.nodes[p as usize].1.clone();
-                let canon: Vec<u32> = raw_children
-                    .iter()
-                    .map(|&c| self.find_compress(c))
-                    .collect();
-                let key = (head, canon);
-                if let Some(&existing) = self.memo.get(&key) {
-                    self.union(p, existing);
-                } else {
-                    self.memo.insert(key, p);
-                }
-                merged_uses.push(p);
+    fn rebuild(
+        &mut self,
+        steps: &mut usize,
+    ) -> Check<()> {
+        while let Some(node) = self.pending.pop() {
+            self.queued[node as usize] = false;
+            let mut children = self.syntax[node as usize].children.clone();
+            for child in &mut children {
+                *child = self.find(*child);
             }
-            self.uses[root as usize].extend(merged_uses);
+            let key = (self.heads[node as usize], children);
+            // Old signatures contain at least one retired representative.
+            // None can equal a future canonical lookup key.
+            if let Some(&existing) = self.memo.get(&key) {
+                self.union(node, existing, Reason::Congruence, steps)?;
+            } else {
+                self.memo.insert(key, node);
+            }
         }
+        Ok(())
     }
 }
 
-struct Encoding<'a> {
-    egraph: SlottedEGraph,
+struct Encoding<'a, 'work> {
+    egraph: SlottedEGraph<'a>,
     next_atom: u32,
     atoms: HashMap<&'a Term, u32>,
     variables: HashMap<Scope, u32>,
@@ -132,10 +267,10 @@ struct Encoding<'a> {
     free_bounds: HashMap<*const Term, usize>,
     scopes: HashMap<(Scope, Sort), Scope>,
     parents: Vec<Scope>,
-    steps: &'a mut usize,
+    steps: &'work mut usize,
 }
 
-impl<'a> Encoding<'a> {
+impl<'a> Encoding<'a, '_> {
     fn spend(
         &mut self,
         depth: usize,
@@ -157,15 +292,21 @@ impl<'a> Encoding<'a> {
         })
     }
 
-    fn fresh_atom(&mut self) -> Check<u32> {
+    fn fresh_atom(
+        &mut self,
+        term: &'a Term,
+        open: bool,
+    ) -> Check<u32> {
         let atom_id = self.next_atom;
         self.next_atom = self.next_atom.checked_add(1).ok_or(CheckError::Budget)?;
-        self.egraph.intern(Constructor::Atom(atom_id), &[])
+        self.egraph
+            .intern(Constructor::Atom(atom_id), &[], term, open)
     }
 
     fn variable(
         &mut self,
         mut scope: Scope,
+        term: &'a Term,
         index: u32,
         depth: usize,
     ) -> Check<u32> {
@@ -182,7 +323,7 @@ impl<'a> Encoding<'a> {
         if let Some(&known) = self.variables.get(&scope) {
             return Ok(known);
         }
-        let node = self.fresh_atom()?;
+        let node = self.fresh_atom(term, true)?;
         self.variables.insert(scope, node);
         Ok(node)
     }
@@ -236,21 +377,22 @@ impl<'a> Encoding<'a> {
             | Structure::Binary(head, a, b) => {
                 let a = self.encode(a, scope, depth)?;
                 let b = self.encode(b, scope, depth)?;
-                self.egraph.intern(Constructor::Binary(head), &[a, b])?
+                self.egraph
+                    .intern(Constructor::Binary(head), &[a, b], term, scope != 0)?
             },
             | Structure::Binder(head, sort, body) => {
                 let inside = self.enter(scope, sort);
                 let body = self.encode(body, inside, depth)?;
                 self.egraph
-                    .intern(Constructor::Binder(head, inside), &[body])?
+                    .intern(Constructor::Binder(head, inside), &[body], term, scope != 0)?
             },
             | Structure::Atom => {
                 if let Term::Bound(index) = term {
-                    self.variable(scope, *index, depth)?
+                    self.variable(scope, term, *index, depth)?
                 } else if let Some(&known) = self.atoms.get(term) {
                     known
                 } else {
-                    let node = self.fresh_atom()?;
+                    let node = self.fresh_atom(term, false)?;
                     self.atoms.insert(term, node);
                     node
                 }
@@ -263,13 +405,13 @@ impl<'a> Encoding<'a> {
 
 /// Construct classes for typed roots and already justified equality edges.
 /// No class membership is itself evidence for the proof verifier.
-pub(crate) fn equivalence_classes(
-    terms: &[Term],
+pub fn explain_classes<'a>(
+    terms: &'a [Term],
     sorts: &[Sort],
     edges: &[(usize, usize)],
     steps: &mut usize,
     depth: usize,
-) -> Check<Vec<u32>> {
+) -> Check<Closure<'a>> {
     if terms.len() != sorts.len() {
         return Err(CheckError::Rule);
     }
@@ -288,7 +430,7 @@ pub(crate) fn equivalence_classes(
         .iter()
         .map(|term| encoding.encode(term, 0, depth))
         .collect::<Check<Vec<_>>>()?;
-    for &(a, b) in edges {
+    for (index, &(a, b)) in edges.iter().enumerate() {
         encoding.spend(depth)?;
         let (Some(left), Some(right)) = (sorts.get(a), sorts.get(b)) else {
             return Err(CheckError::Rule);
@@ -296,17 +438,30 @@ pub(crate) fn equivalence_classes(
         if left != right {
             return Err(CheckError::Type);
         }
-        encoding.egraph.union(nodes[a], nodes[b]);
+        encoding
+            .egraph
+            .union(nodes[a], nodes[b], Reason::Input(index), encoding.steps)?;
     }
-    encoding.egraph.rebuild();
-    let mut classes = HashMap::new();
-    nodes
-        .iter()
-        .map(|&node| {
-            let next = u32::try_from(classes.len()).map_err(|_| CheckError::Budget)?;
-            Ok(*classes.entry(encoding.egraph.find(node)).or_insert(next))
-        })
-        .collect()
+    let mut graph = encoding.egraph;
+    graph.rebuild(encoding.steps)?;
+    let classes = nodes.iter().map(|&id| graph.find(id)).collect();
+    Ok(Closure {
+        classes,
+        roots: nodes,
+        ancestors: graph.forest.orient(),
+        syntax: graph.syntax,
+    })
+}
+
+#[cfg(test)]
+fn equivalence_classes(
+    terms: &[Term],
+    sorts: &[Sort],
+    edges: &[(usize, usize)],
+    steps: &mut usize,
+    depth: usize,
+) -> Check<Vec<u32>> {
+    Ok(explain_classes(terms, sorts, edges, steps, depth)?.classes)
 }
 
 #[cfg(test)]

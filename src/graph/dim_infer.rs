@@ -324,9 +324,26 @@ impl<'a> DimInfer<'a> {
         let zero_class = members
             .iter()
             .any(|&member| self.graph.as_number(member).is_some_and(Number::is_zero));
+        // A partial scalar operation constrains its inputs even when there
+        // is no result. Only the successful branch has a scalar dimension.
+        // Keep None non-metric, including when nested in a numeric expression.
+        let absent = members
+            .iter()
+            .any(|&node| self.graph.op(node) == core::ABSENT);
         let mut result: Option<DimTerm> = zero_class.then(DimTerm::any);
         for member in members {
-            let dimension = self.derive(member);
+            let derived = self.derive(member);
+            let dimension = if absent
+                && self
+                    .graph
+                    .ops()
+                    .attr::<crate::graph::dim::OptionalScalar>(self.graph.op(member))
+                    .is_some()
+            {
+                DimTerm::non_metric()
+            } else {
+                derived
+            };
             if zero_class {
                 continue;
             }

@@ -24,6 +24,8 @@
 //! matches `2 * x * sin(x)` with `?c = 2`, `?f = x * sin(x)` (and with the
 //! other choices of `?c`).
 
+mod injection;
+
 use std::fmt;
 
 use super::id::NodeId;
@@ -559,6 +561,19 @@ impl<'a> Parser<'a> {
         match self.graph.ops().lookup(name) {
             | Some(op) => {
                 let desc = self.graph.ops().get(op);
+                // Leaf constructors are identities on matching payloads.
+                // Building a normal operator node here would lose that payload.
+                if self.lenient
+                    && let [arg] = args.as_slice()
+                {
+                    match (op, arg) {
+                        | (core::LIT, Pat::Num(_)) => return Ok(arg.clone()),
+                        | (core::SYM | core::LIT, Pat::Exact(n)) if self.graph.op(*n) == op => {
+                            return Ok(arg.clone());
+                        },
+                        | _ => {},
+                    }
+                }
                 if !desc.arity.accepts(args.len()) || desc.flags.has(OpFlags::LEAF) {
                     return Err(ParseError {
                         message: format!("operator `{name}` cannot take {} arguments", args.len()),
@@ -693,10 +708,9 @@ impl Pat {
     /// Appends the matches of this pattern at `root` to `out`, stopping
     /// once `out` holds `limit` entries or `fuel` runs out.
     ///
-    /// This is the allocation-free core of [`Pat::matches_bounded`]: the
-    /// search runs on one goal stack and one assignment arena kept in
-    /// `scratch`, which a caller matching one pattern against many nodes
-    /// reuses. Only a completed match allocates (its substitution).
+    /// The goal stack and injection workspaces in `scratch` are reused
+    /// across roots. Wide AC matches also pay fuel for domain words and
+    /// for the operand lists copied into their output.
     #[allow(
         clippy::too_many_arguments,
         reason = "scheduler and matcher helpers thread explicit graph state"
@@ -718,20 +732,19 @@ impl Pat {
             return;
         }
         scratch.goals.clear();
+        scratch.trail.clear();
         scratch.used.clear();
         scratch.subst.clear();
         scratch.subst.resize(nvars, NodeId::NONE);
-        scratch.classes.clear();
-        scratch.possible.clear();
         scratch.multi.clear();
         scratch.want.clear();
         scratch.have.clear();
         let MatchScratch {
             goals,
+            trail,
             used,
             subst,
-            classes,
-            possible,
+            plans,
             multi,
             want,
             have,
@@ -743,9 +756,9 @@ impl Pat {
             root,
             multi,
             fuel: *fuel,
+            trail,
             used,
-            classes,
-            possible,
+            plans,
             want,
             have,
             root_children: &[],
@@ -755,11 +768,7 @@ impl Pat {
         let children = graph.children(root);
         if flags.has(OpFlags::COMMUTATIVE) {
             let allow_rest = flags.has(OpFlags::ASSOCIATIVE);
-            // Cap O(N^2) pairwise AC matching on huge flat sums/products; the
-            // linear-time Collect pass handles like-term combination instead.
-            if (pats.len() == children.len() || (allow_rest && pats.len() < children.len()))
-                && (!allow_rest || children.len() <= 128)
-            {
+            if pats.len() == children.len() || (allow_rest && pats.len() < children.len()) {
                 matcher.root_children = children;
                 matcher.assign(pats, children, goals, subst, Mode::Root, &[]);
             }
@@ -797,24 +806,13 @@ impl Pat {
 #[derive(Debug, Default)]
 pub struct MatchScratch<'p> {
     goals: Vec<(&'p Pat, NodeId)>,
+    trail: Vec<Undo<'p>>,
     used: Vec<bool>,
     subst: Vec<NodeId>,
-    classes: Vec<u32>,
-    possible: Vec<u8>,
+    plans: Vec<injection::Plan>,
     multi: Vec<(u32, OpId, Vec<NodeId>)>,
     want: Vec<u32>,
     have: Vec<u32>,
-}
-
-/// The arena windows of one commutative assignment.
-#[derive(Clone, Copy)]
-struct Window {
-    /// Start of its `used` / `classes` window.
-    base: usize,
-    /// Start of its `possible` block.
-    memo: usize,
-    /// Whether its children lie in pairwise distinct classes.
-    distinct: bool,
 }
 
 /// Which kind of commutative assignment [`Matcher::assign`] performs.
@@ -829,7 +827,18 @@ enum Mode {
     Absorb(u32, OpId),
 }
 
-struct Matcher<'g, 'o, 'u> {
+/// One deterministic goal, its old stack height after popping, and
+/// whether it introduced a binding to undo at the next choice point.
+#[derive(Debug)]
+struct Undo<'p> {
+    pat: &'p Pat,
+    node: NodeId,
+    height: usize,
+    introduced: bool,
+}
+
+struct Matcher<'g, 'o, 'u, 'p> {
+    trail: &'u mut Vec<Undo<'p>>,
     graph: &'g Graph,
     limit: usize,
     out: &'o mut Vec<Match>,
@@ -841,15 +850,8 @@ struct Matcher<'g, 'o, 'u> {
     /// Arena of "child already assigned" flags; each commutative
     /// assignment owns a window `[base, base + children)` of it.
     used: &'u mut Vec<bool>,
-    /// The canonical class of every child of the open commutative
-    /// assignments, in the same windows as `used`: resolved once per
-    /// assignment instead of on every tentative placement.
-    classes: &'u mut Vec<u32>,
-    /// Memoised [`Matcher::may_match`] of every (pattern, child) pair of the
-    /// open commutative assignments (`0` unknown, `1` yes, `2` no), one
-    /// `patterns x children` block per assignment: the test is the same at
-    /// every placement that reaches the pair.
-    possible: &'u mut Vec<u8>,
+    /// Free workspaces. Each active assignment owns one plan until backtracking.
+    plans: &'u mut Vec<injection::Plan>,
     want: &'u mut Vec<u32>,
     have: &'u mut Vec<u32>,
     /// The root's children and, during a commutative root assignment, the
@@ -859,7 +861,7 @@ struct Matcher<'g, 'o, 'u> {
     root_window: Option<usize>,
 }
 
-impl<'p> Matcher<'_, '_, '_> {
+impl<'p> Matcher<'_, '_, '_, 'p> {
     const fn exhausted(&self) -> bool {
         self.out.len() >= self.limit || self.fuel == 0
     }
@@ -871,16 +873,11 @@ impl<'p> Matcher<'_, '_, '_> {
         self.used.get(slot).copied().unwrap_or(true)
     }
 
-    fn set_used(
-        &mut self,
-        slot: usize,
-        value: bool,
-    ) {
-        if let Some(flag) = self.used.get_mut(slot) {
-            *flag = value;
-        }
-    }
-
+    #[allow(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        reason = "plan choices index the current operand window and depth is guarded before popping"
+    )]
     /// Tries every injection of `pats` into `children` (commutative
     /// matching), pushing one goal per assigned child onto `goals` and
     /// solving them once every pattern is placed. `goals` is restored on
@@ -895,28 +892,78 @@ impl<'p> Matcher<'_, '_, '_> {
         mode: Mode,
         rest: &[NodeId],
     ) {
+        if self.exhausted() {
+            return;
+        }
+        let mut plan = self.plans.pop().unwrap_or_default();
+        if !plan.prepare(
+            self.graph,
+            pats,
+            children,
+            &injection::Bindings {
+                subst,
+                multi: self.multi,
+                absorbing: match mode {
+                    | Mode::Absorb(var, _) => Some(var),
+                    | _ => None,
+                },
+            },
+            &mut self.fuel,
+        ) {
+            self.plans.push(plan);
+            return;
+        }
         let base = self.used.len();
+        let height = goals.len();
         self.used.resize(base.saturating_add(children.len()), false);
-        self.classes.truncate(base);
-        self.classes
-            .extend(children.iter().map(|&c| self.graph.find(c).raw()));
-        // With no two children in one class, the same-class skip in `place`
-        // never fires; knowing that up front saves its scan.
-        let window = self.classes.get(base..).unwrap_or(&[]);
-        let distinct = window
-            .iter()
-            .enumerate()
-            .all(|(i, c)| !window.get(..i).unwrap_or(&[]).contains(c));
-        let memo = self.possible.len();
-        self.possible.resize(
-            memo.saturating_add(pats.len().saturating_mul(children.len())),
-            0,
-        );
-        let at = Window { base, memo, distinct };
-        self.place(pats, children, 0, at, goals, subst, mode, rest);
+        let mut depth = 0_usize;
+        while !self.exhausted() {
+            self.fuel -= 1;
+            if let Some(pat) = pats.get(depth) {
+                if let Some(i) = plan.choose(depth, &self.used[base..]) {
+                    self.used[base + i] = true;
+                    goals.push((pat, children[i]));
+                    depth += 1;
+                    continue;
+                }
+                plan.reset(depth);
+            } else {
+                match mode {
+                    | Mode::Root => {
+                        self.root_window = Some(base);
+                        self.solve(goals, subst, &[]);
+                        self.root_window = None;
+                    },
+                    | Mode::Exact => self.solve(goals, subst, rest),
+                    | Mode::Absorb(var, op) => {
+                        if !injection::spend(&mut self.fuel, children.len().div_ceil(64)) {
+                            break;
+                        }
+                        let left = self.unused(children, base);
+                        if self.accepts_absorption(var, op, &left, subst) {
+                            let bound = subst.get(var as usize).is_some_and(|id| !id.is_none())
+                                || self.multi.iter().any(|(slot, _, _)| *slot == var);
+                            if !bound {
+                                self.multi.push((var, op, left));
+                            }
+                            self.solve(goals, subst, rest);
+                            if !bound {
+                                self.multi.pop();
+                            }
+                        }
+                    },
+                }
+            }
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+            goals.pop();
+            self.used[base + plan.release(depth)] = false;
+        }
+        goals.truncate(height);
         self.used.truncate(base);
-        self.classes.truncate(base);
-        self.possible.truncate(memo);
+        self.plans.push(plan);
     }
 
     /// The children of the current assignment window not assigned yet.
@@ -933,237 +980,236 @@ impl<'p> Matcher<'_, '_, '_> {
             .collect()
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "scheduler and matcher helpers thread explicit graph state"
-    )]
-    fn place(
+    /// Repeated absorptions use the same AC multiset as the first one.
+    /// A concrete binding can come before or after a nested occurrence.
+    fn accepts_absorption(
         &mut self,
-        pats: &'p [Pat],
-        children: &[NodeId],
-        index: usize,
-        at: Window,
-        goals: &mut Vec<(&'p Pat, NodeId)>,
-        subst: &mut Vec<NodeId>,
-        mode: Mode,
-        rest: &[NodeId],
-    ) {
-        if self.exhausted() {
-            return;
-        }
-        self.fuel -= 1;
-        let base = at.base;
-        let Some(pat) = pats.get(index) else {
-            match mode {
-                | Mode::Root => {
-                    self.root_window = Some(base);
-                    self.solve(goals, subst, &[]);
-                    self.root_window = None;
-                },
-                | Mode::Exact => self.solve(goals, subst, rest),
-                | Mode::Absorb(var, op) => {
-                    let left = self.unused(children, base);
-                    self.multi.push((var, op, left));
-                    self.solve(goals, subst, rest);
-                    self.multi.pop();
-                },
-            }
-            return;
-        };
-        for (i, &child) in children.iter().enumerate() {
-            let slot = base.saturating_add(i);
-            if self.is_used(slot) {
-                continue;
-            }
-            // Children in the same class are interchangeable: try one. The
-            // earlier unused children are exactly the ones already tried.
-            let class_of = |j: usize| self.classes.get(base.saturating_add(j)).copied();
-            let Some(raw) = class_of(i) else {
-                continue;
-            };
-            let class = super::id::ClassId::from_raw(raw);
-            let tried = !at.distinct
-                && (0..i)
-                    .any(|j| !self.is_used(base.saturating_add(j)) && class_of(j) == Some(raw));
-            if tried {
-                continue;
-            }
-            // Skip placements whose goal must fail (see `may_match`): the
-            // remaining patterns would otherwise be placed in every way
-            // before this one is checked.
-            let memo_slot = at
-                .memo
-                .saturating_add(index.saturating_mul(children.len()))
-                .saturating_add(i);
-            let possible = match self.possible.get(memo_slot) {
-                | Some(1) => true,
-                | Some(2) => false,
-                | _ => {
-                    let answer = self.may_match(pat, class);
-                    if let Some(memo) = self.possible.get_mut(memo_slot) {
-                        *memo = if answer { 1 } else { 2 };
-                    }
-                    answer
-                },
-            };
-            if !possible {
-                continue;
-            }
-            self.set_used(slot, true);
-            goals.push((pat, child));
-            self.place(
-                pats,
-                children,
-                index.saturating_add(1),
-                at,
-                goals,
-                subst,
-                mode,
-                rest,
-            );
-            goals.pop();
-            self.set_used(slot, false);
-            if self.exhausted() {
-                return;
-            }
-        }
-    }
-
-    /// A necessary condition for `pat` to match a node of `class`: the
-    /// tests [`Matcher::solve`] applies before binding anything.
-    fn may_match(
-        &self,
-        pat: &Pat,
-        class: super::id::ClassId,
+        var: u32,
+        op: OpId,
+        operands: &[NodeId],
+        subst: &[NodeId],
     ) -> bool {
-        let graph = self.graph;
-        match pat {
-            | Pat::Node(op, _) => graph.enodes(class).any(|enode| graph.op(enode) == *op),
-            | Pat::Num(n) => graph.class_number(class) == Some(n),
-            | Pat::Exact(target) => graph.find(*target) == class,
-            | Pat::Var(_) => true,
+        let Some(&bound) = subst.get(var as usize) else {
+            return false;
+        };
+        if !bound.is_none() {
+            return contains_product(
+                self.graph,
+                self.graph.find(bound),
+                op,
+                operands,
+                self.want,
+                self.have,
+            );
         }
+        let Some((_, previous, old)) = self.multi.iter().find(|(slot, _, _)| *slot == var) else {
+            return true;
+        };
+        operand_key(self.graph, old, self.want);
+        operand_key(self.graph, operands, self.have);
+        if *previous == op && self.want == self.have {
+            return true;
+        }
+        // Two different products may have been proved equal before
+        // either occurrence binds the hole to a concrete node.
+        self.graph
+            .ac_class(*previous, self.want)
+            .is_some_and(|class| self.graph.ac_class(op, self.have) == Some(class))
     }
 
-    /// Discharges `goals` (a stack) under `subst`, emitting a match when
-    /// none are left. `goals` and `subst` are unchanged on return.
+    /// Collapse deterministic paths iteratively. In particular a flat
+    /// n-ary match of n leaves takes no additional Rust call frames.
+    /// Only actual choices and nested assignments recurse.
     fn solve(
         &mut self,
         goals: &mut Vec<(&'p Pat, NodeId)>,
         subst: &mut Vec<NodeId>,
         rest: &[NodeId],
     ) {
-        if self.exhausted() {
-            return;
-        }
-        self.fuel -= 1;
-        let Some((pat, node)) = goals.pop() else {
-            let rest = match self.root_window {
-                | Some(base) => self.unused(self.root_children, base),
-                | None => rest.to_vec(),
-            };
-            self.out.push(Match {
-                root: self.root,
-                subst: subst.clone(),
-                rest,
-                multi: self.multi.clone(),
-            });
-            return;
-        };
+        let checkpoint = self.trail.len();
         let graph = self.graph;
-        let class = graph.find(node);
-        match pat {
-            | Pat::Var(v) => {
-                let index = *v as usize;
-                let bound = subst.get(index).copied().unwrap_or(NodeId::NONE);
-                if let Some(pos) = self.multi.iter().position(|(var, _, _)| var == v)
-                    && let Some(&(_, op, ref operands)) = self.multi.get(pos)
-                {
-                    // Bound to several operands elsewhere: this occurrence
-                    // must be a node made of the same operands. Operator and
-                    // arity are compared before any operand list is built.
-                    let arity = operands.len();
-                    self.want.clear();
-                    let want = &mut *self.want;
-                    let have = &mut *self.have;
-                    let same = graph.enodes(class).any(|enode| {
-                        if graph.op(enode) != op || graph.children(enode).len() != arity {
-                            return false;
+        while !self.exhausted() {
+            self.fuel -= 1;
+            let Some((pat, node)) = goals.pop() else {
+                self.emit(subst, rest);
+                break;
+            };
+            self.trail.push(Undo {
+                pat,
+                node,
+                height: goals.len(),
+                introduced: false,
+            });
+            let class = graph.find(node);
+            match pat {
+                | Pat::Var(v) => {
+                    let Some(slot) = subst.get_mut(*v as usize) else {
+                        break;
+                    };
+                    if let Some((_, op, operands)) = self.multi.iter().find(|(var, _, _)| var == v)
+                    {
+                        if !contains_product(graph, class, *op, operands, self.want, self.have) {
+                            break;
                         }
-                        if want.is_empty() && !operands.is_empty() {
-                            want.extend(operands.iter().map(|&o| graph.find(o).raw()));
-                            want.sort_unstable();
-                        }
-                        have.clear();
-                        have.extend(graph.children(enode).iter().map(|&c| graph.find(c).raw()));
-                        have.sort_unstable();
-                        *have == *want
-                    });
-                    if same {
-                        self.solve(goals, subst, rest);
-                    }
-                } else if bound.is_none() {
-                    if let Some(slot) = subst.get_mut(index) {
+                    } else if slot.is_none() {
                         *slot = node;
-                    }
-                    self.solve(goals, subst, rest);
-                    if let Some(slot) = subst.get_mut(index) {
-                        *slot = NodeId::NONE;
-                    }
-                } else if graph.find(bound) == class {
-                    self.solve(goals, subst, rest);
-                }
-            },
-            | Pat::Num(n) => {
-                if graph.class_number(class) == Some(n) {
-                    self.solve(goals, subst, rest);
-                }
-            },
-            | Pat::Exact(target) => {
-                if graph.find(*target) == class {
-                    self.solve(goals, subst, rest);
-                }
-            },
-            | Pat::Node(op, pats) => {
-                let flags = graph.ops().get(*op).flags;
-                let commutative = flags.has(OpFlags::COMMUTATIVE);
-                for enode in graph.enodes(class) {
-                    if self.exhausted() {
+                        if let Some(entry) = self.trail.last_mut() {
+                            entry.introduced = true;
+                        }
+                    } else if graph.find(*slot) != class {
                         break;
                     }
-                    if graph.op(enode) != *op {
-                        continue;
+                },
+                | Pat::Num(value) => {
+                    if graph.class_number(class) != Some(value) {
+                        break;
                     }
-                    let children = graph.children(enode);
-                    if commutative && children.len() > pats.len() {
-                        // The last operand, if a free variable, absorbs the
-                        // operands the others leave over.
-                        if let Some((Pat::Var(v), front)) = pats.split_last()
-                            && !front.is_empty()
-                            && flags.has(OpFlags::ASSOCIATIVE)
-                            && subst.get(*v as usize).is_some_and(|b| b.is_none())
-                            && !self.multi.iter().any(|(var, _, _)| var == v)
-                        {
-                            self.assign(front, children, goals, subst, Mode::Absorb(*v, *op), rest);
+                },
+                | Pat::Exact(target) => {
+                    if graph.find(*target) != class {
+                        break;
+                    }
+                },
+                | Pat::Node(op, pats) => {
+                    if !graph.ops().get(*op).flags.has(OpFlags::COMMUTATIVE) {
+                        let mut candidates = graph.enodes(class).filter(|&id| {
+                            graph.op(id) == *op && graph.children(id).len() == pats.len()
+                        });
+                        let Some(only) = candidates.next() else { break };
+                        if candidates.next().is_none() {
+                            goals.extend(
+                                pats.iter().zip(graph.children(only).iter().copied()).rev(),
+                            );
+                            continue;
                         }
-                        continue;
                     }
-                    if children.len() != pats.len() {
-                        continue;
-                    }
-                    if commutative {
-                        self.assign(pats, children, goals, subst, Mode::Exact, rest);
-                    } else {
-                        let height = goals.len();
-                        goals.extend(pats.iter().zip(children.iter().copied()).rev());
-                        self.solve(goals, subst, rest);
-                        goals.truncate(height);
-                    }
-                }
-            },
+                    self.alternatives(node, *op, pats, goals, subst, rest);
+                    break;
+                },
+            }
         }
-        goals.push((pat, node));
+        while self.trail.len() > checkpoint {
+            let Some(undo) = self.trail.pop() else { break };
+            if undo.introduced
+                && let Pat::Var(v) = undo.pat
+                && let Some(slot) = subst.get_mut(*v as usize)
+            {
+                *slot = NodeId::NONE;
+            }
+            goals.truncate(undo.height);
+            goals.push((undo.pat, undo.node));
+        }
     }
+
+    fn emit(
+        &mut self,
+        subst: &[NodeId],
+        rest: &[NodeId],
+    ) {
+        // Bound output memory too. Otherwise a single flat root
+        // could copy its entire remainder up to match_limit times.
+        let copied = self.multi.iter().fold(
+            self.root_children.len().saturating_add(subst.len()),
+            |size, (_, _, values)| size.saturating_add(values.len()),
+        );
+        if copied > 64 && !injection::spend(&mut self.fuel, copied) {
+            return;
+        }
+        let rest = match self.root_window {
+            | Some(base) => self.unused(self.root_children, base),
+            | None => rest.to_vec(),
+        };
+        self.out.push(Match {
+            root: self.root,
+            subst: subst.to_vec(),
+            rest,
+            multi: self.multi.clone(),
+        });
+    }
+
+    fn alternatives(
+        &mut self,
+        node: NodeId,
+        op: OpId,
+        pats: &'p [Pat],
+        goals: &mut Vec<(&'p Pat, NodeId)>,
+        subst: &mut Vec<NodeId>,
+        rest: &[NodeId],
+    ) {
+        let graph = self.graph;
+        let class = graph.find(node);
+        let flags = graph.ops().get(op).flags;
+        let commutative = flags.has(OpFlags::COMMUTATIVE);
+        for enode in graph.enodes(class) {
+            if self.exhausted() {
+                break;
+            }
+            if graph.op(enode) != op {
+                continue;
+            }
+            let children = graph.children(enode);
+            if commutative && children.len() > pats.len() {
+                // A final variable can bind the remaining operands
+                // or check them against an earlier binding.
+                if let Some((Pat::Var(v), front)) = pats.split_last()
+                    && !front.is_empty()
+                    && flags.has(OpFlags::ASSOCIATIVE)
+                    && graph
+                        .ops()
+                        .get(op)
+                        .arity
+                        .accepts(children.len().saturating_sub(front.len()))
+                {
+                    self.assign(front, children, goals, subst, Mode::Absorb(*v, op), rest);
+                }
+                continue;
+            }
+            if children.len() != pats.len() {
+                continue;
+            }
+            if commutative {
+                self.assign(pats, children, goals, subst, Mode::Exact, rest);
+            } else {
+                let height = goals.len();
+                goals.extend(pats.iter().zip(children.iter().copied()).rev());
+                self.solve(goals, subst, rest);
+                goals.truncate(height);
+            }
+        }
+    }
+}
+
+fn operand_key(
+    graph: &Graph,
+    operands: &[NodeId],
+    key: &mut Vec<u32>,
+) {
+    key.clear();
+    key.extend(operands.iter().map(|&id| graph.find(id).raw()));
+    key.sort_unstable();
+}
+
+fn contains_product(
+    graph: &Graph,
+    class: super::id::ClassId,
+    op: OpId,
+    operands: &[NodeId],
+    want: &mut Vec<u32>,
+    have: &mut Vec<u32>,
+) -> bool {
+    want.clear();
+    // A concrete binding can have a product spelling hidden by a
+    // preferred leaf. Checking it does not schedule any new rewrites.
+    graph.members(class).any(|enode| {
+        if graph.op(enode) != op || graph.children(enode).len() != operands.len() {
+            return false;
+        }
+        if want.is_empty() {
+            operand_key(graph, operands, want);
+        }
+        operand_key(graph, graph.children(enode), have);
+        *have == *want
+    })
 }
 
 impl Graph {
@@ -1412,6 +1458,45 @@ mod tests {
     }
 
     #[test]
+    fn absorption_can_follow_a_concrete_binding_or_another_absorption() {
+        let mut g = setup();
+        for (lhs, rhs) in [
+            ("cos(?r) ^ sin(?c * ?r)", "cos(x * y) ^ sin(2 * x * y)"),
+            (
+                "sin(?b * ?r) ^ sin(?c * ?r)",
+                "sin(3 * x * y) ^ sin(2 * x * y)",
+            ),
+        ] {
+            let mut vars = VarNames::default();
+            let pattern = pat(&mut g, &mut vars, lhs);
+            let root = g.parse(rhs).unwrap_or(NodeId::NONE);
+            let matches = pattern.matches(&g, root, vars.len(), 16);
+            assert_eq!(matches.len(), 1);
+            let subst = matches[0].materialize(&mut g);
+            assert_eq!(pattern.instantiate(&mut g, &subst), Some(root));
+        }
+    }
+
+    #[test]
+    fn two_absorptions_can_share_an_already_merged_class() {
+        let mut g = setup();
+        let mut vars = VarNames::default();
+        let pattern = pat(&mut g, &mut vars, "sin(2 * ?r) ^ sin(3 * ?r)");
+        let root = g.parse("sin(2*x*y) ^ sin(3*a*b)").unwrap_or(NodeId::NONE);
+        assert_eq!(
+            pattern.matches(&g, root, vars.len(), 8),
+            Vec::<crate::graph::pattern::Match>::new()
+        );
+        let xy = g.parse("x*y").unwrap_or(NodeId::NONE);
+        let ab = g.parse("a*b").unwrap_or(NodeId::NONE);
+        let leaf = g.sym("k");
+        g.union(xy, ab);
+        g.union(xy, leaf);
+        g.rebuild();
+        assert_eq!(pattern.matches(&g, root, vars.len(), 8).len(), 1);
+    }
+
+    #[test]
     fn instantiate_round_trip() {
         let mut g = setup();
         let mut vars = VarNames::default();
@@ -1448,6 +1533,18 @@ mod tests {
         let p = pat(&mut g, &mut vars, "demo/soft(-?x)");
         assert_eq!(vars.len(), 1);
         let _ = p;
+    }
+
+    #[test]
+    fn text_leaf_constructors_preserve_payloads_and_reject_wrong_kinds() {
+        let mut g = setup();
+        for (src, bare) in [("lit(4)", "4"), ("lit(-3/7)", "-3/7"), ("sym(x)", "x")] {
+            let expected = g.parse(bare).unwrap();
+            assert_eq!(g.parse(src).unwrap(), expected, "{src}");
+        }
+        for src in ["lit()", "lit(x)", "lit(1,2)", "sym(4)", "sym(x+y)"] {
+            assert!(g.parse(src).is_err(), "{src}");
+        }
     }
 
     #[test]

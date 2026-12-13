@@ -270,7 +270,7 @@ fn a_lexical_binder_can_use_an_external_parameter_but_never_its_same_named_coord
             ),
         )
     });
-    let session = Session::with_rules(&[rules.clone()]).unwrap();
+    let session = Session::with_rules(std::slice::from_ref(&rules)).unwrap();
     let config = Config::empty().with(rules);
     let source = PremiseOrigin::Lexical(8);
     let zero = Comparison::new(RealForm::symbol("x"), Relation::Eq, &RealForm::default());

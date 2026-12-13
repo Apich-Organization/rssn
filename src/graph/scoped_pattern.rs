@@ -1,14 +1,26 @@
 //! Pattern matching with explicit dependencies on surrounding binders.
+//!
+//! Concrete matching determines a statement. Speculative matching may
+//! change representatives and is appropriate only for candidate discovery.
+//! For a sequence of child patterns, the set of solutions is the natural
+//! join of their capture assignments. At a class boundary it is a union
+//! over representatives. A commutative head adds a bijection constraint
+//! on operand occurrences. Explore these alternatives lazily, sharing
+//! one fuel account and undoing assignments at every choice boundary.
+//! Neither mode treats e-class membership as a proof of a scoped equality.
 
+use super::OpFlags;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use super::ClassId;
 use super::Graph;
 use super::NodeId;
 use super::OpId;
 use super::SymbolId;
-use super::alpha::AlphaShape;
+use super::alpha::Abstraction;
 use super::alpha::AlphaTerms;
+use super::alpha::scoped_key;
 
 /// A pattern whose function holes may depend on distinct bound variables.
 /// Bound indices are zero-based, from the nearest enclosing binder.
@@ -63,27 +75,30 @@ impl ScopedCapture {
         graph: &mut Graph,
         arguments: &[NodeId],
     ) -> Option<NodeId> {
-        if arguments.len() != self.parameters.len() || arguments.iter().any(|node| node.is_none()) {
+        if arguments.len() != self.parameters.len()
+            || arguments.iter().any(|&node| !graph.contains(node))
+            || self
+                .parameters
+                .iter()
+                .any(|&node| !graph.contains(node) || graph.as_symbol(node).is_none())
+            || !graph.contains(self.body)
+        {
             return None;
         }
-        let mut body = self.body;
-        let mut fresh = Vec::with_capacity(arguments.len());
-        for &parameter in &self.parameters {
-            let symbol = graph.interner_mut().fresh_symbol("pattern");
-            let name = graph.interner().symbol_name(symbol).to_owned();
-            let temporary = graph.sym(&name);
-            body = graph.substitute(body, parameter, temporary);
-            fresh.push(temporary);
-        }
-        for (&argument, temporary) in arguments.iter().zip(fresh) {
-            body = graph.substitute(body, temporary, argument);
-        }
-        Some(body)
+        let pairs: Vec<_> = self
+            .parameters
+            .iter()
+            .copied()
+            .zip(arguments.iter().copied())
+            .collect();
+        Some(graph.substitute_many(self.body, &pairs))
     }
 }
 
 impl ScopedPattern {
-    /// Match a single concrete representative within the work budget.
+    /// Match the specified concrete term. No e-class equality is assumed,
+    /// even below a binder. Suitable for recovering the operands of a claim
+    /// that will be checked against this particular term.
     #[must_use]
     pub fn match_term(
         &self,
@@ -91,21 +106,28 @@ impl ScopedPattern {
         root: NodeId,
         mut fuel: usize,
     ) -> Option<ScopedMatch> {
-        self.match_with_fuel(graph, root, &mut fuel)
+        if !graph.contains(root) {
+            return None;
+        }
+        self.solve(graph, root, &mut fuel, false)
     }
 
-    /// Search this class's concrete representatives under a shared work
-    /// budget, returning the first matching representative.
+    /// Search through nested e-classes, including hidden spellings of leaf
+    /// classes. A match is a proposal only. The caller must independently
+    /// replay any equality, especially across a lexical boundary. Exhaustion
+    /// of the shared work budget returns no proposal.
     #[must_use]
     pub fn search(
         &self,
         graph: &Graph,
         class: ClassId,
-        fuel: usize,
+        mut fuel: usize,
     ) -> Option<ScopedMatch> {
-        let mut fuel = fuel;
-        for root in graph.enodes(class) {
-            if let Some(found) = self.match_with_fuel(graph, root, &mut fuel) {
+        if class.index() >= graph.len() {
+            return None;
+        }
+        for root in graph.members(class) {
+            if let Some(found) = self.propose_at(graph, root, &mut fuel) {
                 return Some(found);
             }
             if fuel == 0 {
@@ -115,241 +137,322 @@ impl ScopedPattern {
         None
     }
 
-    fn match_with_fuel(
+    // Keep the theorem source fixed. Only descendant classes may supply
+    // alternatives. The theorem kernel checks the resulting target against
+    // this same source, independently of every candidate choice.
+    pub(super) fn propose_at(
         &self,
         graph: &Graph,
         root: NodeId,
         fuel: &mut usize,
     ) -> Option<ScopedMatch> {
-        if root.is_none() {
-            return None;
-        }
-        let mut captures = BTreeMap::new();
+        self.solve(graph, root, fuel, true)
+    }
+
+    fn solve(
+        &self,
+        graph: &Graph,
+        root: NodeId,
+        fuel: &mut usize,
+        classes: bool,
+    ) -> Option<ScopedMatch> {
         let mut state = MatchState {
             graph,
             fuel,
             terms: AlphaTerms::default(),
+            captures: BTreeMap::new(),
+            trail: Vec::new(),
+            jobs: Vec::new(),
         };
-        match_node(self, root, &mut Vec::new(), &mut captures, &mut state, 128)?;
-        Some(ScopedMatch { root, captures })
+        let start = state.push(Goal::Match(self, root), &Rc::default(), None);
+        let mut stack = vec![state.choice(start, false)?];
+        while let Some(choice) = stack.last_mut() {
+            state.rollback(choice.checkpoint);
+            state.jobs.truncate(choice.jobs);
+            let Some(candidate) = choice.candidates.next() else {
+                stack.pop();
+                continue;
+            };
+            state.spend(1)?;
+            let Some(next) = state.advance(choice.job, candidate) else {
+                continue;
+            };
+            match next {
+                | None => {
+                    return Some(ScopedMatch {
+                        root,
+                        captures: state.captures,
+                    });
+                },
+                | Some(job) => stack.push(state.choice(job, classes)?),
+            }
+        }
+        None
     }
 }
 
-type Binders = Vec<(SymbolId, NodeId)>;
+// A persistent stack of outstanding conjunctions. Each choice point saves
+// its exact continuation and an undo mark. Failure in a *later sibling*
+// can thus revisit an earlier capture without cloning the capture map.
+type Binders = Rc<Vec<(SymbolId, NodeId)>>;
+type Tail = Option<usize>;
 
-struct MatchState<'g, 'f> {
+#[derive(Clone)]
+enum Goal<'p> {
+    Match(&'p ScopedPattern, NodeId),
+    Bag(Rc<[&'p ScopedPattern]>, Rc<[NodeId]>),
+}
+
+#[derive(Clone)]
+struct Job<'p> {
+    goal: Goal<'p>,
+    ambient: Binders,
+    tail: Tail,
+}
+
+enum Candidate {
+    Member(NodeId),
+    Position(usize),
+}
+
+struct Choice<'g> {
+    job: usize,
+    checkpoint: usize,
+    jobs: usize,
+    candidates: Box<dyn Iterator<Item = Candidate> + 'g>,
+}
+
+struct MatchState<'g, 'f, 'p> {
     graph: &'g Graph,
     fuel: &'f mut usize,
     terms: AlphaTerms<'g>,
+    captures: BTreeMap<u32, ScopedCapture>,
+    trail: Vec<u32>,
+    jobs: Vec<Job<'p>>,
 }
 
 fn at_depth(
-    binders: &Binders,
+    binders: &[(SymbolId, NodeId)],
     depth: usize,
 ) -> Option<(SymbolId, NodeId)> {
-    binders.iter().rev().nth(depth).copied()
+    let (symbol, declaration) = *binders.iter().rev().nth(depth)?;
+    (binders.iter().rev().position(|&(id, _)| id == symbol)? == depth)
+        .then_some((symbol, declaration))
 }
 
-fn covers(
-    mask: u32,
-    index: usize,
-) -> bool {
-    index < u32::BITS as usize && mask & (1 << index) != 0
-}
+impl<'g, 'p> MatchState<'g, '_, 'p> {
+    fn spend(
+        &mut self,
+        n: usize,
+    ) -> Option<()> {
+        if *self.fuel < n {
+            *self.fuel = 0;
+            return None;
+        }
+        *self.fuel = self.fuel.checked_sub(n)?;
+        Some(())
+    }
 
-fn match_node(
-    pattern: &ScopedPattern,
-    node: NodeId,
-    ambient: &mut Binders,
-    captures: &mut BTreeMap<u32, ScopedCapture>,
-    state: &mut MatchState<'_, '_>,
-    depth: usize,
-) -> Option<()> {
-    *state.fuel = state.fuel.checked_sub(1)?;
-    let graph = state.graph;
-    let remaining_depth = depth.checked_sub(1)?;
-    match pattern {
-        | ScopedPattern::Bound(depth) => {
-            let (symbol, _) = at_depth(ambient, *depth)?;
-            let depth_of_name = ambient.iter().rev().position(|&(id, _)| id == symbol)?;
-            if depth_of_name != *depth {
-                return None;
+    fn rollback(
+        &mut self,
+        checkpoint: usize,
+    ) {
+        while self.trail.len() > checkpoint {
+            if let Some(id) = self.trail.pop() {
+                self.captures.remove(&id);
             }
-            if graph.as_symbol(node) == Some(symbol) {
-                return Some(());
-            }
-            let class = graph.find(node);
-            graph
-                .enodes(class)
-                .any(|member| graph.as_symbol(member) == Some(symbol))
-                .then_some(())
-        },
-        | ScopedPattern::Exact(expected) => {
-            if ambient.is_empty() && graph.same(node, *expected) {
-                return Some(());
-            }
-            let expected_key = quote(state, *expected, &[], &[], &mut Vec::new(), 128)?;
-            let class = graph.find(node);
-            for member in graph.enodes(class) {
-                if !graph.is_redundant(member)
-                    && quote(state, member, ambient, &[], &mut Vec::new(), 128)
-                        == Some(expected_key)
-                {
-                    return Some(());
-                }
-            }
-            None
-        },
-        | ScopedPattern::Capture { id, arguments } => {
-            let mut symbols = Vec::with_capacity(arguments.len());
-            let mut parameters = Vec::with_capacity(arguments.len());
-            for &depth in arguments {
-                let (symbol, parameter) = at_depth(ambient, depth)?;
-                if symbols.contains(&symbol)
-                    || ambient.iter().rev().position(|&(id, _)| id == symbol)? != depth
-                {
+        }
+    }
+
+    fn push(
+        &mut self,
+        goal: Goal<'p>,
+        ambient: &Binders,
+        tail: Tail,
+    ) -> usize {
+        let slot = self.jobs.len();
+        self.jobs.push(Job {
+            goal,
+            ambient: Rc::clone(ambient),
+            tail,
+        });
+        slot
+    }
+
+    fn choice(
+        &self,
+        job: usize,
+        classes: bool,
+    ) -> Option<Choice<'g>> {
+        let graph = self.graph;
+        let candidates: Box<dyn Iterator<Item = Candidate> + 'g> = match self.jobs.get(job)?.goal {
+            | Goal::Match(_, node) if classes => {
+                let others = graph.members(graph.find(node)).filter(move |&n| n != node);
+                Box::new(std::iter::once(node).chain(others).map(Candidate::Member))
+            },
+            | Goal::Match(_, node) => Box::new(std::iter::once(Candidate::Member(node))),
+            | Goal::Bag(_, ref children) => Box::new((0..children.len()).map(Candidate::Position)),
+        };
+        Some(Choice {
+            job,
+            checkpoint: self.trail.len(),
+            jobs: self.jobs.len(),
+            candidates,
+        })
+    }
+
+    // Outer None rejects a candidate. Inner None is the empty conjunction.
+    #[allow(
+        clippy::option_option,
+        reason = "a rejected alternative is distinct from an accepted alternative without further obligations"
+    )]
+    fn advance(
+        &mut self,
+        job: usize,
+        candidate: Candidate,
+    ) -> Option<Tail> {
+        let Job {
+            goal,
+            ambient,
+            mut tail,
+        } = self.jobs.get(job)?.clone();
+        let graph = self.graph;
+        let (pattern, node) = match (goal, candidate) {
+            | (Goal::Match(pattern, _), Candidate::Member(node)) => (pattern, node),
+            | (Goal::Bag(patterns, children), Candidate::Position(index)) => {
+                let (&first, rest) = patterns.split_first()?;
+                let child = *children.get(index)?;
+                // Commutative operands are stored sorted. Do not retry
+                // identical occurrences at this position of the permutation.
+                if index.checked_sub(1).and_then(|i| children.get(i)) == Some(&child) {
                     return None;
                 }
-                symbols.push(symbol);
-                parameters.push(parameter);
-            }
-            let abstracted = quote(state, node, ambient, &symbols, &mut Vec::new(), 128)?;
-            if let Some(previous) = captures.get(id) {
-                (previous.parameters.len() == parameters.len()
-                    && (previous.abstracted == abstracted
-                        || (arguments.is_empty() && graph.same(previous.body, node))))
-                .then_some(())
-            } else {
-                captures.insert(
-                    *id,
-                    ScopedCapture {
-                        body: node,
-                        parameters,
-                        abstracted,
-                    },
-                );
-                Some(())
-            }
-        },
-        | ScopedPattern::Node(op, patterns) => {
-            let binder = graph.ops().get(*op).binder;
-            let class = graph.find(node);
-            let saved_captures = captures.clone();
-            for member in graph.enodes(class) {
-                if graph.is_redundant(member) {
-                    continue;
+                self.spend(children.len())?;
+                if !rest.is_empty() {
+                    let mut remaining = children.to_vec();
+                    remaining.remove(index);
+                    tail =
+                        Some(self.push(Goal::Bag(rest.into(), remaining.into()), &ambient, tail));
                 }
-                let children = graph.children(member);
-                if graph.op(member) != *op || children.len() != patterns.len() {
-                    continue;
+                return Some(Some(self.push(Goal::Match(first, child), &ambient, tail)));
+            },
+            | _ => return None,
+        };
+        match pattern {
+            | ScopedPattern::Bound(depth) => {
+                let (symbol, _) = at_depth(&ambient, *depth)?;
+                (graph.as_symbol(node) == Some(symbol)).then_some(())?;
+            },
+            | ScopedPattern::Exact(expected) => {
+                if !graph.contains(*expected) {
+                    return None;
                 }
-                let mut ok = true;
-                for (index, (&child, pattern)) in children.iter().zip(patterns).enumerate() {
-                    if let Some(binder) = binder {
-                        let slot = usize::from(binder.var);
-                        if index == slot {
-                            if !matches!(pattern, ScopedPattern::Declaration) {
-                                ok = false;
-                                break;
-                            }
-                            continue;
-                        }
-                        if covers(binder.scope, index) {
-                            let Some(declaration) = children.get(slot).copied() else {
-                                ok = false;
-                                break;
-                            };
-                            let Some(sym) = graph.as_symbol(declaration) else {
-                                ok = false;
-                                break;
-                            };
-                            ambient.push((sym, declaration));
-                            let matched = match_node(
-                                pattern,
-                                child,
-                                ambient,
-                                captures,
-                                state,
-                                remaining_depth,
-                            );
-                            ambient.pop();
-                            if matched.is_none() {
-                                ok = false;
-                                break;
-                            }
-                            continue;
-                        }
+                if node != *expected || !ambient.is_empty() {
+                    let key = self.quote(*expected, &[], &[])?;
+                    (self.quote(node, &ambient, &[])? == key).then_some(())?;
+                }
+            },
+            | ScopedPattern::Capture { id, arguments } => {
+                if arguments.len() > ambient.len() {
+                    return None;
+                }
+                self.spend(arguments.len())?;
+                let mut symbols = Vec::with_capacity(arguments.len());
+                let mut parameters = Vec::with_capacity(arguments.len());
+                for &depth in arguments {
+                    let (symbol, declaration) = at_depth(&ambient, depth)?;
+                    if symbols.contains(&symbol) {
+                        return None;
                     }
-                    if match_node(pattern, child, ambient, captures, state, remaining_depth)
-                        .is_none()
-                    {
-                        ok = false;
-                        break;
+                    symbols.push(symbol);
+                    parameters.push(declaration);
+                }
+                let abstracted = self.quote(node, &ambient, &symbols)?;
+                if let Some(old) = self.captures.get(id) {
+                    if old.parameters.len() != arguments.len() || old.abstracted != abstracted {
+                        return None;
                     }
+                } else {
+                    self.trail.push(*id);
+                    self.captures.insert(
+                        *id,
+                        ScopedCapture {
+                            body: node,
+                            parameters,
+                            abstracted,
+                        },
+                    );
                 }
-                if ok {
-                    return Some(());
+            },
+            | ScopedPattern::Declaration => return None,
+            | ScopedPattern::Node(op, patterns) => {
+                let children = graph.children(node);
+                if graph.op(node) != *op || children.len() != patterns.len() {
+                    return None;
                 }
-                *captures = saved_captures.clone();
-                if *state.fuel == 0 {
-                    break;
+                self.spend(children.len())?;
+                let desc = graph.ops().get(*op);
+                if desc.binder.is_none()
+                    && desc.flags.has(OpFlags::COMMUTATIVE)
+                    && children.len() > 1
+                {
+                    let mut ordered: Vec<_> = patterns.iter().collect();
+                    // Constrain the multiset with rigid heads before
+                    // assigning the still-unconstrained abstractions.
+                    ordered.sort_by_key(|p| {
+                        match p {
+                            | ScopedPattern::Capture { id, .. }
+                                if !self.captures.contains_key(id) =>
+                            {
+                                2
+                            },
+                            | ScopedPattern::Node(..) => 1,
+                            | _ => 0,
+                        }
+                    });
+                    return Some(Some(self.push(
+                        Goal::Bag(ordered.into(), children.into()),
+                        &ambient,
+                        tail,
+                    )));
                 }
-            }
-            None
-        },
-        | ScopedPattern::Declaration => None,
+                let mut inner = Rc::clone(&ambient);
+                if let Some(binder) = desc.binder {
+                    let slot = usize::from(binder.var);
+                    let declaration = *children.get(slot)?;
+                    if !matches!(patterns.get(slot)?, ScopedPattern::Declaration) {
+                        return None;
+                    }
+                    self.spend(ambient.len())?;
+                    Rc::make_mut(&mut inner).push((graph.as_symbol(declaration)?, declaration));
+                }
+                for (i, (p, &child)) in patterns.iter().zip(children).enumerate().rev() {
+                    let scope = match desc.binder {
+                        | Some(b) if i == usize::from(b.var) => continue,
+                        | Some(b) if super::subst::in_scope(i, b.scope) => &inner,
+                        | _ => &ambient,
+                    };
+                    tail = Some(self.push(Goal::Match(p, child), scope, tail));
+                }
+            },
+        }
+        Some(tail)
     }
-}
 
-fn quote(
-    state: &mut MatchState<'_, '_>,
-    node: NodeId,
-    ambient: &[(SymbolId, NodeId)],
-    parameters: &[SymbolId],
-    local: &mut Vec<SymbolId>,
-    depth: usize,
-) -> Option<usize> {
-    *state.fuel = state.fuel.checked_sub(1)?;
-    let graph = state.graph;
-    let next_depth = depth.checked_sub(1)?;
-    if node.is_none() {
-        return None;
+    fn quote(
+        &mut self,
+        node: NodeId,
+        ambient: &[(SymbolId, NodeId)],
+        parameters: &[SymbolId],
+    ) -> Option<usize> {
+        scoped_key(
+            self.graph,
+            node,
+            &mut self.terms,
+            self.fuel,
+            Some(Abstraction { ambient, parameters }),
+        )
     }
-    if let Some(id) = graph.as_symbol(node) {
-        if let Some(index) = local.iter().rev().position(|&bound| bound == id) {
-            return Some(state.terms.intern(AlphaShape::Local(index)));
-        }
-        if ambient.iter().any(|&(bound, _)| bound == id) {
-            let index = parameters.iter().position(|&parameter| parameter == id)?;
-            return Some(state.terms.intern(AlphaShape::Parameter(index)));
-        }
-    }
-    let children = graph.children(node);
-    if children.is_empty() {
-        return Some(state.terms.intern(AlphaShape::Leaf(node)));
-    }
-    let op = graph.op(node);
-    let binder = graph.ops().get(op).binder;
-    let mut abstracted = Vec::with_capacity(children.len());
-    for (index, &child) in children.iter().enumerate() {
-        if let Some(binder) = binder {
-            let slot = usize::from(binder.var);
-            let declaration = graph.as_symbol(*children.get(slot)?)?;
-            if index == slot {
-                abstracted.push(state.terms.intern(AlphaShape::Declaration));
-                continue;
-            }
-            if covers(binder.scope, index) {
-                local.push(declaration);
-                let body = quote(state, child, ambient, parameters, local, next_depth);
-                local.pop();
-                abstracted.push(body?);
-                continue;
-            }
-        }
-        abstracted.push(quote(state, child, ambient, parameters, local, next_depth)?);
-    }
-    Some(state.terms.node(graph, node, abstracted))
 }
 
 #[cfg(test)]

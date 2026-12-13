@@ -44,7 +44,10 @@ fn slotted_binder_native_eclasses_merge_alpha_equivalent_terms() {
     // Structural alpha-equivalence merges lambda(x, x + 1) and lambda(y, y + 1)
     // directly in the e-graph!
     assert!(g.same(lx, ly));
-    assert!(g.slot_signature(g.find(lx)).free.is_empty());
+    assert_eq!(
+        g.slot_signature(g.find(lx)).free,
+        Vec::<crate::graph::SymbolId>::new()
+    );
 
     let z = g.sym("z");
     let lz = g.parse("lambda(x, x + z)").expect("lz");

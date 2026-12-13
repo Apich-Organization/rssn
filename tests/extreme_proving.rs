@@ -74,6 +74,22 @@ fn operator_commutativity_certificates_and_tpk_verification() {
         .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(
             Arc::clone(&f_name),
         )))
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("LinearOperator"),
+            args: vec![Arc::from("integral"), Arc::from("c")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("DominatedLimitFirst"),
+            args: vec![Arc::from("f_n"), Arc::from("g_dom"), Arc::from("mu")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("MonotoneIntegrableLimitFirst"),
+            args: vec![Arc::from("f_n"), Arc::from("mu")],
+        })
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("UniformLeibnizFirst"),
+            args: vec![Arc::from("K")],
+        })
         .assuming_predicate(Predicate::Analytic(AnalyticPredicate::MeasurableBinary(
             Arc::from("f_n"),
         )))
@@ -84,6 +100,11 @@ fn operator_commutativity_certificates_and_tpk_verification() {
             Arc::from("f_n"),
         )));
 
+    assert!(SchwarzSymmetryCertificate::check(&ctx, "K", "t", "x").is_err());
+    let ctx = ctx.assuming_predicate(Predicate::Custom {
+        name: Arc::from("C2Binary"),
+        args: vec![Arc::clone(&f_name)],
+    });
     let schwarz = SchwarzSymmetryCertificate::check(&ctx, "K", "t", "x").expect("Schwarz");
     let dct = DominatedConvergenceCertificate::check(&ctx, "f_n", "g_dom", "mu", true, true)
         .expect("DCT");
@@ -108,7 +129,7 @@ fn operator_commutativity_certificates_and_tpk_verification() {
 
     // Missing premise yields actionable diagnostic.
     let diag = SchwarzSymmetryCertificate::check(&Context::default(), "K", "t", "x")
-        .expect_err("missing C1Binary should fail");
+        .expect_err("missing C2Binary should fail");
     assert!(!diag.minimal_missing_premises.is_empty());
 
     // Same-variable Schwarz fails.
@@ -208,9 +229,10 @@ fn default_compute_schwarz_symmetry_cancels_mixed_partials() {
     let ctx = Context::default()
         .with_real("x")
         .with_real("y")
-        .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from(
-            "K",
-        ))));
+        .assuming_predicate(Predicate::Custom {
+            name: Arc::from("C2Binary"),
+            args: vec![Arc::from("K")],
+        });
     let s = Session::new();
     let cfg = Config::new().with_deduction(ctx);
     let e = s

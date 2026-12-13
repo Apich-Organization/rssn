@@ -14,17 +14,16 @@ use crate::deduction::higher_order::Certificate;
 use crate::deduction::higher_order::CheckError;
 use crate::deduction::higher_order::Goal;
 use crate::deduction::higher_order::Limits;
-use crate::deduction::higher_order::SearchResult;
 use crate::deduction::higher_order::Sort;
 use crate::deduction::higher_order::Support;
 use crate::deduction::higher_order::Term;
 use crate::deduction::higher_order::Theory;
 use crate::deduction::higher_order::UnknownReason;
-use crate::deduction::higher_order::check_with_support;
-use crate::deduction::higher_order::prove;
+use crate::deduction::higher_order::prove_with_support;
 
 use super::EqualitySupport;
 use super::Graph;
+use super::LogicalForm;
 use super::NodeId;
 use super::Payload;
 use super::SymbolId;
@@ -42,7 +41,7 @@ pub struct TypedGraphQuery<'a> {
     pub right: NodeId,
     /// Distinct nominal symbol leaves and their types, in typed parameter order.
     pub bindings: &'a [(NodeId, Sort)],
-    /// Concrete exact equality predicates to check in the current real context.
+    /// Concrete equality or order predicates to check in the current real context.
     pub premises: &'a [NodeId],
 }
 
@@ -53,7 +52,7 @@ pub struct TypedGraphPremise {
     pub index: usize,
     /// The concrete graph predicate provided in the query.
     pub node: NodeId,
-    /// The equality over the original nominal symbols.
+    /// The comparison over the original nominal symbols.
     pub comparison: Comparison,
     /// Ordinary exact-real evidence replayable in the supplied context.
     pub certificate: RealCertificate,
@@ -86,9 +85,9 @@ pub enum TypedGraphResult {
 /// Build and independently check a typed equality from an ordinary e-class.
 ///
 /// Symbols are mapped by concrete identity. The two sides support exact
-/// literals, sums, products and application of mapped functions. Graph
+/// literals, sums, products, positive integer powers and application of mapped functions. Graph
 /// binders and operator-specific computation are outside this model. Only
-/// equality premises proved in `context` enter the typed goal. The graph
+/// equality and order premises proved in `context` enter the typed goal. The graph
 /// supplies a candidate and remains unchanged.
 ///
 /// # Errors
@@ -147,11 +146,10 @@ fn prove_candidate(
         steps: lower.steps,
         ..limits
     };
-    let certificate = match prove(theory, &goal, limits)? {
-        | SearchResult::Proven(certificate) => certificate,
-        | SearchResult::Unknown(reason) => return Ok(TypedGraphResult::Unknown(reason)),
+    let (certificate, typed_support) = match prove_with_support(theory, &goal, limits)? {
+        | Ok(checked) => checked,
+        | Err(reason) => return Ok(TypedGraphResult::Unknown(reason)),
     };
-    let typed_support = check_with_support(theory, &goal, &certificate, limits)?;
     sources.retain(|source| typed_support.premises().contains(&source.index));
     Ok(TypedGraphResult::Proven(TypedGraphProof {
         goal,
@@ -233,23 +231,47 @@ impl<'a> Lowering<'a> {
                     | _ => return Err(CheckError::Type),
                 }
             },
-            | (core::ADD, children) | (core::MUL, children) => {
+            | (core::ADD | core::MUL, children) => {
                 let add = graph.op(node) == core::ADD;
                 let combine = if add {
                     Term::add_real
                 } else {
                     Term::multiply_real
                 };
-                if let Some((&first, remaining)) = children.split_first() {
-                    let first = self.term(first, depth)?;
-                    remaining.iter().try_fold(first, |acc, &child| {
-                        Ok(combine(acc, self.term(child, depth)?))
-                    })?
+                let identity = || Term::Real(Rational::from_integer(i32::from(!add).into()));
+                match children {
+                    | [] => identity(),
+                    | [only] => combine(self.term(*only, depth)?, identity()),
+                    | _ => self.associative(children, combine, depth)?,
+                }
+            },
+            | (core::POW, [base, exponent]) => {
+                // A class alias of an integer is insufficient. Neither
+                // negative powers nor 0^0 have total real semantics here.
+                if !graph.contains(*exponent) {
+                    return Err(CheckError::Unbound);
+                }
+                let exponent = graph
+                    .as_number(*exponent)
+                    .and_then(super::Number::to_i64)
+                    .filter(|&n| n > 0)
+                    .ok_or(CheckError::Rule)?;
+                let exponent = usize::try_from(exponent).map_err(|_| CheckError::Budget)?;
+                if exponent > self.steps {
+                    return Err(CheckError::Budget);
+                }
+                let value = self.term(*base, depth)?;
+                if exponent == 1 {
+                    // Enforce the real sort even for an identity power.
+                    value.multiply_real(Term::Real(Rational::from_integer(1.into())))
                 } else {
-                    Term::Real(Rational::from_integer(i32::from(!add).into()))
+                    self.power(&value, exponent, depth)?
                 }
             },
             | (core::APPLY, [head, args @ ..]) if !args.is_empty() => {
+                if args.len() > depth {
+                    return Err(CheckError::Budget);
+                }
                 let function = self.term(*head, depth)?;
                 args.iter().try_fold(function, |function, &arg| {
                     Ok(function.apply(self.term(arg, depth)?))
@@ -258,10 +280,65 @@ impl<'a> Lowering<'a> {
             | (core::EQ, [left, right]) => {
                 self.term(*left, depth)?.equal(self.term(*right, depth)?)
             },
+            | (op, [a, b]) => {
+                let Some(LogicalForm::Comparison(relation)) = graph.ops().attr::<LogicalForm>(op)
+                else {
+                    return Err(CheckError::Rule);
+                };
+                let a = self.term(*a, depth)?;
+                let b = self.term(*b, depth)?;
+                match relation {
+                    | Relation::Eq => a.equal(b),
+                    | Relation::Lt => a.less(b),
+                    | Relation::Le => a.less_equal(b),
+                    | Relation::Gt => b.less(a),
+                    | Relation::Ge => b.less_equal(a),
+                    | Relation::Ne => return Err(CheckError::Rule),
+                }
+            },
             | _ => return Err(CheckError::Rule),
         };
         self.terms.insert(node, term.clone());
         Ok(term)
+    }
+
+    // A flat variadic operator must not turn into a linear-depth proof
+    // tree. Associativity is exact for both of these real operations.
+    fn associative(
+        &mut self,
+        children: &[NodeId],
+        combine: fn(Term, Term) -> Term,
+        depth: usize,
+    ) -> Check<Term> {
+        if let [only] = children {
+            return self.term(*only, depth);
+        }
+        let depth = self.spend(depth)?;
+        let (left, right) = children.split_at(children.len() / 2);
+        Ok(combine(
+            self.associative(left, combine, depth)?,
+            self.associative(right, combine, depth)?,
+        ))
+    }
+
+    fn power(
+        &mut self,
+        base: &Term,
+        exponent: usize,
+        depth: usize,
+    ) -> Check<Term> {
+        let depth = self.spend(depth)?;
+        if exponent == 1 {
+            return Ok(base.clone());
+        }
+        let half = self.power(base, exponent / 2, depth)?;
+        let half = Arc::new(half);
+        let square = Term::MultiplyReal(Arc::clone(&half), half);
+        Ok(if exponent.is_multiple_of(2) {
+            square
+        } else {
+            square.multiply_real(base.clone())
+        })
     }
 
     fn check_premise(
@@ -272,8 +349,11 @@ impl<'a> Lowering<'a> {
         depth: usize,
     ) -> Check<Option<(Term, TypedGraphPremise)>> {
         let predicate = self.term(node, depth)?;
-        let Term::Equal(left, right) = &predicate else {
-            return Ok(None);
+        let (left, relation, right) = match &predicate {
+            | Term::Equal(left, right) => (left, Relation::Eq, right),
+            | Term::Less(left, right) => (left, Relation::Lt, right),
+            | Term::LessEqual(left, right) => (left, Relation::Le, right),
+            | _ => return Ok(None),
         };
         let mut inputs = BTreeSet::new();
         let Some(left) = self.real_form(context, left, &mut inputs, depth)? else {
@@ -282,7 +362,7 @@ impl<'a> Lowering<'a> {
         let Some(right) = self.real_form(context, right, &mut inputs, depth)? else {
             return Ok(None);
         };
-        let comparison = Comparison::new(left, Relation::Eq, &right);
+        let comparison = Comparison::new(left, relation, &right);
         let Some(certificate) = context.prove(&comparison) else {
             return Ok(None);
         };

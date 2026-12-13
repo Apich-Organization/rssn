@@ -38,8 +38,9 @@ const TERM_FUEL: usize = 512;
 const MAX_DEPTH: usize = 48;
 const MAX_CLASS_CANDIDATES: usize = 24;
 
-/// A term built from the captures of a scoped theorem. Template binders
-/// always choose fresh names. A capture can be applied to entire terms,
+/// A term built from the captures of a scoped theorem.
+///
+/// Template binders always choose fresh names. A capture can be applied to entire terms,
 /// including newly bound variables and other capture applications.
 #[derive(Clone, Debug)]
 pub enum ScopedTemplate {
@@ -163,7 +164,7 @@ impl Schema<'_> {
         &self,
         op: OpId,
         children: usize,
-    ) -> Option<Option<super::op::Binder>> {
+    ) -> Option<&super::op::OpDescriptor> {
         let desc = self.graph.ops().try_get(op)?;
         if !desc.arity.accepts(children) || desc.flags.has(super::OpFlags::LEAF) {
             return None;
@@ -174,7 +175,7 @@ impl Schema<'_> {
         {
             return None;
         }
-        Some(desc.binder)
+        Some(desc)
     }
 
     fn pattern(
@@ -198,7 +199,7 @@ impl Schema<'_> {
                 (*declared == arguments.len()).then_some(())
             },
             | ScopedPattern::Node(op, children) => {
-                let binder = self.shape(*op, children.len())?;
+                let binder = self.shape(*op, children.len())?.binder;
                 for (i, child) in children.iter().enumerate() {
                     if binder.is_some_and(|b| usize::from(b.var) == i) {
                         self.spend()?;
@@ -235,7 +236,7 @@ impl Schema<'_> {
                 Some(())
             },
             | ScopedTemplate::Node(op, children) => {
-                let binder = self.shape(*op, children.len())?;
+                let binder = self.shape(*op, children.len())?.binder;
                 for (i, child) in children.iter().enumerate() {
                     if binder.is_some_and(|b| usize::from(b.var) == i) {
                         self.spend()?;
@@ -307,7 +308,7 @@ impl ScopedTemplate {
 struct PointSubstitution;
 
 impl Graph {
-    /// Opt in a built-in operator with the semantics of evaluate_at. The
+    /// Opt in a built-in operator with the semantics of `evaluate_at`. The
     /// marker is crate-private so rule-set clients cannot assign semantics.
     pub(crate) fn mark_point_substitution(
         &mut self,
@@ -350,7 +351,8 @@ impl TheoremKernel {
         graph: &mut Graph,
         root: NodeId,
     ) -> Option<NodeId> {
-        let matched = self.theorem.left.match_term(graph, root, MATCH_FUEL)?;
+        let mut match_fuel = MATCH_FUEL;
+        let matched = self.theorem.left.propose_at(graph, root, &mut match_fuel)?;
         let before = term_cost(graph, root, TERM_FUEL)?;
         let target = self
             .theorem
@@ -620,6 +622,21 @@ fn joined_axes<'a>(
     }
 }
 
+fn trace_under(
+    graph: &Graph,
+    left: NodeId,
+    right: NodeId,
+    axes: &Axes,
+) -> Option<EqualitySupport> {
+    if axes.is_empty() {
+        graph.certified_proof_support(left, right)
+    } else {
+        graph.certified_support_where(left, right, &|support| {
+            uniform_support(graph, support, axes)
+        })
+    }
+}
+
 fn find_proof(
     graph: &mut Graph,
     left: NodeId,
@@ -633,11 +650,7 @@ fn find_proof(
     if graph.alpha_equivalent(left, right) {
         return Some(Proof::Alpha);
     }
-    if graph.same(left, right)
-        && graph
-            .certified_proof_support(left, right)
-            .is_some_and(|support| uniform_support(graph, &support, protected))
-    {
+    if graph.same(left, right) && trace_under(graph, left, right, protected).is_some() {
         return Some(Proof::Trace);
     }
     if let Some(next) = try_beta(graph, left)
@@ -719,12 +732,28 @@ fn certified_bridge(
         .filter(|&node| graph.op(node) == head && graph.children(node).len() == arity)
         .collect();
     candidates.sort_unstable_by_key(|&node| term_cost(graph, node, TERM_FUEL).unwrap_or(u64::MAX));
-    for next in candidates {
+    // Each read-only replay sees the same prefix. Keep deterministic
+    // candidate priority and reserve the mutating proof search for the
+    // coordinator. Small classes stay lazy, including the first candidate.
+    let mut candidates = candidates.into_iter();
+    let first = candidates.next()?;
+    let feasible = |next: &NodeId| trace_under(graph, source, *next, protected).is_some();
+    let first_ok = feasible(&first);
+    let tail = candidates.as_slice();
+    let checked = (!first_ok && crate::execution::should_split(tail.len(), 8))
+        .then(|| crate::kernels::par::map_slice(tail, 8, feasible));
+    for (index, next) in std::iter::once(first).chain(candidates).enumerate() {
         *fuel = fuel.checked_sub(1)?;
-        if !graph
-            .certified_proof_support(source, next)
-            .is_some_and(|support| uniform_support(graph, &support, protected))
-        {
+        let admissible = if index == 0 {
+            first_ok
+        } else {
+            checked
+                .as_ref()
+                .and_then(|v| v.get(index.saturating_sub(1)))
+                .copied()
+                .unwrap_or_else(|| trace_under(graph, source, next, protected).is_some())
+        };
+        if !admissible {
             continue;
         }
         let (left, right) = if source_on_left {
@@ -751,6 +780,18 @@ fn check_proof(
     fuel: &mut usize,
     depth: usize,
 ) -> Option<EqualitySupport> {
+    replay_under(graph, left, right, proof, &Axes::new(), fuel, depth)
+}
+
+fn replay_under(
+    graph: &mut Graph,
+    left: NodeId,
+    right: NodeId,
+    proof: &Proof,
+    protected: &Axes,
+    fuel: &mut usize,
+    depth: usize,
+) -> Option<EqualitySupport> {
     *fuel = fuel.checked_sub(1)?;
     let depth = depth.checked_sub(1)?;
     match proof {
@@ -759,15 +800,19 @@ fn check_proof(
                 .alpha_equivalent(left, right)
                 .then(EqualitySupport::default)
         },
-        | Proof::Trace => graph.certified_proof_support(left, right),
+        | Proof::Trace => trace_under(graph, left, right, protected),
         | Proof::ViaLeft(next, nested) => {
-            let mut support = graph.certified_proof_support(left, *next)?;
-            support.extend(check_proof(graph, *next, right, nested, fuel, depth)?);
+            let mut support = trace_under(graph, left, *next, protected)?;
+            support.extend(replay_under(
+                graph, *next, right, nested, protected, fuel, depth,
+            )?);
             Some(support)
         },
         | Proof::ViaRight(next, nested) => {
-            let mut support = graph.certified_proof_support(*next, right)?;
-            support.extend(check_proof(graph, left, *next, nested, fuel, depth)?);
+            let mut support = trace_under(graph, *next, right, protected)?;
+            support.extend(replay_under(
+                graph, left, *next, nested, protected, fuel, depth,
+            )?);
             Some(support)
         },
         | Proof::Real(proof) => {
@@ -785,14 +830,14 @@ fn check_proof(
             if !graph.alpha_equivalent(*next, actual) {
                 return None;
             }
-            check_proof(graph, *next, right, nested, fuel, depth)
+            replay_under(graph, *next, right, nested, protected, fuel, depth)
         },
         | Proof::BetaRight(next, nested) => {
             let actual = try_beta(graph, right)?;
             if !graph.alpha_equivalent(*next, actual) {
                 return None;
             }
-            check_proof(graph, left, *next, nested, fuel, depth)
+            replay_under(graph, left, *next, nested, protected, fuel, depth)
         },
         | Proof::Congruence { fresh, parts } => {
             let args = congr_args(graph, left, right, *fresh)?;
@@ -800,13 +845,19 @@ fn check_proof(
                 return None;
             }
             let mut support = EqualitySupport::default();
+            let varying = joined_axes(protected, &args.varying);
+            let opened = args
+                .opened
+                .as_ref()
+                .map(|axes| joined_axes(protected, axes));
             for (operand, proof) in args.operands.into_iter().zip(parts) {
-                let child = check_proof(graph, operand.left, operand.right, proof, fuel, depth)?;
                 let axes = if operand.opened {
-                    args.opened.as_ref()?
+                    opened.as_deref()?
                 } else {
-                    &args.varying
+                    &varying
                 };
+                let child =
+                    replay_under(graph, operand.left, operand.right, proof, axes, fuel, depth)?;
                 if !uniform_support(graph, &child, axes) {
                     return None;
                 }
@@ -1117,6 +1168,48 @@ mod tests {
                 MAX_DEPTH
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn replay_finds_an_independent_path_beneath_a_varying_operator() {
+        let mut graph = Graph::new();
+        let varied = graph
+            .ops_mut()
+            .register(OpDescriptor::new("varied", Arity::Fixed(2)))
+            .unwrap();
+        graph.ops_mut().set_attr(varied, VaryingArguments(&[1]));
+        graph.set_deduction_context(Arc::new(
+            Context::default()
+                .with_real("x")
+                .with_real("u")
+                .with_real("v"),
+        ));
+        let a = graph.parse("opaque_a(x)").unwrap();
+        let b = graph.parse("opaque_b(x)").unwrap();
+        let left = graph.parse("varied(opaque_a(x),x)").unwrap();
+        let right = graph.parse("varied(opaque_b(x),x)").unwrap();
+        graph.begin_proof_trace();
+        graph.union_certified(
+            a,
+            b,
+            EqualitySupport {
+                real_inputs: Axes::from([Arc::from("x")]),
+                ..EqualitySupport::default()
+            },
+        );
+        let mut fuel = PROOF_FUEL;
+        assert!(find_proof(&mut graph, left, right, &Axes::new(), &mut fuel, MAX_DEPTH).is_none());
+        let safe = EqualitySupport {
+            real_inputs: Axes::from([Arc::from("u"), Arc::from("v")]),
+            ..EqualitySupport::default()
+        };
+        graph.union_certified(a, b, safe.clone());
+        let proof =
+            find_proof(&mut graph, left, right, &Axes::new(), &mut fuel, MAX_DEPTH).unwrap();
+        assert_eq!(
+            check_proof(&mut graph, left, right, &proof, &mut fuel, MAX_DEPTH),
+            Some(safe)
         );
     }
 }

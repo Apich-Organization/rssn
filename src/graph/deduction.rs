@@ -37,14 +37,14 @@ use super::rule::Env;
 
 /// Argument slots holding coordinates that an operator varies. A slot can
 /// hold one coordinate or a list of coordinates.
-pub(crate) struct VaryingArguments(pub(crate) &'static [usize]);
+pub struct VaryingArguments(pub &'static [usize]);
 
 /// A checked real interpretation attached only to a built-in implementation.
-pub(crate) struct AnalyticPrimitive(pub(crate) crate::deduction::AnalyticOperator);
+pub struct AnalyticPrimitive(pub crate::deduction::AnalyticOperator);
 
 /// Exact-real logical meaning of the built-in predicate operators.
 #[derive(Clone, Copy)]
-pub(crate) enum LogicalForm {
+pub enum LogicalForm {
     Truth(bool),
     Comparison(Relation),
     Domain(ScalarDomain),
@@ -790,7 +790,7 @@ fn entail_facts(
 
 /// Structured missing atomic premises or resource exhaustion returned by a
 /// [`CertifiedKernel`] when a transformation cannot yet be certified.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResidualObligation {
     /// Missing atomic premises needed to unlock the transformation.
     MissingPremises {
@@ -827,6 +827,10 @@ impl ResidualObligation {
 /// Result of a [`CertifiedKernel`] invocation: either a checked [`Judgment`]
 /// (optionally paired with a rewritten target [`NodeId`]) or a structured
 /// [`ResidualObligation`].
+#[expect(
+    clippy::large_enum_variant,
+    reason = "The public CertifiedKernel interface returns owned judgments by value. Boxing would break existing kernel implementations."
+)]
 #[derive(Clone, Debug)]
 pub enum CertifiedDelta {
     /// Transformation was independently certified by the proof kernel.
@@ -857,9 +861,10 @@ pub trait CertifiedKernel: Send + Sync {
 
 /// Automatic e-graph [`Kernel`](super::Kernel) adapter for any [`CertifiedKernel`].
 ///
-/// Executes `certify`, verifies the resulting [`Judgment`] against the active
-/// [`Context`] when present, records it in the proof trace DAG, and emits
-/// `Outcome::Equal(target)`.
+/// Binds the proposed [`Judgment`] to the concrete input and output in
+/// the current [`Context`]. Only replayed exact-real equalities and
+/// supported structural interchanges can emit `Outcome::Equal(target)`.
+/// The scheduler publishes the staged reason when it commits the equality.
 pub struct CertifiedKernelBridge<K> {
     /// Operators that trigger this kernel.
     pub ops: Vec<super::OpId>,
@@ -884,39 +889,33 @@ impl<K: CertifiedKernel + 'static> super::Kernel for CertifiedKernelBridge<K> {
         else {
             return super::Outcome::Pass;
         };
-        if let Some(ctx) = cx.graph.deduction_context()
-            && judgment.verify(ctx).is_err()
-        {
+        let Some(support) = cx.graph.check_delta(node, target, &judgment) else {
             return super::Outcome::Pass;
-        }
-        if cx.graph.traces_proofs() {
-            cx.graph.union_certified_judgment(
-                node,
-                target,
-                judgment.id,
-                EqualitySupport::default(),
-            );
-        }
+        };
+        cx.graph
+            .propose_judgment(node, target, judgment.id, support);
         super::Outcome::Equal(target)
     }
 }
 
 impl Graph {
-    /// Attempts fast `O(n)` diagonal sum-of-squares (SOS) sign inference on
+    /// Attempts diagonal and sparse Gram sum-of-squares (SOS) inference on
     /// bounded polynomial e-nodes whose symbol leaves are known real.
     pub(crate) fn infer_polynomial_facts(
         &self,
         node: NodeId,
     ) -> Facts {
         use crate::deduction::PolySignChecker;
-        use crate::deduction::PolySignWitness;
-        use crate::deduction::try_diagonal_sos;
+        use crate::deduction::try_sparse_sos;
         use crate::rules::solve::qe_poly::MPoly;
         use num_traits::ToPrimitive as _;
 
-        let op = self.op(node);
-        if op != core::ADD && op != core::MUL && op != core::POW {
-            return Facts::NONE;
+        fn bounded(poly: MPoly) -> Option<MPoly> {
+            let fits = poly.len() <= 16
+                && poly
+                    .terms()
+                    .all(|(_, q)| q.numer().bits() <= 4096 && q.denom().bits() <= 4096);
+            fits.then_some(poly)
         }
 
         fn lower_mpoly(
@@ -926,19 +925,25 @@ impl Graph {
             fuel: &mut usize,
         ) -> Option<MPoly> {
             *fuel = fuel.checked_sub(1)?;
-            if let Some(num) = graph.number_of(node) {
-                return Some(MPoly::constant(num.to_rational()?));
+            if let Some(num) = graph.as_number(node) {
+                return num
+                    .is_exact()
+                    .then(|| num.to_rational())
+                    .flatten()
+                    .map(MPoly::constant)
+                    .and_then(bounded);
             }
             if let Some(sym) = graph.as_symbol(node) {
                 let name = graph.interner().symbol_name(sym);
                 let is_real = graph.local_assumption(sym).has(Facts::REAL)
                     || graph.deduction_context().is_some_and(|ctx| {
-                        matches!(
-                            ctx.decide_predicate(&Predicate::Domain(DomainClaim::Real(Arc::from(
-                                name
-                            )))),
-                            Decision::Proven(_)
-                        )
+                        ctx.declares_real(name)
+                            || matches!(
+                                ctx.decide_predicate(&Predicate::Domain(DomainClaim::Real(
+                                    Arc::from(name)
+                                ))),
+                                Decision::Proven(_)
+                            )
                     });
                 if !is_real {
                     return None;
@@ -957,10 +962,7 @@ impl Graph {
             if op == core::ADD {
                 let mut acc = MPoly::zero();
                 for &k in kids {
-                    acc = acc.add(&lower_mpoly(graph, k, vars, fuel)?);
-                    if acc.len() > 16 {
-                        return None;
-                    }
+                    acc = bounded(acc.add(&lower_mpoly(graph, k, vars, fuel)?))?;
                 }
                 return Some(acc);
             }
@@ -968,12 +970,15 @@ impl Graph {
                 let mut acc = MPoly::constant(Rational::one());
                 for &k in kids {
                     let rhs = lower_mpoly(graph, k, vars, fuel)?;
-                    acc = acc.mul(&rhs, 16)?;
+                    acc = bounded(acc.mul(&rhs, 16)?)?;
                 }
                 return Some(acc);
             }
             if op == core::POW && kids.len() == 2 {
-                let exp_rat = graph.number_of(kids[1])?.to_rational()?;
+                let exp_rat = graph
+                    .as_number(kids[1])
+                    .filter(|n| n.is_exact())?
+                    .to_rational()?;
                 if !exp_rat.is_integer() || exp_rat.is_negative() {
                     return None;
                 }
@@ -984,11 +989,16 @@ impl Graph {
                 let base = lower_mpoly(graph, kids[0], vars, fuel)?;
                 let mut acc = MPoly::constant(Rational::one());
                 for _ in 0..exp {
-                    acc = acc.mul(&base, 16)?;
+                    acc = bounded(acc.mul(&base, 16)?)?;
                 }
                 return Some(acc);
             }
             None
+        }
+
+        let op = self.op(node);
+        if op != core::ADD && op != core::MUL && op != core::POW {
+            return Facts::NONE;
         }
 
         let mut vars = Vec::new();
@@ -996,19 +1006,16 @@ impl Graph {
         let Some(poly) = lower_mpoly(self, node, &mut vars, &mut fuel) else {
             return Facts::NONE;
         };
-        if let Some(sos) = try_diagonal_sos(&poly) {
+        if let Some(sos) = try_sparse_sos(&poly) {
             if PolySignChecker::verify(&sos, &poly, &[], Relation::Gt).is_ok() {
                 return Facts::POSITIVE;
             }
             if PolySignChecker::verify(&sos, &poly, &[], Relation::Ge).is_ok() {
                 return Facts::NONNEGATIVE;
             }
-            if matches!(sos, PolySignWitness::Sos { .. }) {
-                return Facts::NONNEGATIVE;
-            }
         }
         let neg_poly = poly.scale(&(-Rational::one()));
-        if let Some(neg_sos) = try_diagonal_sos(&neg_poly) {
+        if let Some(neg_sos) = try_sparse_sos(&neg_poly) {
             if PolySignChecker::verify(&neg_sos, &neg_poly, &[], Relation::Gt).is_ok() {
                 return Facts::NEGATIVE;
             }
@@ -1075,5 +1082,19 @@ mod tests {
         let isolated_x = isolated.sym("x");
         let isolated_y = isolated.sym("y");
         assert!(!isolated.merge_real_equality(isolated_x, isolated_y, &certificate));
+    }
+
+    #[test]
+    fn polynomial_facts_require_a_valid_lower_bound() {
+        let mut graph = Graph::new();
+        graph.set_deduction_context(Arc::new(Context::default().with_real("x").with_real("y")));
+        let indefinite = graph.parse("x^2 - 1").unwrap();
+        assert!(
+            !graph
+                .infer_polynomial_facts(indefinite)
+                .has(Facts::NONNEGATIVE)
+        );
+        let positive = graph.parse("x^2 - 2*x*y + y^2 + 1").unwrap();
+        assert!(graph.infer_polynomial_facts(positive).has(Facts::POSITIVE));
     }
 }

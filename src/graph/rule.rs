@@ -273,7 +273,7 @@ impl Guard {
             | Self::IsInteger(a) => {
                 get(*a)
                     .and_then(|n| graph.as_number(n))
-                    .and_then(|number| number.to_rational())
+                    .and_then(super::number::Number::to_rational)
                     .is_some_and(|number| !number.is_integer())
             },
             | Self::NonZero(a) => fact(*a, Facts::NONNEGATIVE | Facts::NONPOSITIVE),
@@ -304,9 +304,6 @@ pub(crate) fn is_finite_class(
     while let Some(class) = stack.pop() {
         if !seen.insert(class) {
             continue;
-        }
-        if seen.len() > 64 {
-            break;
         }
         for member in graph.enodes(class) {
             if let Some(super::number::Number::Float(f)) = graph.as_number(member)
@@ -362,7 +359,9 @@ fn cograph_cmp_true(
         let kids = graph.children(member);
         kids.len() == 2
             && graph.same(kids[0], lhs)
-            && graph.number_of(kids[1]).is_some_and(|n| n.is_zero())
+            && graph
+                .number_of(kids[1])
+                .is_some_and(super::number::Number::is_zero)
     })
 }
 
@@ -657,8 +656,8 @@ impl Cx<'_> {
         let [yes, no] = arms;
         let case_id = (u64::from(self.env.depth) << 32) | u64::from(conditional.raw());
         let origin = PremiseOrigin::Local(case_id);
-        let (yes, yes_support) = self.simplify_case(yes, &context, condition.clone(), origin);
-        let (no, no_support) = self.simplify_case(no, &context, condition.negate(), origin);
+        let (yes, yes_support) = self.simplify_case(yes, &context, &condition, origin);
+        let (no, no_support) = self.simplify_case(no, &context, &condition.negate(), origin);
         if [yes, no] == arms {
             return None;
         }
@@ -676,7 +675,7 @@ impl Cx<'_> {
         &mut self,
         term: NodeId,
         context: &crate::deduction::Context,
-        assumption: crate::deduction::Predicate,
+        assumption: &crate::deduction::Predicate,
         origin: PremiseOrigin,
     ) -> (NodeId, Option<EqualitySupport>) {
         if self.graph.children(term).is_empty() {
@@ -708,7 +707,7 @@ impl Cx<'_> {
             return (term, Some(EqualitySupport::default()));
         }
         let support = branch.proof_support(root, candidate).map(|mut support| {
-            support.premises.discharge(origin, &assumption);
+            support.premises.discharge(origin, assumption);
             support
         });
         let candidate = branch.restore_scoped_binders(candidate, &names);
@@ -1039,6 +1038,25 @@ impl<'g> Installer<'g> {
         rule: crate::graph::dim::DimRule,
     ) {
         self.graph.ops_mut().set_attr(op, rule);
+    }
+
+    /// Attach the ordinary dimension rule and mark the separate absent branch.
+    pub(crate) fn optional_scalar(
+        &mut self,
+        name: &str,
+        rule: crate::graph::dim::DimRule,
+    ) -> Result<(), RuleError> {
+        let op = self.graph.ops().lookup(name).ok_or_else(|| {
+            RuleError::Invalid {
+                rule: format!("dimensions/{name}"),
+                reason: "operator is not registered",
+            }
+        })?;
+        self.dim(op, rule);
+        self.graph
+            .ops_mut()
+            .set_attr(op, crate::graph::dim::OptionalScalar);
+        Ok(())
     }
 
     /// Adds rewrites written as text, one per entry:
@@ -1654,6 +1672,20 @@ mod tests {
             i.rewrites(Tier::Normalize, &["rev: ?a + 0 <=> ?a"])
         });
         assert!(install(&set).is_err());
+    }
+
+    #[test]
+    fn finite_guard_checks_the_entire_arithmetic_spine() {
+        let mut graph = Graph::new();
+        let two = graph.int(2);
+        let mut finite = graph.sym("x");
+        let mut infinite = graph.float(f64::INFINITY);
+        for _ in 0..100 {
+            finite = graph.node(crate::graph::op::core::POW, &[finite, two]);
+            infinite = graph.node(crate::graph::op::core::POW, &[infinite, two]);
+        }
+        assert!(is_finite_class(&graph, finite));
+        assert!(!is_finite_class(&graph, infinite));
     }
 
     #[test]

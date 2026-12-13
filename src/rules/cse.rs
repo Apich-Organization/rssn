@@ -9,19 +9,21 @@
 //! the rewrite system has already made canonical, so equal subterms are
 //! the same node of the hash-consed graph. On top of that:
 //!
-//! * **operand-pair extraction**: in n-ary sums and products, a pair of
-//!   operands that occurs in several of them (`a + b` inside `a + b + c`
-//!   and `a + b + d`) becomes a subterm of its own; the most frequent pair
-//!   is extracted first, repeatedly (the greedy heuristic of optimising
-//!   code generators);
+//! * **shared sums and products**: plan all rows of an incidence
+//!   component together. Small cores use exact subset contraction with
+//!   a cycle-rank upper bound. Large cores first coalesce equal supports
+//!   and batch disjoint high-saving pairs.
 //! * **temporaries** for every non-trivial subterm used more than once,
 //!   ordered so that each is defined before its first use.
 //!
 //! Equations `y = e` in the list keep their left-hand side, and only the
 //! right-hand sides are rewritten. Temporary names avoid free symbols on
 //! both sides of the input equations and declared bound variables. Scoped
-//! operands of binding operators stay within their original scope. The result
+//! operands and deferred branches stay within their original scope. The result
 //! feeds code generation and the multi-output JIT.
+
+mod incidence;
+mod packing;
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -96,7 +98,7 @@ enum Local {
     /// A graph node used as a leaf (symbol, number, or anything without
     /// children).
     Leaf(NodeId),
-    /// An unchanged scoped operand and its original local node for costing.
+    /// An unchanged scoped or deferred operand and its original node for costing.
     Scoped(NodeId, usize),
     /// An operator applied to local nodes.
     Op(OpId, Vec<usize>),
@@ -156,7 +158,18 @@ impl Dag {
                 let var = children.get(usize::from(binder.var))?;
                 Some((binder, graph.as_symbol(*var)?))
             });
-            let mut kids: Vec<usize> = if let Some((binder, symbol)) = binder {
+            let mut kids: Vec<usize> = if graph.ops().get(op).flags.has(OpFlags::DEFER_BRANCHES) {
+                // Both the concrete selector syntax and the arms must remain
+                // local. A shared division in two lazy arms is not an eager
+                // binding, even if it is profitable by operation count.
+                children
+                    .iter()
+                    .filter_map(|&child| {
+                        let local = *seen.get(&child)?;
+                        Some(self.intern(Local::Scoped(child, local)))
+                    })
+                    .collect()
+            } else if let Some((binder, symbol)) = binder {
                 self.bound_symbols.insert(symbol);
                 let var = usize::from(binder.var);
                 children
@@ -186,158 +199,6 @@ impl Dag {
             seen.insert(n, i);
         }
         seen.get(&root).copied().unwrap_or(0)
-    }
-
-    /// Greedy extraction of operand pairs shared by several n-ary sums or
-    /// products. Returns the number of extractions.
-    fn extract_pairs(
-        &mut self,
-        roots: &mut [usize],
-    ) -> usize {
-        let mut rounds = 0;
-        loop {
-            let live = self.live(roots);
-            let counts = self.pair_counts(&live);
-            let Some((&(op, x, y), _)) = counts
-                .iter()
-                .filter(|&(_, &c)| c >= 2)
-                .max_by_key(|&(k, &c)| (c, std::cmp::Reverse(*k)))
-            else {
-                return rounds;
-            };
-            let pair = self.intern(Local::Op(op, vec![x, y]));
-            // Rewrite every live node of this operator containing both.
-            let mut map: HashMap<usize, usize> = HashMap::new();
-            for &i in &live {
-                let Some(Local::Op(o, kids)) = self.nodes.get(i).cloned() else {
-                    continue;
-                };
-                if o != op || kids.len() < 3 || !kids.contains(&x) || !kids.contains(&y) {
-                    continue;
-                }
-                let mut rest = kids;
-                if let Some(p) = rest.iter().position(|&c| c == x) {
-                    rest.remove(p);
-                }
-                if let Some(p) = rest.iter().position(|&c| c == y) {
-                    rest.remove(p);
-                }
-                rest.push(pair);
-                rest.sort_unstable();
-                let replacement = self.intern(Local::Op(op, rest));
-                map.insert(i, replacement);
-            }
-            self.redirect(&map, roots);
-            rounds += 1;
-            if rounds > 10_000 {
-                return rounds;
-            }
-        }
-    }
-
-    /// Counts pairs in the live n-ary arithmetic nodes. An operand must
-    /// occur in two distinct nodes of the same operator to share a pair.
-    fn pair_counts(
-        &self,
-        live: &[usize],
-    ) -> HashMap<(OpId, usize, usize), usize> {
-        const WIDE_ARITY: usize = 16;
-
-        let terms = live.iter().filter_map(|&i| {
-            let Local::Op(op, kids) = self.nodes.get(i)? else {
-                return None;
-            };
-            (kids.len() >= 3 && (*op == core::ADD || *op == core::MUL)).then_some((*op, kids))
-        });
-        // For narrow arithmetic nodes the extra scan costs more than the
-        // small number of impossible pairs it can remove.
-        let support = terms
-            .clone()
-            .any(|(_, kids)| kids.len() >= WIDE_ARITY)
-            .then(|| {
-                let mut support = vec![[0u8; 2]; self.nodes.len()];
-                for (op, kids) in terms.clone() {
-                    let group = usize::from(op == core::MUL);
-                    for run in kids.chunk_by(|x, y| x == y) {
-                        if let Some(&kid) = run.first()
-                            && let Some(hit) =
-                                support.get_mut(kid).and_then(|hits| hits.get_mut(group))
-                        {
-                            *hit = hit.saturating_add(1);
-                        }
-                    }
-                }
-                support
-            });
-        let mut counts = HashMap::new();
-        let mut distinct = Vec::new();
-        for (op, kids) in terms {
-            let group = usize::from(op == core::MUL);
-            distinct.clear();
-            if let Some(seen) = &support {
-                distinct.extend(
-                    kids.chunk_by(|x, y| x == y)
-                        .filter_map(|run| run.first().copied())
-                        .filter(|&kid| {
-                            seen.get(kid)
-                                .and_then(|hits| hits.get(group))
-                                .is_some_and(|&hit| hit >= 2)
-                        }),
-                );
-            } else {
-                distinct.extend_from_slice(kids);
-                distinct.dedup();
-            }
-            for (i, &x) in distinct.iter().enumerate() {
-                for &y in distinct.iter().skip(i + 1) {
-                    *counts.entry((op, x, y)).or_insert(0) += 1;
-                }
-            }
-        }
-        counts
-    }
-
-    /// Replaces references to the keys of `map` everywhere (parents are
-    /// rebuilt, which may chain further replacements).
-    fn redirect(
-        &mut self,
-        map: &HashMap<usize, usize>,
-        roots: &mut [usize],
-    ) {
-        let mut map = map.clone();
-        // Process nodes in creation order: children precede parents.
-        let count = self.nodes.len();
-        for i in 0..count {
-            let Some(Local::Op(op, kids)) = self.nodes.get(i).cloned() else {
-                continue;
-            };
-            let renamed: Vec<usize> = kids
-                .iter()
-                .map(|k| map.get(k).copied().unwrap_or(*k))
-                .collect();
-            if renamed != kids {
-                let mut renamed = renamed;
-                if op == core::ADD || op == core::MUL {
-                    renamed.sort_unstable();
-                }
-                let target = map.get(&i).copied();
-                let rebuilt = self.intern(Local::Op(op, renamed));
-                if target.is_none() {
-                    map.insert(i, rebuilt);
-                }
-            }
-        }
-        for r in roots.iter_mut() {
-            // Follow chains of replacements.
-            let mut guard = 0;
-            while let Some(&next) = map.get(r) {
-                if next == *r || guard > 64 {
-                    break;
-                }
-                *r = next;
-                guard += 1;
-            }
-        }
     }
 
     fn live(
@@ -471,7 +332,7 @@ fn plan(
         .map(|&e| dag.import(graph, e, &mut seen))
         .collect();
     let before = count_only.then(|| dag.operation_count(&roots, &[]));
-    dag.extract_pairs(&mut roots);
+    incidence::rewrite(&mut dag, &mut roots)?;
     let uses = dag.uses(&roots);
     // Live nodes in creation order (children before parents).
     let mut live = dag.live(&roots);
@@ -486,13 +347,14 @@ fn plan(
             }
         }
     }
+    let root_ids: HashSet<_> = roots.iter().copied().collect();
     let named: Vec<usize> = live
         .iter()
         .copied()
         .filter(|&i| {
             uses.get(i).copied().unwrap_or(0) >= 2
                 && worth_naming(&dag, graph, i)
-                && (!roots.contains(&i) || child_uses.get(i).copied().unwrap_or(0) >= 1)
+                && (!root_ids.contains(&i) || child_uses.get(i).copied().unwrap_or(0) >= 1)
         })
         .collect();
     if let Some(before) = before {
@@ -529,12 +391,14 @@ fn plan(
         let node = match dag.nodes.get(i)? {
             | Local::Leaf(n) | Local::Scoped(n, _) => *n,
             | Local::Op(op, kids) => {
-                let children: Vec<NodeId> =
-                    kids.iter().filter_map(|k| built.get(k).copied()).collect();
+                let children: Vec<NodeId> = kids
+                    .iter()
+                    .map(|k| built.get(k).copied())
+                    .collect::<Option<_>>()?;
                 graph.node(*op, &children)
             },
         };
-        if named.contains(&i) {
+        if named.binary_search(&i).is_ok() {
             let t = fresh(graph);
             temporaries.push((t, node));
             built.insert(i, t);
@@ -542,7 +406,10 @@ fn plan(
             built.insert(i, node);
         }
     }
-    let results: Vec<NodeId> = roots.iter().filter_map(|r| built.get(r).copied()).collect();
+    let results: Vec<NodeId> = roots
+        .iter()
+        .map(|r| built.get(r).copied())
+        .collect::<Option<_>>()?;
     Some(Plan::Rewrite { temporaries, results })
 }
 
