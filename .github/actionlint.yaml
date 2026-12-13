@@ -1,0 +1,5 @@
+# GitHub hosts this image, but actionlint 1.7.12 predates its label.
+# https://github.com/actions/runner-images#available-images
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

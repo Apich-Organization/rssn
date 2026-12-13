@@ -45,6 +45,10 @@
 //! π. [`Reduction::exact_scale`] gives the [`Scale`] when every exponent is an
 //! integer; a host with a symbolic layer builds the general factor from the
 //! factored form, and [`Reduction::factor_f64`] evaluates it numerically.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::sync::OnceLock;
 

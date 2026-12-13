@@ -154,6 +154,21 @@ pub struct RegularityCertificate {
     checks: Vec<Certificate>,
 }
 
+impl RegularityCertificate {
+    pub(super) fn replay_in(
+        &self,
+        context: &Context,
+    ) -> bool {
+        context.check_region_regularity(
+            &self.expression,
+            &self.axes,
+            &self.constraints,
+            self.property,
+            self,
+        )
+    }
+}
+
 impl Context {
     /// Derive regularity from declared function properties and exact real
     /// arithmetic on the whole box.
@@ -484,10 +499,10 @@ impl ExpressionObligations<'_> {
                 },
                 | AnalyticExpr::Primitive(AnalyticOperator::Heaviside, _) => return false,
                 | AnalyticExpr::Primitive(_, children) => {
-                    pending.extend(children.iter().map(AsRef::as_ref))
+                    pending.extend(children.iter().map(AsRef::as_ref));
                 },
                 | AnalyticExpr::BinaryFunction(_, children) => {
-                    pending.extend(children.iter().map(AsRef::as_ref))
+                    pending.extend(children.iter().map(AsRef::as_ref));
                 },
                 | AnalyticExpr::Rational(_) | AnalyticExpr::Free(_) => {},
             }

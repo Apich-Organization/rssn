@@ -202,6 +202,8 @@ impl NumberFieldPrincipal {
     }
 }
 
+type ModularRank<C> = fn(&SparseMat<C>, u64) -> Option<usize>;
+
 /// Determines principality of the exact multiple over the rational model.
 /// A checked full-rank image modulo an auxiliary prime is enough for the
 /// zero-space case. Exact rational elimination supplies the fallback.
@@ -218,8 +220,8 @@ pub(super) fn principal_function(
             let numerators = system.numerators(&Rational, &coordinates);
             let function = rational_argument(h, &numerators, &system.denominator)?;
             Ok(Principal::Found(Logand {
-                coordinates,
                 function,
+                coordinates,
             }))
         },
     }
@@ -244,8 +246,8 @@ pub(super) fn number_field_principal_function(
                 denominator: system.denominator,
             };
             Ok(Principal::Found(Logand {
-                coordinates,
                 function,
+                coordinates,
             }))
         },
     }
@@ -317,7 +319,7 @@ impl<C: Clone + std::fmt::Debug + Eq + 'static> Problem<C> {
         }
         let weight = (h.len() - 1).div_ceil(2);
         let infinity_polynomial = vec![zero.clone(), one.clone()];
-        let mut reciprocal = vec![zero.clone(); 2 * weight + 1];
+        let mut reciprocal = vec![zero; 2 * weight + 1];
         for (slot, coefficient) in reciprocal.iter_mut().rev().zip(h) {
             slot.clone_from(coefficient);
         }
@@ -445,7 +447,7 @@ impl<C: Clone + std::fmt::Debug + Eq + 'static> Problem<C> {
     fn decide<F: Coefficients<Value = C>>(
         &self,
         field: &F,
-        modular_rank: Option<fn(&SparseMat<C>, u64) -> Option<usize>>,
+        modular_rank: Option<ModularRank<C>>,
     ) -> Result<LinearDecision<C>, Stop> {
         checkpoint()?;
         let columns = self.matrix.cols;
@@ -516,7 +518,7 @@ impl<C: Clone + std::fmt::Debug + Eq + 'static> Problem<C> {
         &self,
         field: &F,
         proof: &ZeroSpace,
-        modular_rank: Option<fn(&SparseMat<C>, u64) -> Option<usize>>,
+        modular_rank: Option<ModularRank<C>>,
     ) -> bool {
         self.matrix.cols == proof.columns
             && match proof.witness_prime {

@@ -32,7 +32,7 @@ use crate::rules::poly::univariate;
 
 #[derive(Clone, Debug)]
 pub(super) struct AlgebraicLog {
-    /// Primitive integer polynomial of the residue value, used by RootOf.
+    /// Primitive integer polynomial of the residue value, used by `RootOf`.
     factor: Vec<BigInt>,
     level: usize,
     /// Coefficients of G(theta,z) as a polynomial of degree < deg(p) in z.
@@ -216,7 +216,7 @@ impl<F: Coeff> PolynomialLog<F> {
                 .collect::<Vec<_>>()
         };
         let den = lift(denominator);
-        let shifted = poly::sub(&lift(residue), &[root.clone()]);
+        let shifted = poly::sub(&lift(residue), std::slice::from_ref(&root));
         let gcd = poly::checked_gcd(&den, &shifted)?;
         if gcd.len() < 2 {
             return None;

@@ -31,7 +31,7 @@ pub(super) struct AlphaTerms<'g> {
     hashes: Vec<u64>,
 }
 
-fn mix_u64(
+const fn mix_u64(
     h: u64,
     x: u64,
 ) -> u64 {
@@ -88,14 +88,14 @@ impl<'g> AlphaTerms<'g> {
         if desc.binder.is_none() && desc.flags.has(OpFlags::COMMUTATIVE) {
             // Concrete children were sorted by NodeId, which can change its
             // ordering relative to a free symbol when a binder is renamed.
-            children.sort_unstable_by_key(|&c| self.hash_of(c));
+            children.sort_unstable_by_key(|&c| (self.hash_of(c), c));
         }
         self.intern(AlphaShape::Node(op, graph.payload(node), children))
     }
 }
 
 #[derive(Default)]
-pub(crate) struct BinderRenames(FastMap<SymbolId, SymbolId>);
+pub struct BinderRenames(FastMap<SymbolId, SymbolId>);
 
 impl BinderRenames {
     pub(crate) fn is_empty(&self) -> bool {
@@ -305,6 +305,12 @@ impl Declaration {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Abstraction<'a> {
+    pub(super) ambient: &'a [(SymbolId, NodeId)],
+    pub(super) parameters: &'a [SymbolId],
+}
+
 enum AlphaVisit {
     Descend(ScopedNode),
     Build(ScopedNode, Option<Declaration>),
@@ -315,6 +321,19 @@ fn alpha_key<'g>(
     root: NodeId,
     terms: &mut AlphaTerms<'g>,
     fuel: &mut usize,
+) -> Option<usize> {
+    scoped_key(graph, root, terms, fuel, None)
+}
+
+/// Use the same hash-consed stack for standalone alpha equivalence and
+/// abstractions. A local declaration always takes precedence over an
+/// enclosing parameter, including a shadow with the same symbol ID.
+pub(super) fn scoped_key<'g>(
+    graph: &'g Graph,
+    root: NodeId,
+    terms: &mut AlphaTerms<'g>,
+    fuel: &mut usize,
+    abstraction: Option<Abstraction<'_>>,
 ) -> Option<usize> {
     let mut frames = Vec::<Frame>::new();
     let mut frame_ids = FastMap::default();
@@ -357,6 +376,14 @@ fn alpha_key<'g>(
                     scope = frame.parent;
                 }
             }
+            if let Some(outer) = abstraction
+                && matches!(shape, AlphaShape::Leaf(_))
+                && let Some(symbol) = graph.as_symbol(node)
+                && outer.ambient.iter().any(|&(name, _)| name == symbol)
+            {
+                let position = outer.parameters.iter().position(|&name| name == symbol)?;
+                shape = AlphaShape::Parameter(position);
+            }
             quoted.insert(scoped, terms.intern(shape));
             continue;
         }
@@ -376,6 +403,9 @@ fn alpha_key<'g>(
                 mask: binder.scope,
             })
         });
+        if abstraction.is_some() && op.binder.is_some() && declaration.is_none() {
+            return None;
+        }
         // Bound memory even when a variadic node has many repeated children.
         if pending.len().saturating_add(children.len()) > *fuel {
             return None;

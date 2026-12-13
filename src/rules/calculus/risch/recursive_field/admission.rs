@@ -241,7 +241,7 @@ impl LogDerivativeExclusion {
 }
 
 impl SimplePlace {
-    pub(super) fn squarefree(prime_block: Polynomial) -> Self {
+    pub(super) const fn squarefree(prime_block: Polynomial) -> Self {
         Self {
             prime_block,
             multiplicity: 1,

@@ -11,7 +11,27 @@
 //! proper reduction over the selected rational prime.
 
 use super::super::riemann_roch::NumberField;
-use super::*;
+use super::Barrett;
+use super::BigInt;
+use super::BigRational;
+use super::Budget;
+use super::Error;
+use super::Field;
+use super::JacobianOrder;
+use super::One;
+use super::PrimePlace;
+use super::QPoly;
+use super::RATIONAL_PRIMES;
+use super::TorsionBound;
+use super::Zero;
+use super::checkpoint;
+use super::finite;
+use super::rational;
+use super::rational_mod;
+use super::reduction_fields;
+use super::small_constant_places;
+use super::torsion_multiple;
+use super::univariate;
 
 pub(in super::super) struct PlaneModel {
     defining: Vec<QPoly>,
@@ -299,6 +319,7 @@ pub(in super::super) fn trace_discriminant(defining: &[QPoly]) -> Result<QPoly, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use num_bigint::BigUint;
 
     #[test]
     fn good_smooth_plane_reductions_include_all_three_infinity_points() {

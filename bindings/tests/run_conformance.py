@@ -4,8 +4,8 @@
     python bindings/tests/run_conformance.py            # verify cases.tsv
     python bindings/tests/run_conformance.py --record   # fill the expectations
 
-`cases.tsv` holds one row per case and is shared with the Julia and C++ runners,
-so the three wrappers are held to the same answers. `--record` runs the engine
+`cases.tsv` holds one row per case and is shared with the R, Julia and C++ runners,
+so the four wrappers are held to the same answers. `--record` runs the engine
 and rewrites the expectation columns; verify afterwards.
 """
 
@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 import traceback
+
+from make_cases import HEADER, JULIA, SOURCE, sync, validate
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(pathlib.Path(HERE).parents[0] / "python"))
@@ -45,8 +48,9 @@ def write_cases(path: pathlib.Path, rows: list[dict[str, str]], header: list[str
     lines.append("\t".join(header))
     for row in rows:
         lines.append("\t".join(row.get(column, "") for column in header))
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(lines) + "\n")
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    validate(data)
+    path.write_bytes(data)
 
 
 def config_for(row: dict[str, str]) -> rssn.Config | None:
@@ -191,11 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cases", type=pathlib.Path, default=HERE / "cases.tsv")
     args = parser.parse_args(argv)
 
+    validate(args.cases.read_bytes(), recording=args.record)
     rows = read_cases(args.cases)
-    header = [
-        "name", "kind", "payload", "target", "tolerance", "bindings",
-        "expect_text", "expect_value", "expect_status",
-    ]
 
     failures = 0
     for row in rows:
@@ -208,15 +209,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.record and not isinstance(error, rssn.RssnError):
                 traceback.print_exc(limit=1)
 
+        if observed["expect_status"] == "exception" or observed["expect_status"] != wanted_status:
+            print(f"FAIL {name}: status {observed['expect_status']} != {wanted_status}")
+            failures += 1
+            continue
         if args.record:
             row.update(observed)
             print(f"recorded {name}: {observed['expect_status']} {observed['expect_text'][:60]}")
             continue
 
-        if observed["expect_status"] != wanted_status:
-            print(f"FAIL {name}: status {observed['expect_status']} != {wanted_status}")
-            failures += 1
-            continue
         if wanted_status != "ok":
             print(f"ok   {name} ({wanted_status})")
             continue
@@ -231,14 +232,19 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             want = float(row["expect_value"])
             got = float(observed["expect_value"])
-            if abs(want - got) > 1e-9 * max(1.0, abs(want)):
+            if not math.isfinite(got) or not math.isfinite(want) or abs(want - got) > 1e-9 * max(1.0, abs(want)):
                 print(f"FAIL {name}: value {got!r} != {want!r}")
                 failures += 1
                 continue
         print(f"ok   {name}")
 
     if args.record:
-        write_cases(args.cases, rows, header)
+        if failures:
+            print(f"Refusing to record {failures} unexpected outcomes")
+            return 1
+        write_cases(args.cases, rows, list(HEADER))
+        if args.cases.resolve() == SOURCE.resolve():
+            sync(SOURCE, JULIA, check=False)
         print(f"wrote {args.cases}")
         return 0
 

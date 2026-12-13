@@ -324,17 +324,12 @@ pub(crate) fn remember_dimension_codes<'a>(codes: impl IntoIterator<Item = &'a s
     });
 }
 
-/// Records the dimension findings of an answer's diagnostics.
-pub(crate) fn remember_dimensions(diagnostics: &[crate::graph::DimError]) {
-    remember_dimension_codes(diagnostics.iter().map(crate::graph::DimError::code));
-}
-
 /// Clears the recorded dimension codes (a computation that found none).
 pub(crate) fn clear_dimensions() {
     remember_dimension_codes([]);
 }
 
-/// Number of dimension diagnostics reported by the most recent computation on
+/// Number of diagnostic codes reported by the most recent computation on
 /// this thread; `0` when it reported none (or when no computation has run).
 ///
 /// A strict-mode conflict is one finding (its code is the conflict kind); an
@@ -346,11 +341,12 @@ pub extern "C" fn rssn_dimension_count() -> usize {
     LAST_DIMENSION_CODES.with(|slot| slot.borrow().len())
 }
 
-/// The stable code of dimension diagnostic `index` of the most recent
+/// The stable code of diagnostic `index` of the most recent
 /// computation on this thread.
 ///
-/// The code is one of the [`DimError::code`] strings such as `"mismatch"`,
-/// `"unknown_unit"` or `"unannotated"`, or null when `index` is out of range.
+/// Codes include [`DimError::code`] strings such as `"mismatch"` or
+/// `"unknown_unit"`, operator findings such as `"rssn.diag.domain"` and
+/// `"unknown_operator"`. Returns null when `index` is out of range.
 ///
 /// The pointer is valid until the next computation on the same thread; it must
 /// not be freed. A computation that reports no findings clears the list, so a

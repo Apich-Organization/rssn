@@ -179,7 +179,7 @@ fn normal_residue<const N: usize>(
     input: &[Frac; N],
     factor: &[Q],
     apply: impl Fn(&[Frac; N]) -> Option<[Frac; N]>,
-) -> Option<Option<[Q; N]>> {
+) -> super::CheckedSearch<[Q; N]> {
     let derivative_inverse = x::inverse_mod(&x::derivative(factor), factor)?;
     let mut residual = input.clone();
     let mut previous = None;
@@ -279,7 +279,7 @@ mod tests {
         let projection = rate
             .div(&fiber)
             .unwrap()
-            .scale_poly(&[three.clone()])
+            .scale_poly(std::slice::from_ref(&three))
             .unwrap();
         let input = [
             elementary.derivative().unwrap().add(&projection).unwrap(),
@@ -311,7 +311,7 @@ mod tests {
                 &slope
                     .div(&square.sub(&one).unwrap())
                     .unwrap()
-                    .scale_poly(&[three.clone()])
+                    .scale_poly(std::slice::from_ref(&three))
                     .unwrap(),
             )
             .unwrap()

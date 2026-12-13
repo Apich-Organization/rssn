@@ -152,7 +152,11 @@ class Config:
         return self
 
     def budget(self, max_iterations: int = 0, max_nodes: int = 0) -> "Config":
-        """Limit the search; zero keeps the current value."""
+        """Limit outer iterations and set the node threshold for exploration.
+
+        An iteration may run several reduction rounds. Reduction and cleanup
+        can still add nodes. Zero keeps the corresponding setting.
+        """
         check(
             _ffi.library().rssn_config_budget(
                 ctypes.c_void_p(self.ptr), ctypes.c_size_t(max_iterations), ctypes.c_size_t(max_nodes)

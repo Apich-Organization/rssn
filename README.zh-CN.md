@@ -14,6 +14,8 @@
 
 RSSN 集成了符号表达式引擎、数值内核与物理仿真。一个 Rust 会话可以对公式求导、代入数值，也可以编译表达式以供反复求值。Python、Julia、C++ 和 R 通过同一套原生库执行计算。[语言绑定指南](bindings/README.zh-CN.md)
 
+[数值回调指南](docs/NUMERICS.zh.md#使用会话回调的自适应积分) 介绍单侧积分和稀疏网格积分。[绑定契约](bindings/api/CONTRACT.zh-CN.md) 说明了各语言接口的更新方式。
+
 ## 同一导数的两种结果
 
 RSSN 0.3.0 需要 Rust 1.100 或更高版本。在已有 Cargo 项目中运行 `cargo add rssn@0.3.0` 即可添加依赖。要先试用本地发布分支，可改用 `cargo add --path ../rssn`。将下面的代码保存为 `src/main.rs`，运行 `cargo run`。
@@ -39,6 +41,10 @@ fn main() -> Result<(), ComputeError> {
 
 `Session::compute` 可在混合微分域上积分 `x*exp(atan(x))/(1+x^2)^(3/2)`。Rust 调用方可通过 `Session::analyze_integral` 获取经核查的原函数、精确余项，或带可重放证书的作用域障碍。同一会话也为条件重写和测度换序提供词法前提。[示例与支持范围](docs/SYMBOLIC_REASONING.zh.md)
 
+符号积分支持一部分 Airy、Bessel 与多对数函数的乘积。Rust 数值内核还提供自适应 hp 求积、Smolyak 稀疏网格、4–20 阶外推及 Parareal 时间并行。[数值接口与误差条件](docs/NUMERICS.zh.md)
+
+[多元因式分解](docs/MULTIFACTOR.zh.md)使用仿射截线绕开过大的混合进制次数盒。Rust 内核还支持[连续同伦路径证书与回路群](docs/HOMOTOPY_TUBES.zh.md)及[隐式张量的 TT-cross 采样](docs/TT_CROSS.zh.md)。
+
 ## 自动化证明与可核查算子交换
 
 RSSN 在 `Session::compute` 中将条件 E-图（`CERG`）与可信证明内核（`TPK`）融合：多项式平方和（`PolySign`）自动解锁条件重写，`CertifiedKernelBridge` 在内核中核查 Schwarz 混合偏导对称、控制/单调收敛及反常 Leibniz 交换证书，并在分支细化后于 E-图上自动合并等价条件分支。
@@ -46,16 +52,19 @@ RSSN 在 `Session::compute` 中将条件 E-图（`CERG`）与可信证明内核�
 ```rust
 use std::sync::Arc;
 use rssn::api::*;
-use rssn::deduction::{AnalyticPredicate, Context, Predicate};
+use rssn::deduction::{Context, Predicate};
 
 let ctx = Context::default()
     .with_real("x")
     .with_real("y")
-    .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from("K"))));
+    .assuming_predicate(Predicate::Custom {
+        name: Arc::from("C2Binary"),
+        args: vec![Arc::from("K")],
+    });
 let s = Session::new();
 let cfg = Config::new().with_deduction(ctx);
 
-// 在 compute() 中依据 C1(K) 自动应用 Schwarz 对称性消去混合偏导差。
+// 在 compute() 中依据 C2(K) 自动应用 Schwarz 对称性消去混合偏导差。
 let expr = s.parse("diff(diff(K(x, y), y), x) - diff(diff(K(x, y), x), y)").unwrap();
 assert_eq!(s.compute(expr, &cfg).unwrap().term.to_string().trim(), "0");
 ```

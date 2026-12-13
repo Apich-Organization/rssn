@@ -324,7 +324,7 @@ pub fn generate(
             return Err(format!("{path} has no output"));
         };
         let (ret, fallible) = output(ret, &format!("{}::{module}", parts[1]), &complex_alias)?;
-        let doc = f
+        let mut doc = f
             .attrs
             .iter()
             .filter_map(|attr| {
@@ -345,6 +345,16 @@ pub fn generate(
             .join(" ");
         if doc.is_empty() {
             return Err(format!("{path} has no documentation"));
+        }
+        if dimension.starts_with("Si") {
+            if !doc.ends_with('.') {
+                doc.push('.');
+            }
+            doc.push_str(if contract.arguments.is_empty() {
+                " Returns coherent SI-dimensioned energy via the value ABI (`checked=True`)."
+            } else {
+                " Requires coherent SI-dimensioned inputs via the value ABI (`checked=True`)."
+            });
         }
         let error_mapping = if fallible {
             let ReturnType::Type(_, original) = &sig.output else {
@@ -417,16 +427,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rssn-codecs-sim-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src/sim")).unwrap();
         std::fs::create_dir_all(root.join("tools/rssn-api-gen")).unwrap();
-        std::fs::write(root.join("tools/rssn-api-gen/contracts.tsv"), "Energy\t-\t0=base(\"Mass\")\tbase(\"Mass\")*(base(\"Length\")^2)/(base(\"Time\")^2)\t-\tSI energy.\n").unwrap();
+        std::fs::write(root.join("tools/rssn-api-gen/contracts.tsv"), "SiEnergy\t-\t0=base(\"Mass\")\tbase(\"Mass\")*(base(\"Length\")^2)/(base(\"Time\")^2)\t-\tSI energy.\n").unwrap();
         std::fs::write(root.join("src/sim/mod.rs"), "pub mod example;").unwrap();
-        let policy = "crate::sim::example::energy\tnum_sim_energy\tnumerical_special\tEnergy";
+        let policy = "crate::sim::example::energy\tnum_sim_energy\tnumerical_special\tSiEnergy";
         let path = root.join("src/sim/example.rs");
         std::fs::write(&path, "/// SI energy.\npub fn energy(mass:f64)->f64{mass}").unwrap();
-        assert!(
-            generate(&root, policy)
-                .unwrap()
-                .contains("crate::sim::example::energy(arg0)")
-        );
+        let generated = generate(&root, policy).unwrap();
+        assert!(generated.contains("crate::sim::example::energy(arg0)"));
+        assert!(generated.contains("Requires coherent SI-dimensioned inputs"));
         for source in [
             "fn energy(mass:f64)->f64{mass}",
             "pub unsafe fn energy(mass:f64)->f64{mass}",

@@ -50,7 +50,7 @@ const RATIONAL_PRIMES: [u64; 10] = [3, 5, 7, 11, 13, 17, 19, 23, 29, 31];
 
 /// The producer and checker only return mathematical conclusions on success.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
     /// A characteristic-zero field or curve presentation could not be admitted.
     UnsupportedModel,
     /// The proposed prime or its smooth model could not be admitted.
@@ -72,7 +72,7 @@ pub(crate) enum Error {
 /// Bounds candidate searches and the total size of the enumerated fields.
 /// The exponentiated field sizes must also fit in a `u64`.
 #[derive(Debug)]
-pub(crate) struct Budget {
+pub struct Budget {
     remaining: u64,
 }
 
@@ -99,13 +99,13 @@ fn checkpoint() -> Result<(), Error> {
 /// A tame Kummer model. The number-field constructor admits the quadratic
 /// subclass. General multiplicity blocks are currently constructed over Q.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct KummerModel {
+pub struct KummerModel {
     generator: Vec<BigInt>,
     h: Vec<Vec<BigRational>>,
     general: Option<GeneralCover>,
 }
 
-pub(crate) type HyperellipticModel = KummerModel;
+pub type HyperellipticModel = KummerModel;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneralCover {
@@ -290,7 +290,7 @@ impl KummerModel {
 /// monic irreducible factor of `m` modulo `p`. Only unramified images away
 /// from the discriminant of the chosen field presentation are accepted.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct PrimePlace {
+pub struct PrimePlace {
     characteristic: u64,
     factor: Vec<u64>,
 }
@@ -317,7 +317,7 @@ impl PrimePlace {
 /// A certificate records exact counts and the reconstructed polynomial.
 /// `check` independently replays the reduction, counts, and reconstruction.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct JacobianOrder {
+pub struct JacobianOrder {
     place: PrimePlace,
     counts: Vec<u64>,
     numerator: Vec<BigInt>,
@@ -392,7 +392,7 @@ impl JacobianOrder {
 /// Jacobian over the model's number field. This says nothing about whether an
 /// individual class is torsion. A subsequent principal-divisor test decides it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TorsionBound {
+pub struct TorsionBound {
     first: JacobianOrder,
     second: JacobianOrder,
     multiplier: BigUint,
@@ -467,11 +467,10 @@ impl TorsionBound {
                 continue;
             }
             let root = (1..p).find(|root| root * root % p == square);
-            let (size, factor) = if let Some(root) = root {
-                (p, vec![p - root, 1])
-            } else {
-                (p * p, vec![p - square, 0, 1])
-            };
+            let (size, factor) = root.map_or_else(
+                || (p * p, vec![p - square, 0, 1]),
+                |root| (p, vec![p - root, 1]),
+            );
             places.push((size, PrimePlace::number_field(p, factor)));
         }
         places.sort_by_key(|(size, _)| *size);

@@ -47,8 +47,7 @@ fn a_number_field_embedding_and_a_conditional_specialization_are_distinct() {
     let i = number.generator().unwrap();
     assert_eq!(i.power(2).unwrap(), integer(-1));
     let variable = number.variable().unwrap();
-    let inclusion =
-        DifferentialMap::new(number.clone(), variable.clone(), vec![i.clone()]).unwrap();
+    let inclusion = DifferentialMap::new(number.clone(), variable, vec![i.clone()]).unwrap();
     assert!(inclusion.embeds_constant_field());
     assert_eq!(inclusion.apply(&i).unwrap(), i);
     let formal = Field::rationals().primitive(Value::zero()).unwrap();
@@ -607,7 +606,7 @@ fn tower_cache_rejects_unfinished_values() {
     let x_field = Field::rationals().variable().unwrap();
     let x = x_field.generator().unwrap();
     let unfinished = Value(Form::Unfinished(FieldError::NonUnit));
-    let err = normal::gcd(&[x.clone(), Value::one()], &[unfinished, Value::one()]).unwrap_err();
+    let err = normal::gcd(&[x, Value::one()], &[unfinished, Value::one()]).unwrap_err();
     assert_eq!(err, FieldError::NonUnit);
 }
 

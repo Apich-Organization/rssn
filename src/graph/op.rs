@@ -694,6 +694,8 @@ pub mod core {
     pub const LIST: OpId = OpId(6);
     /// The equation `lhs = rhs`, as a term.
     pub const EQ: OpId = OpId(7);
+    /// The empty option variant, distinct from a free symbol.
+    pub const ABSENT: OpId = OpId(8);
 }
 
 type SignatureHashes = OnceLock<Box<[[u8; 16]]>>;
@@ -824,6 +826,10 @@ impl OpTable {
                 .cost(1)
                 .eval(|a| {
                     match a {
+                        // IEEE pow assigns one to these indeterminate
+                        // forms. Match the symbolic extended-real domain.
+                        | [b, e] if (b.is_infinite() && *e == 0.0)
+                            || (e.is_infinite() && (b.abs() - 1.0).abs() == 0.0) => f64::NAN,
                         | [b, e] => b.powf(*e),
                         | _ => f64::NAN,
                     }
@@ -880,13 +886,20 @@ impl OpTable {
                     vec![crate::kernel::infer::term(); 2],
                     crate::kernel::signature::TypeExpr::Bool,
                 )),
+            OpDescriptor::new("None", Arity::Fixed(0))
+                .doc("`None`: an absent result, represented by the empty None variant in the value ABI.")
+                .category("kernel")
+                .signature(Signature::new(
+                    Vec::new(),
+                    crate::kernel::signature::TypeExpr::Variant(vec![("None".into(), Vec::new())]),
+                )),
         ];
         for desc in builtins {
             table.push(desc.owned_by(&Arc::from("kernel")));
         }
         // Core dimensional signatures. They are attributes, like `Partials`,
         // so they can be overridden by a rule set after registration.
-        for name in ["add", "mul", "pow", "list", "eq", "apply"] {
+        for name in ["add", "mul", "pow", "list", "eq", "apply", "None"] {
             if let Some(id) = table.lookup(name)
                 && let Some(rule) = crate::graph::dim::default_rule(name)
             {
@@ -1131,6 +1144,7 @@ mod tests {
         assert_eq!(t.lookup("apply"), Some(core::APPLY));
         assert_eq!(t.lookup("list"), Some(core::LIST));
         assert_eq!(t.lookup("eq"), Some(core::EQ));
+        assert_eq!(t.lookup("None"), Some(core::ABSENT));
     }
 
     #[test]

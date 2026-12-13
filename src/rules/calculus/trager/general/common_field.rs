@@ -151,7 +151,7 @@ mod tests {
                 .collect::<QPoly>()
         };
         let defining = vec![q(&[1, 0, -1]), q(&[-4]), Vec::new(), q(&[1])];
-        let curve = Curve::new(defining.clone()).unwrap();
+        let curve = Curve::new(defining).unwrap();
         assert!(curve.plane_model().is_none());
         let extension = curve.extension();
         let y = extension.generator();
@@ -204,6 +204,8 @@ mod tests {
     }
     #[test]
     fn one_closed_point_field_contains_all_quadratic_residue_conjugates() {
+        use super::super::super::riemann_roch::normalized_places::second_kind::PolarReduction;
+        use super::super::super::riemann_roch::normalized_places::second_kind::hermite_reduce;
         let q = |coefficients: &[i64]| {
             coefficients
                 .iter()
@@ -220,8 +222,6 @@ mod tests {
             ])
             .unwrap();
         let local = LocalBudget::default();
-        use super::super::super::riemann_roch::normalized_places::second_kind::PolarReduction;
-        use super::super::super::riemann_roch::normalized_places::second_kind::hermite_reduce;
         let PolarReduction::Reduced(reduction) = hermite_reduce(
             &curve,
             &input,

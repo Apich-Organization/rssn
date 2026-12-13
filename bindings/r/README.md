@@ -111,7 +111,9 @@ compute(parse_term("eigenvals(list(list(2,0),list(0,3)))"))$text
 
 The engine stores tensors row-major and R stores arrays column-major, so the
 extents are permuted on the way in and out: what you read is the matrix the
-expression describes.
+expression describes. For logical, character and complex arrays, `value_new`
+and `value_tensor` preserve the element type and dimensions, including
+single-element matrices and arrays with a zero-length axis.
 
 ## Workflow: NumPy arrays
 

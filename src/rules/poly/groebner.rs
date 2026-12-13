@@ -41,12 +41,11 @@
 //! Parallelism: with several rayon threads the S-pairs of the smallest total degree are reduced in
 //! batches against one basis snapshot (the remainders are inserted afterwards in pair order, after
 //! a further reduction against the elements added in the batch). The reduced basis is unique, so it
-//! is the same list for every thread count; with one thread the batch size is one. [`fglm`] stays
-//! sequential (its multiplication columns are not the bottleneck).
+//! is the same list for every thread count. [`fglm`] orders target pivots deterministically and
+//! batches independent source column reductions through [`reduce_batch_in`].
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::collections::HashSet;
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -1476,7 +1475,7 @@ fn groebner_general(
                                 && if *lcm_m == *lcm_k {
                                     coprime_m || m < k
                                 } else {
-                                    divides(lcm_m, &lcm_k)
+                                    divides(lcm_m, lcm_k)
                                 }
                         });
                 if !dominated {
@@ -1640,7 +1639,7 @@ fn groebner_general(
                                     && if *lcm_m == *lcm_k {
                                         coprime_m || m < k
                                     } else {
-                                        divides(lcm_m, &lcm_k)
+                                        divides(lcm_m, lcm_k)
                                     }
                             },
                         );
@@ -1860,7 +1859,9 @@ pub fn elimination_ideal(
 
 /// Computes the reduced Gröbner basis of the saturation ideal
 /// `I : multiplier^∞ = { f | exists k >= 0: multiplier^k * f in I }`
-/// over the rationals using Rabinowitsch elimination `(I + <1 - t * multiplier>) ∩ Q[x_0..x_{n-1}]`.
+/// over the rationals.
+///
+/// Uses Rabinowitsch elimination `(I + <1 - t * multiplier>) ∩ Q[x_0..x_{n-1}]`.
 #[must_use]
 pub fn saturate(
     generators: &[GPoly],
@@ -1937,21 +1938,7 @@ pub fn saturate_in(
     }
 }
 
-/// A row of the incremental echelon form used by [`fglm`]: the reduced
-/// vector (pivot entry `1`) and the combination of the staircase vectors
-/// that equals it.
-struct EchelonRow {
-    vector: Vec<BigRational>,
-    combination: Vec<BigRational>,
-    pivot: usize,
-}
-
-/// Machine-word echelon row for FGLM over a 62-bit prime field `GF(p)`.
-struct EchelonRowU64 {
-    vector: Vec<u64>,
-    combination: Vec<u64>,
-    pivot: usize,
-}
+mod conversion;
 
 /// The reduced Gröbner basis in the order `to` of a zero-dimensional ideal
 /// given by its reduced Gröbner basis `basis` in the order `from` (FGLM),
@@ -1972,12 +1959,13 @@ pub fn fglm(
 /// [`fglm`] over `domain`.
 ///
 /// The standard monomials of `basis` span the quotient ring; the matrices of
-/// multiplication by the variables are read off by reducing, and the monomials
-/// are then walked in the order `to`: a monomial whose normal form depends
-/// linearly on the smaller ones gives an element of the new basis, an
-/// independent one joins the staircase and contributes its multiples. Over a
+/// multiplication by the variables are read one sparse column at a time.
+/// The target walk visits only the staircase and minimal leading monomials.
+/// A monomial whose normal form depends linearly on smaller ones gives an
+/// element of the new basis. An independent one joins the staircase. Over a
 /// prime field the echelon division is a modular inverse, so the conversion is
-/// exact in `GF(p)`.
+/// exact in `GF(p)`. Over the rationals the walk stores a common denominator
+/// per image and eliminates over the integers with content removal.
 #[must_use]
 pub fn fglm_in(
     domain: &Domain,
@@ -2006,392 +1994,9 @@ pub fn fglm_in(
     if !(0..n).all(pure_power) {
         return None;
     }
-    let unit_monomial = vec![0_u32; n];
-    let (standard, index) = staircase(&leads, n)?;
-
-    if let Some(p_u64) = small_prime_modulus(domain)
-        && let Some(barrett) = BarrettMod::new(p_u64)
-        && let Some(fast) = fglm_mod_u64(
-            domain,
-            barrett,
-            basis,
-            &standard,
-            &index,
-            &unit_monomial,
-            n,
-            from,
-            to,
-        )
-    {
-        return Some(fast);
-    }
-    fglm_general(
-        domain,
-        basis,
-        &standard,
-        &index,
-        &unit_monomial,
-        n,
-        from,
-        to,
-    )
-}
-
-#[allow(
-    clippy::single_call_fn,
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "solver/kernel signature matches mathematical parameterization"
-)]
-fn fglm_mod_u64(
-    domain: &Domain,
-    barrett: BarrettMod,
-    basis: &[GPoly],
-    standard: &[Vec<u32>],
-    index: &HashMap<Vec<u32>, usize>,
-    unit_monomial: &[u32],
-    n: usize,
-    from: Order,
-    to: Order,
-) -> Option<Vec<GPoly>> {
-    let p_u64 = barrett.modulus();
-    let p128 = u128::from(p_u64);
-    let threshold = u128::MAX.saturating_sub(p128.saturating_mul(p128));
-    let dimension = standard.len();
-
-    let mut u64_basis: Vec<Vec<(Vec<u32>, u64)>> = Vec::with_capacity(basis.len());
-    let mut basis_masks: Vec<u64> = Vec::with_capacity(basis.len());
-    for g in basis {
-        let terms = gpoly_to_u64(g, p_u64)?;
-        let mask = terms.first().map_or(0_u64, |(m, _)| mono_div_mask(m));
-        basis_masks.push(mask);
-        u64_basis.push(terms);
-    }
-
-    let mut work_buf: Vec<(Vec<u32>, u64)> = Vec::new();
-    let mut scratch_buf: Vec<(Vec<u32>, u64)> = Vec::new();
-    let mut done_buf: Vec<(Vec<u32>, u64)> = Vec::new();
-    let mut shift_buf: Vec<u32> = Vec::new();
-
-    let mut multiplication: Vec<Vec<Vec<(usize, u64)>>> = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut columns = Vec::with_capacity(dimension);
-        for m in standard {
-            let mut product = m.clone();
-            let slot = product.get_mut(i)?;
-            *slot = slot.saturating_add(1);
-            let column = match index.get(&product) {
-                | Some(&position) => vec![(position, 1_u64)],
-                | None => {
-                    work_buf.clear();
-                    work_buf.push((product, 1_u64));
-                    reduce_u64_terms(
-                        barrett,
-                        &mut work_buf,
-                        &u64_basis,
-                        &basis_masks,
-                        from,
-                        &mut scratch_buf,
-                        &mut done_buf,
-                        &mut shift_buf,
-                    )?;
-                    let mut entries = Vec::with_capacity(done_buf.len());
-                    for (monomial, coeff) in &done_buf {
-                        entries.push((*index.get(monomial)?, *coeff));
-                    }
-                    entries
-                },
-            };
-            columns.push(column);
-        }
-        multiplication.push(columns);
-    }
-
-    let mut acc: Vec<u128> = vec![0_u128; dimension];
-    let mut multiply = |i: usize, v: &[u64]| -> Option<Vec<u64>> {
-        acc.fill(0);
-        let cols = multiplication.get(i)?;
-        for (j, &value) in v.iter().enumerate() {
-            if value == 0 {
-                continue;
-            }
-            let val128 = u128::from(value);
-            for &(r, coeff) in cols.get(j)? {
-                if let Some(slot) = acc.get_mut(r) {
-                    let sum = slot.saturating_add(val128.saturating_mul(u128::from(coeff)));
-                    *slot = if sum >= threshold {
-                        sum % p128
-                    } else {
-                        sum
-                    };
-                }
-            }
-        }
-        Some(acc.iter().map(|&sum| barrett.reduce_u128(sum)).collect())
-    };
-
-    let mut unit_vector = vec![0_u64; dimension];
-    *unit_vector.get_mut(*index.get(unit_monomial)?)? = 1_u64;
-    let mut queue: Vec<(Vec<u32>, Vec<u64>)> = vec![(unit_monomial.to_vec(), unit_vector)];
-    let mut seen: HashSet<Vec<u32>> = HashSet::from([unit_monomial.to_vec()]);
-    let mut out_staircase: Vec<Vec<u32>> = Vec::new();
-    let mut rows: Vec<EchelonRowU64> = Vec::new();
-    let mut new_leads: Vec<Vec<u32>> = Vec::new();
-    let mut new_lead_masks: Vec<u64> = Vec::new();
-    let mut result: Vec<GPoly> = Vec::new();
-
-    let mut rest_scratch = global_pool().scratch_i64(dimension);
-    let mut coeff_scratch = global_pool().scratch_i64(dimension);
-
-    while !queue.is_empty() {
-        let smallest = (0..queue.len()).min_by(|&a, &b| {
-            let key = |k: usize| queue.get(k).map(|e| e.0.as_slice());
-            match (key(a), key(b)) {
-                | (Some(x), Some(y)) => to.cmp(x, y),
-                | _ => Ordering::Equal,
-            }
-        })?;
-        let (monomial, vector) = queue.swap_remove(smallest);
-        let mono_mask = mono_div_mask(&monomial);
-        if new_leads
-            .iter()
-            .zip(&new_lead_masks)
-            .any(|(l, &lm)| (lm & !mono_mask) == 0 && divides(l, &monomial))
-        {
-            continue;
-        }
-        rest_scratch.clear();
-        rest_scratch.extend(vector.iter().map(|&v| v as i64));
-        coeff_scratch.clear();
-        coeff_scratch.resize(out_staircase.len(), 0_i64);
-
-        for row in &rows {
-            let c = rest_scratch.get(row.pivot).copied().unwrap_or(0) as u64;
-            if c == 0 {
-                continue;
-            }
-            let neg_c = p_u64.saturating_sub(c);
-            let neg_c_128 = u128::from(neg_c);
-            let c_128 = u128::from(c);
-            for (slot, &val) in rest_scratch.iter_mut().zip(&row.vector) {
-                if val != 0 {
-                    let cur = *slot as u64;
-                    let updated =
-                        barrett.reduce_u128(u128::from(cur) + neg_c_128 * u128::from(val));
-                    *slot = updated as i64;
-                }
-            }
-            for (slot, &val) in coeff_scratch.iter_mut().zip(&row.combination) {
-                if val != 0 {
-                    let cur = *slot as u64;
-                    let updated = barrett.reduce_u128(u128::from(cur) + c_128 * u128::from(val));
-                    *slot = updated as i64;
-                }
-            }
-        }
-        if let Some(pivot) = rest_scratch.iter().position(|&v| v != 0) {
-            let scale = rest_scratch.get(pivot).copied().unwrap_or(0) as u64;
-            let inv_scale = mod_inv_u64(scale, p_u64)?;
-            let neg_inv_scale = barrett.neg(inv_scale);
-            let mut combination = Vec::with_capacity(coeff_scratch.len().saturating_add(1));
-            for &c in coeff_scratch.iter() {
-                combination.push(barrett.mul(c as u64, neg_inv_scale));
-            }
-            combination.push(inv_scale);
-            let row_vec: Vec<u64> = rest_scratch
-                .iter()
-                .map(|&v| barrett.mul(v as u64, inv_scale))
-                .collect();
-            rows.push(EchelonRowU64 {
-                vector: row_vec,
-                combination,
-                pivot,
-            });
-            for i in 0..n {
-                let mut next = monomial.clone();
-                let slot = next.get_mut(i)?;
-                *slot = slot.saturating_add(1);
-                if seen.insert(next.clone()) {
-                    queue.push((next, multiply(i, &vector)?));
-                }
-            }
-            out_staircase.push(monomial);
-        } else {
-            let mut terms: Vec<Term> = vec![(monomial.clone(), u64_to_rat(1))];
-            for (s, &c) in out_staircase.iter().zip(coeff_scratch.iter()) {
-                if c != 0 {
-                    terms.push((s.clone(), u64_to_rat(barrett.neg(c as u64))));
-                }
-            }
-            result.push(GPoly::new_in(domain, terms, to));
-            new_lead_masks.push(mono_mask);
-            new_leads.push(monomial);
-        }
-    }
-
-    result.sort_by(|a, b| {
-        match (a.leading(), b.leading()) {
-            | (Some((x, _)), Some((y, _))) => to.cmp(x, y),
-            | _ => Ordering::Equal,
-        }
-    });
-    Some(result)
-}
-
-#[allow(
-    clippy::single_call_fn,
-    clippy::too_many_arguments,
-    reason = "solver/kernel signature matches mathematical parameterization"
-)]
-fn fglm_general(
-    domain: &Domain,
-    basis: &[GPoly],
-    standard: &[Vec<u32>],
-    index: &HashMap<Vec<u32>, usize>,
-    unit_monomial: &[u32],
-    n: usize,
-    from: Order,
-    to: Order,
-) -> Option<Vec<GPoly>> {
-    let dimension = standard.len();
-    // Multiplication by x_i on the standard monomials, as sparse columns.
-    let mut multiplication: Vec<Vec<Vec<(usize, BigRational)>>> = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut columns = Vec::with_capacity(dimension);
-        for m in standard {
-            let mut product = m.clone();
-            let slot = product.get_mut(i)?;
-            *slot = slot.saturating_add(1);
-            let column = match index.get(&product) {
-                | Some(&position) => vec![(position, domain.one())],
-                | None => {
-                    let normal = reduce_in(
-                        domain,
-                        &GPoly {
-                            terms: vec![(product, domain.one())],
-                        },
-                        basis,
-                        from,
-                    );
-                    let mut entries = Vec::with_capacity(normal.terms.len());
-                    for (monomial, coefficient) in &normal.terms {
-                        entries.push((*index.get(monomial)?, coefficient.clone()));
-                    }
-                    entries
-                },
-            };
-            columns.push(column);
-        }
-        multiplication.push(columns);
-    }
-    let multiply = |i: usize, v: &[BigRational]| -> Option<Vec<BigRational>> {
-        let mut out = vec![domain.zero(); dimension];
-        for (j, value) in v.iter().enumerate() {
-            if domain.is_zero(value) {
-                continue;
-            }
-            for (r, coefficient) in multiplication.get(i)?.get(j)? {
-                let slot = out.get_mut(*r)?;
-                *slot = domain.add(slot, &domain.mul(coefficient, value));
-            }
-        }
-        Some(out)
-    };
-    // Walk the monomials in the target order.
-    let mut unit_vector = vec![domain.zero(); dimension];
-    *unit_vector.get_mut(*index.get(unit_monomial)?)? = domain.one();
-    let mut queue: Vec<(Vec<u32>, Vec<BigRational>)> = vec![(unit_monomial.to_vec(), unit_vector)];
-    let mut seen: HashSet<Vec<u32>> = HashSet::from([unit_monomial.to_vec()]);
-    let mut out_staircase: Vec<Vec<u32>> = Vec::new();
-    let mut rows: Vec<EchelonRow> = Vec::new();
-    let mut new_leads: Vec<Vec<u32>> = Vec::new();
-    let mut new_lead_masks: Vec<u64> = Vec::new();
-    let mut result: Vec<GPoly> = Vec::new();
-    while !queue.is_empty() {
-        let smallest = (0..queue.len()).min_by(|&a, &b| {
-            let key = |k: usize| queue.get(k).map(|e| e.0.as_slice());
-            match (key(a), key(b)) {
-                | (Some(x), Some(y)) => to.cmp(x, y),
-                | _ => Ordering::Equal,
-            }
-        })?;
-        let (monomial, vector) = queue.swap_remove(smallest);
-        let mono_mask = mono_div_mask(&monomial);
-        if new_leads
-            .iter()
-            .zip(&new_lead_masks)
-            .any(|(l, &lm)| (lm & !mono_mask) == 0 && divides(l, &monomial))
-        {
-            continue;
-        }
-        // Reduce against the echelon rows, tracking the combination.
-        let mut rest = vector.clone();
-        let mut coefficients = vec![domain.zero(); out_staircase.len()];
-        for row in &rows {
-            let c = rest.get(row.pivot)?.clone();
-            if domain.is_zero(&c) {
-                continue;
-            }
-            for (slot, value) in rest.iter_mut().zip(&row.vector) {
-                *slot = domain.sub(slot, &domain.mul(&c, value));
-            }
-            for (slot, value) in coefficients.iter_mut().zip(&row.combination) {
-                *slot = domain.add(slot, &domain.mul(&c, value));
-            }
-        }
-        if let Some(pivot) = rest.iter().position(|v| !domain.is_zero(v)) {
-            // Independent: it joins the staircase and contributes its multiples.
-            let scale = rest.get(pivot)?.clone();
-            let mut combination: Vec<BigRational> = coefficients
-                .iter()
-                .map(|c| {
-                    domain
-                        .div(&domain.neg(c), &scale)
-                        .unwrap_or_else(|| domain.zero())
-                })
-                .collect();
-            combination.push(
-                domain
-                    .div(&domain.one(), &scale)
-                    .unwrap_or_else(|| domain.zero()),
-            );
-            rows.push(EchelonRow {
-                vector: rest
-                    .iter()
-                    .map(|v| domain.div(v, &scale).unwrap_or_else(|| domain.zero()))
-                    .collect(),
-                combination,
-                pivot,
-            });
-            for i in 0..n {
-                let mut next = monomial.clone();
-                let slot = next.get_mut(i)?;
-                *slot = slot.saturating_add(1);
-                if seen.insert(next.clone()) {
-                    queue.push((next, multiply(i, &vector)?));
-                }
-            }
-            out_staircase.push(monomial);
-        } else {
-            // monomial = Σ coefficients_j staircase_j modulo the ideal.
-            let mut terms: Vec<Term> = vec![(monomial.clone(), domain.one())];
-            for (s, c) in out_staircase.iter().zip(&coefficients) {
-                if !domain.is_zero(c) {
-                    terms.push((s.clone(), domain.neg(c)));
-                }
-            }
-            result.push(GPoly::new_in(domain, terms, to));
-            new_lead_masks.push(mono_mask);
-            new_leads.push(monomial);
-        }
-    }
-    result.sort_by(|a, b| {
-        match (a.leading(), b.leading()) {
-            | (Some((x, _)), Some((y, _))) => to.cmp(x, y),
-            | _ => Ordering::Equal,
-        }
-    });
-    Some(result)
+    let source = staircase(&leads, n)?;
+    let word = small_prime_modulus(domain).and_then(BarrettMod::new);
+    conversion::convert(domain, word, basis, &source, from, to)
 }
 
 /// The reduced Gröbner basis of `generators` in `order`, over the rationals.
@@ -2741,6 +2346,52 @@ mod tests {
                     groebner_via(&regenerated, target, GroebnerLimits::default()).unwrap(),
                     direct,
                     "{name} via"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fglm_projective_images_round_trip_with_unrelated_denominators() {
+        let from = Order::GradedRevLex;
+        let generators = [
+            GPoly::new(
+                vec![
+                    (vec![2, 0], q(1)),
+                    (vec![0, 1], q(-2) / q(3)),
+                    (vec![0, 0], q(-1) / q(5)),
+                ],
+                from,
+            ),
+            GPoly::new(
+                vec![
+                    (vec![0, 2], q(1)),
+                    (vec![1, 0], q(3) / q(7)),
+                    (vec![0, 0], q(-2) / q(11)),
+                ],
+                from,
+            ),
+        ];
+        // Moving to lex needs NF(y^3) and NF(y^4), and a
+        // non-unit integer pivot before the dependent x column.
+        let large_prime = Domain::prime((BigInt::one() << 127_usize) - BigInt::one())
+            .unwrap_or_else(|| panic!("2^127 - 1 is prime"));
+        for field in [Domain::Rational, large_prime] {
+            let direct = |order| {
+                let input = generators
+                    .iter()
+                    .map(|g| g.in_domain(&field, order))
+                    .collect::<Option<Vec<_>>>()?;
+                groebner_in(&field, &input, order, GroebnerLimits::default())
+            };
+            let source = direct(from).unwrap_or_else(|| panic!("graded basis over {field}"));
+            for to in [Order::Lex, Order::Block(1)] {
+                let converted = fglm_in(&field, &source, from, to)
+                    .unwrap_or_else(|| panic!("conversion over {field}"));
+                assert_eq!(direct(to).as_ref(), Some(&converted));
+                assert_eq!(
+                    fglm_in(&field, &converted, to, from).as_ref(),
+                    Some(&source)
                 );
             }
         }
@@ -3524,32 +3175,27 @@ mod tests {
                     .filter_map(|g| g.leading().map(|(m, _)| m))
                     .collect();
                 let n = leads[0].len();
-                let unit = vec![0_u32; n];
-                let (standard, index) =
+                let source =
                     staircase(&leads, n).unwrap_or_else(|| panic!("staircase for GF({modulus})"));
                 let barrett = BarrettMod::new(modulus as u64)
                     .unwrap_or_else(|| panic!("barrett for {modulus}"));
-                let fast_lex = fglm_mod_u64(
+                let fast_lex = conversion::convert(
                     &domain,
-                    barrett,
+                    Some(barrett),
                     &fast_gb,
-                    &standard,
-                    &index,
-                    &unit,
-                    n,
+                    &source,
                     Order::GradedRevLex,
                     Order::Lex,
                 );
-                let gen_lex = fglm_general(
+                let gen_lex = conversion::convert(
                     &domain,
+                    None,
                     &fast_gb,
-                    &standard,
-                    &index,
-                    &unit,
-                    n,
+                    &source,
                     Order::GradedRevLex,
                     Order::Lex,
                 );
+                assert!(fast_lex.is_some(), "FGLM declined GF({modulus})");
                 assert_eq!(fast_lex, gen_lex, "fglm mismatch for GF({modulus})");
             }
         }

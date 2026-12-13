@@ -455,6 +455,24 @@ fn normal_distribution_construction_and_inverse_cdf() {
 }
 
 #[test]
+fn normal_object_uses_finite_parameters_and_preserves_tail_probabilities() {
+    for invalid in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert!(NormalDist::new(invalid, 1.0).is_err());
+        assert!(NormalDist::new(0.0, invalid).is_err());
+    }
+    let normal = NormalDist::new(2.0, 3.0).unwrap_or_else(|e| panic!("{e}"));
+    for (x, expected) in [
+        (-22.0, 6.220_960_574_271_784e-16),
+        (-7.0, 0.001_349_898_031_630_094_5),
+    ] {
+        assert!((normal.cdf(x) / expected - 1.0).abs() < 2e-14);
+    }
+    assert_eq!(normal.cdf(f64::NEG_INFINITY), 0.0);
+    assert_eq!(normal.cdf(f64::INFINITY), 1.0);
+    assert!(normal.cdf(f64::NAN).is_nan());
+}
+
+#[test]
 fn continuous_inverse_cdfs_round_trip_through_the_cdf() {
     let u = UniformDist::new(2.0, 6.0).unwrap_or_else(|e| panic!("{e}"));
     assert_approx_eq!(u.inverse_cdf(0.25), 3.0, 1e-12);

@@ -1,16 +1,18 @@
 //! Structural equality candidates and independently replayable congruence.
 
-use std::collections::VecDeque;
+mod explanation;
+
+use crate::graph::higher_order::Closure;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::super::syntax::Binary;
 use super::super::syntax::Binder;
 use super::super::syntax::Check;
-use super::super::syntax::CheckError;
 use super::super::syntax::Sort;
 use super::super::syntax::Structure;
 use super::super::syntax::Term;
-use super::super::terms::compare;
 use super::super::terms::convertible;
 use super::super::verifier::Certificate;
 use super::Application;
@@ -25,6 +27,43 @@ use super::attempt;
 const MAX_EQUALITY_TERMS: usize = 128;
 
 type Edge = (usize, usize, Proof);
+
+/// Endpoint identity is structural after normalization. Keep the original
+/// positions of the goal and facts for transport, even for duplicates.
+struct Endpoints {
+    nodes: Vec<Term>,
+    edges: Vec<Edge>,
+    indices: HashMap<Term, usize>,
+    pairs: HashSet<(usize, usize)>,
+}
+
+impl Endpoints {
+    fn new(nodes: Vec<Term>) -> Self {
+        let mut indices = HashMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            indices.entry(node.clone()).or_insert(index);
+        }
+        Self {
+            nodes,
+            indices,
+            edges: Vec::new(),
+            pairs: HashSet::new(),
+        }
+    }
+
+    fn intern(
+        &mut self,
+        term: &Term,
+    ) -> usize {
+        if let Some(&known) = self.indices.get(term) {
+            return known;
+        }
+        let index = self.nodes.len();
+        self.indices.insert(term.clone(), index);
+        self.nodes.push(term.clone());
+        index
+    }
+}
 
 impl Search<'_> {
     pub(super) fn transport_equivalent_fact(
@@ -41,20 +80,27 @@ impl Search<'_> {
         }
         let mut nodes = vec![goal.clone()];
         nodes.extend(facts.iter().map(|fact| fact.term.clone()));
-        let mut edges = Vec::new();
-        self.add_fact_edges(facts, &mut nodes, &mut edges, depth)?;
+        let endpoints = self.fact_edges(facts, nodes, depth)?;
+        let edges = &endpoints.edges;
         if edges.is_empty() {
             return Ok(None);
         }
-        let classes = self.classes(&nodes, &edges, depth)?;
+        let closure = self.classes(&endpoints.nodes, edges, depth)?;
+        let classes = &closure.classes;
         for (index, fact) in facts.iter().enumerate() {
             if classes[0] != classes[index + 1] {
                 continue;
             }
-            let equality = fact.term.clone().equal(goal.clone());
-            let Some(equality) = self.branch(|search| search.prove(&equality, depth))? else {
-                continue;
-            };
+            let equality =
+                if let Some(proof) = self.explain(&closure, edges, index + 1, 0, depth)? {
+                    proof
+                } else {
+                    let equality = fact.term.clone().equal(goal.clone());
+                    let Some(proof) = self.branch(|search| search.prove(&equality, depth))? else {
+                        continue;
+                    };
+                    proof
+                };
             let proof = Arc::new(Certificate::Substitute {
                 equality,
                 motive: Term::lambda(Sort::Prop, Term::Bound(0)),
@@ -85,18 +131,17 @@ impl Search<'_> {
         applications: &[Application],
         depth: usize,
     ) -> Attempt {
-        let mut nodes = vec![start.clone(), goal.clone()];
-        let mut edges = Vec::new();
-        self.add_fact_edges(facts, &mut nodes, &mut edges, depth)?;
-        if let Some(proof) = self.guided_path(&nodes, &mut edges, depth)? {
+        let mut endpoints = self.fact_edges(facts, vec![start.clone(), goal.clone()], depth)?;
+        if let Some(proof) = self.guided_path(&endpoints.nodes, &endpoints.edges, depth)? {
             return Ok(Some(proof));
         }
         if let Some(proof) = self.branch(|search| search.structural_equality(start, goal, depth))? {
             return Ok(Some(proof));
         }
+        let original = endpoints.edges.len();
         let mut explored = 0;
-        while explored < nodes.len().min(MAX_FACTS) {
-            let endpoint = nodes[explored].clone();
+        while explored < endpoints.nodes.len().min(MAX_FACTS) {
+            let endpoint = endpoints.nodes[explored].clone();
             explored += 1;
             for plan in applications {
                 let Term::Equal(left, right) = &plan.conclusion else {
@@ -111,42 +156,38 @@ impl Search<'_> {
                     let Term::Equal(left, right) = candidate.term else {
                         continue;
                     };
-                    self.add_edge(
-                        &mut nodes,
-                        &mut edges,
-                        &left,
-                        &right,
-                        &candidate.evidence,
-                        depth,
-                    )?;
+                    self.add_edge(&mut endpoints, &left, &right, &candidate.evidence, depth)?;
                 }
             }
         }
-        self.truncated |= explored < nodes.len();
-        self.guided_path(&nodes, &mut edges, depth)
+        self.truncated |= explored < endpoints.nodes.len();
+        if endpoints.edges.len() == original {
+            return Ok(None);
+        }
+        self.guided_path(&endpoints.nodes, &endpoints.edges, depth)
     }
 
-    fn add_fact_edges(
+    fn fact_edges(
         &mut self,
         facts: &[Fact],
-        nodes: &mut Vec<Term>,
-        edges: &mut Vec<Edge>,
+        nodes: Vec<Term>,
         depth: usize,
-    ) -> Check<()> {
+    ) -> Check<Endpoints> {
+        let mut endpoints = Endpoints::new(nodes);
         for fact in facts {
             if let Term::Equal(left, right) = &fact.term {
-                self.add_edge(nodes, edges, left, right, &fact.evidence, depth)?;
+                self.add_edge(&mut endpoints, left, right, &fact.evidence, depth)?;
             }
         }
-        Ok(())
+        Ok(endpoints)
     }
 
-    fn classes(
+    fn classes<'a>(
         &mut self,
-        nodes: &[Term],
+        nodes: &'a [Term],
         edges: &[Edge],
         depth: usize,
-    ) -> Check<Vec<u32>> {
+    ) -> Check<Closure<'a>> {
         let sorts = nodes
             .iter()
             .map(|term| self.kernel.types.of(term, &mut self.kernel.work, depth))
@@ -158,51 +199,47 @@ impl Search<'_> {
     fn guided_path(
         &mut self,
         nodes: &[Term],
-        edges: &mut Vec<Edge>,
+        edges: &[Edge],
         depth: usize,
     ) -> Attempt {
         if edges.is_empty() {
             return Ok(None);
         }
-        let classes = self.classes(nodes, edges, depth)?;
-        let relevant = classes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, class)| {
-                (*class == classes[0] || *class == classes[1]).then_some(index)
-            })
-            .collect::<Vec<_>>();
+        let closure = self.classes(nodes, edges, depth)?;
+        let classes = &closure.classes;
         if classes[0] == classes[1] {
-            if let Some(proof) = self.compose_path(edges, &relevant, depth)? {
-                return Ok(Some(proof));
-            }
-        } else if relevant.len() == 2 {
-            return Ok(None);
+            return self.explain(&closure, edges, 0, 1, depth);
         }
-        // A class proposes edges. Each edge must be reconstructed from
-        // ordinary typed rules before it can enter the certificate path. Try
-        // near the two endpoints even if a needed edge (such as an arithmetic
-        // equality under a binder) still has to be proved.
-        for (index, &a) in relevant.iter().enumerate() {
-            for &b in relevant.iter().skip(index.saturating_add(1)) {
-                self.kernel.work.spend(depth)?;
-                if edges.len() >= MAX_EQUALITY_TERMS {
-                    self.truncated = true;
-                    return Ok(None);
-                }
-                if edges.iter().any(|(left, right, _)| {
-                    (*left == a && *right == b) || (*left == b && *right == a)
-                }) {
+        // Try exactly one missing bridge between the two components. Every
+        // internal link already has an explanation. The endpoint pair itself
+        // is the caller's structural search, so it need not be retried here.
+        for (a, &class) in classes.iter().enumerate() {
+            if class != classes[0] {
+                continue;
+            }
+            for (b, &other) in classes.iter().enumerate() {
+                if other != classes[1] || (a == 0 && b == 1) {
                     continue;
                 }
-                if let Some(proof) =
+                self.kernel.work.spend(depth)?;
+                let Some(mut middle) =
                     self.branch(|search| search.structural_equality(&nodes[a], &nodes[b], depth))?
-                {
-                    edges.push((a, b, proof));
-                    if let Some(proof) = self.compose_path(edges, &relevant, depth)? {
-                        return Ok(Some(proof));
-                    }
+                else {
+                    continue;
+                };
+                if a != 0 {
+                    let Some(prefix) = self.explain(&closure, edges, 0, a, depth)? else {
+                        continue;
+                    };
+                    middle = Arc::new(Certificate::Transitivity(prefix, middle));
                 }
+                if b != 1 {
+                    let Some(suffix) = self.explain(&closure, edges, b, 1, depth)? else {
+                        continue;
+                    };
+                    middle = Arc::new(Certificate::Transitivity(middle, suffix));
+                }
+                return Ok(Some(middle));
             }
         }
         Ok(None)
@@ -250,20 +287,13 @@ impl Search<'_> {
         let Some(second) = self.prove(&b.clone().equal(d.clone()), depth)? else {
             return Ok(None);
         };
-        if head == Binary::Apply {
-            return Ok(Some(Arc::new(Certificate::Congruence(first, second))));
-        }
-        let motive = |sort, body| Term::lambda(sort, left.clone().equal(body));
-        let first = Arc::new(Certificate::Substitute {
-            equality: first,
-            motive: motive(a_sort, head.build(Term::Bound(0), b.clone())),
-            evidence: Arc::new(Certificate::Reflexivity(left.clone())),
-        });
-        Ok(Some(Arc::new(Certificate::Substitute {
-            equality: second,
-            motive: motive(b_sort, head.build(c.clone(), Term::Bound(0))),
-            evidence: first,
-        })))
+        Ok(Some(lift_binary(
+            head,
+            left,
+            [b, c],
+            [a_sort, b_sort],
+            [first, second],
+        )))
     }
 
     fn quantifier_congruence(
@@ -279,96 +309,76 @@ impl Search<'_> {
         let Some(equality) = self.extensional(&a, &b, depth)? else {
             return Ok(None);
         };
-        // The extra binder is the predicate being replaced. Inside the
-        // quantifier its index is 1, and the bound argument has index 0.
-        let quantified = head.build(sort.clone(), Term::Bound(1).apply(Term::Bound(0)));
-        Ok(Some(Arc::new(Certificate::Substitute {
-            equality,
-            motive: Term::lambda(
-                Sort::arrow(sort.clone(), Sort::Prop),
-                left.clone().equal(quantified),
-            ),
-            evidence: Arc::new(Certificate::Reflexivity(left.clone())),
-        })))
+        Ok(Some(lift_binder(head, sort, left, equality)))
     }
 
     fn add_edge(
         &mut self,
-        nodes: &mut Vec<Term>,
-        edges: &mut Vec<Edge>,
+        endpoints: &mut Endpoints,
         left: &Term,
         right: &Term,
         proof: &Proof,
         depth: usize,
     ) -> Check<()> {
-        if nodes.len().saturating_add(2) > MAX_EQUALITY_TERMS || edges.len() >= MAX_EQUALITY_TERMS {
+        self.kernel.work.spend(depth)?;
+        let fresh = usize::from(!endpoints.indices.contains_key(left))
+            + usize::from(!endpoints.indices.contains_key(right) && right != left);
+        if endpoints.nodes.len().saturating_add(fresh) > MAX_EQUALITY_TERMS
+            || endpoints.edges.len() >= MAX_EQUALITY_TERMS
+        {
             self.truncated = true;
             return Ok(());
         }
-        let a = self.node(nodes, left, depth)?;
-        let b = self.node(nodes, right, depth)?;
-        if a != b
-            && !edges
-                .iter()
-                .any(|(x, y, _)| (*x == a && *y == b) || (*x == b && *y == a))
-        {
-            edges.push((a, b, Arc::clone(proof)));
+        let a = endpoints.intern(left);
+        let b = endpoints.intern(right);
+        if a != b && endpoints.pairs.insert((a.min(b), a.max(b))) {
+            endpoints.edges.push((a, b, Arc::clone(proof)));
         }
         Ok(())
     }
+}
 
-    fn node(
-        &mut self,
-        nodes: &mut Vec<Term>,
-        term: &Term,
-        depth: usize,
-    ) -> Check<usize> {
-        for (index, candidate) in nodes.iter().enumerate() {
-            if attempt(compare(candidate, term, &mut self.kernel.work, depth))?.is_some() {
-                return Ok(index);
-            }
-        }
-        let next = nodes.len();
-        nodes.push(term.clone());
-        Ok(next)
+fn lift_binary(
+    head: Binary,
+    left: &Term,
+    [b, c]: [&Term; 2],
+    [a_sort, b_sort]: [Sort; 2],
+    [first, second]: [Proof; 2],
+) -> Proof {
+    if head == Binary::Apply {
+        return Arc::new(Certificate::Congruence(first, second));
     }
+    let motive = |sort, body| Term::lambda(sort, left.clone().equal(body));
+    let first = Arc::new(Certificate::Substitute {
+        equality: first,
+        motive: motive(a_sort, head.build(Term::Bound(0), b.clone())),
+        evidence: Arc::new(Certificate::Reflexivity(left.clone())),
+    });
+    Arc::new(Certificate::Substitute {
+        equality: second,
+        motive: motive(b_sort, head.build(c.clone(), Term::Bound(0))),
+        evidence: first,
+    })
+}
 
-    fn compose_path(
-        &mut self,
-        edges: &[Edge],
-        relevant: &[usize],
-        depth: usize,
-    ) -> Attempt {
-        let mut queue = VecDeque::from([(0, None)]);
-        let mut seen = [false; MAX_EQUALITY_TERMS];
-        seen[0] = true;
-        while let Some((index, path)) = queue.pop_front() {
-            for (a, b, proof) in edges {
-                self.kernel.work.spend(depth)?;
-                let (next, step) = if index == *a {
-                    (*b, Arc::clone(proof))
-                } else if index == *b {
-                    (*a, Arc::new(Certificate::Symmetry(Arc::clone(proof))))
-                } else {
-                    continue;
-                };
-                let visited = seen.get_mut(next).ok_or(CheckError::Rule)?;
-                if *visited || !relevant.contains(&next) {
-                    continue;
-                }
-                let proof = match &path {
-                    | Some(previous) => {
-                        Arc::new(Certificate::Transitivity(Arc::clone(previous), step))
-                    },
-                    | None => step,
-                };
-                if next == 1 {
-                    return Ok(Some(proof));
-                }
-                *visited = true;
-                queue.push_back((next, Some(proof)));
-            }
-        }
-        Ok(None)
+fn lift_binder(
+    head: Binder,
+    sort: &Sort,
+    left: &Term,
+    equality: Proof,
+) -> Proof {
+    if head == Binder::Lambda {
+        return equality;
     }
+    // The extra binder is the predicate being replaced. Inside the
+    // quantifier its index is 1, and the bound argument has index 0.
+    let quantified = head.build(sort.clone(), Term::Bound(1).apply(Term::Bound(0)));
+    Arc::new(Certificate::Substitute {
+        equality,
+        motive: Term::lambda(
+            Sort::arrow(sort.clone(), Sort::Prop),
+            left.clone().equal(quantified),
+        ),
+        evidence: Arc::new(Certificate::Reflexivity(left.clone())),
+    })
 }

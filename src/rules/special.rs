@@ -846,6 +846,12 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             | "webere" => {
                 "`webere(nu, x)`: Weber function `E_nu(x) = (1/pi) int_0^pi sin(nu*theta - x*sin(theta)) dtheta`."
             },
+            | "elliptic_e" => {
+                "`elliptic_e(phi, m)`: incomplete elliptic integral of the second kind, the integral of sqrt(1 - m sin(theta)^2) from 0 to phi."
+            },
+            | "elliptic_f" => {
+                "`elliptic_f(phi, m)`: incomplete elliptic integral of the first kind, the integral of 1/sqrt(1 - m sin(theta)^2) from 0 to phi."
+            },
             | "gamma_inc" => "`gamma_inc(s, z)`: upper incomplete gamma function `Gamma(s, z)`.",
             | _ => "",
         };
@@ -882,7 +888,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         } else {
             descriptor
         };
-        let op = i.op(descriptor)?;
+        let op = super::elementary::register_builtin(i, descriptor)?;
         i.dim(op, special_rule(name));
         if name == "heaviside"
             && i.graph()
@@ -4579,8 +4585,10 @@ mod fresnel_tests {
             run("taylor(fresnels(x), x, 0, 12)"),
             "1/6*x^3*pi - 1/336*x^7*pi^3 + 1/42240*x^11*pi^5"
         );
+        // The extractor can share pi twice or select its square.
+        let series = run("taylor(fresnelc(x), x, 0, 9)");
         assert_eq!(
-            run("taylor(fresnelc(x), x, 0, 9)"),
+            series.replace("pi*pi", "pi^2"),
             "x - 1/40*x^5*pi^2 + 1/3456*x^9*pi^4"
         );
     }

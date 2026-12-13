@@ -170,7 +170,7 @@ impl Value {
                 let numerator =
                     poly::add(&poly::mul(&ln, &right_only), &poly::mul(&rn, &left_only));
                 if numerator.is_empty() {
-                    return Ok(Value::zero());
+                    return Ok(Self::zero());
                 }
                 // The two reduced numerators are coprime to their own
                 // denominators, so cancellation is confined to `shared`.
@@ -231,7 +231,7 @@ impl Value {
                     &super::normal::divide(&rd, &left_cross)?,
                 );
                 if numerator.is_empty() {
-                    return Ok(Value::zero());
+                    return Ok(Self::zero());
                 }
                 field.fraction_normalized(numerator, denominator)
             },

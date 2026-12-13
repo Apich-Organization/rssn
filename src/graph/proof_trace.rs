@@ -7,6 +7,8 @@
 //! For theorem applications, only independently certified edges and
 //! their structural, non-binding congruence may prove a child equality.
 
+mod projection;
+
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::collections::BinaryHeap;
@@ -24,7 +26,7 @@ use super::op::OpFlags;
 const MAX_REPLAY_STEPS: usize = 65_536;
 
 /// Handle to a deduplicated justification node in [`ProofTrace`].
-pub(crate) type JustificationId = u32;
+type JustificationId = u32;
 
 /// Requirements carried by a checked equality in a scoped exact-real model.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -55,12 +57,52 @@ impl EqualitySupport {
         self.real_inputs.extend(other.real_inputs);
     }
 
+    fn subsumes(
+        &self,
+        other: &Self,
+    ) -> bool {
+        self.real_inputs.is_subset(&other.real_inputs)
+            && self
+                .premises
+                .required_real_inputs()
+                .is_subset(other.premises.required_real_inputs())
+            && self
+                .premises
+                .uses()
+                .iter()
+                .all(|u| other.premises.uses().contains(u))
+            && self
+                .premises
+                .domain_uses()
+                .iter()
+                .all(|u| other.premises.domain_uses().contains(u))
+    }
+
+    fn join(
+        left: &Arc<Self>,
+        right: &Arc<Self>,
+    ) -> Arc<Self> {
+        if right.subsumes(left) {
+            return Arc::clone(left);
+        }
+        if left.subsumes(right) {
+            return Arc::clone(right);
+        }
+        let mut result = left.as_ref().clone();
+        result.extend(right.as_ref().clone());
+        Arc::new(result)
+    }
+
     fn cost(&self) -> usize {
         self.premises
             .uses()
             .len()
             .saturating_add(self.premises.domain_uses().len())
-            .saturating_add(self.real_inputs.len())
+            .saturating_add(
+                self.real_inputs
+                    .union(self.premises.required_real_inputs())
+                    .count(),
+            )
     }
 }
 
@@ -97,13 +139,14 @@ struct Edge {
 /// single request's premise scope.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProofTrace {
+    projection: projection::Projection,
     justifications: Vec<Justification>,
     congruence_dedup: FastMap<(u8, Vec<(NodeId, NodeId)>), JustificationId>,
     judgment_dedup: FastMap<(u8, JudgmentId), JustificationId>,
     edge_dedup: FastMap<(NodeId, NodeId, JustificationId), usize>,
     edges: Vec<Edge>,
     adjacent: FastMap<NodeId, Vec<usize>>,
-    proposed: FastMap<(NodeId, NodeId), Proposed>,
+    proposed: FastMap<(NodeId, NodeId), Vec<Proposed>>,
 }
 
 impl ProofTrace {
@@ -118,10 +161,16 @@ impl ProofTrace {
                 ..
             }) => {
                 let key = (*level as u8, *jid);
-                if let Some(&existing) = self.judgment_dedup.get(&key) {
+                // Judgment ids cross plugin boundaries. Reusing an id must
+                // never substitute another proof's lexical dependencies.
+                if let Some(&existing) = self.judgment_dedup.get(&key)
+                    && let (Some(Justification::Checked(old)), Justification::Checked(new)) =
+                        (self.justifications.get(existing as usize), &reason)
+                    && old.support == new.support
+                {
                     return existing;
                 }
-                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                let id = super::id::to_u32(self.justifications.len());
                 self.judgment_dedup.insert(key, id);
                 self.justifications.push(reason);
                 id
@@ -135,13 +184,13 @@ impl ProofTrace {
                 if let Some(&existing) = self.congruence_dedup.get(&key) {
                     return existing;
                 }
-                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                let id = super::id::to_u32(self.justifications.len());
                 self.congruence_dedup.insert(key, id);
                 self.justifications.push(reason);
                 id
             },
             | Justification::Checked(_) => {
-                let id = u32::try_from(self.justifications.len()).unwrap_or(u32::MAX);
+                let id = super::id::to_u32(self.justifications.len());
                 self.justifications.push(reason);
                 id
             },
@@ -181,123 +230,175 @@ impl ProofTrace {
         left: NodeId,
         right: NodeId,
         minimum: Level,
+        admissible: &dyn Fn(&EqualitySupport) -> bool,
     ) -> Option<EqualitySupport> {
-        Replay {
+        let mut replay = Replay {
             trace: self,
             minimum,
+            admissible,
             fuel: MAX_REPLAY_STEPS,
             memo: FastMap::default(),
-        }
-        .equivalence(left, right, self.edges.len(), 64)
+        };
+        let result = replay.paths(left, right, self.edges.len(), 64, true)?;
+        result.into_iter().next().map(Arc::unwrap_or_clone)
     }
 }
+
+// Sum = union followed by removal of supersets. Product = pairwise set
+// union followed by the same minimisation. Subset is a congruence for
+// pruning: A ⊆ B implies A ∪ C ⊆ B ∪ C for *any* continuation C. A scalar
+// shortest path does not have this property when premises can be reused.
+type Frontier = Vec<Arc<EqualitySupport>>;
+type ReplayKey = (NodeId, NodeId, usize, usize);
 
 struct Replay<'a> {
     trace: &'a ProofTrace,
     minimum: Level,
+    // Downward closed in support inclusion, fixed for the entire query.
+    admissible: &'a dyn Fn(&EqualitySupport) -> bool,
     fuel: usize,
-    memo: FastMap<(NodeId, NodeId, usize), Option<EqualitySupport>>,
+    memo: FastMap<ReplayKey, Frontier>,
 }
 
 impl Replay<'_> {
-    fn equivalence(
+    fn spend(
         &mut self,
-        left: NodeId,
-        right: NodeId,
-        before: usize,
-        depth: usize,
-    ) -> Option<EqualitySupport> {
-        if left == right {
-            return Some(EqualitySupport::default());
-        }
-        let key = (left.min(right), left.max(right), before);
-        if let Some(known) = self.memo.get(&key) {
-            return known.clone();
-        }
-        let remaining = depth.checked_sub(1)?;
-        let support = self.path(left, right, before, remaining);
-        self.memo.insert(key, support.clone());
-        support
+        work: usize,
+    ) -> Option<()> {
+        self.fuel = self.fuel.checked_sub(work)?;
+        (!crate::cancellation::is_cancelled()).then_some(())
     }
 
-    /// Explore concrete equality paths, preferring the support with fewer
-    /// checked premises. Exhaustion leaves the original full scope in force.
-    fn path(
+    fn insert(
+        &mut self,
+        labels: &mut Frontier,
+        candidate: &Arc<EqualitySupport>,
+    ) -> Option<bool> {
+        self.spend(labels.len().saturating_add(1))?;
+        if labels.iter().any(|old| old.subsumes(candidate)) {
+            return Some(false);
+        }
+        labels.retain(|old| !candidate.subsumes(old));
+        labels.push(Arc::clone(candidate));
+        Some(true)
+    }
+
+    // Only the outer query may stop at the cheapest settled label.
+    // A subquery of a congruence must supply *all* incomparable supports,
+    // because a sibling may already require one of them.
+    fn paths(
         &mut self,
         from: NodeId,
         to: NodeId,
         before: usize,
         depth: usize,
-    ) -> Option<EqualitySupport> {
+        first_only: bool,
+    ) -> Option<Frontier> {
+        let unit = Arc::new(EqualitySupport::default());
+        if from == to {
+            return Some(vec![unit]);
+        }
+        if depth == 0 {
+            return Some(Vec::new());
+        }
+        let key = (from.min(to), from.max(to), before, depth);
+        if let Some(known) = self.memo.get(&key) {
+            return Some(known.clone());
+        }
         let trace = self.trace;
-        let mut pending = BinaryHeap::from([Reverse((0, from))]);
+        let mut pending = BinaryHeap::from([Reverse((0, from, 0_usize))]);
+        let mut arena = vec![Arc::clone(&unit)];
         let mut best = FastMap::default();
-        best.insert(from, EqualitySupport::default());
-        while let Some(Reverse((cost, node))) = pending.pop() {
-            self.fuel = self.fuel.checked_sub(1)?;
-            let Some(support) = best.get(&node).filter(|s| s.cost() == cost).cloned() else {
+        best.insert(from, vec![unit]);
+        while let Some(Reverse((cost, node, id))) = pending.pop() {
+            self.spend(1)?;
+            let support = Arc::clone(arena.get(id)?);
+            if !best.get(&node)?.iter().any(|s| Arc::ptr_eq(s, &support)) {
                 continue;
-            };
+            }
             if node == to {
-                return Some(support);
+                // An empty set dominates every other label at this target.
+                // Cache it even on the early exit for shared child DAGs.
+                if !first_only && cost == 0 {
+                    self.memo.insert(key, vec![Arc::clone(&support)]);
+                }
+                if first_only || cost == 0 {
+                    return Some(vec![support]);
+                }
+                continue;
+            }
+            if best
+                .get(&to)
+                .is_some_and(|end| end.iter().any(|s| s.subsumes(&support)))
+            {
+                continue;
             }
             for &index in trace
                 .adjacent
                 .get(&node)
                 .into_iter()
                 .flatten()
-                .take_while(|&&edge| edge < before)
+                .take_while(|&&i| i < before)
             {
-                self.fuel = self.fuel.checked_sub(1)?;
+                self.spend(1)?;
                 let edge = trace.edges.get(index)?;
                 let next = if node == edge.left {
                     edge.right
                 } else {
                     edge.left
                 };
-                if best
-                    .get(&next)
-                    .is_some_and(|previous| previous.cost() <= cost)
-                {
+                let labels = best.entry(next).or_default();
+                if labels.iter().any(|s| s.subsumes(&support)) {
                     continue;
                 }
-                let Some(added) = self.support(index, depth) else {
-                    continue;
-                };
-                let mut candidate = support.clone();
-                candidate.extend(added);
-                let cost = candidate.cost();
-                if best
-                    .get(&next)
-                    .is_none_or(|previous| previous.cost() > cost)
-                {
-                    best.insert(next, candidate);
-                    pending.push(Reverse((cost, next)));
+                for added in self.support(index, depth.checked_sub(1)?)? {
+                    let candidate = EqualitySupport::join(&support, &added);
+                    if (self.admissible)(&candidate) && self.insert(labels, &candidate)? {
+                        pending.push(Reverse((candidate.cost(), next, arena.len())));
+                        arena.push(candidate);
+                    }
                 }
             }
         }
-        None
+        let result = best.remove(&to).unwrap_or_default();
+        if !first_only {
+            self.memo.insert(key, result.clone());
+        }
+        Some(result)
     }
 
     fn support(
         &mut self,
         edge: usize,
         depth: usize,
-    ) -> Option<EqualitySupport> {
+    ) -> Option<Frontier> {
         let trace = self.trace;
         let reason_id = trace.edges.get(edge)?.reason;
         match trace.justifications.get(reason_id as usize)? {
-            | Justification::Checked(step) if step.level >= self.minimum => {
-                Some(step.support.clone())
+            | Justification::Checked(step)
+                if step.level >= self.minimum && (self.admissible)(&step.support) =>
+            {
+                Some(vec![Arc::new(step.support.clone())])
             },
             | Justification::Congruence { operands, level } if *level >= self.minimum => {
-                let mut result = EqualitySupport::default();
+                let mut product = vec![Arc::new(EqualitySupport::default())];
                 for &(left, right) in operands {
-                    result.extend(self.equivalence(left, right, edge, depth)?);
+                    let choices = self.paths(left, right, edge, depth, false)?;
+                    let mut joined = Frontier::new();
+                    for a in &product {
+                        for b in &choices {
+                            let candidate = EqualitySupport::join(a, b);
+                            self.insert(&mut joined, &candidate)?;
+                        }
+                    }
+                    if joined.is_empty() {
+                        return Some(joined);
+                    }
+                    product = joined;
                 }
-                Some(result)
+                Some(product)
             },
-            | _ => None,
+            | _ => Some(Vec::new()),
         }
     }
 }
@@ -322,7 +423,7 @@ impl Graph {
     ) -> Option<EqualitySupport> {
         self.proof_trace
             .as_ref()?
-            .explain(left, right, Level::RuleApplication)
+            .explain(left, right, Level::RuleApplication, &|_| true)
     }
 
     /// Replay an equality without relying on legacy rule assertions.
@@ -331,9 +432,19 @@ impl Graph {
         left: NodeId,
         right: NodeId,
     ) -> Option<EqualitySupport> {
+        self.certified_support_where(left, right, &|_| true)
+    }
+
+    /// The admissibility filter must be downward closed under inclusion.
+    pub(super) fn certified_support_where(
+        &self,
+        left: NodeId,
+        right: NodeId,
+        admissible: &dyn Fn(&EqualitySupport) -> bool,
+    ) -> Option<EqualitySupport> {
         self.proof_trace
             .as_ref()?
-            .explain(left, right, Level::Certified)
+            .explain(left, right, Level::Certified, admissible)
     }
 
     /// The caller has replayed the side conditions for this concrete
@@ -368,7 +479,27 @@ impl Graph {
         self.union(left, right)
     }
 
+    /// A tactic has been replayed. Only the scheduler commits the edge.
+    pub(crate) fn propose_judgment(
+        &mut self,
+        left: NodeId,
+        right: NodeId,
+        judgment: JudgmentId,
+        support: EqualitySupport,
+    ) {
+        self.stage_step(
+            left,
+            right,
+            Proposed {
+                support,
+                level: Level::Certified,
+                judgment: Some(judgment),
+            },
+        );
+    }
+
     /// Unions `left` and `right` justified by a unified [`JudgmentId`].
+    #[cfg(test)]
     pub(crate) fn union_certified_judgment(
         &mut self,
         left: NodeId,
@@ -449,7 +580,10 @@ impl Graph {
             Level::RuleApplication
         };
         if flags.has(OpFlags::COMMUTATIVE) {
-            let key = |node: &NodeId| (self.find(*node), *node);
+            let key = |node: &NodeId| {
+                let projected = self.proof_trace.as_ref().map(|t| t.projection.root(*node));
+                (self.find(*node), projected, *node)
+            };
             let first = usize::from(flags.has(OpFlags::DEFER_BRANCHES)).min(left_children.len());
             left_children[first..].sort_unstable_by_key(key);
             right_children[first..].sort_unstable_by_key(key);
@@ -516,15 +650,17 @@ impl Graph {
         step: Proposed,
     ) {
         if let Some(trace) = &mut self.proof_trace {
-            let entry = trace
-                .proposed
-                .entry((left, right))
-                .or_insert_with(|| step.clone());
-            if step.level > entry.level
-                || (step.level == entry.level && step.support.cost() < entry.support.cost())
+            // Keep the Pareto frontier in proof level × premise inclusion.
+            // A smaller ordinary proof must not displace a certified one.
+            let choices = trace.proposed.entry((left, right)).or_default();
+            if choices
+                .iter()
+                .any(|old| old.level >= step.level && old.support.subsumes(&step.support))
             {
-                *entry = step;
+                return;
             }
+            choices.retain(|old| old.level > step.level || !step.support.subsumes(&old.support));
+            choices.push(step);
         }
     }
 
@@ -533,12 +669,14 @@ impl Graph {
         left: NodeId,
         right: NodeId,
     ) -> bool {
-        if let Some(step) = self
+        if let Some(steps) = self
             .proof_trace
             .as_mut()
             .and_then(|trace| trace.proposed.remove(&(left, right)))
         {
-            self.record_step(left, right, step);
+            for step in steps {
+                self.record_step(left, right, step);
+            }
         }
         self.union(left, right)
     }
@@ -602,5 +740,84 @@ mod tests {
         graph.record_congruence(left, right);
         assert!(graph.proof_support(left, right).is_some());
         assert!(graph.certified_proof_support(left, right).is_none());
+    }
+
+    fn needs(inputs: &[&str]) -> EqualitySupport {
+        EqualitySupport {
+            real_inputs: inputs.iter().copied().map(Arc::from).collect(),
+            ..EqualitySupport::default()
+        }
+    }
+
+    #[test]
+    fn overlapping_premises_require_incomparable_prefixes() {
+        let mut graph = Graph::new();
+        let [a, b, c] = ["a", "b", "c"].map(|n| graph.sym(n));
+        graph.begin_proof_trace();
+        graph.union_certified(a, b, needs(&["x"]));
+        graph.union_certified(a, b, needs(&["y", "z"]));
+        graph.union_certified(b, c, needs(&["y", "z"]));
+        assert_eq!(
+            graph.certified_proof_support(a, c),
+            Some(needs(&["y", "z"]))
+        );
+        assert_eq!(
+            graph.certified_proof_support(c, a),
+            Some(needs(&["y", "z"]))
+        );
+    }
+
+    #[test]
+    fn congruence_optimises_shared_premises_across_children_at_the_edge_epoch() {
+        let mut graph = Graph::new();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|n| graph.sym(n));
+        let left = graph.parse("pair(a,c)").unwrap();
+        let right = graph.parse("pair(b,d)").unwrap();
+        graph.begin_proof_trace();
+        graph.union_certified(a, b, needs(&["x"]));
+        graph.union_certified(a, b, needs(&["y", "z"]));
+        graph.union_certified(c, d, needs(&["y", "z"]));
+        graph.record_congruence(left, right);
+        graph.union_certified(a, b, EqualitySupport::default());
+        graph.union_certified(c, d, EqualitySupport::default());
+        assert_eq!(
+            graph.certified_proof_support(left, right),
+            Some(needs(&["y", "z"]))
+        );
+        graph.record_congruence(left, right);
+        assert_eq!(
+            graph.certified_proof_support(left, right),
+            Some(EqualitySupport::default())
+        );
+    }
+
+    #[test]
+    fn staged_reasons_keep_incomparable_and_stronger_proof_levels() {
+        let mut graph = Graph::new();
+        let [a, b, c] = ["a", "b", "c"].map(|n| graph.sym(n));
+        graph.begin_proof_trace();
+        graph.propose_proof(a, b, EqualitySupport::default());
+        graph.propose_judgment(a, b, 11, needs(&["x"]));
+        graph.propose_judgment(a, b, 12, needs(&["y", "z"]));
+        assert!(graph.commit_proposed_equality(a, b));
+        graph.union_certified(b, c, needs(&["y", "z"]));
+        assert_eq!(graph.proof_support(a, b), Some(EqualitySupport::default()));
+        assert_eq!(
+            graph.certified_proof_support(a, c),
+            Some(needs(&["y", "z"]))
+        );
+    }
+
+    #[test]
+    fn reusing_a_judgment_id_cannot_erase_dependencies() {
+        let mut graph = Graph::new();
+        let [a, b, c] = ["a", "b", "c"].map(|n| graph.sym(n));
+        graph.begin_proof_trace();
+        graph.union_certified_judgment(a, b, 7, needs(&["x"]));
+        graph.union_certified_judgment(b, c, 7, needs(&["z"]));
+        assert_eq!(
+            graph.certified_proof_support(a, c),
+            Some(needs(&["x", "z"]))
+        );
     }
 }

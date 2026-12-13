@@ -1,12 +1,14 @@
 //! A typed natural-deduction kernel with bounded proof search.
 
 mod pattern;
+mod polynomial;
 mod real;
 mod search;
 mod syntax;
 mod terms;
 mod verifier;
 
+pub use polynomial::PolynomialIdentity;
 pub use search::SearchResult;
 pub use search::UnknownReason;
 pub(crate) use syntax::Binary;
@@ -32,10 +34,31 @@ pub fn prove(
     goal: &Goal,
     limits: Limits,
 ) -> Result<SearchResult, CheckError> {
+    Ok(
+        match search::discover(
+            theory,
+            goal,
+            limits,
+            crate::graph::higher_order::explain_classes,
+            check,
+        )? {
+            | Ok((proof, ())) => SearchResult::Proven(proof),
+            | Err(reason) => SearchResult::Unknown(reason),
+        },
+    )
+}
+
+/// Produce source dependencies during the mandatory independent replay.
+pub(crate) fn prove_with_support(
+    theory: &Theory,
+    goal: &Goal,
+    limits: Limits,
+) -> Result<search::CheckedSearch<Support>, CheckError> {
     search::discover(
         theory,
         goal,
         limits,
-        crate::graph::higher_order::equivalence_classes,
+        crate::graph::higher_order::explain_classes,
+        check_with_support,
     )
 }

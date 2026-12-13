@@ -50,7 +50,9 @@
 //! * A domain error (`ln` or `sqrt` of a negative number, `asin` outside
 //!   `[-1, 1]`, ...) makes every component of the result NaN; a NaN value
 //!   never carries a finite slope or curvature.
-//! * Third and higher derivatives are not available.
+//! * Mixed higher derivatives are available as contractions through
+//!   [`TaylorPlan::mixed_gradient`] or coefficient blocks via [`Tape::taylor_vjp`].
+//!   The Taylor interpreter rejects ambiguous active branches and opaque calls.
 //! * Interval rules cover the arithmetic, `exp`/`ln`, roots, `atan`, the
 //!   trigonometric `sin`/`cos`/`tan`, their inverses, the hyperbolics and
 //!   `abs`. `tan` and `atan2` are sound but deliberately loose where their
@@ -61,6 +63,12 @@
 
 mod autodiff;
 mod contracts;
+pub mod taylor;
+pub use taylor::Linearization;
+pub use taylor::TaylorError;
+pub use taylor::TaylorFault;
+pub use taylor::TaylorPlan;
+pub use taylor::TaylorVjp;
 
 use std::hash::Hash;
 use std::hash::Hasher;

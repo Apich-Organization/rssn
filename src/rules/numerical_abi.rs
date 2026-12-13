@@ -733,6 +733,11 @@ fn install(
                 .stability(export.stability)
                 .signature(signature)
                 .eval_dyn(Arc::new(export));
+        // A classical simulation adapter requires SI evidence carried by
+        // values. A surviving term request has no such evaluation result.
+        if export.rust_path.starts_with("crate::sim::classical::") {
+            descriptor = descriptor.flags(crate::graph::OpFlags::HEAVY);
+        }
         if !export.rust_path.is_empty() {
             descriptor = descriptor.rust_path(export.rust_path);
         }

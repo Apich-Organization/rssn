@@ -28,6 +28,7 @@ use super::field::Element;
 use super::field::Extension;
 use super::logarithms::LogSearch;
 use super::logarithms::Logarithm;
+use super::logarithms::check_residue_free;
 use super::logarithms::find_logarithm;
 use super::radical::RadicalBasis;
 use super::radical::Reduced;
@@ -57,7 +58,7 @@ pub(in crate::rules::calculus) struct TragerObstruction {
     pub radicand: NodeId,
     pub radicand_display: String,
     pub degree: usize,
-    reason: ObstructionReason,
+    reason: Box<ObstructionReason>,
 }
 
 impl TragerObstruction {
@@ -86,7 +87,7 @@ impl TragerObstruction {
 enum ObstructionReason {
     ResidueFreeNotExact,
     LogarithmicRemainderNotExact,
-    ReciprocalChart(Box<ObstructionReason>),
+    ReciprocalChart(Box<Self>),
     NonprincipalAfterGoodReduction(super::jacobian::TorsionBound),
     NonprincipalHyperelliptic(Box<super::hyperelliptic::Nonprincipal>),
     QuadraticNonprincipal(Box<super::hyperelliptic::quadratic::Obstruction>),
@@ -213,7 +214,7 @@ fn analyze_on_branch(
                 radicand: root.base,
                 radicand_display: cx.graph.display(root.base),
                 degree: root.order,
-                reason,
+                reason: Box::new(reason),
             }));
         },
         | _ => return None,
@@ -226,11 +227,11 @@ fn analyze_on_branch(
     let graph = &mut *cx.graph;
     let exponent = graph.num(Number::fraction(1, i64::try_from(root.order).ok()?)?);
     let branch = graph.node(core::POW, &[root.base, exponent]);
-    let exact = render(graph, x, branch, &denominator, exact);
+    let exact = render(graph, x, branch, &denominator, &exact);
     if let Some(residual) = residual {
         let residual =
             prepare_rendering(&extension, &residual, &base.den, &allowed, &inverse_bases)?;
-        let residual = render(graph, x, branch, &denominator, residual);
+        let residual = render(graph, x, branch, &denominator, &residual);
         return Some(TragerDecision::Partial {
             primitive: exact,
             residual,
@@ -240,7 +241,7 @@ fn analyze_on_branch(
     let render_argument = |graph: &mut Graph, argument: &Element| {
         let argument =
             prepare_rendering(&extension, argument, &base.den, &allowed, &inverse_bases)?;
-        Some(render(graph, x, branch, &denominator, argument))
+        Some(render(graph, x, branch, &denominator, &argument))
     };
     for logarithm in logarithms {
         let (argument, coefficient) = match logarithm {
@@ -377,7 +378,10 @@ fn resolve_logarithm(
                 return None;
             }
             let reason = match obstruction {
-                | LogSearch::NoResidues => ObstructionReason::ResidueFreeNotExact,
+                | LogSearch::NoResidues => {
+                    check_residue_free(basis, &reduced.remainder)?;
+                    ObstructionReason::ResidueFreeNotExact
+                },
                 | LogSearch::InfiniteOrder(reductions) => {
                     ObstructionReason::InfiniteOrder {
                         reductions: reductions.map(|r| (r.prime, r.order)),
@@ -420,8 +424,9 @@ fn resolve_logarithm(
             Some(AlgebraicDecision::Solved(Primitive { exact, logarithms }))
         },
         | Exactness::NotExact if basis.geometrically_irreducible() => {
-            // The witnessed logarithms exhaust the residues. Another
-            // logarithmic term without residues has zero differential.
+            // Check that the witnessed logarithms exhaust the residues.
+            // Another logarithmic term without residues has zero differential.
+            check_residue_free(basis, &residual)?;
             Some(AlgebraicDecision::Obstruction(
                 ObstructionReason::LogarithmicRemainderNotExact,
             ))
@@ -571,7 +576,7 @@ impl Lower<'_> {
             }
             self.reciprocal_radical |= power.is_negative();
             let exponent = power * BigRational::from_integer(root.order.into());
-            return self.power(&self.generator, exponent);
+            return self.power(&self.generator, &exponent);
         }
         let extension = self.extension;
         let args = self.graph.children(node).to_vec();
@@ -600,7 +605,7 @@ impl Lower<'_> {
             | (core::POW, &[base, exponent]) => {
                 let exponent = self.graph.number_of(exponent)?.to_rational()?;
                 let argument = self.read(base, depth)?;
-                let powered = self.power(&argument, exponent.clone())?;
+                let powered = self.power(&argument, &exponent)?;
                 if exponent.is_negative()
                     && self.graph.number_of(base).is_none()
                     && self.inverse_bases.iter().all(|(node, _)| *node != base)
@@ -616,7 +621,7 @@ impl Lower<'_> {
     fn power(
         &self,
         base: &Element,
-        exponent: BigRational,
+        exponent: &BigRational,
     ) -> Option<Element> {
         let exponent = exponent
             .is_integer()
@@ -696,7 +701,7 @@ fn render(
     x: NodeId,
     branch: NodeId,
     factors: &[NodeId],
-    rendering: Rendering,
+    rendering: &Rendering,
 ) -> NodeId {
     let mut terms = Vec::new();
     for (index, coefficient) in rendering.numerator.iter().enumerate() {

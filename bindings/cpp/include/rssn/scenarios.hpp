@@ -20,13 +20,22 @@ struct ScenarioDef {
 
 /// Every scenario of the engine's catalog, in catalog order.
 inline constexpr ScenarioDef kScenarios[] = {
-    {"fdtd", "fixed", ""},
-    {"geodesic", "fixed", ""},
-    {"gpe", "fixed", ""},
+    {"fdtd", "fixed",
+     "width:int; height:int; time_steps:int; source_pos:int[2]; "
+     "source_freq:float"},
+    {"geodesic", "fixed",
+     "black_hole_mass:float; initial_state:float[4]; proper_time_end:float; "
+     "initial_dt:float"},
+    {"gpe", "fixed",
+     "nx:int; ny:int; lx:float; ly:float; d_tau:float; time_steps:int; "
+     "g:float; trap_strength:float"},
     {"ising", "fixed",
-     "params:ising_statistical::IsingParameters; seed:int|null"},
-    {"elasticity", "fixed", ""},
-    {"lid_driven_cavity", "fixed", ""},
+     "width:int; height:int; temperature:float; mc_steps:int; seed:int|null"},
+    {"elasticity", "fixed",
+     "nodes:float[][2]; elements:int[][4]; youngs_modulus:float; "
+     "poissons_ratio:float; fixed_nodes:int[]; loads:float[][3]"},
+    {"lid_driven_cavity", "fixed",
+     "nx:int; ny:int; re:float; dt:float; n_iter:int; lid_velocity:float"},
     {"channel_flow", "fixed",
      "nx:int; ny:int; re:float; dt:float; n_iter:int; obstacle_mask:nested "
      "list"},
@@ -77,7 +86,9 @@ inline constexpr ScenarioDef kScenarios[] = {
     {"spin_model", "engine",
      "dim:int=2; n:int=16; beta:float=0.5; sweeps:int=200; model:str='ising'; "
      "update:str='wolff'; seed:int=1"},
-    {"nbody_gravity", "engine", ""},
+    {"nbody_gravity", "engine",
+     "positions:float[][3]; masses:float[]; g:float; softening:float; "
+     "theta:float"},
     {"kerr_geodesic", "engine",
      "mass:float=1.0; spin:float=0.5; charge:float=0.0; radius:float=10.0; "
      "prograde:bool=true; step:float=0.5; steps:int=400"},

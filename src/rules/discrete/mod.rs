@@ -396,6 +396,11 @@ fn dim_rule(name: &str) -> DimRule {
         | "barycentric" => return Custom(dimensionless_result),
         | _ => {},
     }
+    // A flow and its total cost form a tuple, compatible with the
+    // reduced list even when both entries are dimensionless scalars.
+    if name == "graph_min_cost_flow" {
+        return DimRule::Container;
+    }
     // Graphs, groups, complexes, permutations and predicates are opaque
     // containers of labels, not scalars.
     if name == "graph"

@@ -66,8 +66,8 @@ impl Basis {
         }))
     }
 
-    /// The term in the basis is y^i/c_i, with c_i an invertible rational
-    /// function and ord_p(c_i)=floor(i * ord_p(h)/n). This statement also
+    /// The term in the basis is `y^i/c_i`, with `c_i` an invertible rational
+    /// function and `ord_p(c_i) = floor(i * ord_p(h)/n)`. This statement also
     /// holds when a square-free block splits over the lower field.
     fn direction(
         &self,

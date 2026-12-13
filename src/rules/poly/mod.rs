@@ -672,6 +672,13 @@ impl Kernel for PolyKernel {
                     | Request::Cancel
                     | Request::Apart
             ) {
+                // A form can rewrite the body of an inner request (for
+                // example expand(diff(...))) before the request runs. A
+                // pin is verbatim, so always evaluate such children first.
+                if crate::graph::extract::contains_heavy_operator(cx.graph, first) {
+                    let evaluated = cx.simplify(first);
+                    return form(cx.graph, evaluated).map_or(Outcome::Pass, Outcome::Pinned);
+                }
                 let raw =
                     form(cx.graph, first).filter(|&r| cx.graph.find(r) != cx.graph.find(first));
                 if let Some(r) = raw {
@@ -1037,20 +1044,63 @@ fn independent(
     Some(())
 }
 
+/// Extract bounded polynomial coefficients only after proving that every
+/// other generator is independent of the unknown. Sampling cannot establish
+/// polynomiality, even if a truncated series has a small residual.
+pub(crate) fn complex_coefficients(
+    graph: &mut Graph,
+    expr: NodeId,
+    x: NodeId,
+    max_degree: u32,
+) -> Option<Vec<num_complex::Complex64>> {
+    let view = in_variable(graph, expr, x)?;
+    independent(graph, &view)?;
+    if !(1..=max_degree).contains(&view.poly.degree_in(view.x)) {
+        return None;
+    }
+    view.poly
+        .coefficients_in(view.x)
+        .iter()
+        .map(|coefficient| {
+            let term = to_term(graph, &view.gens, coefficient);
+            let value = graph.eval_complex(term, &std::collections::HashMap::new())?;
+            value.is_finite().then_some(value)
+        })
+        .collect()
+}
+
 fn coeff(
     graph: &mut Graph,
     p: NodeId,
     x: NodeId,
     n: NodeId,
 ) -> Option<NodeId> {
-    let power = usize::try_from(graph.number_of(n)?.to_i64()?).ok()?;
+    let power = u64::try_from(graph.number_of(n)?.to_i64()?).ok()?;
     let view = in_variable(graph, p, x)?;
-    independent(graph, &view)?;
-    let coefficients = view.poly.coefficients_in(view.x);
-    Some(match coefficients.get(power) {
-        | Some(c) => to_term(graph, &view.gens, c),
-        | None => graph.int(0),
-    })
+    let symbol = graph.symbol_of(x)?;
+    // Above the expansion budget from_term preserves x^k as an opaque
+    // generator. For coefficient extraction we only need its weight k.
+    // Reject other dependencies on x, including fractional and negative
+    // powers, even when they occur outside the requested degree.
+    let mut weights = vec![None; view.gens.len()];
+    for generator in view.poly.support() {
+        let node = view.gens.node(generator)?;
+        let weight = if generator == view.x {
+            1
+        } else if !graph.depends_on(graph.find(node), symbol) {
+            continue;
+        } else if graph.op(node) == core::POW
+            && let &[base, exponent] = graph.children(node)
+            && graph.same(base, x)
+        {
+            u64::try_from(graph.number_of(exponent)?.to_i64()?).ok()?
+        } else {
+            return None;
+        };
+        *weights.get_mut(generator as usize)? = Some(weight);
+    }
+    let coefficient = view.poly.weighted_coefficient(&weights, power);
+    Some(to_term(graph, &view.gens, &coefficient))
 }
 
 /// The exact rational coefficients of `e` as a univariate polynomial in
@@ -1073,7 +1123,7 @@ fn rational_in(
     Some(coefficients)
 }
 
-fn from_rational(
+pub(crate) fn from_rational(
     graph: &mut Graph,
     coefficients: &[BigRational],
     x: NodeId,
@@ -1599,8 +1649,8 @@ fn split_quadratic_over_c(
     let i_node = graph.node(i_op, &[]);
 
     let sqrt_abs_disc = if let (Some(ns), Some(ds)) = (
-        integer_sqrt_exact(&disc.abs().numer()),
-        integer_sqrt_exact(&disc.abs().denom()),
+        integer_sqrt_exact(disc.abs().numer()),
+        integer_sqrt_exact(disc.abs().denom()),
     ) {
         let val = BigRational::new(ns, ds) / two_a.abs();
         graph.num(Number::rat(val))
@@ -2196,34 +2246,23 @@ fn trigsimp(
     graph: &mut Graph,
     e: NodeId,
 ) -> Option<NodeId> {
-    let term = best(graph, e)?;
-    let sin_op = graph.ops().lookup("sin");
-    let cos_op = graph.ops().lookup("cos");
-    let tan_op = graph.ops().lookup("tan");
-    let cot_op = graph.ops().lookup("cot");
-    let sec_op = graph.ops().lookup("sec");
-    let csc_op = graph.ops().lookup("csc");
-
     fn expand_trig_ratios(
         graph: &mut Graph,
         node: NodeId,
-        sin_op: Option<OpId>,
-        cos_op: Option<OpId>,
-        tan_op: Option<OpId>,
-        cot_op: Option<OpId>,
-        sec_op: Option<OpId>,
-        csc_op: Option<OpId>,
+        operators: &[Option<OpId>; 6],
     ) -> NodeId {
+        let [sin_op, cos_op, tan_op, cot_op, sec_op, csc_op] = *operators;
         let op = graph.op(node);
         let raw_children = graph.children(node);
         if raw_children.is_empty() {
             return node;
         }
-        let children: Vec<NodeId> = raw_children
-            .to_vec()
-            .into_iter()
-            .map(|c| expand_trig_ratios(graph, c, sin_op, cos_op, tan_op, cot_op, sec_op, csc_op))
-            .collect();
+        // Rewriting children interns new nodes and can move the graph's
+        // backing storage. Reuse this owned copy as the output vector.
+        let mut children = raw_children.to_vec();
+        for child in &mut children {
+            *child = expand_trig_ratios(graph, *child, operators);
+        }
         if let &[u] = children.as_slice()
             && let (Some(s), Some(c)) = (sin_op, cos_op)
         {
@@ -2252,7 +2291,19 @@ fn trigsimp(
         graph.node(op, &children)
     }
 
-    let expanded = expand_trig_ratios(graph, term, sin_op, cos_op, tan_op, cot_op, sec_op, csc_op);
+    let term = best(graph, e)?;
+    let sin_op = graph.ops().lookup("sin");
+    let cos_op = graph.ops().lookup("cos");
+    let tan_op = graph.ops().lookup("tan");
+    let cot_op = graph.ops().lookup("cot");
+    let sec_op = graph.ops().lookup("sec");
+    let csc_op = graph.ops().lookup("csc");
+
+    let expanded = expand_trig_ratios(
+        graph,
+        term,
+        &[sin_op, cos_op, tan_op, cot_op, sec_op, csc_op],
+    );
     let mut gens = Gens::default();
     let mut r = ratio(graph, &mut gens, expanded, Limits::default())?;
     let cancel_ratio = |mut ratio: PolyRatio| -> PolyRatio {
@@ -2629,6 +2680,17 @@ mod tests {
         assert_eq!(run("coeff(x^2 + 1, x, 5)"), "0");
         // x hidden inside a generator: no polynomial degree.
         assert!(!reduce_with(&[poly()], "degree(f(x) + x, x)", &[]).1);
+    }
+
+    #[test]
+    fn sparse_coefficients_do_not_materialize_missing_degrees() {
+        assert_eq!(run("coeff(x^1000, x, 1000)"), "1");
+        assert_eq!(run("coeff(3*y*x^1000 + x + 7, x, 1000)"), "3*y");
+        assert_eq!(run("coeff(x^1000000000 + x, x, 999999999)"), "0");
+        assert_eq!(run("coeff(x^1000000000 + x, x, 1)"), "1");
+        assert_eq!(run("coeff(x^1000*(x + 2), x, 1001)"), "1");
+        assert!(!reduce_with(&[poly()], "coeff(x^1000 + f(x), x, 1000)", &[]).1);
+        assert!(!reduce_with(&[poly()], "coeff(x^1000 + 1/x, x, 1000)", &[]).1);
     }
 
     #[test]

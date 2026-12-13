@@ -31,6 +31,21 @@ expect_equal <- function(actual, expected, label) {
     }
 }
 
+# #331. De Morgan exploration enables a later normalization pass.
+budget_result <- function(rounds, nodes) {
+    session <- rssn_session()
+    on.exit(close(session))
+    term <- parse_term("not(and(not(a),not(b)))", session)
+    compute(term, cfg_budget(rssn_config(), rounds, nodes), session)
+}
+normal <- budget_result(0L, 0L)
+one_round <- budget_result(1L, 0L)
+no_exploration <- budget_result(0L, 1L)
+expect_equal(normal$text, "or(a, b)", "default exploration and normalization")
+expect(one_round$iterations == 1, "iteration budget bounds actual rounds")
+expect(one_round$text != normal$text, "one round stops before normalization")
+expect_equal(no_exploration$text, "not(and(not(a), not(b)))", "node budget blocks exploration")
+
 expect_error <- function(expression, status, label) {
     checks <<- checks + 1L
     condition <- tryCatch({
@@ -365,6 +380,19 @@ expect_equal(constant_get("c")$symbol, "c", "a constant by symbol")
 expect(abs(constant_value(constant_get("c")) - 299792458) < 1e-6, "the speed of light")
 expect("ising" %in% sim_names(), "the scenario catalog")
 expect_equal(sim_defaults("poisson_multigrid")$dim, 2L, "a scenario's defaults")
+# #375: all published requests have a schema, including the fixed models.
+for (scenario in sim_names()) {
+    expect(length(sim_params(scenario)) > 0L, paste(scenario, "has named parameters"))
+}
+expect(setequal(names(sim_params("ising")),
+                c("width", "height", "temperature", "mc_steps", "seed")),
+       "Ising parameters are flat")
+fdtd <- list(width = 24L, height = 24L, time_steps = 1L,
+             source_pos = c(12L, 12L), source_freq = 0.125)
+expect(setequal(names(sim_params("fdtd")), names(fdtd)), "FDTD catalog matches input")
+field <- sim_run("fdtd", fdtd)
+expect(length(field$frames) == 1L, "FDTD runs with the documented fields")
+expect(identical(as.integer(unlist(field$frames[[1L]]$dim)), c(24L, 24L)), "FDTD frame dimensions")
 result <- sim_run("ising", width = 4, height = 4, temperature = 2, mc_steps = 5, seed = 7)
 expect(all(c("spins", "magnetization") %in% names(result)), "the Ising result")
 
@@ -451,15 +479,64 @@ expect(identical(default_session(), default_session()), "the default session is 
 with_session(session, expect(identical(default_session(), session), "with_session installs it"))
 expect(!identical(default_session(), session), "and restores the previous one")
 
+# R validation and .Call argument checks use ordinary conditions. Match
+# their messages separately from the native status checks above.
+expect_message <- function(expression, fragment, label) {
+    caught <- tryCatch({
+        force(expression)
+        NULL
+    }, error = identity)
+    if (is.null(caught)) {
+        expect(FALSE, paste(label, "(no error)"))
+    } else {
+        message <- conditionMessage(caught)
+        expect(grepl(fragment, message, fixed = TRUE), paste(label, message))
+    }
+}
+
+# Deduction and registration share the session's ownership boundaries.
+(function() {
+    ctx <- rssn_context()
+    goal <- list(kind = "comparison", lhs = "x", rel = ">", rhs = "0")
+    with_context(ctx, {
+        ctx_assume_real(ctx, "x")
+        ctx_assume_comparison(ctx, "x", ">", "0")
+        expect_equal(rssn_prove_predicate(ctx, goal)$status, "Proven", "assumed comparison")
+        expect_equal(rssn_decide_branch(ctx, goal), "ProvenTrue", "proved branch")
+    })
+    expect_message(rssn_prove_predicate(ctx, goal), "already been released", "closed context")
+    expect_message(ctx_assume_real(NULL, "x"), "already been released", "missing mutable context")
+    expect_equal(rssn_prove_predicate(NULL, goal)$status, "Unknown", "explicit empty context")
+    square <- list(exponents = list(c(0L, 2L)))
+    expect(rssn_prove_poly_sign(list(square), 1L, ">=")$proven, "square is nonnegative")
+
+    s <- rssn_session()
+    other <- rssn_session()
+    on.exit({ close(s); close(other) })
+    foreign <- sym("x", other)
+    expect_message(rssn_analyze_integral(foreign, sym("x", s), session = s),
+                   "another session", "foreign integrand")
+    expect_message(rssn_explain_interchange(foreign, session = s),
+                   "another session", "foreign interchange term")
+    expect_message(rssn_register_operator(list(name = "", arity = 1L), function(x) x,
+                                          session = s),
+                   "operator name", "invalid extension")
+    expect_equal(callback_count(s), 0L, "rejected operator releases the callback")
+    rssn_register_operator(list(name = "my_square", arity = 1L), function(x) x * x, session = s)
+    invisible(gc())
+    expect_equal(value_float(call_value("my_square", 2.5, session = s)), 6.25,
+                 "operator retains the callback across garbage collection")
+})()
+
 # -- regression tests for R binding issues ----------------------------------
 (function() {
     s <- rssn_session()
     on.exit(close(s))
 
     # #304: NA string arguments rejected in C bridge
-    expect_error(parse_term(NA_character_, s), "a string argument is NA", "parse_term(NA) errors")
-    expect_error(sym(NA_character_, s), "a string argument is NA", "sym(NA) errors")
-    expect_error(op_apply(NA_character_, sym("x", s)), "a string argument is NA", "op_apply(NA) errors")
+    expect_message(parse_term(NA_character_, s), "a string argument is NA", "parse_term(NA) errors")
+    expect_message(sym(NA_character_, s), "a string argument is NA", "sym(NA) errors")
+    expect_message(op_apply(NA_character_, sym("x", s)), "a string argument is NA", "op_apply(NA) errors")
 
     # #306: length() of scalar rssn_value returns 1L
     expect_equal(length(value_new(1.5, s)), 1L, "length(float value) is 1L")
@@ -487,7 +564,7 @@ expect(!identical(default_session(), session), "and restores the previous one")
     t_num <- parse_term("2 + 3", s)
     expect_equal(as.numeric(t_num), 5, "as.numeric(rssn_term) returns to_float")
     expect_equal(as.double(t_num), 5, "as.double(rssn_term) returns to_float")
-    expect_error(as.numeric(x), "no numeric value", "as.numeric(symbolic term) errors")
+    expect_message(as.numeric(x), "no numeric value", "as.numeric(symbolic term) errors")
 
     # #334: value_tensor() supports logical, character, and complex vectors
     expect_equal(value_tensor(value_new(c(TRUE, FALSE), s)), array(c(TRUE, FALSE), dim = 2L),
@@ -496,6 +573,20 @@ expect(!identical(default_session(), session), "and restores the previous one")
                  "value_tensor character")
     expect_equal(value_tensor(value_new(c(1+1i, 2+2i), s)), array(c(1+1i, 2+2i), dim = 2L),
                  "value_tensor complex")
+
+    # Preserve column-major order and exact element kind through the cell ABI.
+    for (items in list(c(TRUE, FALSE, FALSE, TRUE, TRUE, FALSE),
+                       letters[1:6], complex(real = 1:6, imaginary = 6:1))) {
+        for (shape in list(c(2L, 3L), c(3L, 1L, 2L), c(1L, 1L), c(2L, 0L, 3L))) {
+            input <- array(items, dim = shape)
+            stored <- value_new(input, s)
+            label <- paste(typeof(input), paste(shape, collapse = "x"))
+            expect(identical(unlist(value_json(stored)$tensor$shape, use.names = FALSE), shape),
+                   paste("value_new stores the tensor extents", label))
+            expect(identical(value_tensor(stored), input), paste("typed array round trip", label))
+            close(stored)
+        }
+    }
 
     # #356: eval_term() binds variable named t / te / ter / term
     expect_equal(eval_term(parse_term("sin(t) + t^2", s), t = 0), 0, "eval_term binds t")
@@ -507,8 +598,8 @@ expect(!identical(default_session(), session), "and restores the previous one")
 
     # #369: cfg_bind() rejects rssn_term and multi-element values
     cfg <- rssn_config()
-    expect_error(cfg_bind(cfg, "x", parse_term("2", s)), "single number", "cfg_bind rejects term")
-    expect_error(cfg_bind(cfg, "x", c(1, 2)), "single number", "cfg_bind rejects vector")
+    expect_message(cfg_bind(cfg, "x", parse_term("2", s)), "single number", "cfg_bind rejects term")
+    expect_message(cfg_bind(cfg, "x", c(1, 2)), "single number", "cfg_bind rejects vector")
     close(cfg)
 
     # #382: length-1 numeric vector works as rank-1 tensor in call_value()
@@ -516,6 +607,19 @@ expect(!identical(default_session(), session), "and restores the previous one")
                       function(t, y) -y, session = s)
     expect(inherits(ivp, "rssn_value"), "1D IVP accepts length-1 numeric vector")
     close(ivp)
+
+    # #374 and #383: inferred RK4 callbacks keep their runtime state width.
+    decay <- function(atol, rtol, h_min) {
+        call_value("num_ode_rk4_adaptive", 0, 1, c(1), atol, rtol, 0.02,
+                   h_min, 2, 500L, 5000L, function(t, y) -y, session = s)
+    }
+    solution <- decay(0, 1e-8, 1e-8)
+    states <- value_tensor(solution[["states"]])
+    expect(abs(states[[length(states)]] - exp(-1)) < 1e-7, "RK4 supports relative-only control")
+    close(solution)
+    expect_message(decay(0, 0, 1e-8), "tolerances", "RK4 rejects two zero tolerances")
+    expect_message(decay(1e-12, 1e-12, 1), "work limit", "RK4 respects h_min equal to span")
+    expect_message(decay(1e-12, 1e-12, 2), "work limit", "RK4 respects h_min above span")
 
     # #394: 17th simultaneously-live callback does not overwrite slot 0
     cbs <- lapply(1:17, function(k) {
@@ -534,24 +638,24 @@ expect(!identical(default_session(), session), "and restores the previous one")
     expect(is.raw(compute_all_bincode(x^2)), "compute_all_bincode(bare term) works")
 
     # #396: unknown Ops, Math, and callback signature type emit intended errors
-    expect_error(x %% x, "has no rssn operator", "unsupported Ops emits operator error")
-    expect_error(log10(x), "has no rssn operator", "unsupported Math emits operator error")
-    expect_error(parse_signature("(widget) -> float"), "unknown type 'widget'",
+    expect_message(x %% x, "has no rssn operator", "unsupported Ops emits operator error")
+    expect_message(log10(x), "has no rssn operator", "unsupported Math emits operator error")
+    expect_message(parse_signature("(widget) -> float"), "unknown type 'widget'",
                  "unknown callback type emits type error")
 
     # #397: term constructors reject multi-element arguments
-    expect_error(term(c(TRUE, FALSE), s), "scalar", "term(logical(2)) errors")
-    expect_error(sym(c("x", "y"), s), "scalar", "sym(character(2)) errors")
-    expect_error(parse_term(c("x+1", "y"), s), "scalar", "parse_term(character(2)) errors")
-    expect_error(int_term(c(1, 2), s), "scalar", "int_term(numeric(2)) errors")
-    expect_error(real_term(c(1, 2), s), "scalar", "real_term(numeric(2)) errors")
-    expect_error(rational(c(1, 2), 3, s), "scalar", "rational(numeric(2)) errors")
+    expect_message(term(c(TRUE, FALSE), s), "scalar", "term(logical(2)) errors")
+    expect_message(sym(c("x", "y"), s), "scalar", "sym(character(2)) errors")
+    expect_message(parse_term(c("x+1", "y"), s), "scalar", "parse_term(character(2)) errors")
+    expect_message(int_term(c(1, 2), s), "scalar", "int_term(numeric(2)) errors")
+    expect_message(real_term(c(1, 2), s), "scalar", "real_term(numeric(2)) errors")
+    expect_message(rational(c(1, 2), 3, s), "scalar", "rational(numeric(2)) errors")
 
     # #409: [[.rssn_value guards character on non-record and multi-element indices
     v_list <- value_new(list(10L, 20L), s)
-    expect_error(v_list[["a"]], "requires a record", "character index on non-record errors")
-    expect_error(v_list[[c(1, 2)]], "single integer", "multi-element index errors")
-    expect_error(v_list[[NA_integer_]], "single integer", "NA index errors")
+    expect_message(v_list[["a"]], "requires a record", "character index on non-record errors")
+    expect_message(v_list[[c(1, 2)]], "single integer", "multi-element index errors")
+    expect_message(v_list[[NA_integer_]], "single integer", "NA index errors")
 })()
 
 # #355: operations on a closed session raise a closed-session diagnostic
@@ -560,10 +664,10 @@ expect(!identical(default_session(), session), "and restores the previous one")
     x <- sym("x", s)
     v <- value_new(c(1, 2, 3), s)
     close(s)
-    expect_error(format(x), "session has been closed", "format(term) after close(session)")
-    expect_error(compute(x), "session has been closed", "compute(term) after close(session)")
-    expect_error(value_kind(v), "session has been closed", "value_kind(v) after close(session)")
-    expect_error(value_count(s), "session has been closed", "value_count(s) after close(session)")
+    expect_message(format(x), "session has been closed", "format(term) after close(session)")
+    expect_message(compute(x), "session has been closed", "compute(term) after close(session)")
+    expect_message(value_kind(v), "session has been closed", "value_kind(v) after close(session)")
+    expect_message(value_count(s), "session has been closed", "value_count(s) after close(session)")
 })()
 
 cat(sprintf("%d/%d checks pass\n", checks - failures, checks))

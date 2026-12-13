@@ -54,7 +54,7 @@ impl IntegrateRectangle {
         let request = self.match_request(graph, root).ok()?;
         let empty = Context::default();
         let context = graph.deduction_context().unwrap_or(&empty);
-        let Decision::Proven(proof) = self.decide(graph, &request, context) else {
+        let Decision::Proven(proof) = Self::decide(graph, &request, context) else {
             return None;
         };
         let support = if graph.traces_proofs() {
@@ -85,7 +85,6 @@ impl IntegrateRectangle {
     }
 
     fn decide(
-        &self,
         graph: &Graph,
         request: &RepeatedIntegral,
         context: &Context,
@@ -169,7 +168,7 @@ impl RepeatedIntegral {
         pattern
             .match_term(graph, root, 1024)
             .ok_or(Decision::UnsupportedForm)?;
-        Ok(RepeatedIntegral {
+        Ok(Self {
             body,
             inner: [inside, lower, upper],
             outer: [outside, left, right],
@@ -230,7 +229,7 @@ impl RepeatedIntegral {
     }
 }
 
-pub(crate) fn explain_rectangular_interchange(
+pub fn explain_rectangular_interchange(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -240,7 +239,7 @@ pub(crate) fn explain_rectangular_interchange(
     };
     let rule = IntegrateRectangle { integral };
     match rule.match_request(graph, root) {
-        | Ok(request) => rule.decide(graph, &request, context),
+        | Ok(request) => IntegrateRectangle::decide(graph, &request, context),
         | Err(decision) => decision,
     }
 }

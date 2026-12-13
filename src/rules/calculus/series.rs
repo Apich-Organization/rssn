@@ -195,10 +195,29 @@ fn power_series(
 }
 
 fn order(
+    op: &str,
     graph: &Graph,
     n: NodeId,
 ) -> Option<usize> {
-    usize::try_from(graph.number_of(n)?.to_i64()?).ok()
+    // These three operators materialize all coefficients or harmonics.
+    // Use the ordinary polynomial expansion bound before allocating arrays
+    // or constructing integral requests. Sparse coefficient queries and
+    // point evaluations do not go through this path.
+    let requested = graph.number_of(n)?;
+    let limit = Limits::default().exponent;
+    if let Some(value) = requested.to_i64()
+        && (0..=i64::from(limit)).contains(&value)
+    {
+        return usize::try_from(value).ok();
+    }
+    crate::kernel::diag::fail_in(
+        op,
+        crate::kernel::diag::DiagKind::Domain,
+        Some(3),
+        format_args!(
+            "series expansion requires an exact integer order in 0..={limit}, got {requested}"
+        ),
+    )
 }
 
 fn taylor(
@@ -209,7 +228,7 @@ fn taylor(
     let &[f, x, a, n] = args else {
         return None;
     };
-    let n = order(cx.graph, n)?;
+    let n = order("taylor", cx.graph, n)?;
     let a = super::normalize_inf_bound(cx.graph, a, Some(x), ops.infinity);
     let a = best(cx.graph, a)?;
     if cx.graph.op(a) == ops.infinity {
@@ -395,7 +414,7 @@ fn laurent(
     let &[f, x, a, n] = args else {
         return None;
     };
-    let n = order(cx.graph, n)?;
+    let n = order("laurent", cx.graph, n)?;
     let a = best(cx.graph, a)?;
     if cx.graph.op(a) == ops.infinity {
         return at_infinity(cx, f, x, n);
@@ -447,8 +466,17 @@ fn fourier(
     let &[f, x, half_period, n] = args else {
         return None;
     };
-    let n = order(cx.graph, n)?;
+    let n = order("fourier_series", cx.graph, n)?;
     let graph = &mut *cx.graph;
+    // A zero integrand needs no integral requests at any harmonic.
+    if is_zero(graph, f)
+        && graph
+            .number_of(half_period)
+            .and_then(Number::to_i64)
+            .is_some_and(|l| l > 0)
+    {
+        return Some(graph.int(0));
+    }
     let pi = graph.ops().lookup("pi")?;
     let pi = graph.node(pi, &[]);
     let minus_one = graph.int(-1);

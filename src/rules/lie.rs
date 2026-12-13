@@ -629,6 +629,13 @@ fn bracket(
             let ba = matprod(cx, &b.data, &a.data, n);
             let minus_one = cx.graph.int(-1);
             for (x, y) in ab.into_iter().zip(ba) {
+                if let (Some(left), Some(right)) = (
+                    cx.graph.number_of(x).and_then(Number::to_rational),
+                    cx.graph.number_of(y).and_then(Number::to_rational),
+                ) {
+                    data.push(cx.graph.num(Number::rat(left - right)));
+                    continue;
+                }
                 let neg_y = mul(cx.graph, &[minus_one, y]);
                 let diff = add(cx.graph, &[x, neg_y]);
                 data.push(cx.simplify(diff));
@@ -831,6 +838,13 @@ fn jacobi(
     basis: &[Elem],
     coords: Option<&[NodeId]>,
 ) -> Option<bool> {
+    // read_basis has already checked that every matrix is square and
+    // has the same size. Associativity cancels the twelve products in
+    // [X,[Y,Z]] + [Y,[Z,X]] + [Z,[X,Y]] pairwise. This does not imply
+    // closure of their span, which is checked separately below.
+    if coords.is_none() {
+        return Some(true);
+    }
     let n = basis.len();
     for i in 0..n {
         for j in i + 1..n {
@@ -1322,9 +1336,10 @@ impl LieKernel {
                 truth(cx.graph, verdict)
             },
             | _ => {
-                let mut targets = Vec::with_capacity(n * n);
-                for a in basis {
-                    for b in basis {
+                // Alternating bilinearity reduces closure to unordered pairs.
+                let mut targets = Vec::new();
+                for (i, a) in basis.iter().enumerate() {
+                    for b in &basis[i + 1..] {
                         targets.push(bracket(cx, a, b, coords)?);
                     }
                 }
@@ -1517,6 +1532,14 @@ mod tests {
         assert_eq!(run("is_lie_algebra(so3_basis())"), "true");
         assert_eq!(run("is_lie_algebra(su2_basis())"), "true");
         assert_eq!(run("is_lie_algebra(sl2_basis())"), "true");
+        assert_eq!(
+            simplify(
+                &[crate::rules::lie_structure()],
+                "is_lie_algebra(sl_basis(4))"
+            ),
+            "true"
+        );
+        assert_eq!(run(&format!("is_lie_algebra(list({E}))")), "true");
         // e, f alone do not close ([e, f] = h)
         assert_eq!(run(&format!("is_lie_algebra(list({E}, {F}))")), "false");
         // strictly upper triangular 3x3 (Heisenberg) closes

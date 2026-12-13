@@ -1,4 +1,4 @@
-//! MINRES, BiCGSTAB(l), IDR(s) and flexible GMRES.
+//! MINRES, BiCGSTAB(l), IDR(s), flexible GMRES and subspace recycling.
 //!
 //! # Further Krylov solvers
 //!
@@ -12,7 +12,11 @@
 //! * [`idr_s`]: IDR(`s`) of Sonneveld and van Gijzen with the
 //!   biorthogonal residual-smoothing-free variant and right preconditioning;
 //! * [`fgmres`]: flexible restarted GMRES whose preconditioner may change
-//!   from one iteration to the next (for example an inner iterative solve).
+//!   from one iteration to the next (for example an inner iterative solve);
+//! * [`fgcrot`]: flexible residual minimization with a bounded subspace
+//!   shared across restarts and related, possibly changing linear systems;
+//! * [`implicit_taylor`] and [`implicit_taylor_vjp`]: mixed implicit
+//!   derivatives and weighted pullbacks with per-coefficient residual checks.
 //!
 //! `apply(x, y)` writes `A x` into `y`; the preconditioner closures write an
 //! approximation of `M^{-1} r` into their second argument.
@@ -24,6 +28,21 @@ use crate::kernels::krylov::residual_ratio;
 use crate::kernels::random::Rng;
 use crate::kernels::reuse;
 use crate::kernels::simd;
+
+pub mod gcrot;
+pub use gcrot::GcrotError;
+pub use gcrot::GcrotOptions;
+pub use gcrot::GcrotReport;
+pub use gcrot::GcrotStop;
+pub use gcrot::RecycleSpace;
+pub use gcrot::fgcrot;
+pub use gcrot::implicit::ImplicitCoefficient;
+pub use gcrot::implicit::ImplicitError;
+pub use gcrot::implicit::ImplicitJet;
+pub use gcrot::implicit::ImplicitOptions;
+pub use gcrot::implicit::ImplicitVjp;
+pub use gcrot::implicit::implicit_taylor;
+pub use gcrot::implicit::implicit_taylor_vjp;
 
 fn dot(
     a: &[f64],

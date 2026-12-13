@@ -6,6 +6,8 @@
 //! and nonlinear polynomial sign witnesses under one composable [`Judgment`] and
 //! [`ProofTerm`] algebra.
 
+mod replay;
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
@@ -76,7 +78,11 @@ impl FloatTransferWitness {
 }
 
 /// The claim established by a [`Judgment`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The scalar claim is a public by-value predicate. Composite proof terms already share judgments through Arc."
+)]
 pub enum JudgmentClaim {
     /// A scalar proposition in the real theory.
     Scalar(Predicate),
@@ -435,7 +441,7 @@ impl Judgment {
             id: alloc_judgment_id(),
             claim: JudgmentClaim::CadDecision {
                 variables: certificate.variables,
-                decision: certificate.decision.clone(),
+                decision: certificate.decision,
             },
             proof: ProofTerm::CadDecision(Box::new(certificate)),
             support,
@@ -516,12 +522,7 @@ impl Judgment {
         }
     }
 
-    /// Checks the internal consistency of this [`Judgment`] and its sub-proofs
-    /// against `context`.
-    ///
-    /// # Errors
-    /// Returns a [`ProofDiagnostic`] if any sub-proof fails verification.
-    pub fn verify(
+    fn verify_leaf(
         &self,
         context: &Context,
     ) -> Result<(), ProofDiagnostic> {
@@ -541,8 +542,11 @@ impl Judgment {
                 },
                 ProofTerm::PolySign(witness),
             ) => PolySignChecker::verify(witness, poly, assumptions, *relation),
-            | (JudgmentClaim::FloatTransfer { classes, .. }, ProofTerm::FloatTransfer(witness)) => {
-                if witness.classes == *classes {
+            | (
+                JudgmentClaim::FloatTransfer { expr, classes },
+                ProofTerm::FloatTransfer(witness),
+            ) => {
+                if witness == &FloatTransferWitness::new(expr.clone(), *classes) {
                     Ok(())
                 } else {
                     Err(
@@ -551,14 +555,28 @@ impl Judgment {
                     )
                 }
             },
-            | (JudgmentClaim::OperatorCommutativity(_), ProofTerm::OperatorCommutativity(cert)) => {
-                cert.check(context)
-            },
-            | (JudgmentClaim::GroebnerBasis { .. }, ProofTerm::GroebnerBasis(cert)) => {
+            | (
+                JudgmentClaim::OperatorCommutativity(text),
+                ProofTerm::OperatorCommutativity(cert),
+            ) if text == &cert.description() => cert.check(context),
+            | (
+                JudgmentClaim::GroebnerBasis {
+                    generators,
+                    basis_len,
+                    order,
+                },
+                ProofTerm::GroebnerBasis(cert),
+            ) if *generators == cert.generators.len()
+                && *basis_len == cert.basis.len()
+                && *order == cert.order =>
+            {
                 cert.verify()
                     .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::GroebnerBasis"))
             },
-            | (JudgmentClaim::CadDecision { .. }, ProofTerm::CadDecision(cert)) => {
+            | (
+                JudgmentClaim::CadDecision { variables, decision },
+                ProofTerm::CadDecision(cert),
+            ) if *variables == cert.variables && decision == &cert.decision => {
                 cert.verify()
                     .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::CadDecision"))
             },
@@ -566,37 +584,37 @@ impl Judgment {
                 cert.verify()
                     .map_err(|msg| ProofDiagnostic::new(msg).with_attempted("TPK::Summation"))
             },
-            | (_, ProofTerm::Compose { premises, .. }) => {
-                for p in premises {
-                    p.verify(context)?;
-                }
+            | (JudgmentClaim::HigherOrder(term), ProofTerm::HigherOrder(cert)) => {
+                higher_order::check(
+                    &higher_order::Theory::default(),
+                    &higher_order::Goal::closed(term.clone()),
+                    cert,
+                    higher_order::Limits::default(),
+                )
+                .map_err(|error| {
+                    ProofDiagnostic::new(format!("{error:?}")).with_attempted("TPK::HigherOrder")
+                })
+            },
+            | (JudgmentClaim::Regularity(_), ProofTerm::Regularity(cert))
+                if cert.replay_in(context) =>
+            {
                 Ok(())
             },
-            | (_, ProofTerm::Cut { lemma, body }) => {
-                lemma.verify(context)?;
-                body.verify(context)
-            },
-            | (_, ProofTerm::Congruence { children, .. }) => {
-                for c in children {
-                    c.verify(context)?;
-                }
+            | (JudgmentClaim::Convergence(_), ProofTerm::Convergence(cert))
+                if context.check_convergence(cert.claim(), cert) =>
+            {
                 Ok(())
             },
-            // Already-constructed certificates from sub-checkers carry their
-            // own sealed proofs.
-            | (JudgmentClaim::HigherOrder(_), ProofTerm::HigherOrder(_))
-            | (JudgmentClaim::Regularity(_), ProofTerm::Regularity(_))
-            | (JudgmentClaim::Convergence(_), ProofTerm::Convergence(_))
-            | (JudgmentClaim::MeasureIntegral(_), ProofTerm::MeasureIntegral(_))
-            | (JudgmentClaim::Disintegration(_), ProofTerm::Disintegration(_))
-            | (
-                JudgmentClaim::DifferentialIdentity { .. },
-                ProofTerm::DifferentialIdentity { .. },
-            )
-            | (
-                JudgmentClaim::IntegrationObstruction { .. },
-                ProofTerm::IntegrationObstruction(_),
-            ) => Ok(()),
+            | (JudgmentClaim::MeasureIntegral(_), ProofTerm::MeasureIntegral(cert))
+                if context.check_measure_integral(cert.claim(), cert) =>
+            {
+                Ok(())
+            },
+            | (JudgmentClaim::Disintegration(_), ProofTerm::Disintegration(cert))
+                if context.check_disintegration(cert.claim(), cert) =>
+            {
+                Ok(())
+            },
             | _ => {
                 Err(ProofDiagnostic::new("judgment claim/proof mismatch")
                     .with_attempted("TPK::verify"))

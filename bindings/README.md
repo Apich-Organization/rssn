@@ -75,4 +75,6 @@ The binding suite builds one library, runs the shared conformance cases and exec
 bazel test //:bindings_check_test //:bindings_test
 ```
 
+Edit the shared inputs and expected statuses in `tests/cases.tsv`. Run `python bindings/tests/make_cases.py` from the repository root to sync the Julia package. Use `python bindings/tests/run_conformance.py --record` only when intentionally updating expected answers. An unexpected status leaves the original table unchanged.
+
 Regenerate the checked-in operator facades with `bazel run //:refresh_bindings` after changing the kernel manifest. [API contract](api/CONTRACT.md) · [Shared test cases](tests/cases.tsv)

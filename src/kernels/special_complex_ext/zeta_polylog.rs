@@ -8,6 +8,8 @@ use num_complex::Complex64;
 
 use crate::kernels::quadrature::exp_sinh;
 use crate::kernels::special::bernoulli_number;
+use crate::kernels::special::hurwitz_zeta;
+use crate::kernels::special::sin_pi;
 use crate::kernels::special_complex::gamma_complex;
 use crate::kernels::special_complex::ln_gamma_complex;
 use crate::kernels::special_ext::polylog_complex;
@@ -65,8 +67,11 @@ pub fn dirichlet_eta_complex(s: Complex64) -> Complex64 {
 /// for `Re(s) < 0.5`.
 #[must_use]
 pub fn riemann_zeta_complex(s: Complex64) -> Complex64 {
-    if (s - ONE).norm() < 1e-15 {
-        return Complex64::new(f64::INFINITY, 0.0);
+    if s.im == 0.0 {
+        return Complex64::new(crate::kernels::special::riemann_zeta(s.re), 0.0);
+    }
+    if !s.is_finite() {
+        return Complex64::new(f64::NAN, f64::NAN);
     }
     if s.re >= 0.5 {
         if s.im.abs() > 10.0 {
@@ -111,6 +116,60 @@ pub fn riemann_zeta_complex(s: Complex64) -> Complex64 {
 #[must_use]
 pub fn hurwitz_zeta_complex(
     s: Complex64,
+    a: Complex64,
+) -> Complex64 {
+    if !s.is_finite() || !a.is_finite() {
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
+    if (s - ONE).norm() == 0.0 {
+        return Complex64::new(f64::INFINITY, 0.0);
+    }
+    if a.im == 0.0 && a.re <= 0.0 && a.re.fract() == 0.0 {
+        if s.im == 0.0 && s.re <= 0.0 && s.re.fract() == 0.0 {
+            let sign = if s.re % 2.0 == 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            return Complex64::new(sign * hurwitz_zeta(s.re, 1.0 - a.re), 0.0);
+        }
+        return Complex64::new(f64::INFINITY, 0.0);
+    }
+    if s.im == 0.0 && a.im == 0.0 && (a.re > 0.0 || s.re.fract() == 0.0) {
+        return Complex64::new(hurwitz_zeta(s.re, a.re), 0.0);
+    }
+    if s.im == 0.0 && (-40.0..=0.0).contains(&s.re) && s.re.fract() == 0.0 {
+        let n = (-s.re) as u32 + 1;
+        return -bernoulli_poly_complex(n, a) / f64::from(n);
+    }
+    if a.re >= 0.0 {
+        return hurwitz_right(s, a);
+    }
+
+    // Reflect the entire negative prefix. Preserve the side of the cut,
+    // including the sign of an imaginary zero. Compute the fractional
+    // parts separately so tiny negative arguments never round to zero.
+    let r = (-a.re).fract();
+    let first = Complex64::new(1.0 - r, a.im);
+    let last = Complex64::new(r, -a.im);
+    let direction = 1.0_f64.copysign(a.im);
+    let phase = Complex64::new(sin_pi(0.5 - s.re), -direction * sin_pi(s.re))
+        * (PI * direction * s.im).exp();
+    if s.im == 0.0 && a.im == 0.0 {
+        let prefix = hurwitz_zeta(s.re, r) - hurwitz_zeta(s.re, 1.0 - a.re);
+        let component = |x: f64| if x == 0.0 { 0.0 } else { x * prefix };
+        return Complex64::new(
+            hurwitz_zeta(s.re, first.re) + component(phase.re),
+            component(phase.im),
+        );
+    }
+    hurwitz_right(s, first) + phase * (hurwitz_right(s, last) - hurwitz_right(s, ONE - a))
+}
+
+/// Evaluation in the right half-plane. The shift to a regular starting
+/// point takes at most one step, even for an input beyond 2^53 in magnitude.
+fn hurwitz_right(
+    s: Complex64,
     mut a: Complex64,
 ) -> Complex64 {
     // B_{2k} / (2k)! for k = 1..=8
@@ -125,25 +184,8 @@ pub fn hurwitz_zeta_complex(
         -3617.0 / 10_670_622_842_880_000.0,
     ];
 
-    if s.im.abs() < 1e-13 && s.re <= 0.0 && (s.re - s.re.round()).abs() < 1e-13 {
-        let n = (-s.re).round() as u32;
-        if n <= 40 {
-            return -bernoulli_poly_complex(n + 1, a) / f64::from(n + 1);
-        }
-    }
-    if (s - ONE).norm() < 1e-14 {
-        return Complex64::new(f64::INFINITY, 0.0);
-    }
-    if a.im == 0.0 && a.re <= 0.0 && (a.re - a.re.round()).abs() == 0.0 {
-        return Complex64::new(f64::INFINITY, 0.0);
-    }
-    if s.re < -4.0 && a.im.abs() < 1e-13 {
+    if s.re < -4.0 && a.im == 0.0 && a.re < (-s.re).clamp(15.0, 1e4) {
         // Hurwitz's formula on a0 in (0, 1] avoids catastrophic cancellation.
-        let mut pre_sum = ZERO;
-        while a.re <= 0.0 {
-            pre_sum += a.powc(-s);
-            a += ONE;
-        }
         let shift = if a.re > 1.0 {
             (a.re - 1.0).ceil() as usize
         } else {
@@ -151,31 +193,43 @@ pub fn hurwitz_zeta_complex(
         };
         let a0 = a - (shift as f64);
         let one_minus_s = ONE - s;
-        let phase_s = std::f64::consts::FRAC_PI_2 * s;
+        // Remove the exponential growth of the complex sine before
+        // applying the Gamma prefactor. The scaled sine has norm <= 1.
+        let y = std::f64::consts::FRAC_PI_2 * s.im;
+        let decay = -2.0 * y.abs();
+        let cosh_scaled = f64::midpoint(1.0, decay.exp());
+        let sinh_scaled = -0.5 * decay.exp_m1() * y.signum();
+        let phase = (0.5 * s.re) % 2.0;
         let mut series = ZERO;
-        for n in 1..=2000_usize {
-            let nf = n as f64;
-            let arg = std::f64::consts::TAU * nf * a0 + phase_s;
-            let term = arg.sin() * Complex64::new(nf, 0.0).powc(-one_minus_s);
-            series += term;
-            if n > 4 && term.norm() < 1e-16 * series.norm().max(1e-300) {
+        let mut n = 1.0_f64;
+        loop {
+            let angle = (2.0 * n).mul_add(a0.re, phase);
+            let sine = Complex64::new(
+                sin_pi(angle) * cosh_scaled,
+                sin_pi(0.5 - angle) * sinh_scaled,
+            );
+            let envelope = n.powf(s.re);
+            series += sine * Complex64::from_polar(envelope / n, s.im * n.ln());
+            if envelope <= -s.re * 1e-18 {
                 break;
             }
+            n += 1.0;
         }
-        let log_pref = Complex64::new(std::f64::consts::LN_2, 0.0) + ln_gamma_complex(one_minus_s)
+        let log_pref = Complex64::new(std::f64::consts::LN_2 + y.abs(), 0.0)
+            + ln_gamma_complex(one_minus_s)
             - one_minus_s * std::f64::consts::TAU.ln();
-        let mut val = pre_sum + log_pref.exp() * series;
+        let mut val = log_pref.exp() * series;
         for j in 0..shift {
             val -= (a0 + (j as f64)).powc(-s);
         }
         return val;
     }
     let mut pre_sum = ZERO;
-    while a.re <= 0.5 {
-        pre_sum += a.powc(-s);
+    if a.re <= 0.5 {
+        pre_sum = a.powc(-s);
         a += ONE;
     }
-    let n_steps = (16 + (0.7 * s.im.abs()).ceil() as usize).clamp(16, 512);
+    let n_steps = 16 + (0.7 * s.im.abs()).ceil().min(496.0) as usize;
     let mut sum = pre_sum;
     for k in 0..n_steps {
         let ak = a + (k as f64);

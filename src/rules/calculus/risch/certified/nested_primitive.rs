@@ -72,11 +72,10 @@ pub(super) fn integrate(
         .cloned()
         .unwrap_or_else(Elem::zero)
         .sub(&rate.mul(&previous));
-    let reduced = if let Some(lower_scheme) = Scheme::new(tower, 2) {
-        lower_scheme.integrate(&residual, 2, fuel)
-    } else {
-        tangent::analyze(&residual, 2, tower)
-    };
+    let reduced = Scheme::new(tower, 2).map_or_else(
+        || tangent::analyze(&residual, 2, tower),
+        |lower_scheme| lower_scheme.integrate(&residual, 2, fuel),
+    );
     let lower = match reduced {
         | Some(Ok(result)) => result,
         | Some(Err(reason)) => return Some(Err(reason)),

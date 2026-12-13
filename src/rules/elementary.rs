@@ -42,6 +42,33 @@ pub enum Parity {
     Odd,
 }
 
+/// A descriptor's name and shape do not identify its semantics. In
+/// particular, `register()` reuses a compatible host registration. Only
+/// operators created by the built-in installers receive this private tag.
+struct BuiltinFunction;
+
+pub(super) fn register_builtin(
+    installer: &mut Installer<'_>,
+    descriptor: OpDescriptor,
+) -> Result<OpId, RuleError> {
+    let fresh = installer.graph().ops().lookup_exact(&descriptor).is_none();
+    let op = installer.op(descriptor)?;
+    if fresh {
+        installer.graph().ops_mut().set_attr(op, BuiltinFunction);
+    }
+    Ok(op)
+}
+
+pub(super) fn builtin(
+    graph: &Graph,
+    name: &str,
+) -> Option<OpId> {
+    let ops = graph.ops();
+    let op = ops.lookup(name)?;
+    ops.attr::<BuiltinFunction>(op)?;
+    (ops.get(op).name.as_ref() == name).then_some(op)
+}
+
 /// The elementary-function rule set.
 #[must_use]
 pub fn elementary() -> RuleSet {
@@ -286,10 +313,13 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             | "asin" | "acos" | "atan" => 5,
             | _ => 3,
         };
-        let op = i.op(OpDescriptor::new(name, Arity::Fixed(1))
-            .cost(cost)
-            .eval(f)
-            .doc(doc))?;
+        let op = register_builtin(
+            i,
+            OpDescriptor::new(name, Arity::Fixed(1))
+                .cost(cost)
+                .eval(f)
+                .doc(doc),
+        )?;
         let is_builtin = i
             .graph()
             .ops()
@@ -325,11 +355,14 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             i.graph().ops_mut().set_attr(op, OnReals(on_reals));
         }
     }
-    let pi = i.op(OpDescriptor::new("pi", Arity::Fixed(0))
-        .eval(|_| std::f64::consts::PI)
-        .doc(
-            "`pi`: Archimedes' constant, the ratio of a circle's circumference to its diameter.",
-        ))?;
+    let pi = register_builtin(
+        i,
+        OpDescriptor::new("pi", Arity::Fixed(0))
+            .eval(|_| std::f64::consts::PI)
+            .doc(
+                "`pi`: Archimedes' constant, the ratio of a circle's circumference to its diameter.",
+            ),
+    )?;
     i.graph().ops_mut().set_attr(pi, OnReals(Facts::POSITIVE));
     // Cost 3, not 1: `exp(x)` is the preferred spelling of `E^x`.
     let euler = i.op(OpDescriptor::new("E", Arity::Fixed(0))
@@ -915,10 +948,9 @@ impl Kernel for ExactLog {
             && let &[arg_base, arg_exp] = graph.children(argument)
             && let Some(a_rat) = graph.number_of(arg_base).and_then(Number::to_rational)
             && let Some(r) = exact_rational_log(&b_rat, &a_rat)
+            && let Some(e_rat) = graph.number_of(arg_exp).and_then(Number::to_rational)
         {
-            if let Some(e_rat) = graph.number_of(arg_exp).and_then(Number::to_rational) {
-                return Outcome::Equal(graph.num(Number::rat(r * e_rat)));
-            }
+            return Outcome::Equal(graph.num(Number::rat(r * e_rat)));
         }
         Outcome::Pass
     }
@@ -1245,8 +1277,7 @@ mod tests {
             .unwrap_or(root);
         let val = g
             .as_number(best)
-            .map(crate::graph::Number::to_f64)
-            .unwrap_or(f64::NAN);
+            .map_or(f64::NAN, crate::graph::Number::to_f64);
         assert!(val == 0.0 && val.is_sign_positive(), "got {val:?}");
     }
 

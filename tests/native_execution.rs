@@ -814,3 +814,88 @@ fn native_equatorial_model_keeps_kerr_horizon_checks_and_sampled_units() {
     };
     assert!(number(negative.get("energy_per_rest_mass").unwrap()) < 0.0);
 }
+
+#[test]
+fn taylor_plan_indices_and_mixed_gradient_preserve_the_weighted_frame() {
+    let s = Session::new();
+    let powers = |a, b| {
+        Value::Tensor(TensorValue {
+            shape: vec![2],
+            elem: TypeExpr::Int,
+            data: vec![Value::int(a), Value::int(b)],
+        })
+    };
+    let plan = call(&s, "num_native_taylor_plan", &[powers(1, 1), Value::int(4)]);
+    assert_eq!(
+        call(&s, "num_native_taylor_width", std::slice::from_ref(&plan)),
+        Value::int(4)
+    );
+    for (name, arg, expected) in [
+        ("num_native_taylor_index", powers(0, 1), Some(2)),
+        ("num_native_taylor_index", powers(2, 0), None),
+        ("num_native_taylor_total_degree", Value::int(3), Some(2)),
+        ("num_native_taylor_total_degree", Value::int(4), None),
+    ] {
+        let Value::Variant(v) = call(&s, name, &[plan.clone(), arg]) else {
+            panic!("option expected")
+        };
+        assert_eq!(
+            v.tag,
+            if expected.is_some() {
+                "Some"
+            } else {
+                "None"
+            }
+        );
+        assert_eq!(
+            v.payload,
+            expected.into_iter().map(Value::int).collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        s.call_value(
+            "num_native_taylor_plan",
+            &[powers(1, 1), Value::int(3)],
+            &CallCtx::new()
+        )
+        .is_err()
+    );
+    let length = base("Length");
+    let time = base("Time");
+    let program = tape(
+        &s,
+        "x*x*y",
+        vec![measured(2., length.clone()), measured(4., length.clone())],
+        measured(3., time.clone()),
+    );
+    let mut args = [
+        plan,
+        program,
+        vector(vec![
+            measured(2., length.clone()),
+            measured(4., length.clone()),
+        ]),
+        vector(vec![]),
+        vector(vec![Value::Float(1.)]),
+        measured(3., time.clone()),
+        Value::Tensor(TensorValue {
+            shape: vec![2, 2],
+            elem: TypeExpr::Float,
+            data: vec![
+                Value::Float(1.),
+                Value::Float(0.),
+                Value::Float(0.),
+                Value::Float(1.),
+            ],
+        }),
+    ];
+    let g = call(&s, "num_native_taylor_mixed_gradient", &args);
+    assert_eq!(number(&data(&g)[0]), 3.);
+    assert_eq!(number(&data(&g)[1]), 0.);
+    unit(&data(&g)[0], ratio(time, length));
+    args[4] = vector(vec![measured(1., base("Length"))]);
+    assert!(
+        s.call_value("num_native_taylor_mixed_gradient", &args, &CallCtx::new())
+            .is_err()
+    );
+}

@@ -291,14 +291,14 @@ impl Field {
 }
 
 impl Value {
-    pub(super) fn field(&self) -> Option<&Field> {
+    pub(super) const fn field(&self) -> Option<&Field> {
         match &self.0 {
             | Form::Fraction { field, .. } | Form::Algebraic { field, .. } => Some(field),
             | Form::Rational(_) | Form::Unfinished(_) => None,
         }
     }
 
-    fn ensure_finished(&self) -> Exact<()> {
+    const fn ensure_finished(&self) -> Exact<()> {
         if let Form::Unfinished(error) = &self.0 {
             Err(*error)
         } else {

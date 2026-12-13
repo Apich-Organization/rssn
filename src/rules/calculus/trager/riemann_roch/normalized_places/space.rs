@@ -150,8 +150,8 @@ pub(in super::super::super) fn principal_function(
         return Err(Stop::Unsupported);
     }
     Ok(Principal::Found(Logand {
-        coordinates,
         argument,
+        coordinates,
     }))
 }
 
@@ -246,8 +246,7 @@ impl<'a> Problem<'a> {
                 let target = (order * &multiple).to_i64().ok_or(Stop::Budget)?;
                 append_rows(
                     curve,
-                    &record.fiber,
-                    branch,
+                    (&record.fiber, branch),
                     target,
                     &elements,
                     local,
@@ -282,8 +281,7 @@ impl<'a> Problem<'a> {
 
 fn append_rows(
     curve: &Curve,
-    fiber: &Fiber,
-    branch: usize,
+    (fiber, branch): (&Fiber, usize),
     order: i64,
     elements: &[Element],
     local: LocalBudget,

@@ -180,6 +180,7 @@ pub use crate::kernel::call::Target;
 
 mod cache;
 mod extension;
+mod indeterminate;
 mod value;
 
 pub use extension::CommutativitySpec;
@@ -983,8 +984,8 @@ pub struct Answer<'s> {
     pub value: Option<f64>,
     /// Estimated absolute error of `value`.
     pub error: Option<f64>,
-    /// Whether the request was fully reduced. `false` means `term` still
-    /// contains unevaluated heavy operators.
+    /// Whether the request was fully reduced. Pending operators and
+    /// indeterminate forms involving infinity keep this flag false.
     pub reduced: bool,
     /// The inferred dimension of `term` (`None` when dimensional checking is
     /// off or no dimension could be inferred).
@@ -992,6 +993,9 @@ pub struct Answer<'s> {
     /// Dimensional findings of an advisory run (conflicts, coverage gaps,
     /// unresolved symbols).
     pub diagnostics: Vec<crate::graph::DimError>,
+    /// Advisory findings from the requested operator. These include the
+    /// real-domain restriction of `solve` when it omits non-real roots.
+    pub operator_diagnostics: Vec<crate::kernel::diag::Diag>,
     /// What the engine did.
     pub report: Report,
 }
@@ -1141,6 +1145,20 @@ impl Session {
         self.term(self.inner.borrow_mut().graph.float(value))
     }
 
+    /// Stores an owned binary literal, independent of the caller's buffer.
+    pub(crate) fn byte_literal(
+        &self,
+        bytes: &[u8],
+    ) -> Term<'_> {
+        let blob = crate::graph::Blob::new("bytes", bytes.to_vec());
+        self.term(
+            self.inner
+                .borrow_mut()
+                .graph
+                .lit(crate::graph::Payload::Blob(blob)),
+        )
+    }
+
     /// The term with handle `id` (see [`Term::id`]); `None` when this
     /// session has no such term.
     #[must_use]
@@ -1209,8 +1227,8 @@ impl Session {
             .lookup(op)
             .ok_or_else(|| ComputeError::UnknownOperator(op.to_owned()))?;
         let mut stack = [NodeId::NONE; 8];
+        let graph_len = inner.graph.len();
         let node = if ids.len() <= 8 {
-            let graph_len = inner.graph.len();
             for (slot, &raw) in stack[..ids.len()].iter_mut().zip(ids) {
                 let node = NodeId::from_raw(raw);
                 if node.index() >= graph_len {
@@ -1220,7 +1238,6 @@ impl Session {
             }
             call_op_node(&mut inner.graph, op, id, &stack[..ids.len()])?
         } else {
-            let graph_len = inner.graph.len();
             let mut nodes = Vec::with_capacity(ids.len());
             for &raw in ids {
                 let node = NodeId::from_raw(raw);
@@ -1455,13 +1472,14 @@ impl Session {
             .get(index)
             .ok_or_else(|| ComputeError::UnknownOperator("engine".to_owned()))?;
         let (job, _) = prepare(template, &inner.graph, request.node, &config, false, &[])?;
-        Ok(inspect(
-            &job.graph,
-            job.root,
-            job.graph
-                .deduction_context()
-                .unwrap_or(&crate::deduction::Context::default()),
-        ))
+        let Some(context) = job.graph.deduction_context() else {
+            return Ok(inspect(
+                &job.graph,
+                job.root,
+                &crate::deduction::Context::default(),
+            ));
+        };
+        Ok(inspect(&job.graph, job.root, context))
     }
 
     /// Analyze an indefinite integral, including supported special functions.
@@ -1525,9 +1543,127 @@ impl Session {
         judgment: &Judgment,
         config: &Config,
     ) -> Result<(), ProofDiagnostic> {
+        let _guard = config
+            .cancel_token
+            .as_ref()
+            .map(|token| crate::cancellation::install(Arc::clone(token)));
         let default_ctx = crate::deduction::Context::default();
-        let ctx = config.deduction.as_deref().unwrap_or(&default_ctx);
-        judgment.verify(ctx)
+        let scoped = config.deduction_context();
+        let ctx = scoped.as_deref().unwrap_or(&default_ctx);
+        judgment.verify_with_graph(ctx, |leaf| self.replay_integral_judgment(leaf, config))
+    }
+
+    // Only the owning session can parse the concrete claim with its operator
+    // vocabulary. A method tag alone does not establish a differential identity.
+    fn replay_integral_judgment(
+        &self,
+        leaf: &Judgment,
+        config: &Config,
+    ) -> Result<(), ProofDiagnostic> {
+        let diagnostic = || {
+            let (goal, checker) = match &leaf.claim {
+                | JudgmentClaim::DifferentialIdentity {
+                    integrand,
+                    variable,
+                    primitive,
+                    ..
+                } => {
+                    (
+                        format!("D_{variable}({primitive}) = {integrand}"),
+                        "TPK::DifferentialIdentity",
+                    )
+                },
+                | JudgmentClaim::IntegrationObstruction {
+                    integrand,
+                    variable,
+                    scope,
+                } => {
+                    (
+                        format!("integral({integrand}, {variable}) in {scope:?}"),
+                        "TPK::IntegrationObstruction",
+                    )
+                },
+                | _ => (format!("integration judgment {}", leaf.id), "TPK::verify"),
+            };
+            ProofDiagnostic::new(goal).with_attempted(checker)
+        };
+        let failure = |error: ComputeError| {
+            diagnostic()
+                .with_budget_exhausted(matches!(error, ComputeError::Cancelled))
+                .with_counterexample(error.to_string())
+        };
+        let request = |integrand: &str, variable: &str| {
+            let input = self.parse(integrand).map_err(failure)?;
+            let x = self.parse(variable).map_err(failure)?;
+            if self.inner.borrow().graph.as_symbol(x.node).is_none() {
+                return Err(
+                    diagnostic().with_counterexample("integration variable is not a symbol")
+                );
+            }
+            Ok((input, x))
+        };
+        crate::cancellation::checkpoint().map_err(|_| failure(ComputeError::Cancelled))?;
+        match (&leaf.claim, &leaf.proof) {
+            | (
+                JudgmentClaim::DifferentialIdentity {
+                    integrand,
+                    variable,
+                    primitive,
+                    method,
+                },
+                ProofTerm::DifferentialIdentity { method: witness },
+            ) => {
+                if witness != method {
+                    return Err(diagnostic().with_counterexample("claim and proof methods differ"));
+                }
+                let (input, x) = request(integrand, variable)?;
+                let claimed = self.parse(primitive).map_err(failure)?;
+                let result = self.analyze_integral(input, x, config).map_err(failure)?;
+                crate::cancellation::checkpoint().map_err(|_| failure(ComputeError::Cancelled))?;
+                match result {
+                    | IntegrationDecision::Solved {
+                        primitive: checked,
+                        kind,
+                    } if checked == claimed && kind == *method => Ok(()),
+                    | IntegrationDecision::Solved { .. } => {
+                        Err(diagnostic()
+                            .with_counterexample("replayed primitive or method differs"))
+                    },
+                    | IntegrationDecision::Unknown {
+                        reason: IntegrationUnknown::Cancelled,
+                    } => Err(failure(ComputeError::Cancelled)),
+                    | _ => {
+                        Err(diagnostic()
+                            .with_counterexample("no verified primitive for the stated integral"))
+                    },
+                }
+            },
+            | (
+                JudgmentClaim::IntegrationObstruction {
+                    integrand,
+                    variable,
+                    scope,
+                },
+                ProofTerm::IntegrationObstruction(certificate),
+            ) => {
+                if certificate.scope() != *scope {
+                    return Err(
+                        diagnostic().with_counterexample("claim and certificate scopes differ")
+                    );
+                }
+                let (input, x) = request(integrand, variable)?;
+                if self
+                    .check_integration_obstruction(input, x, config, certificate)
+                    .map_err(failure)?
+                {
+                    Ok(())
+                } else {
+                    Err(diagnostic()
+                        .with_counterexample("obstruction failed on the stated integral"))
+                }
+            },
+            | _ => Err(diagnostic().with_counterexample("integration claim/proof mismatch")),
+        }
     }
 
     /// Analyzes an indefinite integral and returns a structured [`ProofDiagnostic`]
@@ -1875,6 +2011,7 @@ impl Session {
             reduced: stored.reduced,
             dimension: stored.dimension,
             diagnostics: stored.diagnostics,
+            operator_diagnostics: stored.operator_diagnostics,
             report: stored.report,
         }
     }
@@ -1911,7 +2048,7 @@ struct Job {
 
 enum NumericResult {
     Scalar(crate::graph::Ball),
-    List(Vec<NumericResult>),
+    List(Vec<Self>),
 }
 
 fn is_ode_or_pde_solver(
@@ -1980,25 +2117,91 @@ fn collect_opaque_apply_nodes(
     allowed
 }
 
-fn contains_unregistered_operator(
+// A return type such as Option<Handle> still requires the value ABI:
+// the term graph cannot represent the successful case. Keep this in sync
+// with _requires_native_value in bindings/tools/generate.py.
+fn contains_native_handle(ty: &crate::kernel::TypeExpr) -> bool {
+    use crate::kernel::TypeExpr;
+    match ty {
+        | TypeExpr::Opaque(tag) => tag.starts_with("rssn/native/"),
+        | TypeExpr::Dim(inner, _)
+        | TypeExpr::Tensor { elem: inner, .. }
+        | TypeExpr::Sparse { elem: inner, .. } => contains_native_handle(inner),
+        | TypeExpr::Record(fields) => {
+            fields
+                .iter()
+                .any(|(_, field)| contains_native_handle(field))
+        },
+        | TypeExpr::Variant(variants) => {
+            variants
+                .iter()
+                .any(|(_, fields)| fields.iter().any(contains_native_handle))
+        },
+        | TypeExpr::Function(params, ret) => {
+            contains_native_handle(ret) || params.iter().any(contains_native_handle)
+        },
+        | TypeExpr::Table(row) => {
+            row.columns
+                .iter()
+                .any(|(_, field)| contains_native_handle(field))
+        },
+        | _ => false,
+    }
+}
+
+fn reduction_status(
     graph: &Graph,
     root: NodeId,
     best: NodeId,
-) -> bool {
+) -> Result<bool, crate::kernel::diag::Diag> {
     let allow_eq_lhs_apply = is_ode_or_pde_solver(graph, root);
     let allowed_applies = collect_opaque_apply_nodes(graph, root);
     let mut seen = std::collections::HashSet::new();
     let mut stack = vec![best];
+    let mut infinity = graph.ops().lookup("oo");
     while let Some(node) = stack.pop() {
         if !seen.insert(node) {
             continue;
         }
         let op = graph.op(node);
+        // Only walk the extracted DAG a second time when it actually
+        // contains infinity. Avoid indexing all speculative graph nodes.
+        if infinity == Some(op) {
+            infinity = None;
+            if let Some(finding) = indeterminate::finding(graph, best, op) {
+                return Err(finding);
+            }
+        }
+        // A dynamic request for a native handle has no term representation.
+        // Leave symbolic construction available, but never certify the
+        // unanswered request as a closed form, including inside containers.
+        let descriptor = graph.ops().get(op);
+        if descriptor.eval_dyn.is_some()
+            && !descriptor.overloads.is_empty()
+            && descriptor.overloads.iter().all(|sig| {
+                contains_native_handle(&sig.ret)
+                    || sig.params.iter().any(contains_native_handle)
+                    || sig
+                        .variadic
+                        .as_ref()
+                        .is_some_and(|tail| contains_native_handle(&tail.elem))
+            })
+        {
+            return Ok(false);
+        }
+        // A pinned form is extracted verbatim. Check its actual children
+        // too, since the extractor does not apply the closed-form cost to
+        // them. Preserve the formal-derivative exception for opaque calls.
+        if graph.ops().get(op).flags.has(crate::graph::OpFlags::HEAVY)
+            && crate::graph::CostModel::cost(&ClosedForm, graph, node).is_none()
+        {
+            return Ok(false);
+        }
         if op == core::APPLY {
             if allowed_applies.contains(&node) {
                 continue;
             }
-            return true;
+            return Ok(false);
         }
         let children = graph.children(node);
         let skip_first = (graph
@@ -2020,7 +2223,7 @@ fn contains_unregistered_operator(
             }
         }
     }
-    false
+    Ok(true)
 }
 
 fn eval_numeric_list(
@@ -2075,6 +2278,7 @@ struct Done {
     numeric: Option<NumericResult>,
     dimension: Option<crate::graph::Dimension>,
     diagnostics: Vec<crate::graph::DimError>,
+    operator_diagnostics: Vec<crate::kernel::diag::Diag>,
     scope_support: Option<crate::graph::EqualitySupport>,
     /// `(heavy, closed)` pairs of the private graph, for the lemma cache.
     lemmas: Vec<(NodeId, NodeId)>,
@@ -2312,12 +2516,22 @@ fn run_job(
     } = job;
     let mut lemmas = Vec::new();
     let roots = [root];
-    let report = match config.target {
-        | Target::Symbolic => engine.run(&mut graph, &roots, &env, &Saturate, &config.budget),
-        | Target::Numeric { .. } => {
-            engine.run(&mut graph, &roots, &env, &Evaluated, &config.budget)
-        },
-    };
+    let (report, mut operator_diagnostics) = crate::kernel::diag::capture_all(|| {
+        match config.target {
+            | Target::Symbolic => engine.run(&mut graph, &roots, &env, &Saturate, &config.budget),
+            | Target::Numeric { .. } => {
+                engine.run(&mut graph, &roots, &env, &Evaluated, &config.budget)
+            },
+        }
+    });
+    // Forward findings to an explicit enclosing collector as before. A
+    // public answer, in contrast, must not inherit speculative failures
+    // from unrelated kernels used while simplifying subexpressions.
+    if crate::kernel::diag::active() {
+        for finding in &operator_diagnostics {
+            crate::kernel::diag::report(finding.clone());
+        }
+    }
     if report.stop == crate::graph::Stop::Cancelled || crate::cancellation::is_cancelled() {
         return Done {
             graph,
@@ -2328,6 +2542,7 @@ fn run_job(
             numeric: None,
             dimension: None,
             diagnostics: dim_errors,
+            operator_diagnostics: Vec::new(),
             scope_support: None,
             lemmas: Vec::new(),
         };
@@ -2339,8 +2554,8 @@ fn run_job(
     let witness = matches!(config.target, Target::Numeric { .. })
         .then(|| graph.approx(graph.find(root)))
         .flatten();
-    let (best, reduced) = if failure.is_some() {
-        (root, false)
+    let (best, reduced, indeterminate) = if failure.is_some() {
+        (root, false, None)
     } else {
         let extractor = Extractor::new(&graph, &roots, &ClosedForm);
         if capture_lemmas {
@@ -2364,9 +2579,29 @@ fn run_job(
                     .unwrap_or(root)
             },
         };
-        let reduced = closed.is_some() && !contains_unregistered_operator(&graph, root, best);
-        (best, reduced)
+        match reduction_status(&graph, root, best) {
+            | Ok(complete) => (best, closed.is_some() && complete, None),
+            | Err(finding) => (best, false, Some(finding)),
+        }
     };
+    // A real-domain solve may return a fully reduced but restricted list.
+    // Other declines cease to matter once a later rewrite succeeds.
+    let requested = graph.ops().get(graph.op(root)).name.as_ref();
+    let mut seen_findings = std::collections::HashSet::new();
+    operator_diagnostics.retain(|d| {
+        d.op == requested
+            && (!reduced
+                || (requested == "solve" && d.kind == crate::kernel::diag::DiagKind::Domain))
+            && seen_findings.insert(d.clone())
+    });
+    if let Some(finding) = indeterminate {
+        // Floating-point pow may assign 1 to an indeterminate power.
+        // Do not admit it as a numeric witness for this request.
+        if matches!(config.target, Target::Numeric { .. }) {
+            failure = Some(ComputeError::Domain(finding.message.clone()));
+        }
+        operator_diagnostics.push(finding);
+    }
     let mut diagnostics = dim_errors;
     let dimension = if config.dimension_mode == crate::graph::DimensionMode::Off {
         None
@@ -2428,17 +2663,18 @@ fn run_job(
     }
     let numeric = if failure.is_none() && matches!(config.target, Target::Numeric { .. }) {
         // Prefer evaluating the chosen term; fall back to the kernel witness.
-        if let Some(ball) = graph
+        graph
             .eval(best, &env)
             .map(crate::graph::Ball::exact)
             .or(witness)
-        {
-            Some(NumericResult::Scalar(ball))
-        } else if graph.op(best) == core::LIST {
-            eval_numeric_list(&graph, best, &env)
-        } else {
-            None
-        }
+            .map(NumericResult::Scalar)
+            .or_else(|| {
+                if graph.op(best) == core::LIST {
+                    eval_numeric_list(&graph, best, &env)
+                } else {
+                    None
+                }
+            })
     } else {
         None
     };
@@ -2453,6 +2689,7 @@ fn run_job(
         numeric,
         dimension,
         diagnostics,
+        operator_diagnostics,
         scope_support,
         lemmas,
     }
@@ -2484,6 +2721,7 @@ fn finish(
         numeric,
         dimension,
         diagnostics,
+        operator_diagnostics,
         scope_support,
         lemmas: _,
     } = done;
@@ -2501,6 +2739,7 @@ fn finish(
                 reduced,
                 dimension,
                 diagnostics,
+                operator_diagnostics,
                 scope_support,
                 report,
             })
@@ -2521,6 +2760,7 @@ fn finish(
                 reduced,
                 dimension,
                 diagnostics,
+                operator_diagnostics,
                 scope_support,
                 report,
             })
@@ -2689,6 +2929,14 @@ impl<'s> Term<'s> {
         let mut data = Vec::new();
         walk(&inner.graph, self.node, 0, &mut shape, &mut data)?;
         Some((shape, data))
+    }
+
+    pub(crate) fn literal_bytes(self) -> Option<Vec<u8>> {
+        let inner = self.session.inner.borrow();
+        let crate::graph::Payload::Blob(blob) = inner.graph.payload(self.node)? else {
+            return None;
+        };
+        blob.downcast_ref::<Vec<u8>>().cloned()
     }
 
     /// The term as a float if it is a literal number.
@@ -3159,6 +3407,47 @@ impl Session {
             .collect::<Vec<_>>();
         build(&inner.graph, &roots, &input_symbols, &param_symbols)
     }
+}
+
+fn call_op_node(
+    graph: &mut Graph,
+    op: &str,
+    id: crate::graph::OpId,
+    nodes: &[NodeId],
+) -> Result<NodeId, ComputeError> {
+    if id == crate::graph::op::core::LIT || id == crate::graph::op::core::SYM {
+        if nodes.len() != 1 {
+            return Err(ComputeError::Arity {
+                op: op.to_owned(),
+                expected: "1".to_owned(),
+                got: nodes.len(),
+            });
+        }
+        let expected_op = id;
+        if graph.op(nodes[0]) == expected_op {
+            return Ok(nodes[0]);
+        }
+        return Err(ComputeError::Domain(format!(
+            "`{op}` requires a {} argument",
+            if id == crate::graph::op::core::LIT {
+                "literal"
+            } else {
+                "symbol"
+            }
+        )));
+    }
+    graph.try_node(id, nodes).ok_or_else(|| {
+        let arity = graph.ops().get(id).arity;
+        let expected = match arity {
+            | crate::graph::Arity::Fixed(k) => k.to_string(),
+            | crate::graph::Arity::Variadic => "0..".to_owned(),
+        };
+        ComputeError::Arity {
+            op: op.to_owned(),
+            expected,
+            got: nodes.len(),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -3709,7 +3998,7 @@ mod tests {
         assert_eq!(ans.term.unknown_operators(), vec!["simplfy".to_owned()]);
         let valid = s.parse("sqrt(12)").expect("parse");
         let valid_ans = s.compute(valid, &Config::new()).expect("compute");
-        assert!(valid_ans.term.unknown_operators().is_empty());
+        assert_eq!(valid_ans.term.unknown_operators(), Vec::<String>::new());
     }
 
     #[test]
@@ -3766,6 +4055,10 @@ mod tests {
         let cfg = Config::new();
         for expr in [
             "nonexistent_op(1)",
+            "num_backend_current()",
+            "list(1,num_backend_current())",
+            "num_native_device_gpu_probe()",
+            "num_native_root_system_new(1)",
             "1 + nonexistent_op(1)",
             "simplfy(sqrt(12))",
             "factorint(0)",
@@ -3797,6 +4090,41 @@ mod tests {
     }
 
     #[test]
+    fn solve_domain_findings_survive_batches_and_cache_hits() {
+        let session = Session::new();
+        let config = Config::new();
+        let cases = [
+            ("solve(x^2+1,x)", true),
+            ("solve(x^2+x+1,x)", true),
+            ("solve(x^3-1,x)", true),
+            ("solve(x^3-2,x)", true),
+            ("solve(x^2-2,x)", false),
+            ("solve((x-1)^2,x)", false),
+            ("solve_complex(x^2+1,x)", false),
+        ];
+        let terms: Vec<_> = cases
+            .iter()
+            .map(|(src, _)| session.parse(src).unwrap())
+            .collect();
+        for (((src, omitted), term), result) in cases
+            .into_iter()
+            .zip(&terms)
+            .zip(session.compute_all(&terms, &config))
+        {
+            for answer in [result.unwrap(), session.compute(*term, &config).unwrap()] {
+                assert!(answer.reduced, "{src}: {answer:?}");
+                let findings = answer.operator_diagnostics;
+                assert_eq!(findings.len(), usize::from(omitted), "{src}: {findings:?}");
+                if let Some(d) = findings.first() {
+                    assert_eq!(d.op, "solve");
+                    assert_eq!(d.kind, crate::kernel::diag::DiagKind::Domain);
+                    assert!(d.message.contains("solve_complex"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn config_cancel_token_and_time_limit_work() {
         use std::sync::atomic::AtomicBool;
         use std::sync::atomic::Ordering;
@@ -3817,45 +4145,4 @@ mod tests {
             .expect("trivial compute finishes");
         assert_eq!(timed_ans.value, Some(2.0));
     }
-}
-
-fn call_op_node(
-    graph: &mut Graph,
-    op: &str,
-    id: crate::graph::OpId,
-    nodes: &[NodeId],
-) -> Result<NodeId, ComputeError> {
-    if id == crate::graph::op::core::LIT || id == crate::graph::op::core::SYM {
-        if nodes.len() != 1 {
-            return Err(ComputeError::Arity {
-                op: op.to_owned(),
-                expected: "1".to_owned(),
-                got: nodes.len(),
-            });
-        }
-        let expected_op = id;
-        if graph.op(nodes[0]) == expected_op {
-            return Ok(nodes[0]);
-        }
-        return Err(ComputeError::Domain(format!(
-            "`{op}` requires a {} argument",
-            if id == crate::graph::op::core::LIT {
-                "literal"
-            } else {
-                "symbol"
-            }
-        )));
-    }
-    graph.try_node(id, nodes).ok_or_else(|| {
-        let arity = graph.ops().get(id).arity;
-        let expected = match arity {
-            | crate::graph::Arity::Fixed(k) => k.to_string(),
-            | crate::graph::Arity::Variadic => "0..".to_owned(),
-        };
-        ComputeError::Arity {
-            op: op.to_owned(),
-            expected,
-            got: nodes.len(),
-        }
-    })
 }

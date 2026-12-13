@@ -34,7 +34,7 @@ pub(in super::super::super) enum Decision {
         embedding: DifferentialMap,
         logarithms: Vec<RelativeLogarithm>,
         derivative: Value,
-        remainder: Value,
+        remainder: Box<Value>,
     },
     Obstruction(Box<Obstruction>),
 }
@@ -143,7 +143,7 @@ pub(in super::super::super) fn analyze(source: &Value) -> Exact<Option<Decision>
         embedding: extended.map,
         logarithms,
         derivative,
-        remainder,
+        remainder: Box::new(remainder),
     }))
 }
 
@@ -319,7 +319,7 @@ impl Projected {
                     }
                     let inverse = root.difference(other)?.reciprocal()?;
                     let mut factor = algebra.residue.clone();
-                    factor[0] = poly::sub(&factor[0], &[other.clone()]);
+                    factor[0] = poly::sub(&factor[0], std::slice::from_ref(other));
                     for component in &mut factor {
                         *component = poly::scale(component, &inverse);
                     }
@@ -341,8 +341,8 @@ impl Projected {
             fibers.push(ProjectedFiber { factor, projectors });
         }
         Ok(Some(Self {
-            base,
             field,
+            base,
             constants,
             map,
             fibers,

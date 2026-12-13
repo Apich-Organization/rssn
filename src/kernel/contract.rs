@@ -2,6 +2,10 @@
 //!
 //! Callers use the contract as a verification goal. A specialized lowering
 //! requires separate evidence for its premises.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -168,7 +172,7 @@ pub enum FunctionContract {
 impl FunctionContract {
     /// The analytic judgment for a nominal function of two real arguments.
     #[must_use]
-    pub fn for_binary(
+    pub const fn for_binary(
         self,
         identity: Arc<str>,
     ) -> Predicate {
@@ -741,7 +745,7 @@ impl<'a> Schema<'a> {
     }
 }
 
-fn zero(term: &ContractTerm) -> bool {
+const fn zero(term: &ContractTerm) -> bool {
     matches!(term, ContractTerm::Rational(value) if value.is_zero())
 }
 

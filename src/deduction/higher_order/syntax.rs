@@ -79,7 +79,7 @@ pub enum Term {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Binary {
+pub enum Binary {
     Apply,
     Equal,
     AddReal,
@@ -112,7 +112,7 @@ impl Binary {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Binder {
+pub enum Binder {
     Lambda,
     Forall,
     Exists,
@@ -132,7 +132,7 @@ impl Binder {
     }
 }
 
-pub(crate) enum Structure<'a> {
+pub enum Structure<'a> {
     Binary(Binary, &'a Term, &'a Term),
     Binder(Binder, &'a Sort, &'a Term),
     Atom,

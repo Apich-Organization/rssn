@@ -13,7 +13,36 @@ use super::super::riemann_roch::Number;
 use super::super::riemann_roch::NumberField;
 use super::super::riemann_roch::NumberFieldArgument;
 use super::super::riemann_roch::NumberFieldPrincipal;
-use super::*;
+use super::BigInt;
+use super::BigUint;
+use super::Budget;
+use super::Divisor;
+use super::DivisorDecision;
+use super::Extension;
+use super::FiberOrders;
+use super::FiniteFiber;
+use super::Frac;
+use super::HyperellipticModel;
+use super::LogSearch;
+use super::Nonprincipal;
+use super::One;
+use super::Q;
+use super::QPoly;
+use super::RadicalBasis;
+use super::Reduced;
+use super::TorsionBound;
+use super::Zero;
+use super::at_finite;
+use super::at_infinity;
+use super::jacobian;
+use super::poly;
+use super::rational;
+use super::rational_value;
+use super::render_logand;
+use super::residue_unit;
+use super::riemann_roch;
+use super::solve_divisor;
+use super::support_factors;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in super::super) struct Obstruction {
@@ -28,7 +57,7 @@ struct Pair {
 }
 
 struct Axis {
-    /// If residues are a±sqrt(variance), odd_inverse*sqrt(variance)
+    /// If residues are a±sqrt(variance), `odd_inverse`*sqrt(variance)
     /// is the corresponding positive branch root in the closed fiber.
     variance: Q,
     odd_inverse: QPoly,
@@ -59,7 +88,7 @@ impl Pair {
         })
     }
 
-    fn uniform(midpoint: Q) -> Self {
+    const fn uniform(midpoint: Q) -> Self {
         Self { midpoint, axis: None }
     }
 
@@ -122,7 +151,7 @@ impl Direction {
         .flatten()
     }
 
-    fn to_orders<C>(
+    fn into_orders<C>(
         self,
         unit: &Q,
         root: impl FnOnce(QPoly) -> Option<Vec<C>>,
@@ -164,7 +193,7 @@ impl Directions {
         )
     }
 
-    fn to_divisor<C>(
+    fn into_divisor<C>(
         self,
         unit: &Q,
         polynomial: impl Fn(QPoly) -> Option<Vec<C>>,
@@ -177,11 +206,11 @@ impl Directions {
             .map(|(p, r)| {
                 Some(FiniteFiber {
                     polynomial: polynomial(p)?,
-                    orders: r.to_orders(unit, &root)?,
+                    orders: r.into_orders(unit, &root)?,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let infinity = self.infinity.to_orders(unit, &root)?;
+        let infinity = self.infinity.into_orders(unit, &root)?;
         Some(Divisor { finite, infinity })
     }
 }
@@ -268,7 +297,7 @@ pub(in super::super) fn find_logarithm(
     let mut logarithms = Vec::new();
     let unit = rational.unit();
     if !unit.is_zero() {
-        let divisor = rational.to_divisor(&unit, Some, Some)?;
+        let divisor = rational.into_divisor(&unit, Some, Some)?;
         let check = |m: &BigUint| riemann_roch::principal_function(&h, &divisor, m, budget).ok();
         let model = HyperellipticModel::rational(&h).ok()?;
         let proven =
@@ -276,7 +305,7 @@ pub(in super::super) fn find_logarithm(
         match solve_divisor(check, proven)? {
             | DivisorDecision::Principal(order, logand) => {
                 let LogSearch::Found(weight, argument) =
-                    render_logand(extension, denominator, unit, order, logand)?
+                    render_logand(extension, denominator, unit, order, &logand)?
                 else {
                     return None;
                 };
@@ -294,7 +323,10 @@ pub(in super::super) fn find_logarithm(
                     return None;
                 }
                 return Some(LogSearch::NonprincipalHyperelliptic(Box::new(
-                    Nonprincipal { bound, zero_space },
+                    Nonprincipal {
+                        bound: *bound,
+                        zero_space,
+                    },
                 )));
             },
         }
@@ -317,12 +349,12 @@ pub(in super::super) fn find_logarithm(
             })
             .collect::<Option<Vec<_>>>()
     };
-    let h_number = lift(h.clone())?;
+    let h_number = lift(h)?;
     let unit = irrational.unit();
     if unit.is_zero() {
         return None;
     }
-    let divisor = irrational.to_divisor(&unit, lift, lift_root)?;
+    let divisor = irrational.into_divisor(&unit, lift, lift_root)?;
     let check = |m: &BigUint| {
         riemann_roch::number_field_principal_function(&field, &h_number, &divisor, m, budget).ok()
     };
@@ -358,7 +390,7 @@ pub(in super::super) fn find_logarithm(
             }
             Some(LogSearch::QuadraticNonprincipal(Box::new(Obstruction {
                 square,
-                bound,
+                bound: *bound,
                 zero_space,
             })))
         },

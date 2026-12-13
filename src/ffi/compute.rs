@@ -1,4 +1,8 @@
 //! Configurations and `rssn_compute`.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::ffi::CString;
 use std::mem::MaybeUninit;
@@ -145,7 +149,7 @@ pub struct RssnComputeRecord {
     pub iterations: u64,
     /// The inferred dimension as text, when one was inferred.
     pub dimension: Option<String>,
-    /// Advisory dimensional findings, as text.
+    /// Advisory dimensional and operator findings, as text.
     pub diagnostics: Vec<String>,
     /// Stable machine-readable kinds for findings.
     pub diagnostic_codes: Vec<String>,
@@ -156,6 +160,12 @@ fn answer_diagnostic_codes(answer: &Answer<'_>) -> Vec<String> {
         .diagnostics
         .iter()
         .map(|d| d.code().to_string())
+        .chain(
+            answer
+                .operator_diagnostics
+                .iter()
+                .map(|d| d.kind.code().to_string()),
+        )
         .collect();
     if !answer.term.unknown_operators().is_empty() {
         codes.push("unknown_operator".to_owned());
@@ -181,6 +191,12 @@ fn record(answer: &Answer<'_>) -> RssnComputeRecord {
             .diagnostics
             .iter()
             .map(std::string::ToString::to_string)
+            .chain(
+                answer
+                    .operator_diagnostics
+                    .iter()
+                    .map(std::string::ToString::to_string),
+            )
             .collect(),
         diagnostic_codes: codes,
     }
@@ -344,8 +360,9 @@ pub unsafe extern "C" fn rssn_config_assume(
     })
 }
 
-/// Limits the search: at most `max_iterations` outer iterations and
-/// `max_nodes` graph nodes. Zero keeps the current value.
+/// Limits outer iterations. Each may run several reduction rounds.
+/// Exploration starts only below `max_nodes`. Reductions and cleanup can
+/// still grow the graph. Zero keeps the corresponding current setting.
 ///
 /// # Safety
 /// `config` must be a live configuration.
@@ -863,7 +880,8 @@ unsafe fn compute_batch(
             let report = reports.as_mut().and_then(|rows| rows.get_mut(k));
             match result {
                 | Ok(answer) => {
-                    super::remember_dimensions(&answer.diagnostics);
+                    let codes = answer_diagnostic_codes(&answer);
+                    super::remember_dimension_codes(codes.iter().map(String::as_str));
                     statuses[k].write(RssnStatus::Ok);
                     answers[k].write(raw_answer(&answer));
                     if let Some(report) = report {

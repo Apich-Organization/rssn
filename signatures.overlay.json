@@ -8163,40 +8163,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 2, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 2, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "chi": [
@@ -17395,44 +17373,10 @@
     "final_value_laplace": [
       {
         "type_params": [],
-        "params": [
-          {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          },
-          "symbol"
-        ],
-        "ret": "real",
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "symbol"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": null
-      },
-      {
-        "type_params": [],
-        "params": [
-          {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          },
-          "symbol"
-        ],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
         "variadic": null
       }
@@ -17440,44 +17384,10 @@
     "final_value_z": [
       {
         "type_params": [],
-        "params": [
-          {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          },
-          "symbol"
-        ],
-        "ret": "real",
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "symbol"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": null
-      },
-      {
-        "type_params": [],
-        "params": [
-          {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          },
-          "symbol"
-        ],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
         "variadic": null
       }
@@ -22869,40 +22779,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 11, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 11, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "hill_mode": [
@@ -22911,40 +22799,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 12, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 12, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "holonomic_ode": [
@@ -24289,43 +24155,30 @@
     "hyperpfq": [
       {
         "type_params": [],
-        "params": [],
+        "params": ["int"],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 1, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "real"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "real"}}, "real"],
+        "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 1, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "ideal_gas_law": [
@@ -31767,33 +31620,6 @@
         },
         "dim": null,
         "variadic": null
-      }
-    ],
-    "molecule_vibrations": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
       }
     ],
     "moment_of": [
@@ -41680,40 +41506,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 3, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 3, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "rotation": [
@@ -44156,40 +43960,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 18, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 18, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "sl_eigen": [
@@ -44198,40 +43980,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 17, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 17, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "sl_mfun_im": [
@@ -44240,40 +44000,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 18, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 18, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "sl_mfun_re": [
@@ -44282,40 +44020,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 18, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 18, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "sl_mode": [
@@ -44324,40 +44040,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 18, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 18, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "sl_neg_root": [
@@ -44578,40 +44272,18 @@
         "params": [],
         "ret": "real",
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": "real"
-        }
+        "variadic": {"min": 17, "max": null, "elem": "real"}
       },
       {
         "type_params": [],
         "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
         "constraints": [],
-        "effects": {
-          "effects": []
-        },
+        "effects": {"effects": []},
         "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
+        "variadic": {"min": 17, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
       }
     ],
     "so3_basis": [
@@ -44912,33 +44584,6 @@
         "variadic": null
       }
     ],
-    "solve_burgers_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
     "solve_complex": [
       {
         "type_params": [],
@@ -45070,33 +44715,6 @@
         "variadic": null
       }
     ],
-    "solve_heat_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
     "solve_heat_equation_1d": [
       {
         "type_params": [],
@@ -45152,87 +44770,6 @@
       }
     ],
     "solve_heat_equation_3d": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_helmholtz_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_klein_gordon_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_laplace_equation": [
       {
         "type_params": [],
         "params": [],
@@ -45340,141 +44877,6 @@
         }
       }
     ],
-    "solve_pde": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_pde_by_characteristics": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_pde_by_greens_function": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_pde_by_separation_of_variables": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_poisson_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
     "solve_poisson_equation_1d": [
       {
         "type_params": [],
@@ -45556,60 +44958,6 @@
         }
       }
     ],
-    "solve_schrodinger_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_second_order_pde": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
     "solve_time_independent_schrodinger": [
       {
         "type_params": [],
@@ -45645,33 +44993,6 @@
         },
         "dim": null,
         "variadic": null
-      }
-    ],
-    "solve_wave_equation": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
       }
     ],
     "solve_wave_equation_1d": [
@@ -45756,33 +45077,6 @@
       }
     ],
     "solve_wave_equation_3d": [
-      {
-        "type_params": [],
-        "params": [],
-        "ret": {
-          "dyn": {
-            "repr": "term",
-            "dim": "any"
-          }
-        },
-        "constraints": [],
-        "effects": {
-          "effects": []
-        },
-        "dim": null,
-        "variadic": {
-          "min": 0,
-          "max": null,
-          "elem": {
-            "dyn": {
-              "repr": "term",
-              "dim": "any"
-            }
-          }
-        }
-      }
-    ],
-    "solve_with_fourier_transform": [
       {
         "type_params": [],
         "params": [],
@@ -51646,6 +50940,2195 @@
         "ret": { "dyn": { "repr": "term", "dim": "any" } },
         "constraints": [],
         "effects": { "effects": [] },
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "b_wien": [
+      {
+        "type_params": [],
+        "params": [],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "cbrt": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "cfactor": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "elliptic_e": [
+      {
+        "type_params": [],
+        "params": ["real", "real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "elliptic_f": [
+      {
+        "type_params": [],
+        "params": ["real", "real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gamma_inc": [
+      {
+        "type_params": [],
+        "params": ["real", "real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "graph_canonical_form": [
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "graph"}],
+        "ret": {"record": [["_0", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}], ["_1", {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "digraph"}],
+        "ret": {"record": [["_0", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}], ["_1", {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "graph_canonical_labeling": [
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "graph"}],
+        "ret": {"record": [["_0", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}], ["_1", {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "digraph"}],
+        "ret": {"record": [["_0", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}], ["_1", {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "inverse": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "mode": [
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "nnz": [
+      {
+        "type_params": [],
+        "params": [{"opaque": "sparse"}],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "poly_eval": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 0, "max": null, "elem": "real"}
+      },
+      {
+        "type_params": [],
+        "params": ["complex"],
+        "ret": "complex",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 0, "max": null, "elem": "complex"}
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 0, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      }
+    ],
+    "rur": [
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"record": [["_0", {"dyn": {"repr": "term", "dim": "any"}}], ["_1", {"dyn": {"repr": "term", "dim": "any"}}], ["_2", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}], ["_3", {"dyn": {"repr": "term", "dim": "any"}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "sp_nnz": [
+      {
+        "type_params": [],
+        "params": [{"opaque": "sparse"}],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "trigsimp": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "check_jacobi": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "is_lie_algebra": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "structure_constants": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 3}, "shape": null, "elem": "int"}}],
+        "ret": {"tensor": {"rank": {"lit": 3}, "shape": null, "elem": "real"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "kurtosis": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "pooled_t_test": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "float"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "float"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "float"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "cnf": [
+      {
+        "type_params": [],
+        "params": ["bool"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "dnf": [
+      {
+        "type_params": [],
+        "params": ["bool"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gamma": [
+      {
+        "type_params": [],
+        "params": ["int"],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": ["float"],
+        "ret": "float",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "exp_map": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "int"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "eigenvals": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "lie_bracket": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "crystallographic_restriction": [
+      {
+        "type_params": [],
+        "params": ["int"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": ["int", "int"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "cubical_betti": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "bool"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "bool"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "int"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "cubical_euler_characteristic": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}, "int"],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "bool"}}],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "bool"}}, "int"],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "int"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "lorenz": [
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "groebner": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}, "symbol"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, "symbol"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "knuth_bendix": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "sc_wedge": [
+      {
+        "type_params": [],
+        "params": [{"opaque": "sc"}, {"opaque": "sc"}],
+        "ret": {"opaque": "sc"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "sc"}, {"opaque": "sc"}, "int", "int"],
+        "ret": {"opaque": "sc"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, "int", "int"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_decomposition": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"], ["_2", "int"], ["_3", "int"], ["_4", "int"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"], ["_2", "int"], ["_3", "int"], ["_4", "int"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_vibrations_table": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_spectroscopy": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"], ["_2", "bool"], ["_3", "bool"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", "symbol"], ["_1", "int"], ["_2", "bool"], ["_3", "bool"]]}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_vibrations": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_symmetry_operations": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": {"tensor": {"rank": {"lit": 3}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "molecule_point_group": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": "symbol",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, "real"],
+        "ret": "symbol",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, "real"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "matmul": [
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      }
+    ],
+    "madd": [
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 2, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      }
+    ],
+    "mv_add": [
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"opaque": "mv"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 1, "max": null, "elem": {"opaque": "mv"}}
+      },
+      {
+        "type_params": [],
+        "params": [],
+        "ret": {"opaque": "mv"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 1, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      }
+    ],
+    "dsolve": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 0, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": {"min": 0, "max": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}
+      }
+    ],
+    "pdsolve": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_pde": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_pde_by_characteristics": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_pde_by_separation_of_variables": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_pde_by_greens_function": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_with_fourier_transform": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_heat_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_wave_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_laplace_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_poisson_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_helmholtz_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_schrodinger_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_klein_gordon_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_burgers_equation": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "solve_second_order_pde": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "adjoint_group": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "real"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "spectral_analysis": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}}],
+        "ret": {"record": [["_0", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}], ["_1", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"record": [["_0", {"dyn": {"repr": "term", "dim": "any"}}], ["_1", "int"], ["_2", {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}]]}}}]]},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "nnf": [
+      {
+        "type_params": [],
+        "params": ["bool"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "percentile": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "fp_group": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}],
+        "ret": {"opaque": "group"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "symbol"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": {"dyn": {"repr": "term", "dim": "any"}}}}}}],
+        "ret": {"opaque": "group"},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gfx_add": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gfx_mul": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gfx_pow": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int", {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "gfx_sub": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "graph_shortest_path_unweighted": [
+      {
+        "type_params": [],
+        "params": [{"opaque": "graph"}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"opaque": "digraph"}, "int"],
+        "ret": {"tensor": {"rank": {"lit": 2}, "shape": null, "elem": "int"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "lgamma": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": ["float"],
+        "ret": "float",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "ln": [
+      {
+        "type_params": [],
+        "params": ["real"],
+        "ret": "real",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": ["float"],
+        "ret": "float",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "moran_dimension": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "real"}}],
+        "ret": "float",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "rs_check": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": "bool",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      }
+    ],
+    "rs_error_count": [
+      {
+        "type_params": [],
+        "params": [{"tensor": {"rank": {"lit": 1}, "shape": null, "elem": "int"}}, "int"],
+        "ret": "int",
+        "constraints": [],
+        "effects": {"effects": []},
+        "dim": null,
+        "variadic": null
+      },
+      {
+        "type_params": [],
+        "params": [{"dyn": {"repr": "term", "dim": "any"}}, {"dyn": {"repr": "term", "dim": "any"}}],
+        "ret": {"dyn": {"repr": "term", "dim": "any"}},
+        "constraints": [],
+        "effects": {"effects": []},
         "dim": null,
         "variadic": null
       }

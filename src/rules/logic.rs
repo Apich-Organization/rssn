@@ -45,6 +45,9 @@ use crate::graph::eval::BranchMode;
 use crate::graph::op::EvalFn;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
+use crate::kernel::infer::term;
+use crate::kernel::signature::Signature;
+use crate::kernel::signature::TypeExpr;
 
 use super::arith::arith;
 
@@ -253,6 +256,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     ] {
         i.graph().ops_mut().set_attr(op, form);
     }
+
+    // Even a well-formed predicate may remain undecided. Its graph result
+    // stays symbolic until the active context supplies a proof.
+    let proposition = |params| Signature::new(params, term()).with_dim(DimRule::NonMetric);
     for (name, domain, doc) in [
         (
             "assumption_real",
@@ -272,7 +279,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     ] {
         let op = i.op(OpDescriptor::new(name, Arity::Fixed(1))
             .flags(OpFlags::PREDICATE)
-            .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+            .signature(proposition(vec![term()]))
             .doc(doc))?;
         i.dim(op, DimRule::NonMetric);
         i.graph()
@@ -281,44 +288,54 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     }
     let c1 = i.op(OpDescriptor::new("assumption_c1", Arity::Fixed(1))
         .flags(OpFlags::PREDICATE)
+        .signature(proposition(vec![TypeExpr::Symbol]))
         .doc("Whether the identified real binary function is jointly C1."))?;
     let continuous = i.op(OpDescriptor::new("assumption_continuous", Arity::Fixed(1))
         .flags(OpFlags::PREDICATE)
+        .signature(proposition(vec![TypeExpr::Symbol]))
         .doc("Whether the identified real binary function is jointly continuous."))?;
     let measurable = i.op(OpDescriptor::new("assumption_measurable", Arity::Fixed(1))
         .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(proposition(vec![TypeExpr::Symbol]))
         .doc("Whether the identified real binary function is jointly Borel measurable."))?;
     let nonnegative = i.op(OpDescriptor::new("assumption_nonnegative", Arity::Fixed(1))
         .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(proposition(vec![TypeExpr::Symbol]))
         .doc("Whether the identified real binary function is everywhere nonnegative."))?;
     let integrable = i.op(OpDescriptor::new("assumption_absolutely_integrable", Arity::Fixed(1))
         .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(proposition(vec![TypeExpr::Symbol]))
         .doc("Whether the identified real binary function is measurable and absolutely Lebesgue integrable on the plane."))?;
     let measure_sigma_finite = i.op(OpDescriptor::new(
         "assumption_measure_sigma_finite",
         Arity::Fixed(1),
     )
     .flags(OpFlags::PREDICATE)
-    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .signature(proposition(vec![TypeExpr::Symbol]))
     .doc("Whether the identified positive Borel measure is sigma-finite."))?;
     let measure_mass_at_most = i.op(OpDescriptor::new(
         "assumption_measure_mass_at_most",
         Arity::Fixed(2),
     )
     .flags(OpFlags::PREDICATE)
-    .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+    .signature(proposition(vec![TypeExpr::Symbol, TypeExpr::Real]))
     .doc(
         "Whether a positive Borel measure has total mass bounded by an exact nonnegative number.",
     ))?;
     let measure_lebesgue_dominated = i.op(OpDescriptor::new("assumption_measure_lebesgue_dominated", Arity::Fixed(2))
         .flags(OpFlags::PREDICATE)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(proposition(vec![TypeExpr::Symbol, TypeExpr::Real]))
         .doc("Whether a positive Borel measure is dominated by an exact nonnegative multiple of Lebesgue measure."))?;
     let geometric = i.op(OpDescriptor::new("assumption_geometric", Arity::Fixed(6))
         .flags(OpFlags::PREDICATE)
+        .signature(proposition(vec![
+            TypeExpr::Symbol,
+            TypeExpr::Int,
+            TypeExpr::Real,
+            TypeExpr::Real,
+            TypeExpr::Real,
+            TypeExpr::Real,
+        ]))
         .doc(
             "Whether the identified binary function obeys a specified uniform geometric majorant.",
         ))?;
@@ -354,16 +371,21 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             measure_lebesgue_dominated,
         ]),
     );
+    // Branches are suspended expressions and may have different types.
+    let conditional = || Signature::new(vec![term(); 3], term()).with_dim(DimRule::NonMetric);
     let ite = i.op(OpDescriptor::new("ite", Arity::Fixed(3))
         .flags(OpFlags::DEFER_BRANCHES)
+        .signature(conditional())
         .cost(8)
         .doc("Select a branch using the ordinary numerical truth value of the condition."))?;
     let exact_ite = i.op(OpDescriptor::new("exact_ite", Arity::Fixed(3))
         .flags(OpFlags::DEFER_BRANCHES)
+        .signature(conditional())
         .cost(8)
         .doc("Select a branch only when its exact-real proposition can be decided."))?;
     let guarded = i.op(OpDescriptor::new("guarded", Arity::Fixed(3))
         .flags(OpFlags::DEFER_BRANCHES)
+        .signature(conditional())
         .cost(8)
         .doc("Use a verified replacement when its condition holds, otherwise evaluate the original expression."))?;
     i.dim(ite, DimRule::NonMetric);

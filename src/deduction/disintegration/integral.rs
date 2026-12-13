@@ -75,7 +75,7 @@ impl DisintegratedIntegralCertificate {
 
     /// Number of positive coefficients of the checked joint cell table.
     #[must_use]
-    pub fn supporting_cells(&self) -> usize {
+    pub const fn supporting_cells(&self) -> usize {
         self.pieces.len()
     }
 }
@@ -102,6 +102,10 @@ pub enum DisintegratedIntegralUnknown {
 
 /// Checked reordering result for a disintegrated joint integral.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Callers match the public cell diagnostic by value. Only internal error paths box it."
+)]
 pub enum DisintegratedIntegralDecision {
     /// Both possible iterated integrals represent the checked joint integral.
     Proven(Box<DisintegratedIntegralCertificate>),
@@ -135,7 +139,7 @@ impl Context {
         claim: DisintegratedIntegralClaim,
         theorem: Option<ProductIntegralTheorem>,
     ) -> DisintegratedIntegralDecision {
-        let derive = || {
+        let derive = || -> Result<_, Box<DisintegratedIntegralUnknown>> {
             validate_integrand(self, &claim)?;
             let table = Table::derive(self, &claim.measure)
                 .map_err(DisintegratedIntegralUnknown::Disintegration)?;
@@ -164,7 +168,7 @@ impl Context {
         };
         match derive() {
             | Ok(proof) => DisintegratedIntegralDecision::Proven(Box::new(proof)),
-            | Err(reason) => DisintegratedIntegralDecision::Unknown(reason),
+            | Err(reason) => DisintegratedIntegralDecision::Unknown(*reason),
         }
     }
 
@@ -172,18 +176,18 @@ impl Context {
         &self,
         cells: &[IntegralCell<'_>],
         theorem: ProductIntegralTheorem,
-    ) -> Result<Vec<MeasureIntegralCertificate>, DisintegratedIntegralUnknown> {
+    ) -> Result<Vec<MeasureIntegralCertificate>, Box<DisintegratedIntegralUnknown>> {
         cells
             .iter()
             .map(|cell| {
                 match self.decide_measure_integral_for(cell.claim.clone(), theorem) {
                     | MeasureIntegralDecision::Proven(proof) => Ok(*proof),
                     | MeasureIntegralDecision::Unknown(requirement) => {
-                        Err(DisintegratedIntegralUnknown::Cell {
+                        Err(Box::new(DisintegratedIntegralUnknown::Cell {
                             label: cell.label.clone(),
                             cell: cell.cell.clone(),
                             requirement,
-                        })
+                        }))
                     },
                 }
             })
@@ -246,17 +250,19 @@ impl Context {
 fn validate_integrand(
     context: &Context,
     claim: &DisintegratedIntegralClaim,
-) -> Result<(), DisintegratedIntegralUnknown> {
+) -> Result<(), Box<DisintegratedIntegralUnknown>> {
     if let Some(name) = claim
         .outer_symbols
         .iter()
         .find(|name| !context.declares_real(name))
     {
-        return Err(DisintegratedIntegralUnknown::RealScalar(Arc::clone(name)));
+        return Err(Box::new(DisintegratedIntegralUnknown::RealScalar(
+            Arc::clone(name),
+        )));
     }
     let mut budget = MAX_INTEGRAND_NODES;
     validate_syntax(&claim.integrand, 2, &mut budget)
-        .map_err(DisintegratedIntegralUnknown::Integrand)
+        .map_err(|why| Box::new(DisintegratedIntegralUnknown::Integrand(why)))
 }
 
 struct IntegralCell<'a> {
@@ -268,7 +274,7 @@ struct IntegralCell<'a> {
 fn integral_cells<'a>(
     claim: &DisintegratedIntegralClaim,
     table: &'a Table,
-) -> Result<Vec<IntegralCell<'a>>, DisintegratedIntegralUnknown> {
+) -> Result<Vec<IntegralCell<'a>>, Box<DisintegratedIntegralUnknown>> {
     let mut cells = Vec::new();
     for (label, row) in table.labels.iter().zip(&table.coefficients) {
         let integrand = on_label(&claim.integrand, label);
@@ -277,9 +283,9 @@ fn integral_cells<'a>(
                 continue;
             }
             if cells.len() >= MAX_INTEGRAL_PIECES {
-                return Err(DisintegratedIntegralUnknown::Integrand(
+                return Err(Box::new(DisintegratedIntegralUnknown::Integrand(
                     DisintegrationUnknown::Budget,
-                ));
+                )));
             }
             let (measure, axis) = match cell {
                 | ObservationCell::Point(point) => {

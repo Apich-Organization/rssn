@@ -10,6 +10,7 @@ filegroup(
         [
             ".cargo/**",
             "Cargo.*",
+            "about.hbs",
             "build.rs",
             "buildsrc/**",
             "src/**",
@@ -270,7 +271,10 @@ scientific_test(
     for name, arguments, tags in [
         (
             "rust_tests",
-            ["--workspace"],
+            ["--workspace"] + select({
+                ":bounded_rust_tests": ["--batches=2"],
+                "//conditions:default": [],
+            }),
             [],
         ),
         (
@@ -278,7 +282,10 @@ scientific_test(
             [
                 "--workspace",
                 "--no-default-features",
-            ],
+            ] + select({
+                ":bounded_rust_tests": ["--batches=2"],
+                "//conditions:default": [],
+            }),
             ["manual"],
         ),
         (
@@ -385,6 +392,7 @@ scientific_test(
             [],
             ["manual"],
         ),
+        ("attributions_check_test", "attributions-check", ":sources", [], ["manual"]),
         ("contracts_test", "contracts", ":sources", [], []),
         (
             "generated_sources_check_test",
@@ -458,6 +466,7 @@ scientific_test(
         workflow = "refresh-" + item,
     )
     for item in [
+        "attributions",
         "contracts",
         "headers",
         "witness",

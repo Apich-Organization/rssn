@@ -10,6 +10,16 @@ use std::f64::consts::PI;
 use super::reuse::Scratch;
 use super::reuse::global_pool;
 
+mod clusters;
+mod pellet;
+#[cfg(test)]
+mod verified_tests;
+
+pub use clusters::RootClusterIsolation;
+pub use clusters::isolate_root_clusters_verified;
+pub use pellet::RootCountCertificate;
+pub use pellet::count_roots_verified;
+
 fn eval_poly_and_deriv<const DERIVATIVES: u8>(
     coeffs: &[Complex<f64>],
     z: Complex<f64>,
@@ -1214,27 +1224,27 @@ fn seeded_certificates(
     let Ok(guesses) = aberth_ehrlich(coeffs, 256, 1e-13) else {
         return Vec::new();
     };
-    let degree = guesses.len();
-    let mut certified = Vec::with_capacity(degree);
-    for guess in guesses {
+    let proposals = super::par::map_slice(&guesses, 32, |&guess| {
         if crate::cancellation::is_cancelled() {
-            break;
+            return None;
         }
         let mut radius = tol.max(32.0 * f64::EPSILON * guess.norm().max(1.0));
         for _ in 0..8 {
-            let Some(disk) = ComplexBall::new(guess, radius) else {
-                break;
-            };
+            let disk = ComplexBall::new(guess, radius)?;
             if let Some(proven) = certify_root_1d(|jet| Some(enclosure_jet(jet, coeffs)), disk) {
-                if !certified
-                    .iter()
-                    .any(|existing: &ComplexBall| existing.overlaps(&proven))
-                {
-                    certified.push(proven);
-                }
-                break;
+                return Some(proven);
             }
             radius *= 2.0;
+        }
+        None
+    });
+    let mut certified = Vec::with_capacity(guesses.len());
+    for proven in proposals.into_iter().flatten() {
+        if !certified
+            .iter()
+            .any(|existing: &ComplexBall| existing.overlaps(&proven))
+        {
+            certified.push(proven);
         }
     }
     certified
@@ -1244,7 +1254,8 @@ fn seeded_certificates(
 ///
 /// Coefficients are in ascending order. The result can be partial if some roots
 /// are multiple or too near each other, the precision or search limit is reached,
-/// or evaluation is cancelled.
+/// or evaluation is cancelled. Use [`isolate_root_clusters_verified`] to
+/// count multiple roots and unresolved clusters explicitly.
 #[must_use]
 #[allow(
     clippy::arithmetic_side_effects,
@@ -1266,13 +1277,41 @@ pub fn isolate_roots_verified(
     let degree = coeffs.len() - 1;
     let exact = exact_enclosure_coefficients(coeffs);
     let coeffs = exact.as_deref().map_or(coeffs, Vec::as_slice);
-    let mut certified = if degree <= 256 {
+    let mut certified = if degree <= pellet::MAX_DEGREE {
         seeded_certificates(coeffs, tol)
     } else {
         Vec::new()
     };
     if certified.len() == degree {
         return certified;
+    }
+    if degree <= pellet::MAX_DEGREE
+        && let Ok(cover) = isolate_root_clusters_verified(coeffs, 256, tol)
+    {
+        // A count greater than one does not prove a repeated root. We may
+        // stop subdivision only if *all* its roots coincide exactly at the
+        // center, established by the order of the integer Taylor shift.
+        let resolved = cover.unresolved == 0
+            && cover
+                .clusters
+                .iter()
+                .all(|c| c.count == 1 || c.center_multiplicity == c.count);
+        let simple = cover
+            .clusters
+            .into_iter()
+            .filter(|c| c.count == 1)
+            .map(|c| c.disk);
+        if resolved {
+            return simple.collect();
+        }
+        for disk in simple {
+            if certified.iter().all(|other| !other.overlaps(&disk)) {
+                certified.push(disk);
+            }
+        }
+        if certified.len() == degree {
+            return certified;
+        }
     }
     let Some(bound) = cauchy_root_bound(coeffs) else {
         return certified;

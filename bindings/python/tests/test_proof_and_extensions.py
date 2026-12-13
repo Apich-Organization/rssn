@@ -24,6 +24,9 @@ class ProofAndExtensionTests(unittest.TestCase):
                 "ProvenTrue",
             )
             schwarz = ctx.check_interchange("schwarz", function="K", var_a="x", var_b="y")
+            self.assertFalse(schwarz["verified"])  # C1 alone does not justify mixed partials.
+            ctx.assume_predicate("C2Binary", "K")
+            schwarz = ctx.check_interchange("schwarz", function="K", var_a="x", var_b="y")
             self.assertTrue(schwarz["verified"])
 
     def test_open_operator_and_custom_commutativity(self) -> None:

@@ -204,7 +204,7 @@ fn add_fast(
     b: NodeId,
 ) -> NodeId {
     if let (Some(na), Some(nb)) = (graph.number_of(a), graph.number_of(b)) {
-        return graph.num(na.add(&nb));
+        return graph.num(na.add(nb));
     }
     if graph.number_of(a).is_some_and(Number::is_zero) {
         return b;
@@ -236,7 +236,7 @@ fn mul_fast(
     b: NodeId,
 ) -> NodeId {
     if let (Some(na), Some(nb)) = (graph.number_of(a), graph.number_of(b)) {
-        return graph.num(na.mul(&nb));
+        return graph.num(na.mul(nb));
     }
     if graph.number_of(a).is_some_and(Number::is_zero)
         || graph.number_of(b).is_some_and(Number::is_zero)
@@ -832,65 +832,47 @@ fn mrv(
 /// `c_i = limit(u_i / logw, x -> +∞)`.
 fn rewrite_mrv(
     cx: &mut Cx<'_>,
-    infinity_op: OpId,
-    exp_op: OpId,
-    ln_op: OpId,
-    node: NodeId,
+    root: NodeId,
     omega: &[NodeId],
-    x: NodeId,
     symbol: SymbolId,
-    w_node: NodeId,
-    logw: NodeId,
-    depth: usize,
     replacements: &HashMap<NodeId, NodeId>,
-    memo: &mut HashMap<NodeId, NodeId>,
-) -> Option<NodeId> {
-    if let Some(&cached) = memo.get(&node) {
-        return Some(cached);
-    }
-    if let Some(&rep) = replacements.get(&node) {
-        memo.insert(node, rep);
-        return Some(rep);
-    }
-    for &m in omega {
-        if cx.graph.same(node, m)
-            && let Some(&rep) = replacements.get(&m)
-        {
-            memo.insert(node, rep);
-            return Some(rep);
+) -> NodeId {
+    // Visit shared subexpressions once, rebuilding parents after their children.
+    let mut memo = HashMap::new();
+    let mut pending = vec![(root, false)];
+    while let Some((node, expanded)) = pending.pop() {
+        if memo.contains_key(&node) {
+            continue;
         }
+        let rewritten = if expanded {
+            let children: Vec<_> = cx.graph.children(node).iter().map(|c| memo[c]).collect();
+            cx.graph.node(cx.graph.op(node), &children)
+        } else if let Some(&rep) = replacements.get(&node).or_else(|| {
+            omega.iter().find_map(|m| {
+                if cx.graph.same(node, *m) {
+                    replacements.get(m)
+                } else {
+                    None
+                }
+            })
+        }) {
+            rep
+        } else if !depends(cx.graph, node, symbol) || cx.graph.children(node).is_empty() {
+            node
+        } else {
+            pending.push((node, true));
+            pending.extend(
+                cx.graph
+                    .children(node)
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, false)),
+            );
+            continue;
+        };
+        memo.insert(node, rewritten);
     }
-    if !depends(cx.graph, node, symbol) {
-        memo.insert(node, node);
-        return Some(node);
-    }
-    let op = cx.graph.op(node);
-    let children = cx.graph.children(node).to_vec();
-    if children.is_empty() {
-        memo.insert(node, node);
-        return Some(node);
-    }
-    let mut new_children = Vec::with_capacity(children.len());
-    for c in children {
-        new_children.push(rewrite_mrv(
-            cx,
-            infinity_op,
-            exp_op,
-            ln_op,
-            c,
-            omega,
-            x,
-            symbol,
-            w_node,
-            logw,
-            depth,
-            replacements,
-            memo,
-        )?);
-    }
-    let out = cx.graph.node(op, &new_children);
-    memo.insert(node, out);
-    Some(out)
+    memo[&root]
 }
 
 /// Generalized power series in `w -> 0+` with arbitrary symbolic exponents.
@@ -902,7 +884,7 @@ struct GSeries {
 }
 
 impl GSeries {
-    fn zero() -> Self {
+    const fn zero() -> Self {
         Self { terms: Vec::new() }
     }
 }
@@ -1757,23 +1739,7 @@ fn mrv_leadterm(
             let exp_part = if is_zero_fast(cx, state, diff) {
                 cx.graph.int(1)
             } else {
-                let mut diff_memo = HashMap::new();
-                let diff_rw = rewrite_mrv(
-                    cx,
-                    infinity_op,
-                    exp_op,
-                    ln_op,
-                    diff,
-                    &omega[..idx],
-                    x,
-                    symbol,
-                    w_node,
-                    logw,
-                    depth,
-                    &replacements,
-                    &mut diff_memo,
-                )
-                .unwrap_or(diff);
+                let diff_rw = rewrite_mrv(cx, diff, &omega[..idx], symbol, &replacements);
                 cx.graph.node(exp_op, &[diff_rw])
             };
             let w_pow = pow_of(cx.graph, w_node, c);
@@ -1783,22 +1749,7 @@ fn mrv_leadterm(
     }
     omega.sort_unstable();
 
-    let mut rw_memo = HashMap::new();
-    let rewritten = rewrite_mrv(
-        cx,
-        infinity_op,
-        exp_op,
-        ln_op,
-        expr,
-        &omega,
-        x,
-        symbol,
-        w_node,
-        logw,
-        depth,
-        &replacements,
-        &mut rw_memo,
-    )?;
+    let rewritten = rewrite_mrv(cx, expr, &omega, symbol, &replacements);
 
     let series = gseries(
         cx,

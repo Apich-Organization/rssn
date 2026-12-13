@@ -32,6 +32,17 @@ bazel build //:ffi_dev
 bazel test //:ffi_native_clients_test
 ```
 
+在 Linux 和 macOS 的解压目录根部也可以直接编译。若共享库在其他目录，请相应设置 `libdir`。
+
+```sh
+libdir="$(pwd)"
+c++ -std=c++17 -I bindings/cpp/include -I . \
+    bindings/cpp/tests/smoke.cpp -L"$libdir" -lrssn -Wl,-rpath,"$libdir" -o smoke
+./smoke
+```
+
+在 macOS 上，`otool -D "$libdir/librssn.dylib"` 应显示 `@rpath/librssn.dylib`。若库与程序一起移动，可将运行时搜索路径改成 `-Wl,-rpath,@loader_path`。
+
 CMake 支持通过 `RSSN_LIB` 传入共享库路径或目录，或通过 `-DRSSN_LIBRARY=/path/to/lib` 显式指定链接库（Linux/macOS/Windows 分别对应 `librssn.so`/`librssn.a`、`librssn.dylib`/`librssn.a`、`rssn.dll.lib`+`rssn.dll`/`rssn.lib`；MinGW 可用 `gendef` + `dlltool` 生成导入库）。
 
 ## API 概览
@@ -44,6 +55,7 @@ CMake 支持通过 `RSSN_LIB` 传入共享库路径或目录，或通过 `-DRSSN
 | `rssn::client::Answer` | `.term`、`.text`、`.value`、`.error`、`.reduced`、`.iterations`、`.dimension`、`.diagnostic_codes`、`.latex()`、`.tensor()` |
 | `rssn::client::diff(f, x)` | 生成的算子函数，返回**未求值**请求项 |
 | `rssn::client::kOps` / `op_spec(name)` | 算子元数据表（名称、元数、`ffi` 可达性） |
+| `rssn::client::requires_native_value(name)` | 检查是否需要原生句柄或回调。对应的生成函数返回 `Value`，`Session::apply` 会返回 `InvalidArgument` 错误。 |
 | `rssn::client::Value` | 动态值（`rssn/value.hpp`）：`kind()`、`as_f64()`、`text()`、`json()`、`to_term()`、`tensor()`、`size()`、`at()` |
 | `rssn::client::kUnits` / `kConstants` / `kScenarios` | 单位表、物理常数表与仿真场景目录 |
 | `rssn::client::Session::run_scenario(name, params)` | 按名称运行仿真 |

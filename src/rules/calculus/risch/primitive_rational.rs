@@ -124,7 +124,7 @@ fn degree_resonance(
     a: Frac,
     rate: &Frac,
     max_degree: usize,
-) -> Option<Option<usize>> {
+) -> super::CheckedSearch<usize> {
     let a = rational_residue_part(a)?;
     let rate = rational_residue_part(rate.clone())?;
     let slope = x::mul(&a.num, &rate.den);

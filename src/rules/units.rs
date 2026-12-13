@@ -275,11 +275,10 @@ impl Units<'_, '_> {
         term: NodeId,
     ) -> Option<UnitMap> {
         let op = self.cx.graph.op(term);
-        let name = if let Some(sym) = self.cx.graph.symbol_of(term) {
-            self.cx.graph.interner().symbol_name(sym)
-        } else {
-            self.cx.graph.ops().get(op).name.as_ref()
-        };
+        let name = self.cx.graph.symbol_of(term).map_or_else(
+            || self.cx.graph.ops().get(op).name.as_ref(),
+            |sym| self.cx.graph.interner().symbol_name(sym),
+        );
         let factors: &[(&str, i32)] = match name {
             | "c_0" => &[("m", 1), ("s", -1)],
             | "hbar" | "h_planck" => &[("m", 2), ("kg", 1), ("s", -1)],

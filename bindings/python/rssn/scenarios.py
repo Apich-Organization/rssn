@@ -13,27 +13,110 @@ SCENARIOS: tuple[dict, ...] = json.loads(
  {
   "name": "fdtd",
   "group": "fixed",
-  "params": {},
+  "params": {
+   "width": {
+    "type": "int",
+    "default": null
+   },
+   "height": {
+    "type": "int",
+    "default": null
+   },
+   "time_steps": {
+    "type": "int",
+    "default": null
+   },
+   "source_pos": {
+    "type": "int[2]",
+    "default": null
+   },
+   "source_freq": {
+    "type": "float",
+    "default": null
+   }
+  },
   "note": ""
  },
  {
   "name": "geodesic",
   "group": "fixed",
-  "params": {},
+  "params": {
+   "black_hole_mass": {
+    "type": "float",
+    "default": null
+   },
+   "initial_state": {
+    "type": "float[4]",
+    "default": null
+   },
+   "proper_time_end": {
+    "type": "float",
+    "default": null
+   },
+   "initial_dt": {
+    "type": "float",
+    "default": null
+   }
+  },
   "note": ""
  },
  {
   "name": "gpe",
   "group": "fixed",
-  "params": {},
+  "params": {
+   "nx": {
+    "type": "int",
+    "default": null
+   },
+   "ny": {
+    "type": "int",
+    "default": null
+   },
+   "lx": {
+    "type": "float",
+    "default": null
+   },
+   "ly": {
+    "type": "float",
+    "default": null
+   },
+   "d_tau": {
+    "type": "float",
+    "default": null
+   },
+   "time_steps": {
+    "type": "int",
+    "default": null
+   },
+   "g": {
+    "type": "float",
+    "default": null
+   },
+   "trap_strength": {
+    "type": "float",
+    "default": null
+   }
+  },
   "note": ""
  },
  {
   "name": "ising",
   "group": "fixed",
   "params": {
-   "params": {
-    "type": "ising_statistical::IsingParameters",
+   "width": {
+    "type": "int",
+    "default": null
+   },
+   "height": {
+    "type": "int",
+    "default": null
+   },
+   "temperature": {
+    "type": "float",
+    "default": null
+   },
+   "mc_steps": {
+    "type": "int",
     "default": null
    },
    "seed": {
@@ -46,13 +129,63 @@ SCENARIOS: tuple[dict, ...] = json.loads(
  {
   "name": "elasticity",
   "group": "fixed",
-  "params": {},
+  "params": {
+   "nodes": {
+    "type": "float[][2]",
+    "default": null
+   },
+   "elements": {
+    "type": "int[][4]",
+    "default": null
+   },
+   "youngs_modulus": {
+    "type": "float",
+    "default": null
+   },
+   "poissons_ratio": {
+    "type": "float",
+    "default": null
+   },
+   "fixed_nodes": {
+    "type": "int[]",
+    "default": null
+   },
+   "loads": {
+    "type": "float[][3]",
+    "default": null
+   }
+  },
   "note": ""
  },
  {
   "name": "lid_driven_cavity",
   "group": "fixed",
-  "params": {},
+  "params": {
+   "nx": {
+    "type": "int",
+    "default": null
+   },
+   "ny": {
+    "type": "int",
+    "default": null
+   },
+   "re": {
+    "type": "float",
+    "default": null
+   },
+   "dt": {
+    "type": "float",
+    "default": null
+   },
+   "n_iter": {
+    "type": "int",
+    "default": null
+   },
+   "lid_velocity": {
+    "type": "float",
+    "default": null
+   }
+  },
   "note": ""
  },
  {
@@ -645,7 +778,28 @@ SCENARIOS: tuple[dict, ...] = json.loads(
  {
   "name": "nbody_gravity",
   "group": "engine",
-  "params": {},
+  "params": {
+   "positions": {
+    "type": "float[][3]",
+    "default": null
+   },
+   "masses": {
+    "type": "float[]",
+    "default": null
+   },
+   "g": {
+    "type": "float",
+    "default": null
+   },
+   "softening": {
+    "type": "float",
+    "default": null
+   },
+   "theta": {
+    "type": "float",
+    "default": null
+   }
+  },
   "note": ""
  },
  {

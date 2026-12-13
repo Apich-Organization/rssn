@@ -162,10 +162,12 @@ pub fn solve_nonlinear_system(
 }
 
 /// Finds a root of `f` by Newton's method, using `df` for the derivative.
+/// Accept an exact zero or require both the last correction and the new
+/// residual to be at most `tolerance` in magnitude.
 ///
 /// # Errors
-/// Returns an error when the derivative vanishes or the iteration does not
-/// converge.
+/// Returns an error for an invalid starting point or tolerance, a non-finite
+/// evaluation, a vanishing derivative or failure to converge.
 pub fn solve_root_newton(
     f: impl Fn(f64) -> f64,
     df: impl Fn(f64) -> f64,
@@ -173,36 +175,44 @@ pub fn solve_root_newton(
     tolerance: f64,
     max_iter: usize,
 ) -> Result<f64, String> {
+    if !start.is_finite() {
+        return Err("Root guess must be finite.".to_string());
+    }
+    check_root_tolerance(tolerance)?;
     let mut x = start;
+    let mut fx = f(x);
+    if !fx.is_finite() {
+        return Err("Function value is not finite.".to_string());
+    }
+    if fx == 0.0 {
+        return Ok(x);
+    }
     for _ in 0..max_iter {
-        let fx = f(x);
+        let slope = df(x);
+        if !slope.is_finite() || slope == 0.0 {
+            return Err("Invalid or zero derivative in Newton's method.".to_string());
+        }
+        let delta = fx / slope;
+        let next = x - delta;
+        if !next.is_finite() {
+            return Err("Newton iterate is not finite.".to_string());
+        }
+        let stalled = exact_eq(next, x);
+        x = next;
+        fx = f(x);
         if !fx.is_finite() {
             return Err("Function value is not finite.".to_string());
         }
-        if fx.abs() < tolerance {
+        // Close to a pole the step alone can be tiny. Far from it the
+        // residual alone can be tiny even as iterates escape to infinity.
+        if fx == 0.0 || (delta.abs() <= tolerance && fx.abs() <= tolerance) {
             return Ok(x);
         }
-        let slope = df(x);
-        if !slope.is_finite() || slope.abs() < 1e-14 {
-            return Err("Derivative too close to zero in Newton's method.".to_string());
-        }
-        let delta = fx / slope;
-        x -= delta;
-        if delta.abs() < tolerance {
-            let fx_next = f(x);
-            if !fx_next.is_finite() {
-                return Err("Function value is not finite.".to_string());
-            }
-            if fx_next.abs() < tolerance {
-                return Ok(x);
-            }
+        if stalled {
+            break;
         }
     }
-    if f(x).abs() < tolerance * 100.0 {
-        Ok(x)
-    } else {
-        Err("Newton's method did not converge.".to_string())
-    }
+    Err("Newton's method did not converge.".to_string())
 }
 
 /// Finds a root of `f` in `interval` by bisection.
@@ -346,8 +356,30 @@ pub fn solve_root(
         }
     }
     for span in [2.0, 5.0, 10.0, 50.0, 100.0] {
-        if let Ok(root) =
-            solve_root_bisection(&f, (guess - span, guess + span), tolerance, max_iter)
+        let (a, b) = (guess - span, guess + span);
+        let (fa, fb) = (finite_sample(a), finite_sample(b));
+        if !fa.is_finite() || !fb.is_finite() {
+            continue;
+        }
+        if fa == 0.0 {
+            return Ok(a);
+        }
+        if fb == 0.0 {
+            return Ok(b);
+        }
+        if fa.is_sign_negative() == fb.is_sign_negative() {
+            continue;
+        }
+        // The public interval solver also returns the best midpoint on
+        // exhaustion. Automatic search must check its residual before
+        // accepting it: a sign change may straddle a pole or jump.
+        if let Some(root) = bisect_sampled(
+            finite_sample,
+            (a, b),
+            fa.is_sign_negative(),
+            max_iter,
+            |value, width, _| value == 0.0 || (value.abs() <= tolerance && width <= tolerance),
+        ) && finite_sample(root).abs() <= tolerance
         {
             return Ok(root);
         }
@@ -380,6 +412,34 @@ mod tests {
         assert!((root - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert!(solve_root_bisection(|x| x * x + 1.0, (-1.0, 1.0), 1e-12, 50).is_err());
         assert!(solve_root(|x| x * x + 1.0, 0.3, 1e-12, 50).is_err());
+    }
+
+    #[test]
+    fn newton_requires_residual_and_step_even_on_the_last_iteration() {
+        // #404: previously the final residual was tested against 100 * tol.
+        assert!(solve_root_newton(|_| 0.05, |_| 1e6, 0.0, 1e-2, 1).is_err());
+        assert!(solve_root_newton(|x| x, |_| 1.0, 1.0, 0.0, 1).is_ok());
+        assert!(solve_root_newton(|x| x, |_| 1.0, 0.0, -1.0, 1).is_err());
+        // A small slope can be legitimate under a change of units.
+        let root = solve_root_newton(|x| 1e-20 * (x - 3.0), |_| 1e-20, 1.0, 1e-12, 4).unwrap();
+        assert!((root - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn automatic_root_search_rejects_reciprocal_tails_and_jumps() {
+        for pole in [0.0, 1.0] {
+            let reciprocal = |x: f64| 1.0 / (x - pole);
+            let slope = |x: f64| -1.0 / (x - pole).powi(2);
+            let start = pole + 0.001;
+            assert!(solve_root_newton(reciprocal, slope, start, 1e-2, 100).is_err());
+            assert!(solve_root(reciprocal, start, 1e-2, 100).is_err());
+        }
+        let jump = |x: f64| if x < 0.2 { -1.0 } else { 1.0 };
+        assert!(solve_root(jump, 1.0, 1e-6, 80).is_err());
+        // The same bracket can contain a continuous root without a
+        // usable central derivative at the initial guess.
+        let root = solve_root(|x| x.powi(3) - 0.125, 0.0, 1e-10, 100).unwrap();
+        assert!((root - 0.5).abs() < 1e-9);
     }
 
     #[test]

@@ -37,6 +37,10 @@
 //! library wants and the layout a CSV writer needs. The order is recorded, not
 //! assumed, because a model may declare its fields in one order and integrate
 //! them in another.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use serde::Deserialize;
 use serde::Serialize;

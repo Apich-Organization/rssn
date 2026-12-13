@@ -45,6 +45,10 @@
 
 ODE 算子的状态向量必须非空，每次导数的宽度与状态一致。签名中给出具体回调尺寸时，在调用宿主前检查，返回的每个张量还要检查秩、形状与存储一致性、宽度与物理量纲。状态结果每个接受的时间点一行。四种方法均支持反向时间。需要事件、质量矩阵、微分代数方程或稠密输出时，可使用独立的原生算子与 Rust 求解器接口。
 
+`num_ode_rk4_adaptive` 等自适应几何方法在 `rtol` 为正时接受 `atol = 0.0`，仅按相对误差控制。若拒绝一步后无法在 `h_min` 约束下继续细分，即使最小步长覆盖整个区间，求解器也会报告不收敛。这些方法、自适应 DAE 求解器和 `num_dde_constant_adaptive` 的宿主回调可省略输出向量长度。求解器会逐次核对返回长度与对应初始状态向量或代数变量向量的长度。
+
+`num_analysis_integrate_adaptive_scaled` 的归一化参数向量可混用整数和浮点数。例如，当 `pi` 取数值时，`[0, pi, 1e-9]` 与 `[0.0, pi, 1e-9]` 表示相同的区间和容差。每个元素必须有限且无量纲，物理单位由参考尺度指定。
+
 首个宿主错误或回调结果转换错误原样传递，包括 `OpError::HostDiagnostic` 的错误码。首次失败后该操作不再调用宿主。ODE 适配器还通过内部取消检查停止自适应重试，该检查不会展开经过宿主代码。`evaluations` 记录实际宿主调用次数。求根结果不会仅为填写报告而再求一次残差。Brent 的预算统计端点采样之后的迭代；ODE 预算统计所有尝试步，包括被拒绝的尝试。预算耗尽产生显式 `NotReduced`，数值积分保留自己的 `converged` 字段。
 
 数值积分与 ODE 的估计均为启发式浮点误差估计。Brent 需要两端异号或端点恰为根，其容差使用定义域单位，不承诺残差大小。`num_brent_with_bracket` 按升序返回最终区间端点，精确零点会返回同一坐标两次。
@@ -57,13 +61,119 @@ ODE 算子的状态向量必须非空，每次导数的宽度与状态一致。�
 
 `tools/rssn-api-gen` 的结构化模式从公开 Rust 结构生成记录编解码器。穷尽的类型化解构模式使源字段变更成为编译错误，直到其策略被审查。数值积分的 `Integral` 记录与 SVD 记录都从同一份生成的字段策略推导清单字段类型与运行时量纲装饰。生成的编解码器可用性与可调用导出覆盖率分别报告：仅有记录布局并不构成其求解器的量纲契约。
 
+## Rust 自适应谱求积
+
+在闭区间上求积且函数值有限时，`kernels::quadrature::integrate_hp` 在选中的子区间上将 Clenshaw–Curtis 插值次数加倍或将区间二分。`integrate_hp_par` 跨子区间并行计算新增节点，再并行计算各子区间的变换。对纯函数回调，两种模式返回的报告一致。动态算子 `num_integrate` 保持原有 Gauss–Kronrod 契约。
+
+```rust
+use rssn::kernels::quadrature::{HpError, HpStop, integrate_hp};
+
+let report = integrate_hp(f64::exp, -1.0, 1.0, 1e-12, 1e-12, 256)?;
+assert_eq!(report.stop, HpStop::Converged);
+assert!((report.integral.value - 2.0 * 1.0_f64.sinh()).abs() < 1e-12);
+# Ok::<(), HpError>(())
+```
+
+在参考区间上令 $P_n = \sum_{j=0}^n c_j T_j$ 为 Lobatto 节点的插值多项式。偶数编号节点处有 $T_j = T_{n-j}$，因此
+
+$$P_n - P_{n/2} = \sum_{j>n/2} c_j (T_j - T_{n-j}).$$
+
+一次余弦变换即可给出积分差以及上述多项式在 $dt/(\pi\sqrt{1-t^2})$ 下的均方根。再次折叠系数可得前两层网格的均方根差。位于 $t=\pm1/3$ 的两个探针能识别部分在两层网格上同时发生的混叠。例如，$T_{32}$ 在 16 次插值的所有节点上都表现为常数。算法将当前均方根差与最大探针残差中的较大值和上一层均方根差比较。降到四分之一或更低时提示快速衰减，增至四倍或更高时提示混叠。这两种情况优先加倍插值次数，最高到 128 次。其余待细化区间执行二分。
+
+初始网格调用函数 19 次。从 $n$ 次升到 $2n$ 次需新增 $n$ 次调用。二分时复用两端点、中点及两个探针，只需新增 32 次调用。左探针成为左子区间的右探针，右探针同理。预算按实际调用次数计算，非空区间包括两个端点。交换积分上下限会翻转积分值的符号。
+
+已知跳跃点可使用 `integrate_hp_breakpoints` 或 `integrate_hp_breakpoints_par`。无论积分方向如何，断点都需严格递增且位于区间内部。回调 `f(x, side)` 在断点处分别提供有限的左右极限（`HpSide::FromLeft` 与 `HpSide::FromRight`），在外端点处提供来自区间内部的极限，在其余点提供 `HpSide::Interior` 的值。每个初始子区间调用 19 次，公共断点的两个极限分别计数。
+
+优先队列按指标从大到小排序，指标相同时按固定叶序排序。每批冻结指标之和覆盖当前误差超额的最短前缀，受剩余预算和 32 个父区间的批宽上限约束。按冻结顺序将结果写入成对归约树。`refinement_batches` 记录自适应批次数，`peak_batch_panels` 记录一次选中的最多父区间数。
+
+每个子区间在积分差绝对值、分别乘以区间宽度的均方根差和探针残差、舍入误差下限中取最大值。当各子区间指标之和不超过 `max(abs_tol, rel_tol * |value|)` 时判定收敛。此启发式指标可能遗漏采样点之间的局部特征。`HpStop` 区分预算耗尽、舍入限制与网格节点重合。初始网格无效、非有限数据及宿主取消返回 `HpError`。[实现与测试](../src/kernels/quadrature/hp.rs)
+
+## Rust 维度自适应稀疏求积
+
+在长方体上对仅有少数主导方向或混合项的光滑函数求积时，可用 `kernels::quadrature::cubature_smolyak` 或 `cubature_smolyak_par`。两者都接受以坐标切片为输入的回调、两组有限边界、绝对与相对容差和全局求值预算。每反转一条轴都会改变结果符号，任一轴宽度为零时直接返回零。
+
+令 $U_0$ 为中点公式，$U_{-1}=0$，正层级 $\ell$ 上的 $U_\ell$ 为 $2^\ell$ 次归一化 Clenshaw–Curtis 公式。在向下封闭的多重指标集合 $I$ 上计算
+
+$$A(I)=\sum_{i\in I}\bigotimes_{j=1}^d (U_{i_j}-U_{i_j-1}).$$
+
+另外两个通道在相同公式中使用 Lobatto 插值，预测两个固定网格外探针的值。初始网格覆盖总层级不超过二的所有指标，连同探针共调用 $2d^2+2d+3$ 次。例如，$[-1,1]^3$ 上的 $x^2y^2z^2$ 在整个初始网格上取零。即使各层级增量均为零，探针实测值与插值预测之间的差异仍会触发进一步探索。
+
+每个节点按各轴首次出现的层级元组和局部序号缓存。新增张量项仅需 $\prod_j m_{i_j}$ 个新样本，其中 $m_0=1$，$m_1=2$，$\ell\ge2$ 时 $m_\ell=2^{\ell-1}$。优先级按三个通道中最大的贡献绝对值除以新增样本数计算。相近优先级的指标成批推进，只有全部直接前驱都已推进时才接纳新指标，并在采样前预留完整扩展的预算。并行路径分两阶段计算新增样本和独立张量项，再按固定顺序使用双双精度累加。
+
+`SmolyakReport` 给出各轴最高层级与张量差分项数。误差指标在极大指标项的贡献绝对值之和、最大探针残差、舍入误差下限中取最大值，三者都换算到积分单位。收敛阈值为 `max(abs_tol, rel_tol * |value|)`，其中 `value` 为带符号总积分。网格和两个探针同时错过的特征仍可能被遗漏。密集的高阶交互项可能耗尽预算，请检查 `SmolyakStop` 后再使用结果。[实现与测试](../src/kernels/quadrature/smolyak.rs)
+
+## 复用线性化与高阶灵敏度
+
+`krylov_ext::fgcrot` 在相邻线性系统间保留解空间方向，用当前算子重建像空间，并在重启和预测收敛时重新计算原系统残差。单次求解要求线性算子固定，右预条件器可变。求隐式方程的高阶混合导数时，`implicit_taylor_vjp` 对原方程和伴随方程复用同一份基点线性化。[系数布局、算法和适用条件](LOCAL_EXPANSIONS.zh.md)
+
 ## 振荡积分与符号积分
 
 | 输入 | 方法与结果 |
 |---|---|
 | 同一区间、相位与频率下的多组振幅 | `LevinPlan` 预先计算并复用权重，可传入振幅函数或按节点排序的样本。慢变相位使用 Gauss–Legendre 求积。`levin_adaptive` 从八个节点起比较至少两次求积，要求有限正容差且最大节点数至少为九。[一维测试](../tests/levin_plan.rs) |
+| 驻点、耦合振子或共享振子的多组振幅 | `levin_stationary` 允许相位导数过零。`levin_bessel_j01` 处理 J₀/J₁ 组合。`levin_system_batch` 在各子区间复用截断 SVD。请在振子方程分母的零点分段。独立节点的缺陷估计可能漏掉窄峰。[模型与误差](../src/kernels/oscillatory/system.rs) |
 | 有向矩形上的光滑复振幅和光滑相位 | Rust `levin_2d` 的相位回调提供相位角与两个偏导数。算法沿坐标线求解，结合边界求积与矩形细分，支持含驻点的不可分离相位。返回的误差由细分结果估算。[二维测试](../tests/levin_2d.rs) |
 | 关于 $z$ 的多项式，系数属于 $\mathbb{Q}(t,y)$，满足 $y^2=q(t)$ | Rust `Session::reduce_abelian` 给出 $F=D(G)+R$，其中 $D(z)=1$、$D(t)=y$、$D(y)=q'(t)/2$，$q$ 是次数至少为三的无重因子有理系数多项式。`Exact` 证明 $G$ 是原函数，`NonElementary` 证明不存在初等原函数，`NoRationalPrimitive` 排除域内有理原函数，仍可能存在初等扩张中的原函数。[符号测试](../tests/abelian_reduction.rs) |
+
+## Rust 并行常微分方程求解器
+
+对光滑、非刚性的初值问题，可用 [`ode::extrapolation`](../src/kernels/ode/extrapolation.rs) 并行计算同一步内的多个独立网格。需要指定时刻的状态且细求解开销较高时，可用 [`ode::parareal`](../src/kernels/ode/parareal.rs) 并行计算多个时间片。两者都要求 Rust 回调具有确定性、可安全并发调用，并写入导数的全部分量。动态算子 `num_ode_*` 的契约保持不变。
+
+```rust
+use rssn::kernels::ode::{extrapolation, parareal};
+
+let rhs = |_: f64, y: &[f64], dy: &mut [f64]| dy[0] = -y[0];
+let fine = extrapolation::ExtrapolationOptions {
+    max_evaluations: 100_000,
+    ..extrapolation::ExtrapolationOptions::default()
+};
+let end = extrapolation::solve_final(rhs, &[1.0], (0.0, 1.0), &fine)?;
+assert!((end.state[0] - (-1.0_f64).exp()).abs() < 1e-8);
+
+let options = parareal::PararealOptions {
+    fine,
+    acceleration: Some(parareal::SecantOptions { memory: 2, max_gain: 1.0 }),
+    max_evaluations: 500_000,
+    ..parareal::PararealOptions::default()
+};
+let times = [0.0, 0.3, 0.7, 1.0];
+let run = parareal::solve(rhs, &[1.0], &times, &options)?;
+assert_eq!(run.trajectory.t.as_slice(), &times);
+assert!((run.trajectory.last()[0] - (-1.0_f64).exp()).abs() < 1e-8);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+### 步长与阶数控制
+
+`extrapolation::solve` 保存接受的轨迹、阶数和局部误差比。`solve_final` 使用相同步骤，只保留终态和汇总诊断。状态维数为 $n$、最高阶数为 $2k$ 时，后者的空间复杂度为 $O(nk)$。`min_order` 和 `max_order` 均取 4 至 20 之间的偶数，设为相同值即可固定阶数。
+
+尝试 $2k$ 阶步时，取序列 $(2,4,6,8,10,14,18,26,34,46)$ 的前 $k$ 个偶数作为各网格的子步数。将修正中点法的平滑终点 $M_i$ 按 $m_i^{-2}$ 外推至零，得到
+
+$$T_k=\sum_{i=1}^{k}w_i M_i,\qquad
+w_i=\prod_{j\ne i}\frac{m_i^2}{m_i^2-m_j^2}.$$
+
+每个前缀均满足 $\sum_i|w_i|\le16$，因此各网格终点的扰动对精确线性组合的影响至多为 $16\max_i\|\delta M_i\|_\infty$。此条件数界不包含截断误差。求解器使用双双精度累积。将 $T_k-T_{k-1}$ 的每个分量按 `atol + rtol * max(abs(start), abs(T_k))` 缩放，均方根不超过一时接受该步。尺度为零要求对应的差也为零。右端项光滑时该差的局部阶为 $O(h^{2k-1})$，仍可能遗漏未解析的振荡。应限制 `ode.hmax` 以分辨外部激励，在已知间断处分段，刚性问题宜选用隐式求解器。
+
+阶数控制器按右端项调用次数计量工作量 $1+\sum_i m_i$ 和关键路径长度 $1+\max_i m_i$，结合两者的几何平均值比较各阶预计能推进的时间。重试时复用初始斜率。`ode.max_steps` 统计全部尝试步。`max_evaluations` 包括可选的启动探测和被拒绝的尝试，每批开始前须能容纳整批调用。预算耗尽或子步无法在浮点时间轴上推进时返回 `OdeError::StepLimit`，导数写入不完整或含非有限值时返回 `OdeError::NonFinite`。
+
+### 时间切片与收敛判据
+
+至少提供两个有限、严格递增或严格递减的时间边界。细传播映射 $F_i$ 在第 $i$ 片重新启动 `solve_final`，粗传播映射 $G_i$ 采用 `coarse_steps` 个等长 RK4 子步。工作线程计算输入有变化的时间片，并关闭片内网格并行。粗传播初始化后，经典串行校正为
+
+$$U_{i+1}^{p+1}=F_i(U_i^p)+G_i(U_i^{p+1})-G_i(U_i^p).$$
+
+可选的[多割线模型](../src/kernels/ode/parareal/secant.rs) 在校正中加入 $B_i(U_i^{p+1}-U_i^p)$。它将近期输入差组成 $S$，将 $F_i-G_i$ 的对应差组成 $Y$，通过两遍正交化拟合 $B_i=YS^+$。模型丢弃无法分辨、线性相关或增益过高的方向。`max_gain` 限制拟合矩阵的 Frobenius 范数。每个活动时间片至多保留 `min(memory, state_dimension)` 个样本。终点直接取自最后一个时间片的细求解结果。
+
+默认 `Convergence::Exact` 与在**相同网格**上逐片串行执行细求解得到的结果逐位一致。单次连续自适应积分可能采用不同步长。每轮校正至少再锁定一个精确时间片，因此在传播成功且预算充足时，$N$ 片至多需要 $N$ 轮验证。实际加速依赖于较少的迭代轮数以及稳定、低成本的粗预测。
+
+若需要提前停止，`Convergence::Transport { gain, atol, rtol }` 要求给出所有**数值细传播映射**在无穷范数下的 Lipschitz 常数的有限非负上界 $L$。自适应求解器会改变步长，仅有连续流的界可能不足。设已求值的界面状态为 $U_i$，串行逐片细求解的状态为 $V_i$，由三角不等式有
+
+$$d_0=0,\qquad \|U_{i+1}-V_{i+1}\|_\infty\le d_{i+1}
+=Ld_i+\|F_i(U_i)-U_{i+1}\|_\infty.$$
+
+每个 $d_i$ 都必须不超过 `atol + rtol * norm_inf(U_i)`，包括传播到最后一片终点的误差。实现对非零误差项向上舍入，对容差向下舍入。此条件界不包含细求解器的离散化误差。启用多割线加速后仍采用相同的验证判据。
+
+每次细求解独立使用其预算。`PararealOptions::max_evaluations` 覆盖所有轮次的**全部**粗、细传播调用。`nfev` 已包含 `coarse_evaluations`。每轮的 `Sweep` 记录新增细求解的调用总数、单片最大调用数、精确前缀长度和最大界面残差。总预算耗尽返回 `EvaluationLimit`，达到 `max_iterations` 仍未通过验证则返回含最后一轮诊断的 `IterationLimit`。[时间切片测试](../src/kernels/ode/parareal/tests.rs)
 
 ## 结构化及精确算法
 
@@ -117,6 +227,12 @@ with rssn.Session() as session:
 
 `kernels::lowrank::interpolative_decomposition` 运行截断列主元 QR，用原始列与无量纲系数矩阵逼近矩阵。秩亏输入下实际秩可能低于请求上限。`num_linear_interpolative_decomposition` 接收原生矩阵句柄，按原始列顺序返回选中的列索引与系数。
 
+### 多移位幂、对数与迹
+
+Rust 模块 [`kernels::matfun::stieltjes`](../src/kernels/matfun/stieltjes.rs) 对无矩阵实对称算子只建立一次 Lanczos 投影，供全部移位和函数共用。`actions` 计算 $f(A+sI)b$，`quadratic_forms` 计算 $b^T f(A+sI)b$，`traces` 共用随机探针估计迹。最后一个接口选用 `Function::Log` 时估计对数行列式。幂指数范围为 −1 到 1。须提供谱下界 $A\succeq aI$，且 $a\ge0$、$s\ge0$、$a+s>0$。回放模式以第二遍算子调用换取线性向量存储，要求回调可重现。
+
+设移位三对角投影为 $B=T+sI$，移位线性系统的残差范数为 $r$，令 $d=1/(k\operatorname{tr}(B^{-1}))$。精确算术下，利用一阶差商得到投影误差界 $r^k d |f[a+s,d]|$。向量作用取 $k=1$，二次型取 2。该界不含舍入和正交性损失。迹估计还须给出谱上界，分别报告抽样和投影半径。在独立随机符号和有效谱界前提下，对 $q$ 个目标的每一侧，检查点 $j\ge1$ 分配 $\delta/(2qj(j+1))$ 的失败概率。达到探针上限后须查看 `converged`。
+
 ## 特殊函数与带证书的算术
 
 向 `num_special_gamma_batch` 传入一个一阶 Float 张量，并按相同顺序读回张量；输入较大时内核使用其并行执行策略。对数伽马、digamma、误差函数、互补误差函数与 Bessel 变体共享该接口。
@@ -130,6 +246,20 @@ with rssn.Session() as session:
 ```
 
 输入与输出均无量纲。标量内核产生非有限值时（例如伽马极点），值 ABI 报告定义域错误。
+
+### 实数自变量与解析延拓
+
+`num_sinc(x)` 采用归一化定义 `sin(πx)/(πx)`，在零和一处的值分别为 1 和 0。对浮点自变量，`legendre(n, x)`、`chebyshevt(n, x)` 和 `chebyshevu(n, x)` 使用三项递推。在区间端点附近求值时，应先绑定 `x` 再进行数值计算。将高次多项式展开为单项式之和会在此处损失有效数字。
+
+整数阶 `besseli(n, x)` 根据阶数和自变量选用幂级数、缩放展开或反向递推。例如，`besseli(50, 0.5)` 约为 `2.596915260602652e-95`。超出 32 位有符号整数范围的阶数使用大阶 Debye 展开。对于常规整数阶，数值大小超出浮点表示范围时可使用 Rust 内核 `bessel_in_log_abs`。
+
+当实数 `s <= -1/2` 时，`zeta(s)` 使用函数方程，在对数域合并伽马因子与幂因子。负偶整数处返回精确零，极点恰在 `s = 1`。例如，浮点计算得到的 `zeta(-201)` 约为 `-1.8568690810125945e216`。
+
+当 `q` 为正实数时，实数与复数 Hurwitz 内核在实轴上共享同一求值路径。对于接近零的 `q`，当阶数为绝对值较小的负非整数时，在 1 处作 Taylor 展开。当 `s <= -6` 时，使用 Fourier 展开。尾项估计覆盖所有剩余谐波，遇到单个零项也会考虑后续贡献。例如，`hurwitz_zeta(-12.5, 0.5)` 约为 `0.04056796288289077`。
+
+当 `q` 为负非整数时，内核一次反射所有底数为负的前缀项。此时若 `s` 为非整数，实数内核返回 NaN，复数内核根据 `q` 的虚部是正零还是负零选取切口侧。例如 `q = -1.25 ± 0i` 且 `s = -12.5` 时，结果的虚部约为 `±16.26953585652365`。实数内核拒绝非正整数 `q` 以及低于 `-10000` 的阶数。上述计算给出浮点估计。[参考值与宿主调用测试](../tests/special_continuation.rs)覆盖解析延拓、分支选择与大幅移位。
+
+### 极端输入
 
 对极端特殊函数输入，以下变体保留所关心的量：
 
@@ -209,7 +339,15 @@ Weierstrass 导数 `num_weierstrass_p_prime_complex(z, omega1, omega2)` 接收�
 
 `num_complex_disk_certify_rouche` 证明沿圆周的严格不等式 `|g(z)| < |f(z)|`。两个解析回调都在每个覆盖圆弧的圆盘上包含其像。弧数取 4 到 4,096，预算至少为每弧两次回调调用。`false` 表示检验未能建立该不等式。
 
+### 多项式根簇
+
+[`kernels::complex_roots::count_roots_verified`](../src/kernels/complex_roots/pellet.rs) 接受系数按升幂排列、最高 256 次的非零多项式。将 binary64 各分量视为精确二进有理数，以高斯整数计算 $Q_0(w)=p(c+rw)$，后续 Graeffe 迭代 $Q_{j+1}(w)=Q_j(\sqrt{w})Q_j(-\sqrt{w})$ 使用向外舍入包围。若第 $k$ 项系数严格占优，则圆盘内按重数计恰有 $k$ 个根，边界无根。`Ok(None)` 表示未判定。
+
+`isolate_root_clusters_verified` 用 Jacobi–Aberth 迭代与导数 Newton 修正提出候选盘，仅将互不相交且通过认证的盘计入覆盖。请查看 `unresolved`，并用原系数调用 `verify`。计数大于一的盘可含多个不同根。只有中心的精确消失阶数 `center_multiplicity` 与计数相等时，才能据此认定这些根都重合于中心。
+
 ## 数论、模运算与有限域
+
+符号筛法算子 `primes(n)` 与 `prime_pi(n)` 接受不超过 1,000,000 的整数上界。取上限时，后者返回 78,498。上界小于 2 时，前者返回空列表，后者返回零。上界超限时保留未求值的请求并报告定义域诊断。符号上界在取值确定前保持未求值。对于 `primitive_root(8)` 这类单位群非循环的情况，由于不存在生成元，请求保持未求值并报告 `rssn.diag.incompatible`。
 
 `num_finite_field_` 下的数值向量算子使用 `Tensor<1, Int>`，接受完整 `u64` 范围，支持任何不小于 2 的模数，包括合数模。加、减、AXPY 与点积要求向量等长。严格批量求逆在任一元素不可逆时报告定义域错误，`num_finite_field_batch_inverse_skip_zeros` 在每个不可逆位置留零。空向量有效，空点积为零。
 
@@ -295,7 +433,9 @@ Mellin–Barnes 使用无极点垂直段。Meijer G 还要求垂直线分开两�
 
 ## 统计与生存分析
 
-`num_descriptive_quantiles` 使用 type-7 插值。`num_robust_quantiles` 接受全部九种 Hyndman–Fan 定义，`num_robust_weighted_quantiles` 反演加权经验 CDF。每个批次共享一个有序样本，按查询顺序返回结果并保留样本单位。`num_robust_ecdf_batch` 要求样本与查询同量纲并返回概率。
+均匀分布在两个端点都取完整密度，混用精确数和浮点数时也遵守这一规则。离散分布在整数格点之外的概率质量为零。`poisson_dist` 与 `chi2_dist` 分别是 `poisson` 和 `chi_squared` 的别名。对于退化为单点的伯努利分布，两个端点的分位数均为该点。`NormalDist` 与 `Distribution::Normal` 共用密度、分布函数和分位数内核。
+
+`num_descriptive_quantiles`、`num_stats_percentile`、`num_iqr` 与 `num_robust_iqr` 使用 Hyndman–Fan 第 7 类插值。对排序后的样本，从零开始计数，在索引 `(n - 1) * p / 100` 处插值得到第 `p` 百分位数。样本 `[1, 2]` 的第 25、75 百分位数分别为 1.25 与 1.75，四分位距为 0.5。`num_robust_quantiles` 接受全部九种 Hyndman–Fan 定义，`num_robust_weighted_quantiles` 反演加权经验 CDF。每个批次共享一个有序样本，按查询顺序返回结果并保留样本单位。`num_robust_ecdf_batch` 要求样本与查询同量纲并返回概率。
 
 `bootstrap_ci` 返回百分位区间，`bootstrap_basic_ci` 以观测样本统计量为中心反射百分位边界。两者都使用带种子的重采样流，并为有限归一化数据返回上下界。中位数、MAD 与 IQR 路径在当前 worker 上求值大批量并复用重采样存储。Aevia 在 `Rssn_Numeric` 中公开这两个操作。
 
@@ -399,3 +539,26 @@ STL 操作接受并返回内存中的 ASCII 文本或字节张量。请传入文
 | 优化、控制、时间序列、生存分析、MCMC、网格、CAD 与任意精度 | `src/kernels/{convex,milp,glm,timeseries,survival,mcmc,control,meshgen,cad,mp}/` 中的单元测试 |
 
 符号测试集区分精确值检查与在符号模式下保持未解析的文档化请求。请以具体测试作为其期望行为的依据。数值答案还取决于精度、条件数与适用的误差阈值。
+
+### 使用会话回调的自适应积分
+
+以下三个入口依次接受参数向量、整数向量 `[max_evaluations]`、正参考尺度 D 和 E、
+回调预算和被积函数。容差作用于归一化坐标。积分值和绝对误差指标的量纲为 D × E。
+存在初始估计时，耗尽数值预算会返回未收敛标志。耗尽宿主回调预算会报 `BudgetExceeded`。
+
+- `num_analysis_quadrature_integrate_hp_scaled` 接受
+  `[a,b,abs_tol,rel_tol]`，回调参数为标量 x。
+- `num_analysis_quadrature_integrate_hp_breakpoints_scaled` 在上述参数末尾追加递增的
+  内部断点。回调第二个参数为整数，−1 表示左极限，+1 表示右极限，0 表示区间内部值。
+- `num_analysis_quadrature_cubature_smolyak_scaled` 接受
+  `[abs_tol,rel_tol,...lower,...upper]`，向回调传入坐标向量。
+  D 为各坐标尺度之积，E 为被积函数尺度。
+
+Rust 调用方可以用对应的 `_par` 函数和满足 `Sync` 的被积函数并发计算独立节点。
+会话回调按顺序执行。
+
+### 标量求根与分布端点
+
+`solve_root_newton` 接受精确零点。其余情况下，最后一步的步长和更新后的残差都必须在指定容差内。自动求根 `solve_root` 在回退到二分法后还会检查残差，因为变号区间可能跨越极点。直接调用 `solve_root_bisection` 时仍按区间契约处理，耗尽迭代预算后可能返回剩余区间的中点。
+
+连续分布的 `pdf` 在有限端点采用从支撑集内部趋近时的单侧极限。例如，`a = 1/2`、`1`、`3/2` 时，`pdf(gamma_dist(a,3),0)` 分别给出 `oo`、`3`、`0`。贝塔分布的两个端点也遵循这一规则。

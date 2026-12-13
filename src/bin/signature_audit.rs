@@ -103,6 +103,7 @@ fn build() -> Option<KernelManifest> {
 struct Audit<'m> {
     manifest: &'m KernelManifest,
     declared: usize,
+    overlay: usize,
     inferred: usize,
     /// Operators with at least one witnessed overload.
     witnessed: usize,
@@ -122,6 +123,7 @@ impl<'m> Audit<'m> {
         let mut audit = Self {
             manifest,
             declared: 0,
+            overlay: 0,
             inferred: 0,
             witnessed: 0,
             explained: 0,
@@ -134,7 +136,8 @@ impl<'m> Audit<'m> {
             let entry = audit.per_set.entry(op.rule_set.as_str()).or_default();
             if !op.overloads.is_empty() {
                 match op.signature_source {
-                    | SignatureSource::Declared | SignatureSource::Overlay => audit.declared += 1,
+                    | SignatureSource::Declared => audit.declared += 1,
+                    | SignatureSource::Overlay => audit.overlay += 1,
                     | SignatureSource::Derived => {
                         audit.inferred += 1;
                         audit.inferred_names.push(op.name.clone());
@@ -142,10 +145,11 @@ impl<'m> Audit<'m> {
                     // Derived overloads plus overloads the engine was seen
                     // to satisfy: more than derived, less than declared.
                     | SignatureSource::Witnessed => audit.witnessed += 1,
-                    // An operator with overloads always has a source; a
-                    // `None` here would be a manifest bug, and counting it as
-                    // typed is the harmless reading.
-                    | SignatureSource::None => audit.declared += 1,
+                    | SignatureSource::None => {
+                        audit.unexplained.push(op.name.clone());
+                        entry.2 += 1;
+                        continue;
+                    },
                 }
                 entry.0 += 1;
             } else if let Some(reason) = &op.dynamic_reason {
@@ -165,7 +169,7 @@ impl<'m> Audit<'m> {
         verbose: bool,
     ) {
         let total = self.manifest.ops.len();
-        let typed = self.declared + self.inferred + self.witnessed;
+        let typed = self.declared + self.overlay + self.inferred + self.witnessed;
         // The identity is the 32-byte digest; `hash_u64` is the first eight
         // bytes read little-endian, which is *not* the first eight bytes in
         // hex order. Printing both, labelled, stops a host pinning the wrong
@@ -181,21 +185,14 @@ impl<'m> Audit<'m> {
         );
         println!(
             "{total} operators in {} rule set(s): {typed} typed ({:.1}%), {} explained, {} unexplained",
-            self.manifest.rule_sets.len(),
+            self.per_set.len(),
             percent(typed, total),
             self.explained,
             self.unexplained.len()
         );
         println!(
             "  declared: {}   derived only: {}   witnessed: {}   overlay: {}",
-            self.declared,
-            self.inferred,
-            self.witnessed,
-            self.manifest
-                .ops
-                .iter()
-                .filter(|op| op.signature_source == SignatureSource::Overlay)
-                .count()
+            self.declared, self.inferred, self.witnessed, self.overlay
         );
         println!(
             "  units: {}   base dimensions: {}   constants: {} ({} exact)   plugins: {}",
@@ -250,4 +247,38 @@ fn percent(
     let part = u32::try_from(part).unwrap_or(u32::MAX);
     let whole = u32::try_from(whole).unwrap_or(u32::MAX);
     f64::from(part) * 100.0 / f64::from(whole)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sources_partition_typed_operators_and_missing_provenance_fails() {
+        let mut manifest = build().expect("standard rule sets");
+        let audit = Audit::of(&manifest);
+        let count = |source| {
+            manifest
+                .ops
+                .iter()
+                .filter(|op| op.signature_source == source)
+                .count()
+        };
+        assert_eq!(audit.declared, count(SignatureSource::Declared));
+        assert_eq!(audit.overlay, count(SignatureSource::Overlay));
+        assert!(audit.overlay > 0);
+        assert_eq!(
+            audit.declared + audit.overlay + audit.inferred + audit.witnessed,
+            audit.per_set.values().map(|counts| counts.0).sum::<usize>()
+        );
+        let op = manifest
+            .ops
+            .iter_mut()
+            .find(|op| !op.overloads.is_empty())
+            .expect("typed operator");
+        op.signature_source = SignatureSource::None;
+        let name = op.name.clone();
+        let broken = Audit::of(&manifest);
+        assert!(broken.unexplained.contains(&name));
+    }
 }

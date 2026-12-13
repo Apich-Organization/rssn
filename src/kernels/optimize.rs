@@ -29,6 +29,10 @@
 //! `basin` is re-exported so a caller can reach a facility this wrapper does
 //! not wrap (least-squares solvers, robust losses, constrained blocks,
 //! observers, checkpointing).
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::sync::Arc;
 

@@ -16,8 +16,7 @@ use super::Predicate;
 use super::ProofDiagnostic;
 
 /// Certificate for mixed partial derivative symmetry `d/da (d/db f) = d/db (d/da f)`
-/// on an open domain where `f` is jointly `C^2` (or `C^1` with continuous mixed
-/// partials / analytic).
+/// under the explicit global `C2Binary(f)` premise. Joint C¹ is insufficient.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchwarzSymmetryCertificate {
     /// Name of the binary scalar function.
@@ -26,7 +25,7 @@ pub struct SchwarzSymmetryCertificate {
     pub var_a: Arc<str>,
     /// Second differentiation variable.
     pub var_b: Arc<str>,
-    /// Verified regularity hypothesis (e.g. `"C1Binary"` / `"Analytic"`).
+    /// Verified regularity hypothesis (`"C2Binary"`).
     pub regularity_basis: &'static str,
 }
 
@@ -48,26 +47,23 @@ impl SchwarzSymmetryCertificate {
                 .with_attempted("SchwarzSymmetryCertificate::check")
                 .with_counterexample(format!("variables must be distinct: {var_a} == {var_b}")));
         }
-        let c1_pred = Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from(function)));
-        if matches!(context.decide_predicate(&c1_pred), Decision::Proven(_)) {
+        let c2 = Predicate::Custom {
+            name: Arc::from("C2Binary"),
+            args: vec![Arc::from(function)],
+        };
+        if let Decision::Proven(proof) = context.decide_predicate(&c2)
+            && context.check_predicate(&c2, &proof)
+        {
             return Ok(Self {
                 function: Arc::from(function),
                 var_a: Arc::from(var_a),
                 var_b: Arc::from(var_b),
-                regularity_basis: "C1Binary",
-            });
-        }
-        if context.analytic_symbols.contains(function) {
-            return Ok(Self {
-                function: Arc::from(function),
-                var_a: Arc::from(var_a),
-                var_b: Arc::from(var_b),
-                regularity_basis: "Analytic",
+                regularity_basis: "C2Binary",
             });
         }
         Err(ProofDiagnostic::new(goal)
             .with_attempted("SchwarzSymmetryCertificate::check")
-            .with_missing_premise(c1_pred))
+            .with_missing_premise(c2))
     }
 }
 
@@ -113,8 +109,20 @@ impl DominatedConvergenceCertificate {
             Arc::from(dominator_fn),
         ));
         let meas_ok = matches!(context.decide_predicate(&meas_pred), Decision::Proven(_));
+        // The global named relation already quantifies over the parameter
+        // and names a common one-dimensional envelope. Host-only calls may
+        // also attest domination separately from an integrability premise.
+        let envelope = Predicate::Custom {
+            name: Arc::from("DominatedLimitFirst"),
+            args: vec![
+                Arc::from(sequence_fn),
+                Arc::from(dominator_fn),
+                Arc::from(measure_name),
+            ],
+        };
         let dom_ok = dominated_by_integrable
-            && matches!(context.decide_predicate(&dom_pred), Decision::Proven(_));
+            && (matches!(context.decide_predicate(&envelope), Decision::Proven(_))
+                || matches!(context.decide_predicate(&dom_pred), Decision::Proven(_)));
         if !meas_ok {
             return Err(ProofDiagnostic::new(goal)
                 .with_attempted("DominatedConvergenceCertificate::check")
@@ -412,12 +420,41 @@ impl OperatorCommutativityCertificate {
         &self,
         context: &Context,
     ) -> Result<(), ProofDiagnostic> {
+        // The bool flags accepted by individual constructors are host
+        // attestations. A transported theorem needs a checkable live
+        // premise for those obligations in the receiving context.
+        let require = |name: &str, args: Vec<Arc<str>>| {
+            let p = Predicate::Custom {
+                name: Arc::from(name),
+                args,
+            };
+            if let Decision::Proven(proof) = context.decide_predicate(&p)
+                && context.check_predicate(&p, &proof)
+            {
+                Ok(())
+            } else {
+                Err(ProofDiagnostic::new(self.description()).with_missing_premise(p))
+            }
+        };
         match self {
             | Self::Schwarz(c) => {
-                SchwarzSymmetryCertificate::check(context, &c.function, &c.var_a, &c.var_b)?;
+                let checked =
+                    SchwarzSymmetryCertificate::check(context, &c.function, &c.var_a, &c.var_b)?;
+                if &checked != c {
+                    return Err(ProofDiagnostic::new(self.description())
+                        .with_attempted("Schwarz regularity"));
+                }
                 Ok(())
             },
             | Self::DominatedConvergence(c) => {
+                require(
+                    "DominatedLimitFirst",
+                    vec![
+                        Arc::clone(&c.sequence_fn),
+                        Arc::clone(&c.dominator_fn),
+                        Arc::clone(&c.measure_name),
+                    ],
+                )?;
                 DominatedConvergenceCertificate::check(
                     context,
                     &c.sequence_fn,
@@ -429,6 +466,10 @@ impl OperatorCommutativityCertificate {
                 Ok(())
             },
             | Self::MonotoneConvergence(c) => {
+                require(
+                    "MonotoneIntegrableLimitFirst",
+                    vec![Arc::clone(&c.sequence_fn), Arc::clone(&c.measure_name)],
+                )?;
                 MonotoneConvergenceCertificate::check(
                     context,
                     &c.sequence_fn,
@@ -438,6 +479,7 @@ impl OperatorCommutativityCertificate {
                 Ok(())
             },
             | Self::ImproperLeibniz(c) => {
+                require("UniformLeibnizFirst", vec![Arc::clone(&c.function)])?;
                 ImproperLeibnizCertificate::check(
                     context,
                     &c.function,
@@ -448,23 +490,19 @@ impl OperatorCommutativityCertificate {
                 )?;
                 Ok(())
             },
-            | Self::Linearity { .. } => Ok(()),
-            | Self::Custom {
-                axiom,
-                satisfied_premises,
-                ..
-            } => {
+            | Self::Linearity { operator, scalar } => {
+                require(
+                    "LinearOperator",
+                    vec![Arc::from(operator.as_str()), Arc::from(scalar.as_str())],
+                )
+            },
+            | Self::Custom { axiom, .. } => {
                 let checked = Self::check_custom(context, axiom)?;
-                for pred in satisfied_premises {
-                    if !matches!(context.decide_predicate(pred), Decision::Proven(_)) {
-                        return Err(
-                            ProofDiagnostic::new(format!("commutativity_axiom({axiom})"))
-                                .with_attempted("OperatorCommutativityCertificate::check")
-                                .with_missing_premise(pred.clone()),
-                        );
-                    }
+                if &checked != self {
+                    return Err(ProofDiagnostic::new(self.description())
+                        .with_attempted("OperatorCommutativityCertificate::check")
+                        .with_counterexample("registered operators or requirements changed"));
                 }
-                let _ = checked;
                 Ok(())
             },
         }

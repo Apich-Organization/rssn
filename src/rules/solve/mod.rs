@@ -1359,6 +1359,9 @@ fn rational_polynomial_roots(
 ) -> Option<Vec<NodeId>> {
     let mut roots: Vec<(f64, NodeId)> = Vec::new();
     let (_, factors) = univariate::factor(coefficients);
+    // Each irreducible factor is separable in characteristic zero.
+    // Count each degree once, regardless of the factor's multiplicity.
+    let distinct_degree: usize = factors.iter().map(|(f, _)| f.len().saturating_sub(1)).sum();
     for (factor, _) in factors {
         match factor.as_slice() {
             | [c0, c1] => {
@@ -1369,13 +1372,6 @@ fn rational_polynomial_roots(
             | [c, b, a] => {
                 let discriminant = b * b - BigInt::from(4) * a * c;
                 if discriminant.is_negative() {
-                    diag::report(
-                        Diag::new(
-                            DiagKind::Domain,
-                            "non-real roots were omitted because `solve` searches over the reals; use `solve_complex` for all complex roots",
-                        )
-                        .in_op("solve"),
-                    );
                     continue;
                 }
                 // (-b ± sqrt(D)) / (2a), with the square part of D pulled out.
@@ -1432,15 +1428,7 @@ fn rational_polynomial_roots(
                 let approx = Number::rat(value.abs()).to_f64().powf(1.0 / n as f64);
                 let minus_one = graph.int(-1);
                 match (n % 2 == 0, value.is_negative()) {
-                    | (true, true) => {
-                        diag::report(
-                            Diag::new(
-                                DiagKind::Domain,
-                                "non-real roots were omitted because `solve` searches over the reals; use `solve_complex` for all complex roots",
-                            )
-                            .in_op("solve"),
-                        );
-                    },
+                    | (true, true) => {},
                     | (true, false) => {
                         roots.push((-approx, product(graph, &[minus_one, root])));
                         roots.push((approx, root));
@@ -1450,6 +1438,18 @@ fn rational_polynomial_roots(
                 }
             },
         }
+    }
+    if roots.len() < distinct_degree {
+        diag::report(
+            Diag::new(
+                DiagKind::Domain,
+                concat!(
+                    "non-real roots were omitted because `solve` searches over the reals; ",
+                    "use `solve_complex` for all complex roots"
+                ),
+            )
+            .in_op("solve"),
+        );
     }
     roots.sort_by(|a, b| a.0.total_cmp(&b.0));
     Some(roots.into_iter().map(|(_, node)| node).collect())

@@ -244,7 +244,9 @@ def _checked_value(op: dict) -> bool:
 
 def _doc_block(lines: list[str], op: dict, comment: str) -> list[str]:
     out = list(lines)
-    if op["eval"] == "host_callback":
+    if op["name"] in VALUE_ABI_OPS:
+        out.append("Returns a Value. Strings and lists are passed as native data.")
+    elif op["eval"] == "host_callback":
         out.append(
             "Returns a dynamic value: this operator is higher-order, its function "
             "parameters are host callbacks, and a callable passed for one is "
@@ -256,7 +258,7 @@ def _doc_block(lines: list[str], op: dict, comment: str) -> list[str]:
             if comment == "#"
             else "Returns an unevaluated term; call `compute` to reduce it."
         )
-    if _checked_value(op):
+    if _checked_value(op) and op["name"] not in VALUE_ABI_OPS:
         out.append("Pass ``checked=True`` to call it with native arguments and receive a Value.")
     if not op["ffi"]:
         out.append(
@@ -363,9 +365,10 @@ def emit_python_ops(api: dict) -> str:
     for op in ops:
         chunks.append(_python_function(op))
     # Aliases: a second name for the same operator, as a thin forwarder.
+    canonical_names = {entry["name"] for entry in ops}
     for op in ops:
         for alias in op["aliases"]:
-            if alias in {entry["name"] for entry in ops}:
+            if alias in canonical_names:
                 continue
             chunks.append(
                 f'\n{py_name(alias)} = {py_name(op["name"])}\n'
@@ -410,7 +413,7 @@ def _python_function(op: dict) -> str:
     )
     checked = _checked_value(op)
     keyword_option = ", checked=False" if checked else ""
-    if checked:
+    if checked and op["name"] not in VALUE_ABI_OPS:
         caller = "(_call if checked else _apply)"
     doc = "\n".join(
         "    " + line for line in _doc_block([_clean_doc(op["doc"])], op, comment="#")
@@ -828,11 +831,12 @@ def emit_julia_ops(api: dict) -> str:
                 f'{caller}("{op["name"]}", {tuple_text}, session)\n'
             )
 
+    canonical_names = {entry["name"] for entry in api["ops"]}
     for op in api["ops"]:
         if op["name"] in JL_BASE_EXTENSIONS:
             continue
         for alias in op["aliases"]:
-            if alias in {entry["name"] for entry in api["ops"]}:
+            if alias in canonical_names:
                 continue
             lines.append(f'const {jl_name(alias)} = {jl_name(op["name"])}\n')
     return "\n".join(lines) + "\n"
@@ -1136,9 +1140,10 @@ def emit_r_ops(api: dict) -> str:
             lines.append("}")
         lines.append("")
 
+    canonical_names = {entry["name"] for entry in api["ops"]}
     for op in api["ops"]:
         for alias in op["aliases"]:
-            if alias in {entry["name"] for entry in api["ops"]}:
+            if alias in canonical_names:
                 continue
             lines.append(f"# Alias of `{op['name']}`.")
             lines.append(f"{r_name(alias)} <- {r_name(op['name'])}")
@@ -1440,6 +1445,56 @@ def emit_r_operators_rd(api: dict) -> str:
 # C++
 # --------------------------------------------------------------------------
 
+def _contains_native_handle(ty: object) -> bool:
+    """Inspect the full serialized type, including variants and tensor cells."""
+    if isinstance(ty, dict):
+        if ty.get("opaque", "").startswith("rssn/native/"):
+            return True
+        return any(_contains_native_handle(value) for value in ty.values())
+    if isinstance(ty, list):
+        return any(_contains_native_handle(value) for value in ty)
+    return False
+
+
+def _requires_native_value(op: dict) -> bool:
+    """A callback or a signature carrying native handles needs the value ABI."""
+    if op["eval"] == "host_callback":
+        return True
+    overloads = op["overloads"]
+    return op["eval"] == "dynamic" and bool(overloads) and all(
+        any(_contains_native_handle(sig.get(key)) for key in ("ret", "params", "variadic"))
+        for sig in overloads
+    )
+
+
+def emit_cpp_native(api: dict) -> str:
+    canonical = {op["name"] for op in api["ops"]}
+    names = sorted({name for op in api["ops"] if _requires_native_value(op)
+                    for name in [op["name"], *(a for a in op["aliases"] if a not in canonical)]})
+    lines = [
+        f"// {BANNER}",
+        "#ifndef RSSN_CLIENT_NATIVE_HPP",
+        "#define RSSN_CLIENT_NATIVE_HPP",
+        "#include <algorithm>",
+        "#include <cstring>",
+        "#include <iterator>",
+        "namespace rssn { namespace client {",
+        "/// True if every overload requires a native handle or host callback.",
+        "inline bool requires_native_value(const char* name) {",
+        "    if (!name) return false;",
+        "    static constexpr const char* names[] = {",
+        *(f'        "{name}",' for name in names),
+        "    };",
+        "    return std::binary_search(std::begin(names), std::end(names), name,",
+        "        [](const char* a, const char* b) { return std::strcmp(a, b) < 0; });",
+        "}",
+        "} }",
+        "#endif",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def emit_cpp_ops(api: dict) -> str:
     lines = [
         f"// {BANNER}",
@@ -1545,6 +1600,8 @@ def emit_cpp_ops(api: dict) -> str:
                 "\n/// Pass a `Callback` (see `rssn/callback.hpp`) or a `Value` for each"
                 "\n/// one; the result is a `Value`, not a `Term`."
             )
+        elif _requires_native_value(op):
+            text += "\n/// Native handles require the value ABI. This wrapper returns a `Value`."
         elif not op["ffi"]:
             text += (
                 "\n///\n/// Not callable through the C ABI: the manifest marks this operator"
@@ -1556,9 +1613,7 @@ def emit_cpp_ops(api: dict) -> str:
         name = cpp_name(op["name"])
         maximum = op["arity_max"]
         lines.append(doc_comment(op))
-        if op["eval"] == "host_callback":
-            # A higher-order operator is reachable only through the value ABI:
-            # it is the one whose arguments may be host callbacks.
+        if _requires_native_value(op):
             lines.append(
                 "template <class... Args>\n"
                 f"inline Value {name}(Args&&... args) {{\n"
@@ -1591,14 +1646,21 @@ def emit_cpp_ops(api: dict) -> str:
                 "}\n"
             )
 
+    canonical_names = {entry["name"] for entry in api["ops"]}
     for op in api["ops"]:
         for alias in op["aliases"]:
-            if alias in {entry["name"] for entry in api["ops"]}:
+            if alias in canonical_names:
                 continue
             target = cpp_name(op["name"])
             alias_name = cpp_name(alias)
             lines.append(f"/// Alias of `{target}`.")
-            if op["arity_max"] is None:
+            if _requires_native_value(op):
+                lines.append(
+                    "template <class... Args>\n"
+                    f"inline Value {alias_name}(Args&&... args) "
+                    f"{{ return {target}(std::forward<Args>(args)...); }}\n"
+                )
+            elif op["arity_max"] is None:
                 lines.append(
                     "template <class... Args>\n"
                     f"inline Term {alias_name}(Args&&... args) "
@@ -1885,6 +1947,7 @@ OUTPUTS = {
     "r/R/scenarios.R": lambda api: emit_r_scenarios(api),
     "r/R/manifest.R": lambda api: emit_r_manifest(api),
     "r/man/rssn-operators.Rd": lambda api: emit_r_operators_rd(api),
+    "cpp/include/rssn/native.hpp": emit_cpp_native,
     "cpp/include/rssn/ops.hpp": lambda api: emit_cpp_ops(api),
     "cpp/include/rssn/units.hpp": lambda api: emit_cpp_units(api),
     "cpp/include/rssn/constants.hpp": lambda api: emit_cpp_constants(api),

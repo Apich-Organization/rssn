@@ -180,7 +180,7 @@ pub enum Stop {
 pub struct Report {
     /// Why the run ended.
     pub stop: Stop,
-    /// Outer iterations performed.
+    /// Logical outer iterations, including skipped idle back-off rounds.
     pub iterations: usize,
     /// Classes merged during the run, congruence included.
     pub unions: u64,
@@ -195,6 +195,7 @@ pub struct Report {
 struct RuleState {
     banned_until: usize,
     times_banned: u32,
+    fuel_exhausted_at: Option<usize>,
     /// Nodes a non-revisiting kernel has seen, with how many of their
     /// arguments looked fully reduced at the time. A node is shown to the
     /// kernel again when that number grows: a request whose argument was
@@ -279,11 +280,31 @@ impl RuleStates {
         self.get(rule).map_or(0, |s| s.banned_until)
     }
 
-    fn any_banned_after(
+    /// On a stationary graph only a larger match cap can unblock a search.
+    /// Fuel is fixed. An older ban may predate a graph change, so it must
+    /// still be retried at its original deadline.
+    fn next_retry(
         &self,
         iteration: usize,
-    ) -> bool {
-        self.states.iter().any(|(_, s)| s.banned_until > iteration)
+        stationary: bool,
+    ) -> Option<usize> {
+        let mut next = None;
+        let mut fuel_only = stationary;
+        for (_, state) in &self.states {
+            if state.banned_until > iteration {
+                next = Some(state.banned_until.min(next.unwrap_or(usize::MAX)));
+                fuel_only &= state.fuel_exhausted_at == Some(iteration);
+            }
+        }
+        next.map(|deadline| {
+            if fuel_only {
+                usize::MAX
+            } else if stationary {
+                deadline
+            } else {
+                iteration.saturating_add(1)
+            }
+        })
     }
 
     /// `(rule, applied)` for every rule that changed the graph, in program
@@ -438,8 +459,10 @@ type Staged = (NodeId, Option<Outcome>, Option<Box<dyn PreparedWork>>);
 
 /// Outcome of searching one rewrite against the frozen graph.
 enum Search {
-    /// Too many matches or out of fuel: the rule is banned.
+    /// The match cap grows after a ban.
     Banned,
+    /// A larger match cap cannot complete this search on the same inputs.
+    OutOfFuel,
     /// The matches, in candidate order.
     Found(Vec<Match>),
 }
@@ -447,6 +470,140 @@ enum Search {
 /// Candidate nodes (summed over the batch) from which the batch search runs
 /// in parallel; below it the same search runs sequentially.
 const ENGINE_PAR_MIN_CANDIDATES: usize = 512;
+
+/// A shard is a prefix of *complete* root searches. A speculative root
+/// hitting a local ceiling has no visible matches or fuel charge. Only
+/// this one root per shard can need replay.
+struct MatchPrefix {
+    out_of_fuel: bool,
+    complete: usize,
+    spent: usize,
+    matches: Vec<Match>,
+}
+
+impl Rewrite {
+    fn match_prefix<'p>(
+        &'p self,
+        graph: &Graph,
+        nodes: &[NodeId],
+        fuel: usize,
+        cap: usize,
+        scratch: &mut super::pattern::MatchScratch<'p>,
+    ) -> MatchPrefix {
+        let mut matches = Vec::new();
+        let mut remaining = fuel;
+        for (complete, &node) in nodes.iter().enumerate() {
+            let previous = matches.len();
+            let start = remaining;
+            if !crate::cancellation::is_cancelled() {
+                self.lhs.matches_into(
+                    graph,
+                    node,
+                    self.nvars,
+                    cap,
+                    &mut remaining,
+                    scratch,
+                    &mut matches,
+                );
+            }
+            if remaining == 0 || matches.len() >= cap || crate::cancellation::is_cancelled() {
+                matches.truncate(previous);
+                return MatchPrefix {
+                    out_of_fuel: remaining == 0,
+                    complete,
+                    spent: fuel.saturating_sub(start),
+                    matches,
+                };
+            }
+        }
+        MatchPrefix {
+            out_of_fuel: false,
+            complete: nodes.len(),
+            spent: fuel.saturating_sub(remaining),
+            matches,
+        }
+    }
+
+    /// Divide the speculation budget, then return unused credits to the
+    /// coordinator. Prefix concatenation in root order is identical to
+    /// serial matching. Exceeding either global ceiling bans the whole rule.
+    fn search_sharded<'p>(
+        &'p self,
+        graph: &Graph,
+        nodes: &[NodeId],
+        fuel: usize,
+        cap: usize,
+        scratch: &mut super::pattern::MatchScratch<'p>,
+    ) -> Search {
+        let workers = crate::execution::effective_threads();
+        let width = nodes.len().div_ceil(workers.saturating_mul(4)).max(128);
+        let count = nodes.len().div_ceil(width).max(1);
+        let local_fuel = fuel.checked_div(count).unwrap_or_default();
+        let local_cap = cap.checked_div(count).unwrap_or_default();
+        if count <= 1 || local_fuel == 0 || local_cap <= 1 {
+            let prefix = self.match_prefix(graph, nodes, fuel, cap, scratch);
+            return if prefix.complete == nodes.len() && fuel > 0 {
+                Search::Found(prefix.matches)
+            } else if prefix.out_of_fuel || fuel == 0 {
+                Search::OutOfFuel
+            } else {
+                Search::Banned
+            };
+        }
+        let backend = crate::backend::worker_context();
+        let cancellation = crate::cancellation::current();
+        let shards = nodes
+            .par_chunks(width)
+            .map_init(
+                || {
+                    (
+                        backend.enter(),
+                        crate::cancellation::install_optional(cancellation.clone()),
+                        super::pattern::MatchScratch::default(),
+                    )
+                },
+                |(_, _, local), chunk| {
+                    self.match_prefix(graph, chunk, local_fuel, local_cap, local)
+                },
+            )
+            .collect::<Vec<_>>();
+        let mut available = fuel;
+        let mut matches = Vec::new();
+        for (chunk, prefix) in nodes.chunks(width).zip(shards) {
+            if prefix.spent >= available {
+                return Search::OutOfFuel;
+            }
+            if crate::cancellation::is_cancelled()
+                || prefix.matches.len() >= cap.saturating_sub(matches.len())
+            {
+                return Search::Banned;
+            }
+            available = available.saturating_sub(prefix.spent);
+            matches.extend(prefix.matches);
+            if let Some(tail) = chunk.get(prefix.complete..)
+                && !tail.is_empty()
+            {
+                let rest = self.match_prefix(
+                    graph,
+                    tail,
+                    available,
+                    cap.saturating_sub(matches.len()),
+                    scratch,
+                );
+                if rest.complete != tail.len() {
+                    return if rest.out_of_fuel {
+                        Search::OutOfFuel
+                    } else {
+                        Search::Banned
+                    };
+                }
+                available = available.saturating_sub(rest.spent);
+                matches.extend(rest.matches);
+            }
+        }
+        Search::Found(matches)
+    }
+}
 
 /// Searches `rewrite` over `nodes` using reusable `scratch`, honouring its
 /// (ban-scaled) match limit and fuel. Pure in `graph`.
@@ -460,42 +617,32 @@ fn search_rewrite_with_scratch<'p>(
 ) -> Search {
     let shift = times_banned.min(16);
     let limit = budget.match_limit.saturating_mul(1_usize << shift);
-    let mut matches = Vec::new();
-    let mut fuel = budget.match_fuel;
     let cap = limit.saturating_add(1);
     let started = super::profile::start();
-    for &node in nodes {
-        if crate::cancellation::is_cancelled() {
-            break;
+    let result = if crate::execution::should_split(nodes.len(), ENGINE_PAR_MIN_CANDIDATES) {
+        rewrite.search_sharded(graph, nodes, budget.match_fuel, cap, scratch)
+    } else {
+        let prefix = rewrite.match_prefix(graph, nodes, budget.match_fuel, cap, scratch);
+        if prefix.complete == nodes.len() && budget.match_fuel > 0 {
+            Search::Found(prefix.matches)
+        } else if prefix.out_of_fuel || budget.match_fuel == 0 {
+            Search::OutOfFuel
+        } else {
+            Search::Banned
         }
-        if matches.len() >= cap {
-            break;
-        }
-        rewrite.lhs.matches_into(
-            graph,
-            node,
-            rewrite.nvars,
-            cap,
-            &mut fuel,
-            scratch,
-            &mut matches,
-        );
-        if fuel == 0 {
-            break;
-        }
-    }
+    };
+    let hits = match &result {
+        | Search::Found(matches) => matches.len(),
+        | Search::Banned | Search::OutOfFuel => 0,
+    };
     super::profile::record(
         started,
         "search",
         std::ptr::from_ref(rewrite) as usize,
-        matches.len(),
+        hits,
         || super::profile::describe(&rewrite.lhs, graph.ops()),
     );
-    if matches.len() > limit || fuel == 0 {
-        Search::Banned
-    } else {
-        Search::Found(matches)
-    }
+    result
 }
 
 const _: fn() = || {
@@ -709,6 +856,8 @@ struct TierIndex {
 
 impl TierIndex {
     fn build(program: &Program) -> Self {
+        static NEXT_NORM_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1_000_000);
         let rules = &program.rules;
         let mut tiers: [Vec<Segment>; 3] = Default::default();
         let mut at = 0;
@@ -794,8 +943,6 @@ impl TierIndex {
             }
         }
         let normalizing_by_op: Vec<(OpId, Vec<usize>)> = norm_map.into_iter().collect();
-        static NEXT_NORM_ID: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(1_000_000);
         let normalizing_id = NEXT_NORM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             rules: rules.len(),
@@ -1080,7 +1227,9 @@ impl Engine {
         let mut best_cost = u64::MAX;
         let mut stalled = 0_usize;
         let mut last_prop_nodes = usize::MAX;
-        'run: for iteration in 0..budget.max_iterations {
+        'run: while iterations < budget.max_iterations {
+            let iteration = iterations;
+            let before = (graph.revision(), graph.len());
             if crate::cancellation::is_cancelled() {
                 stop = Stop::Cancelled;
                 break;
@@ -1210,7 +1359,11 @@ impl Engine {
             if !progress {
                 // Banned rules may still have work to do; a run is only
                 // saturated when none is waiting.
-                if states.any_banned_after(iteration) {
+                let stationary = !env.numeric && before == (graph.revision(), graph.len());
+                if let Some(next) = states.next_retry(iteration, stationary) {
+                    // Preserve the logical iteration budget, including idle
+                    // back-off rounds. A fuel-only stall is not saturation.
+                    iterations = next.min(budget.max_iterations);
                     continue;
                 }
                 stop = Stop::Saturated;
@@ -1507,7 +1660,9 @@ impl Engine {
                     }
                     let state = states.entry(i);
                     match result {
-                        | Search::Banned => {
+                        | Search::Banned | Search::OutOfFuel => {
+                            state.fuel_exhausted_at =
+                                matches!(result, Search::OutOfFuel).then_some(iteration);
                             let shift = state.times_banned.min(16);
                             state.banned_until = iteration
                                 .saturating_add(budget.ban_length.saturating_mul(1_usize << shift))
@@ -1886,7 +2041,9 @@ fn propagate_props(
                     to_true.push(kids[0]);
                 }
             } else if is_true_class && kids.len() == 2 {
-                let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
+                let rhs_zero = graph
+                    .number_of(kids[1])
+                    .is_some_and(super::number::Number::is_zero);
                 if rhs_zero && let Some(sym) = graph.symbol_of(kids[0]) {
                     let fact = if Some(op) == gt_op {
                         Some(super::facts::Facts::POSITIVE)
@@ -1906,7 +2063,9 @@ fn propagate_props(
                     }
                 }
             } else if !is_true_class && kids.len() == 2 {
-                let rhs_zero = graph.number_of(kids[1]).is_some_and(|n| n.is_zero());
+                let rhs_zero = graph
+                    .number_of(kids[1])
+                    .is_some_and(super::number::Number::is_zero);
                 if rhs_zero {
                     let f = graph.facts(kids[0]);
                     let holds = (Some(op) == gt_op && f.has(super::facts::Facts::POSITIVE))
@@ -2287,6 +2446,47 @@ mod tests {
         assert_eq!(report.stop, Stop::Saturated);
     }
 
+
+    #[test]
+    fn retry_preserves_cap_growth_and_fuel_exhaustion() {
+        // Commutativity gives two ordered matches of the same identity.
+        // The first cap is one, the second is two after two idle rounds.
+        for (fuel, stop, rounds) in [(1000, Stop::Saturated, 4), (1, Stop::Iterations, 12)] {
+            let mut graph = Graph::new();
+            let rules = RuleSet::new("cap-retry", |i| {
+                i.rewrites(Tier::Explore, &["swap: ?a + ?b => ?b + ?a"])
+            });
+            let engine = Engine::install(&mut graph, &[rules]).expect("identity");
+            let sum = graph.parse("x + y").expect("sum");
+            let budget = Budget {
+                match_limit: 1,
+                ban_length: 2,
+                match_fuel: fuel,
+                max_iterations: 12,
+                ..Budget::default()
+            };
+            let report = engine.run(&mut graph, &[sum], &Env::symbolic(), &Saturate, &budget);
+            assert_eq!(report.stop, stop);
+            assert_eq!(report.iterations, rounds);
+            assert_eq!(graph.validate(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn idle_backoff_distinguishes_fuel_and_match_limits() {
+        let mut states = RuleStates::new(2);
+        assert_eq!(states.next_retry(2, true), None);
+        states.entry(0).banned_until = 8;
+        states.entry(0).fuel_exhausted_at = Some(2);
+        assert_eq!(states.next_retry(2, true), Some(usize::MAX));
+        assert_eq!(states.next_retry(2, false), Some(3));
+        // A cap-limited search may progress and enable the other rule.
+        states.entry(1).banned_until = 5;
+        assert_eq!(states.next_retry(2, true), Some(5));
+        assert_eq!(states.next_retry(5, true), Some(8));
+        assert_eq!(states.next_retry(8, true), None);
+    }
+
     #[test]
     fn explosive_rules_are_banned_but_the_run_still_terminates() {
         let mut g = Graph::new();
@@ -2580,5 +2780,61 @@ mod tests {
         assert!(r1.solved);
         assert_eq!(term1, "102720");
         assert_eq!(term1, term4);
+    }
+
+    #[test]
+    fn sharded_matching_reclaims_credit_for_skewed_ac_roots_in_order() {
+        use crate::graph::Pat;
+        let mut graph = Graph::new();
+        let pattern = Rewrite {
+            lhs: Pat::Node(core::ADD, vec![Pat::Var(0), Pat::Var(1)]),
+            rhs: Pat::Var(0),
+            guards: vec![],
+            nvars: 2,
+        };
+        let a = graph.sym("a");
+        let b = graph.sym("b");
+        let small = graph.node(core::ADD, &[a, b]);
+        let many = (0..20)
+            .map(|i| graph.sym(&format!("v{i}")))
+            .collect::<Vec<_>>();
+        let large = graph.node(core::ADD, &many);
+        let mut nodes = vec![small; 768];
+        nodes.insert(115, large);
+        let mut reference = Vec::new();
+        let mut fuel = usize::MAX;
+        for &root in &nodes {
+            reference.extend(pattern.lhs.matches_bounded(
+                &graph,
+                root,
+                pattern.nvars,
+                usize::MAX,
+                &mut fuel,
+            ));
+        }
+        let spent = usize::MAX.saturating_sub(fuel);
+        let count = reference.len();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let run = |budget, cap| {
+            pool.install(|| {
+                pattern.search_sharded(
+                    &graph,
+                    &nodes,
+                    budget,
+                    cap,
+                    &mut super::super::pattern::MatchScratch::default(),
+                )
+            })
+        };
+        let Search::Found(actual) = run(spent.saturating_add(1), count.saturating_add(1)) else {
+            panic!("local ceilings must not cause a global ban");
+        };
+        assert_eq!(actual, reference);
+        assert!(matches!(run(spent, usize::MAX), Search::OutOfFuel));
+        assert!(matches!(run(usize::MAX, count), Search::Banned));
+        assert!(matches!(run(0, usize::MAX), Search::OutOfFuel));
     }
 }

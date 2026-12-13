@@ -543,7 +543,7 @@ impl ResidueAlgebra {
         })
     }
 
-    fn dimension(&self) -> usize {
+    const fn dimension(&self) -> usize {
         self.residue.len() * (self.factor.len() - 1)
     }
 

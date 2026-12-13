@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "rssn.h"
+#include "rssn/native.hpp"
 
 namespace rssn {
 namespace client {
@@ -473,7 +474,8 @@ public:
     return *this;
   }
 
-  /// Attach a scoped `ProofContext` to this configuration (defined in `rssn/proof.hpp`).
+  /// Attach a scoped `ProofContext` to this configuration (defined in
+  /// `rssn/proof.hpp`).
   Config &with_context(const ProofContext &ctx);
 
 private:
@@ -798,7 +800,8 @@ Term::Term(Number value) : session_(default_session().raw()) {
   if constexpr (std::is_integral_v<Number>) {
     if constexpr (std::numeric_limits<Number>::digits >
                   std::numeric_limits<std::int64_t>::digits) {
-      if (value > static_cast<Number>(std::numeric_limits<std::int64_t>::max())) {
+      if (value >
+          static_cast<Number>(std::numeric_limits<std::int64_t>::max())) {
         detail::fail(Status::InvalidArgument,
                      "integer exceeds the value ABI's signed 64-bit range");
       }
@@ -838,6 +841,10 @@ inline Term apply_in(SessionHandle session, const char *op, const Term *args,
                      std::size_t count) {
   if (count > 0 && args == nullptr) {
     detail::fail(Status::NullArgument, "null term argument array");
+  }
+  if (requires_native_value(op)) {
+    detail::fail(Status::InvalidArgument,
+                 std::string(op) + " requires Session::call_value");
   }
   std::vector<std::uint32_t> handles(count);
   for (std::size_t index = 0; index < count; ++index) {

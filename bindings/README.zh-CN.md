@@ -75,4 +75,6 @@ end
 bazel test //:bindings_check_test //:bindings_test
 ```
 
+共享输入和预期状态在 `tests/cases.tsv` 中维护。从仓库根目录运行 `python bindings/tests/make_cases.py`，即可同步 Julia 包中的副本。只有需要更新预期答案时才运行 `python bindings/tests/run_conformance.py --record`。如果实际状态与预期不符，原表保持不变。
+
 修改内核清单后，可运行 `bazel run //:refresh_bindings` 重新生成仓库中的算子封装。[API 约定](api/CONTRACT.zh-CN.md) · [共享测试用例](tests/cases.tsv)

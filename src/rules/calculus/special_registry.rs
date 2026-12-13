@@ -25,6 +25,8 @@ pub(super) enum SpecialResidualKind {
     Kummer,
     /// Genus-1 Legendre elliptic integrals (`F`, `E`, `Pi`) and abelian reductions.
     EllipticAndAbelian,
+    /// Finite differential modules on Airy/Bessel products and special-function chains.
+    HolonomicProduct,
     /// External rule registered via `NormalizedSpecialTable` (e.g. Meijer-G).
     ExternalTable,
 }
@@ -40,10 +42,14 @@ pub(super) struct SpecialResidualRegistry {
 impl SpecialResidualRegistry {
     /// Returns the default built-in registry covering `Ei`, `li`, `erf`/`erfi`,
     /// `Si`/`Ci`/`Shi`/`Chi`, Fresnel `S`/`C`, `Li_2`, `Gamma(a, x)`, and
-    /// genus-1 Legendre elliptic integrals `F, E, Pi`.
+    /// genus-1 Legendre elliptic integrals `F, E, Pi` and holonomic products.
     pub(super) const fn standard() -> Self {
         Self {
             builtins: &[
+                (
+                    SpecialResidualKind::HolonomicProduct,
+                    super::risch::holonomic::integrate,
+                ),
                 (
                     SpecialResidualKind::HyperexponentialAndMoments,
                     super::risch::integrate_hyperexponential,

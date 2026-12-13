@@ -35,8 +35,8 @@ pub(super) fn split(claim: &ConvergenceClaim) -> Option<Vec<EndpointCell>> {
     let mut found = false;
     let mut cells = vec![(Vec::new(), Vec::new())];
     for (axis, measure) in claim.axes.iter().zip(&claim.measures) {
-        let lower = numeric_endpoint(axis.lower.as_ref())?;
-        let upper = numeric_endpoint(axis.upper.as_ref())?;
+        let lower = numeric_endpoint(axis.lower.as_ref()).ok()?;
+        let upper = numeric_endpoint(axis.upper.as_ref()).ok()?;
         let mut pieces = Vec::new();
         let mut inner = axis.clone();
         let width = match (lower, upper) {
@@ -112,11 +112,12 @@ pub(super) fn split(claim: &ConvergenceClaim) -> Option<Vec<EndpointCell>> {
     )
 }
 
-fn numeric_endpoint(endpoint: Option<&BoxEndpoint>) -> Option<Option<(&Rational, bool)>> {
-    match endpoint {
-        | Some(value) => numeric(value).map(Some),
-        | None => Some(None),
-    }
+pub(super) fn numeric_endpoint(
+    endpoint: Option<&BoxEndpoint>
+) -> Result<Option<(&Rational, bool)>, super::ConvergenceUnknown> {
+    endpoint
+        .map(|value| numeric(value).ok_or(super::ConvergenceUnknown::UnsupportedBounds))
+        .transpose()
 }
 
 fn closed_at(value: Rational) -> BoxEndpoint {

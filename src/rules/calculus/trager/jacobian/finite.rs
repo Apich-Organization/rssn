@@ -22,7 +22,7 @@ pub(super) struct Field {
 
 impl Field {
     // Called after the characteristic has been proved prime.
-    pub(super) fn prime(arith: Barrett) -> Self {
+    pub(super) const fn prime(arith: Barrett) -> Self {
         Self {
             arith,
             modulus: Vec::new(),
@@ -87,7 +87,7 @@ impl Field {
         self.size
     }
 
-    pub(super) fn basis_generator(
+    pub(super) const fn basis_generator(
         &self,
         polynomial: &[u64],
     ) -> u64 {
@@ -245,7 +245,7 @@ impl Field {
         Ok(true)
     }
 
-    fn add(
+    const fn add(
         &self,
         mut a: u64,
         mut b: u64,
@@ -265,7 +265,7 @@ impl Field {
         result
     }
 
-    fn sub(
+    const fn sub(
         &self,
         mut a: u64,
         mut b: u64,
@@ -290,6 +290,7 @@ impl Field {
         a: u64,
         b: u64,
     ) -> u64 {
+        const DIGITS: usize = u64::BITS as usize;
         if self.modulus.is_empty() {
             return self.arith.mul(a, b);
         }
@@ -300,7 +301,6 @@ impl Field {
         let p = self.arith.modulus();
         // p^degree fits u64, so degree < u64::BITS. Avoid allocating here,
         // since this runs for each character evaluation in the point count.
-        const DIGITS: usize = u64::BITS as usize;
         let mut a_digits = [0; DIGITS];
         let mut b_digits = [0; DIGITS];
         let mut product = [0; 2 * DIGITS];

@@ -47,6 +47,7 @@
 //! still not produced by the hyperexponential search either.
 
 use num_bigint::BigInt;
+use num_complex::Complex64;
 use num_rational::BigRational;
 use num_traits::One;
 use num_traits::Signed;
@@ -291,37 +292,41 @@ fn hypergeometric_node(
     Some(mul(cx.graph, &[prefactor, function]))
 }
 
-/// `Σ_k (a)_k / (b)_k z^k / k!` (the generalised hypergeometric series),
-/// for `ops` registration. Arguments: `p, a_1 … a_p, b_1 … b_q, z`.
+/// Evaluate the counted form `p, a_1 … a_p, b_1 … b_q, z` on the real axis.
+/// A non-real continuation has no real scalar value.
 #[must_use]
 pub fn hyper_pfq(args: &[f64]) -> f64 {
-    let Some(&p_f) = args.first() else {
-        return f64::NAN;
+    let values: Vec<_> = args.iter().copied().map(Complex64::from).collect();
+    hyper_pfq_complex(&values)
+        .filter(|value| value.im == 0.0)
+        .map_or(f64::NAN, |value| value.re)
+}
+
+/// Evaluate both real and complex requests with the numerical kernel's
+/// termination, pole and continuation rules. Validate the count before
+/// splitting the parameters, including for non-finite or oversized inputs.
+pub(super) fn hyper_pfq_complex(args: &[Complex64]) -> Option<Complex64> {
+    let [count, parameters @ .., z] = args else {
+        return None;
     };
-    let p = p_f as usize;
-    let Some(&z) = args.last() else {
-        return f64::NAN;
-    };
-    if args.len() < p + 2 {
-        return f64::NAN;
+    if count.im != 0.0 || count.re.fract() != 0.0 || count.re < 0.0 {
+        return None;
     }
-    let a = &args[1..=p];
-    let b = &args[p + 1..args.len() - 1];
-    let (mut term, mut sum) = (1.0_f64, 1.0_f64);
-    for k in 0..5000_u32 {
-        let kf = f64::from(k);
-        let numerator: f64 = a.iter().map(|ai| ai + kf).product();
-        let denominator: f64 = b.iter().map(|bj| bj + kf).product::<f64>() * (kf + 1.0);
-        if denominator == 0.0 {
-            return f64::NAN;
-        }
-        term *= numerator / denominator * z;
-        sum += term;
-        if term.abs() < 1e-17 * sum.abs() || term == 0.0 {
-            break;
-        }
+    let (a, b) = parameters.split_at_checked(count.re.to_usize()?)?;
+    if parameters.is_empty() {
+        return Some(z.exp());
     }
-    sum
+    let mut value = crate::kernels::hypergeometric::hyp_pfq_checked(a, b, *z).ok()?;
+    // The continuation path leaves the real axis. Only remove roundoff
+    // where conjugation symmetry guarantees that the answer is real.
+    if z.im == 0.0
+        && (a.len() <= b.len() || z.re <= 1.0)
+        && parameters.iter().all(|v| v.im == 0.0)
+        && value.im.abs() <= 1e-12 * value.re.abs().max(1.0)
+    {
+        value.im = 0.0;
+    }
+    Some(value)
 }
 
 // ---------------------------------------------------------------------
@@ -1482,6 +1487,24 @@ mod tests {
                 slot[degree] += c * s;
             }
         }
+    }
+
+    #[test]
+    fn counted_hypergeometric_arguments_use_the_checked_continuation() {
+        for count in [-1.0, 0.5, 2.0, f64::MAX, f64::INFINITY, f64::NAN] {
+            assert!(hyper_pfq(&[count, 1.0, 0.25]).is_nan());
+        }
+        assert!(hyper_pfq(&[0.0]).is_nan());
+        assert!(hyper_pfq(&[2.0, 1.0, 1.0, 0.2]).is_nan());
+        assert!((hyper_pfq(&[0.0, -40.0]) / (-40.0_f64).exp() - 1.0).abs() < 1e-14);
+        // 2F1(1,1;2;-2) = log(3)/2 is outside the series disk.
+        assert!((hyper_pfq(&[2.0, 1.0, 1.0, 2.0, -2.0]) - 3.0_f64.ln() / 2.0).abs() < 1e-12);
+        assert!(hyper_pfq(&[2.0, 1.0, 1.0, 2.0, 2.0]).is_nan());
+        let i = Complex64::new(0.0, 1.0);
+        let zero = Complex64::new(0.0, 0.0);
+        assert!(hyper_pfq_complex(&[i, zero]).is_none());
+        let value = hyper_pfq_complex(&[zero, i]).expect("0F0(i)");
+        assert!((value - i.exp()).norm() < 1e-14);
     }
 
     #[test]

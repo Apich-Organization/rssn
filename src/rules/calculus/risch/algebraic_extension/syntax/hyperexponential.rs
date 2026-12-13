@@ -333,7 +333,7 @@ impl<'a, 'g> LaurentReader<'a, 'g> {
         amount: usize,
     ) -> Option<()> {
         self.fuel = self.fuel.checked_sub(amount)?;
-        if self.fuel % 16 == 0 {
+        if self.fuel.is_multiple_of(16) {
             crate::cancellation::checkpoint().ok()?;
         }
         Some(())

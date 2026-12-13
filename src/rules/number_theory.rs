@@ -1,9 +1,10 @@
 //! Number theory: divisibility, modular arithmetic, primality and
 //! factorisation of exact integers.
 //!
-//! Every operator is reduced by an exact kernel that fires only when all of
-//! its arguments are literal integers; anything else stays symbolic. Results
-//! are computed with arbitrary-precision integers, so nothing overflows.
+//! Integer arithmetic uses exact kernels. The Diophantine solver also accepts
+//! rational polynomial coefficients. It reduces a linear row by unimodular
+//! Bézout transformations, and enumerates two-square solutions by factoring
+//! the norm in the Gaussian integers.
 //!
 //! Primality is deterministic Miller-Rabin below `2^64` and the
 //! Baillie-PSW test (base-2 strong probable prime plus strong Lucas with
@@ -11,7 +12,8 @@
 //! `factorint` and the arithmetic functions built on it (`totient`,
 //! `divisor_count`, `divisor_sum`, `omega`, `bigomega`, `radical`, `mobius`,
 //! `liouville`, `sigma`, `is_squarefree`) factor 64-bit numbers by Pollard's
-//! rho and larger ones by trial division, perfect-power detection, BPSW and
+//! rho and larger ones by trial division, perfect-power detection, BPSW, a short
+//! multiplier search for close factors and
 //! Lenstra's elliptic-curve method (Montgomery curves, Suyama's
 //! parametrisation, stage 1 with bounds 2 000 / 11 000 / 50 000 and the
 //! standard stage 2): prime factors of up to about 25 digits are found. A
@@ -44,6 +46,9 @@
 //! Parallelism: the ECM curves of one stage run in groups of 1, 2, 4, ... up to one per thread; the
 //! lowest curve index that finds a factor wins, so the divisor found does not depend on the thread
 //! count. Large coprime congruence systems use a product and remainder tree on an active CPU pool.
+
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -89,6 +94,8 @@ pub fn number_theory() -> RuleSet {
 
 /// What an exact kernel computed.
 pub(crate) enum Value {
+    /// A proved absence, distinct from a request outside the algorithm's domain.
+    Absent,
     /// An integer.
     Int(BigInt),
     /// An exact rational.
@@ -113,6 +120,7 @@ impl Value {
         graph: &mut Graph,
     ) -> NodeId {
         match self {
+            | Self::Absent => graph.node(core::ABSENT, &[]),
             | Self::Int(v) => graph.num(Number::Int(v)),
             | Self::Rat(v) => graph.num(Number::rat(v)),
             | Self::Bool(b) => graph.lit(Payload::Bool(b)),
@@ -842,7 +850,7 @@ fn ecm_after_qs(n: &BigInt) -> Option<BigInt> {
 const QS_FIRST_DIGITS: u32 = 30;
 
 #[inline]
-fn mul_mod_u128(
+const fn mul_mod_u128(
     mut a: u128,
     mut b: u128,
     m: u128,
@@ -946,10 +954,33 @@ fn qs_stage(m: &BigInt) -> Option<BigInt> {
     )
 }
 
+/// One-line factor search for factors close to a small rational ratio.
+/// If m = pq and k = ab, then (ap + bq)^2 - 4km = (ap - bq)^2.
+/// When the right side is small, the ceiling square root immediately
+/// supplies ap + bq. Verify the square and the proper divisor exactly.
+fn close_ratio_factor(m: &BigInt) -> Option<BigInt> {
+    let step = m << 2_usize;
+    let mut multiple = BigInt::zero();
+    for _ in 1..=64 {
+        multiple += &step;
+        let x = (&multiple - BigInt::one()).sqrt() + BigInt::one();
+        let delta = &x * &x - &multiple;
+        let y = delta.sqrt();
+        if &y * &y == delta {
+            let divisor = (x + y).gcd(m);
+            if !divisor.is_one() && &divisor < m {
+                return Some(divisor);
+            }
+        }
+    }
+    None
+}
+
 /// Prime factorisation of any positive integer as ascending
 /// `(prime, exponent)` pairs: the 64-bit path of [`factor`] for small
 /// numbers, otherwise trial division by the primes below 1000, perfect
-/// powers, BPSW primality, then Lenstra's ECM and the quadratic sieve.
+/// powers, BPSW primality, a bounded close-ratio search, then Pollard–Brent,
+/// Lenstra's ECM and the quadratic sieve.
 ///
 /// Cofactors of at least [`QS_FIRST_DIGITS`] digits go to the sieve first
 /// (the curves rarely reach their prime factors); smaller ones go to the
@@ -1026,17 +1057,15 @@ pub(crate) fn factor_big(n: &BigInt) -> Option<Vec<(BigInt, u32)>> {
             }
             continue;
         }
-        let digits = decimal_digits(&m);
-        let divisor = if let Some(u) = m.to_u128()
-            && let Some(d) = pollard_brent_u128(u)
-        {
-            Some(BigInt::from(d))
-        } else if digits >= QS_FIRST_DIGITS {
-            qs_stage(&m).or_else(|| ecm_after_qs(&m))
-        } else {
-            ecm(&m).or_else(|| qs_stage(&m))
-        };
-        let d = divisor?;
+        let d = close_ratio_factor(&m)
+            .or_else(|| m.to_u128().and_then(pollard_brent_u128).map(BigInt::from))
+            .or_else(|| {
+                if decimal_digits(&m) >= QS_FIRST_DIGITS {
+                    qs_stage(&m).or_else(|| ecm_after_qs(&m))
+                } else {
+                    ecm(&m).or_else(|| qs_stage(&m))
+                }
+            })?;
         stack.push(&m / &d);
         stack.push(d);
     }
@@ -1371,6 +1400,23 @@ const MAX_TERMS: u64 = 10_000;
 /// Largest limit of the prime sieve.
 const MAX_SIEVE: u64 = 1_000_000;
 
+/// The callers handle negative bounds as empty ranges. Report oversized
+/// positive integers even if they cannot be represented by the host.
+fn sieve_limit(
+    op: &str,
+    n: &BigInt,
+) -> Option<usize> {
+    if let Some(limit) = n.to_u64().filter(|&v| v <= MAX_SIEVE) {
+        return usize::try_from(limit).ok();
+    }
+    crate::kernel::diag::fail_in(
+        op,
+        crate::kernel::diag::DiagKind::Domain,
+        Some(0),
+        format_args!("prime sieve requires n <= {MAX_SIEVE}"),
+    )
+}
+
 /// `sqrt(n) = [a0; period, period, ...]` for a positive non-square `n`.
 fn sqrt_expansion(n: &BigInt) -> Option<(BigInt, Vec<BigInt>)> {
     if !n.is_positive() {
@@ -1576,7 +1622,9 @@ struct Shape {
 /// terms in the generators `vars`, all with exact coefficients.
 fn shape(
     poly: &Poly,
-    vars: &[u32],
+    graph: &Graph,
+    gens: &Gens,
+    vars: &HashMap<crate::graph::ClassId, usize>,
 ) -> Option<Shape> {
     let mut out = Shape {
         constant: BigRational::zero(),
@@ -1588,7 +1636,7 @@ fn shape(
         match mono.as_slice() {
             | [] => out.constant = c,
             | &[(g, e)] => {
-                let index = vars.iter().position(|&v| v == g)?;
+                let index = *vars.get(&graph.find(gens.node(g)?))?;
                 let slot = match e {
                     | 1 => out.linear.get_mut(index)?,
                     | 2 => out.square.get_mut(index)?,
@@ -1602,58 +1650,112 @@ fn shape(
     Some(out)
 }
 
-/// The values scaled by the least common multiple of their denominators.
-fn integers(values: &[&BigRational]) -> Vec<BigInt> {
-    let scale = values.iter().fold(BigInt::one(), |acc, v| {
-        &acc / gcd(&acc, v.denom()) * v.denom()
-    });
-    values
+/// Keep the traditional names when possible and skip unknowns and earlier
+/// parameters in this solution. Repeated `t` requests produce `t, t1, t2, …`.
+fn parameters<'a>(
+    graph: &mut Graph,
+    vars: &[NodeId],
+    bases: impl IntoIterator<Item = &'a str>,
+) -> Vec<NodeId> {
+    let mut taken: HashSet<_> = vars
         .iter()
-        .map(|v| (*v * BigRational::from_integer(scale.clone())).to_integer())
+        .filter_map(|&v| graph.as_symbol(v))
+        .map(|symbol| graph.interner().symbol_name(symbol).to_owned())
+        .collect();
+    let mut suffixes = HashMap::new();
+    bases
+        .into_iter()
+        .map(|base| {
+            let suffix = suffixes.entry(base).or_insert(0_u64);
+            loop {
+                let name = if *suffix == 0 {
+                    base.to_owned()
+                } else {
+                    format!("{base}{suffix}")
+                };
+                *suffix += 1;
+                if taken.insert(name.clone()) {
+                    return graph.sym(&name);
+                }
+            }
+        })
         .collect()
 }
 
-/// A name for the free parameter that none of `vars` uses.
-fn parameter(
+/// Apply one row of a two-column integer change of coordinates, avoiding
+/// spurious dependencies on free parameters with zero coefficients.
+fn linear_combination(
     graph: &mut Graph,
-    vars: &[NodeId],
-    candidates: &[&str],
-) -> Option<Vec<NodeId>> {
-    let taken: Vec<String> = vars.iter().map(|&v| graph.display(v)).collect();
-    if candidates.iter().any(|c| taken.iter().any(|t| t == c)) {
-        return None;
+    a: BigInt,
+    x: NodeId,
+    b: BigInt,
+    y: NodeId,
+) -> NodeId {
+    let mut scaled = |coefficient: BigInt, variable| {
+        if coefficient.is_zero() {
+            None
+        } else if coefficient.is_one() {
+            Some(variable)
+        } else {
+            let factor = graph.num(Number::Int(coefficient));
+            Some(graph.node(core::MUL, &[factor, variable]))
+        }
+    };
+    match (scaled(a, x), scaled(b, y)) {
+        | (Some(left), Some(right)) => graph.node(core::ADD, &[left, right]),
+        | (Some(term), None) | (None, Some(term)) => term,
+        | (None, None) => graph.int(0),
     }
-    Some(candidates.iter().map(|c| graph.sym(c)).collect())
 }
 
-/// `a x + b y = c`: all solutions with one integer parameter `t`.
+/// Solve `a.x = c` over the integers. With `u*a + v*b = g = gcd(a,b)`,
+/// `[a b] [[u,b/g],[v,-a/g]] = [g 0]`. The determinant is -1, so every
+/// free coordinate is an independent integer and no lattice points are lost.
+/// Store the elementary transformations, not an n-by-n basis matrix.
 fn linear_diophantine(
     graph: &mut Graph,
     shape: &Shape,
     vars: &[NodeId],
 ) -> Option<NodeId> {
-    let (a, b) = (shape.linear.first()?, shape.linear.get(1)?);
-    let c = -&shape.constant;
-    let [a, b, c] = <[BigInt; 3]>::try_from(integers(&[a, b, &c])).ok()?;
-    if a.is_zero() && b.is_zero() {
-        // `0 = c`: no solution, or every pair (which a list cannot say).
-        return (!c.is_zero()).then(|| graph.node(core::LIST, &[]));
+    let scale = shape
+        .linear
+        .iter()
+        .fold(shape.constant.denom().clone(), |d, q| d.lcm(q.denom()));
+    let scaled = |q: &BigRational| q.numer() * (&scale / q.denom());
+    let rhs = -scaled(&shape.constant);
+    let mut coefficients = shape.linear.iter().map(scaled);
+    let mut pivot = coefficients.next()?;
+    let mut steps = Vec::with_capacity(coefficients.len());
+    for b in coefficients {
+        if pivot.is_zero() && b.is_zero() {
+            steps.push((BigInt::one(), BigInt::zero(), BigInt::zero(), BigInt::one()));
+            continue;
+        }
+        let (g, u, v) = egcd(&pivot, &b);
+        steps.push((u, &b / &g, v, -(&pivot / &g)));
+        pivot = g;
     }
-    let (g, x0, y0) = egcd(&a, &b);
-    if !(&c % &g).is_zero() {
+    if pivot.is_zero() {
+        let solution = if rhs.is_zero() {
+            parameters(graph, vars, std::iter::repeat_n("t", vars.len()))
+        } else {
+            Vec::new()
+        };
+        return Some(graph.node(core::LIST, &solution));
+    }
+    let (fixed, remainder) = rhs.div_rem(&pivot);
+    if !remainder.is_zero() {
         return Some(graph.node(core::LIST, &[]));
     }
-    let f = &c / &g;
-    let t = *parameter(graph, vars, &["t"])?.first()?;
-    let mut solution = Vec::new();
-    for (particular, step) in [(x0 * &f, &b / &g), (y0 * &f, -(&a / &g))] {
-        let (particular, step) = (
-            graph.num(Number::Int(particular)),
-            graph.num(Number::Int(step)),
-        );
-        let moved = graph.node(core::MUL, &[step, t]);
-        solution.push(graph.node(core::ADD, &[particular, moved]));
+    let mut current = graph.num(Number::Int(fixed));
+    let free = parameters(graph, vars, std::iter::repeat_n("t", steps.len()));
+    let mut solution = Vec::with_capacity(vars.len());
+    for ((a, b, c, d), parameter) in steps.into_iter().zip(free).rev() {
+        solution.push(linear_combination(graph, c, current, d, parameter));
+        current = linear_combination(graph, a, current, b, parameter);
     }
+    solution.push(current);
+    solution.reverse();
     Some(graph.node(core::LIST, &solution))
 }
 
@@ -1715,7 +1817,7 @@ fn pythagorean_diophantine(
     {
         return None;
     }
-    let names = parameter(graph, vars, &["m", "n", "k"])?;
+    let names = parameters(graph, vars, ["m", "n", "k"]);
     let (&m, &n, &k) = (names.first()?, names.get(1)?, names.get(2)?);
     let two = graph.int(2);
     let (m2, n2) = (
@@ -1760,7 +1862,13 @@ fn diophantine(
         return Outcome::Pass;
     }
     let vars = graph.children(unknowns).to_vec();
-    if vars.iter().any(|&v| graph.as_symbol(v).is_none()) {
+    let mut positions = HashMap::with_capacity(vars.len());
+    for (index, &var) in vars.iter().enumerate() {
+        if graph.as_symbol(var).is_none() || positions.insert(graph.find(var), index).is_some() {
+            return Outcome::Pass;
+        }
+    }
+    if vars.is_empty() {
         return Outcome::Pass;
     }
     let expr = residual(graph, equation);
@@ -1768,16 +1876,33 @@ fn diophantine(
         return Outcome::Pass;
     };
     let mut gens = Gens::default();
-    let indices: Vec<u32> = vars.iter().map(|&v| gens.index(graph, v)).collect();
     let Some(poly) = from_term(graph, &mut gens, term, Limits::default()) else {
         return Outcome::Pass;
     };
-    let Some(shape) = shape(&poly, &indices) else {
+    let Some(shape) = shape(&poly, graph, &gens, &positions) else {
         return Outcome::Pass;
     };
     let quadratic = shape.square.iter().any(|c| !c.is_zero());
     let solution = match (vars.len(), quadratic) {
-        | (2, false) => linear_diophantine(graph, &shape, &vars),
+        | (_, false) => linear_diophantine(graph, &shape, &vars),
+        | (2, true)
+            if shape.square.first() == shape.square.get(1)
+                && shape.linear.iter().all(Zero::is_zero) =>
+        {
+            let Some(coefficient) = shape.square.first() else {
+                return Outcome::Pass;
+            };
+            let norm = -&shape.constant / coefficient;
+            let pairs = if norm.is_integer() && !norm.is_negative() {
+                let Some(pairs) = square_pairs(&norm.to_integer()) else {
+                    return Outcome::Pass;
+                };
+                pairs
+            } else {
+                Vec::new()
+            };
+            return Outcome::Pinned(Value::Nested(pairs).build(graph));
+        },
         | (2, true) => pell_diophantine(graph, &shape),
         | (3, true) => pythagorean_diophantine(graph, &shape, &vars),
         | _ => None,
@@ -2038,14 +2163,14 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     exact(
         i,
         set,
-        unary("primes").doc("`primes(n)`: list of all prime numbers `<= n` (`n <= 1000000`; negative limits yield `list()`)."),
+        unary("primes").doc("`primes(n)`: list of all prime numbers `<= n` (`n <= 1000000`; negative limits yield `list()`). Larger limits stay unevaluated with a domain diagnostic."),
         |a| {
             match a {
                 | [n] => {
                     if n.is_negative() {
                         return Some(Value::Flat(Vec::new()));
                     }
-                    let limit = usize::try_from(n.to_u64().filter(|&v| v <= MAX_SIEVE)?).ok()?;
+                    let limit = sieve_limit("primes", n)?;
                     let primes = crate::kernels::number_theory::primes_sieve(limit);
                     Some(Value::Flat(primes.into_iter().map(BigInt::from).collect()))
                 },
@@ -2075,12 +2200,14 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         binary("diophantine")
             .flags(OpFlags::HEAVY)
             .cost(100)
-            .doc("`diophantine(eq, vars)`: integer solutions to Diophantine equation `eq` in variables `vars` (supports 2-variable linear, Pell, and 3-variable Pythagorean equations; other forms stay unevaluated)."),
+            .doc("`diophantine(eq, vars)`: solve an equation or zero residual over a nonempty list of distinct symbols. A rational linear equation returns all solutions as one coordinate list with independent integer parameters t, t1, ... (skipping occupied names). For x^2 + y^2 = N with 0 <= N < 2^64, return all signed ordered pairs in lexicographic order. Pell equations return a fundamental pair and Pythagorean triples a parametric list. An empty solution set gives list(). Unsupported forms stay unevaluated."),
         Tier::Reduce,
         diophantine,
     )?;
 
     install_ext(i)?;
+
+    i.optional_scalar("primitive_root", DimRule::Dimensionless)?;
 
     // Number theory is arithmetic on pure integers: its values are
     // dimensionless, its decisions non-metric, and its multi-part results
@@ -2114,7 +2241,6 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ("quadratic_residues", DimRule::List),
             ("mult_order", DimRule::Dimensionless),
             ("carmichael", DimRule::Dimensionless),
-            ("primitive_root", DimRule::Dimensionless),
             ("dlog", DimRule::Dimensionless),
             ("mobius", DimRule::Dimensionless),
             ("liouville", DimRule::Dimensionless),
@@ -2317,6 +2443,19 @@ mod tests {
         assert_eq!(s("divisor_sum(12)"), "28");
         assert_eq!(s("divisor_sum(28)"), "56");
         assert_eq!(s("divisor_sum(97)"), "98");
+    }
+
+    #[test]
+    fn close_factor_search_checks_the_split_and_handles_rational_ratios() {
+        let scale = BigInt::from(10).pow(25);
+        for (a, b) in [(1, 1), (3, 7), (1, 10)] {
+            let p = &scale * a + BigInt::from(37);
+            let q = &scale * b + BigInt::from(93);
+            let n = &p * &q;
+            let d = close_ratio_factor(&n).expect("close factors");
+            assert!(d > BigInt::one() && d < n && (&n % &d).is_zero());
+        }
+        assert_eq!(close_ratio_factor(&BigInt::from(1009)), None);
     }
 
     #[test]
@@ -2653,6 +2792,47 @@ mod tests {
     }
 
     #[test]
+    fn sieve_reports_out_of_range_integer_limits() {
+        use crate::api::Config;
+        use crate::api::Session;
+        use crate::kernel::diag::DiagKind;
+
+        assert_eq!(s("prime_pi(1000000)"), "78498");
+        let session = Session::new();
+        let config = Config::new();
+        for name in ["primes", "prime_pi"] {
+            for n in ["1000001", "18446744073709551616"] {
+                let src = format!("{name}({n})");
+                let term = session.parse(&src).unwrap();
+                let answer = session.compute(term, &config).unwrap();
+                assert!(!answer.reduced);
+                assert_eq!(answer.term.to_string(), src);
+                assert!(
+                    answer.operator_diagnostics.iter().any(|diag| {
+                        diag.kind == DiagKind::Domain
+                            && diag.op == name
+                            && diag.arg == Some(0)
+                            && diag.message.contains("1000000")
+                    }),
+                    "{src}: {:?}",
+                    answer.operator_diagnostics
+                );
+            }
+            let term = session.parse(&format!("{name}(n)")).unwrap();
+            let pending = session.compute(term, &config).unwrap();
+            assert!(!pending.reduced && pending.operator_diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn noncyclic_unit_groups_report_absent_roots() {
+        for modulus in [8, 12, 15, 24] {
+            let src = format!("primitive_root({modulus})");
+            assert_eq!(s(&src), "None");
+        }
+    }
+
+    #[test]
     fn prime_sieve() {
         assert_eq!(s("primes(30)"), "list(2, 3, 5, 7, 11, 13, 17, 19, 23, 29)");
         assert_eq!(s("primes(2)"), "list(2)");
@@ -2713,8 +2893,135 @@ mod tests {
         assert_eq!(solve("3*x + 5*y - 7 = 0"), solve("3*x + 5*y = 7"));
         assert_eq!(solve("y = 2*x + 1"), solve("-2*x + y = 1"));
         // The parameter avoids the unknowns' names.
-        let (text, reduced) = reduce_with(&sets, "diophantine(3*t + 5*y = 7, list(t, y))", &[]);
-        assert!(!reduced, "{text}");
+        assert_eq!(
+            s("diophantine(3*t + 5*y = 7, list(t, y))"),
+            "list(5*t1 + 14, -3*t1 - 7)"
+        );
+    }
+
+    #[test]
+    fn diophantine_degenerate_rows_and_parameter_names() {
+        assert_eq!(s("diophantine(-2*x = 4, list(x))"), "list(-2)");
+        assert_eq!(s("diophantine(2*x = 1, list(x))"), "list()");
+        assert_eq!(s("diophantine(0, list(t,t1,y))"), "list(t2, t3, t4)");
+        assert_eq!(s("diophantine(1, list(x,y,z))"), "list()");
+        assert_eq!(s("diophantine(2*x+4*y+6*z = 3, list(x,y,z))"), "list()");
+        assert_eq!(
+            s("diophantine(x/2+y/3+z/5 = 1, list(x,y,z))"),
+            s("diophantine(15*x+10*y+6*z = 30, list(x,y,z))")
+        );
+        let text = s("diophantine(3*z = 6, list(t,t1,z,w))");
+        let fields = items(&text);
+        assert_eq!(fields.len(), 4);
+        assert_eq!(fields[2], "2");
+        assert!(
+            text.contains("t2") && text.contains("t3") && text.contains("t4"),
+            "{text}"
+        );
+        let triples = s("diophantine(m^2+n^2=k^2, list(m,n,k))");
+        assert!(
+            triples.contains("m1") && triples.contains("n1") && triples.contains("k1"),
+            "{triples}"
+        );
+    }
+
+    #[test]
+    fn diophantine_linear_lattice_is_saturated() {
+        let sets = [number_theory()];
+        for [a, b, c] in [[1, 1, 1], [6, 10, 15], [-3, 4, -5], [0, 0, 1], [0, 5, 7]] {
+            let text = s(&format!(
+                "diophantine({a}*x + {b}*y + {c}*z - 1, list(x,y,z))"
+            ));
+            let fields = items(&text);
+            assert_eq!(fields.len(), 3, "{text}");
+            let solution = |t, t1| {
+                let bindings = [("t", t), ("t1", t1)];
+                let xyz: [f64; 3] = std::array::from_fn(|i| eval(&sets, &fields[i], &bindings));
+                let [x, y, z] = xyz;
+                assert!(
+                    (f64::from(a) * x + f64::from(b) * y + f64::from(c) * z - 1.0).abs() < 1e-12,
+                    "{text}"
+                );
+                assert!(xyz.iter().all(|v| v.fract() == 0.0));
+                xyz
+            };
+            let origin = solution(0.0, 0.0);
+            let u = solution(1.0, 0.0);
+            let v = solution(0.0, 1.0);
+            let [x, y, z]: [f64; 3] = std::array::from_fn(|i| u[i] - origin[i]);
+            let [r, s, t]: [f64; 3] = std::array::from_fn(|i| v[i] - origin[i]);
+            // For a primitive row the cross product of a full lattice basis
+            // must equal the row up to sign, not just a multiple of it.
+            let normal = [y * t - z * s, z * r - x * t, x * s - y * r];
+            let row = [a, b, c].map(f64::from);
+            let matches = |sign: f64| {
+                normal
+                    .iter()
+                    .zip(row)
+                    .all(|(&n, r)| crate::kernels::exact_eq(n, sign * r))
+            };
+            assert!(matches(1.0) || matches(-1.0), "{text}");
+        }
+    }
+
+    #[test]
+    fn diophantine_square_pairs_are_complete_and_unique() {
+        for norm in 0..=512_i64 {
+            let bound = norm.isqrt();
+            let mut reference = Vec::new();
+            for x in -bound..=bound {
+                for y in -bound..=bound {
+                    if x * x + y * y == norm {
+                        reference.push(vec![BigInt::from(x), BigInt::from(y)]);
+                    }
+                }
+            }
+            assert_eq!(
+                square_pairs(&BigInt::from(norm)),
+                Some(reference),
+                "norm={norm}"
+            );
+        }
+        let pairs = s("diophantine(x^2+y^2-25, list(x,y))");
+        assert_eq!(
+            pairs,
+            "list(list(-5, 0), list(-4, -3), list(-4, 3), list(-3, -4), list(-3, 4), list(0, -5), list(0, 5), list(3, -4), list(3, 4), list(4, -3), list(4, 3), list(5, 0))"
+        );
+        assert_eq!(s("diophantine(50 = 2*x^2+2*y^2, list(x,y))"), pairs);
+        assert_eq!(s("diophantine(x^2+y^2 = 0, list(x,y))"), "list(list(0, 0))");
+        for rhs in ["-1", "3", "1/2"] {
+            assert_eq!(
+                s(&format!("diophantine(x^2+y^2 = {rhs}, list(x,y))")),
+                "list()"
+            );
+        }
+        // 2^62 has only four unit rotations, despite its large radius.
+        assert_eq!(
+            square_pairs(&(BigInt::one() << 62)).map(|pairs| pairs.len()),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn diophantine_session_answers_have_no_dimension_mismatch() {
+        let session = crate::api::Session::new();
+        for src in [
+            "diophantine(x+y-5,list(x,y))",
+            "diophantine(x^2-2*y^2-1,list(x,y))",
+            "diophantine(x+y+z-1,list(x,y,z))",
+            "diophantine(x^2+y^2-25,list(x,y))",
+        ] {
+            let request = session.parse(src).expect("diophantine request");
+            let answer = session
+                .compute(request, &crate::api::Config::default())
+                .expect("diophantine answer");
+            assert!(answer.reduced, "{src}: {}", answer.term);
+            assert!(
+                answer.diagnostics.is_empty(),
+                "{src}: {:?}",
+                answer.diagnostics
+            );
+        }
     }
 
     #[test]
@@ -2780,12 +3087,13 @@ mod tests {
         for src in [
             "diophantine(x^2 - 4*y^2 = 1, list(x, y))",
             "diophantine(x^2 - 2*y^2 = 3, list(x, y))",
-            "diophantine(x^2 + y^2 = 5, list(x, y))",
+            "diophantine(x^2 + y^2 = 18446744073709551616, list(x, y))",
+            "diophantine(x + y = 1, list(x, x, y))",
+            "diophantine(0, list())",
             "diophantine(x*y = 6, list(x, y))",
             "diophantine(x^3 + y = 1, list(x, y))",
             "diophantine(a*x + y = 1, list(x, y))",
             "diophantine(x + y = 1, list(x, 2))",
-            "diophantine(x + y + z = 1, list(x, y, z))",
             "diophantine(x^2 + y^2 = z^2, list(x, y, m))",
         ] {
             let (text, reduced) = reduce_with(&sets, src, &[]);
@@ -2816,7 +3124,7 @@ mod tests {
 // | `is_squarefree(n)`, `is_square(n)` | truth values |
 // | `isqrt(n)`, `iroot(n, k)` | the floor of the square and `k`-th root |
 // | `perfect_power(n)` | `list(b, e)` with `n = b^e` and `e` maximal (`list(n, 1)` when `n` is not a perfect power) |
-// | `prevprime(n)`, `prime_pi(n)`, `nth_prime(k)` | the largest prime below `n`, the number of primes up to `n` (`n <= 100000`), the `k`-th prime |
+// | `prevprime(n)`, `prime_pi(n)`, `nth_prime(k)` | the largest prime below `n`, the number of primes up to `n` (`n <= 1000000`), the `k`-th prime |
 // | `two_squares(n)` | `list(a, b)`, `0 <= a <= b`, with `a² + b² = n` (one representation; stays unreduced when none exists) |
 // | `lincong(a, b, m)` | the solutions of `a x ≡ b (mod m)` as `list(x0, step)`, or `list()` when there is none |
 // | `binomial_mod(n, k, p)` | `C(n, k) mod p` for a prime `p`, by Lucas' theorem |
@@ -2915,13 +3223,15 @@ fn mult_order(
     Some(order)
 }
 
-fn primitive_root(n: &BigInt) -> Option<BigInt> {
+fn primitive_root(n: &BigInt) -> Option<Value> {
     let modulus = small(n)?;
     if modulus == 1 {
-        // Keep the symbolic convention for the trivial group.
-        return Some(BigInt::zero());
+        return Some(Value::Int(BigInt::zero()));
     }
-    crate::kernels::number_theory::primitive_root(modulus).map(BigInt::from)
+    Some(
+        crate::kernels::number_theory::primitive_root(modulus)
+            .map_or(Value::Absent, |root| Value::Int(BigInt::from(root))),
+    )
 }
 
 /// Least `x >= 0` with `g^x = h (mod n)`.
@@ -2999,6 +3309,67 @@ fn gauss_mul(
     (&x.0 * &y.0 - &x.1 * &y.1, &x.0 * &y.1 + &x.1 * &y.0)
 }
 
+/// Cornacchia's algorithm for a prime p ≡ 1 mod 4.
+fn split_prime(p: u64) -> Option<(BigInt, BigInt)> {
+    let root = tonelli_shanks(p - 1, p)?;
+    let (mut a, mut b) = (p, root);
+    let bound = p.isqrt();
+    while b > bound {
+        (a, b) = (b, a % b);
+    }
+    let rest = p - b * b;
+    let c = rest.isqrt();
+    (c * c == rest).then(|| (big(b), big(c)))
+}
+
+/// Enumerate Gaussian integers of norm n, using only the certified u64
+/// factorization range. Each split prime p^e contributes e+1 choices of
+/// exponents on the two conjugate factors. The ramified prime 2 and inert
+/// primes have no choices up to units. Thus work depends on factorization
+/// and output size, without a scan up to sqrt(n).
+fn square_pairs(n: &BigInt) -> Option<Vec<Vec<BigInt>>> {
+    if n.is_zero() {
+        return Some(vec![vec![BigInt::zero(), BigInt::zero()]]);
+    }
+    let mut representatives = vec![(BigInt::one(), BigInt::zero())];
+    for (p, e) in factor(n)? {
+        let factors = match p % 4 {
+            | 3 if e % 2 == 1 => return Some(Vec::new()),
+            | 3 => vec![(big(p).pow(e / 2), BigInt::zero())],
+            | 2 => {
+                let unit = (BigInt::one(), BigInt::one());
+                vec![(0..e).fold((BigInt::one(), BigInt::zero()), |z, _| gauss_mul(&z, &unit))]
+            },
+            | _ => {
+                let prime = split_prime(p)?;
+                let mut powers = vec![(BigInt::one(), BigInt::zero())];
+                for _ in 0..e {
+                    powers.push(gauss_mul(powers.last()?, &prime));
+                }
+                powers
+                    .iter()
+                    .zip(powers.iter().rev())
+                    .map(|(z, (x, y))| gauss_mul(z, &(x.clone(), -y)))
+                    .collect()
+            },
+        };
+        representatives = representatives
+            .iter()
+            .flat_map(|z| factors.iter().map(move |w| gauss_mul(z, w)))
+            .collect();
+    }
+    let mut pairs = Vec::new();
+    for (x, y) in representatives {
+        // Multiplication by the four units 1, i, -1, -i.
+        pairs.push(vec![x.clone(), y.clone()]);
+        pairs.push(vec![-&y, x.clone()]);
+        pairs.push(vec![-&x, -&y]);
+        pairs.push(vec![y, -x]);
+    }
+    pairs.sort_unstable();
+    Some(pairs)
+}
+
 fn two_squares(n: &BigInt) -> Option<(BigInt, BigInt)> {
     if n.is_zero() {
         return Some((BigInt::zero(), BigInt::zero()));
@@ -3019,19 +3390,7 @@ fn two_squares(n: &BigInt) -> Option<(BigInt, BigInt)> {
                 }
             },
             | _ => {
-                let root = tonelli_shanks(p - 1, p)?;
-                // Euclid on (p, root) until the remainder drops below sqrt p.
-                let (mut a, mut b) = (p, root);
-                let bound = p.isqrt();
-                while b > bound {
-                    (a, b) = (b, a % b);
-                }
-                let rest = p - b * b;
-                let c = rest.isqrt();
-                if c * c != rest {
-                    return None;
-                }
-                let prime_part = (big(b), big(c));
+                let prime_part = split_prime(p)?;
                 for _ in 0..e {
                     acc = gauss_mul(&acc, &prime_part);
                 }
@@ -3203,11 +3562,11 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         unary("primitive_root").doc(
-            "`primitive_root(n)`: smallest primitive root modulo `n` if `(Z/nZ)^*` is cyclic, otherwise stays unevaluated.",
+            "`primitive_root(n)`: smallest primitive root modulo `n` if `(Z/nZ)^*` is cyclic. Returns None when the unit group is not cyclic.",
         ),
         |a| {
             match a {
-                | [n] => primitive_root(n).map(Value::Int),
+                | [n] => primitive_root(n),
                 | _ => None,
             }
         },
@@ -3420,13 +3779,13 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         SET,
         unary("prime_pi")
-            .doc("`prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n` (`n <= 1000000`; `0` for `n < 2`)."),
+            .doc("`prime_pi(n)`: prime-counting function `pi(n)`, the number of primes `<= n` (`n <= 1000000`; `0` for `n < 2`). Larger limits stay unevaluated with a domain diagnostic."),
         |a| {
             let [n] = a else { return None };
             if *n < big(2) {
                 return Some(Value::Int(BigInt::zero()));
             }
-            let limit = usize::try_from(n.to_u64().filter(|&v| v <= MAX_SIEVE)?).ok()?;
+            let limit = sieve_limit("prime_pi", n)?;
             count(crate::kernels::number_theory::primes_sieve(limit).len())
         },
     )?;
@@ -3549,7 +3908,7 @@ mod ext_tests {
         assert_eq!(s("primitive_root(7)"), "3");
         assert_eq!(s("primitive_root(25)"), "2");
         assert_eq!(s("primitive_root(14)"), "3");
-        assert_eq!(unreduced("primitive_root(8)"), "primitive_root(8)");
+        assert_eq!(s("primitive_root(8)"), "None");
     }
 
     #[test]
@@ -3588,14 +3947,6 @@ mod ext_tests {
         assert_eq!(s("divisors(-12)"), "list(1, 2, 3, 4, 6, 12)");
         assert_eq!(s("divisor_count(0)"), "0");
         assert_eq!(s("sigma(-6, 1)"), "12");
-        let session = crate::api::Session::new();
-        let dio_term = session
-            .parse("diophantine(x + y - 5, list(x, y))")
-            .expect("diophantine should parse");
-        let dio = session
-            .compute(dio_term, &crate::api::Config::default())
-            .expect("diophantine should compute");
-        assert!(dio.diagnostics.is_empty(), "{:?}", dio.diagnostics);
         assert_eq!(s("nth_prime(10)"), "29");
     }
 

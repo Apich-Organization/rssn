@@ -302,7 +302,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "matmul",
             Arity::Variadic,
             Request::Matmul,
-            "`matmul(A, B, ...)`: matrix product of two or more matrices or vectors.",
+            "`matmul(A, B, ...)`: matrix product of two or more matrices or vectors.\nAdjacent matrix dimensions must agree on each contracted axis.\nRank-three tensors are left unevaluated. Multiply their matrix slices individually.",
         ),
         (
             "madd",
@@ -627,14 +627,8 @@ impl Kernel for Broadcast {
                 .collect::<Option<Vec<NodeId>>>()
                 && sparse_terms.len() >= 2
             {
-                let mut acc = sparse_terms[0];
-                for &next in &sparse_terms[1..] {
-                    let Some(sum) = request(graph, "sp_add", &[acc, next]) else {
-                        return Outcome::Pass;
-                    };
-                    acc = sum;
-                }
-                return Outcome::Equal(acc);
+                return super::sparse_symbolic::broadcast(cx, node, &sparse_terms)
+                    .map_or(Outcome::Pass, Outcome::Equal);
             }
             return Outcome::Pass;
         }
@@ -660,9 +654,8 @@ impl Kernel for Broadcast {
                         .map(|(_, &c)| c)
                         .collect();
                     let scalar = mul(graph, &others);
-                    if let Some(scaled) = request(graph, "sp_scale", &[scalar, sp]) {
-                        return Outcome::Equal(scaled);
-                    }
+                    return super::sparse_symbolic::broadcast(cx, node, &[scalar, sp])
+                        .map_or(Outcome::Pass, Outcome::Equal);
                 }
             }
             return Outcome::Pass;
@@ -1211,6 +1204,32 @@ pub(crate) fn normal_form(
     normal(cx, node)
 }
 
+const MAX_DENSE_MATRIX_ENTRIES: usize = 65_536;
+
+/// Check dimensions before narrowing to a machine word, even on an empty
+/// opposite axis. Unknown symbolic dimensions can still reduce later.
+fn dense_axis(
+    graph: &Graph,
+    node: NodeId,
+    op: &str,
+    index: usize,
+) -> Option<usize> {
+    let literal = graph.number_of(node)?;
+    if let Some(size) = literal.to_i64().and_then(|n| usize::try_from(n).ok())
+        && size <= MAX_DENSE_MATRIX_ENTRIES
+    {
+        return Some(size);
+    }
+    crate::kernel::diag::fail_in(
+        op,
+        crate::kernel::diag::DiagKind::Domain,
+        Some(index),
+        format_args!(
+            "expected an exact nonnegative dimension within the {MAX_DENSE_MATRIX_ENTRIES}-entry limit"
+        ),
+    )
+}
+
 fn identity_rows(
     graph: &mut Graph,
     n: usize,
@@ -1727,7 +1746,6 @@ fn complete_complex_roots(
         coeffs.pop();
     }
     match coeffs.len().saturating_sub(1) {
-        | 0 => Some(out),
         | 1 => {
             let neg_c0 = neg(cx.graph, coeffs[0]);
             let inv_c1 = reciprocal(cx.graph, coeffs[1]);
@@ -2039,20 +2057,7 @@ fn qr(
         if j < k {
             let squared = dot(cx.graph, &v, &v);
             let squared = cx.simplify(squared);
-            if !cx.is_zero(squared) {
-                let length = sqrt(cx.graph, squared)?;
-                let length = cx.simplify(length);
-                r[j][j] = length;
-                let inverse = reciprocal(cx.graph, length);
-                let normalised: Vec<NodeId> = v
-                    .iter()
-                    .map(|&vk| {
-                        let scaled = mul(cx.graph, &[vk, inverse]);
-                        cx.simplify(scaled)
-                    })
-                    .collect();
-                q.push(normalised);
-            } else {
+            if cx.is_zero(squared) {
                 // Rank-deficient column: complete Q with an orthogonal standard basis vector.
                 let mut found_unit = None;
                 for basis_idx in 0..rows {
@@ -2086,6 +2091,19 @@ fn qr(
                     }
                 }
                 q.push(found_unit?);
+            } else {
+                let length = sqrt(cx.graph, squared)?;
+                let length = cx.simplify(length);
+                r[j][j] = length;
+                let inverse = reciprocal(cx.graph, length);
+                let normalised: Vec<NodeId> = v
+                    .iter()
+                    .map(|&vk| {
+                        let scaled = mul(cx.graph, &[vk, inverse]);
+                        cx.simplify(scaled)
+                    })
+                    .collect();
+                q.push(normalised);
             }
         }
     }
@@ -2309,7 +2327,12 @@ impl LinalgKernel {
     ) -> Option<NodeId> {
         let arg = |i: usize| args.get(i).copied();
         match self.request {
+            | Request::Matmul | Request::Madd if args.len() < 2 => None,
             | Request::Matmul => {
+                enum AccMat {
+                    Rational(qlinalg::QMat),
+                    Symbolic(Vec<Vec<NodeId>>),
+                }
                 if let Some(sparse_args) = args
                     .iter()
                     .map(|&a| Broadcast::as_sparse(cx.graph, a))
@@ -2325,10 +2348,6 @@ impl LinalgKernel {
                 // A vector is a row on the left of a product and a column
                 // anywhere else; the result of a product with a vector is
                 // a vector again.
-                enum AccMat {
-                    Rational(qlinalg::QMat),
-                    Symbolic(Vec<Vec<NodeId>>),
-                }
                 let last = args.len().saturating_sub(1);
                 let mut flat = false;
                 let mut acc: Option<AccMat> = None;
@@ -2547,10 +2566,10 @@ impl LinalgKernel {
                 Some(matrix_term(cx.graph, &transpose(&m)))
             },
             | Request::Identity => {
-                const MAX_DENSE_MATRIX_ENTRIES: usize = 65_536;
-                let n = usize::try_from(cx.graph.number_of(arg(0)?)?.to_i64()?).ok()?;
+                let n = dense_axis(cx.graph, arg(0)?, "identity", 0)?;
                 if n.saturating_mul(n) > MAX_DENSE_MATRIX_ENTRIES {
-                    return crate::kernel::diag::fail(
+                    return crate::kernel::diag::fail_in(
+                        "identity",
                         crate::kernel::diag::DiagKind::Domain,
                         Some(0),
                         format_args!(
@@ -2562,18 +2581,13 @@ impl LinalgKernel {
                 Some(matrix_term(cx.graph, &rows))
             },
             | Request::Zeros => {
-                const MAX_DENSE_MATRIX_ENTRIES: usize = 65_536;
-                let dim = |g: &Graph, n: NodeId| usize::try_from(g.number_of(n)?.to_i64()?).ok();
-                let (r, c) = (dim(cx.graph, arg(0)?)?, dim(cx.graph, arg(1)?)?);
-                if r.saturating_mul(c).max(r).max(c) > MAX_DENSE_MATRIX_ENTRIES {
-                    let arg_index = if r > MAX_DENSE_MATRIX_ENTRIES {
-                        0
-                    } else {
-                        1
-                    };
-                    return crate::kernel::diag::fail(
+                let r = dense_axis(cx.graph, arg(0)?, "zeros", 0)?;
+                let c = dense_axis(cx.graph, arg(1)?, "zeros", 1)?;
+                if r.saturating_mul(c) > MAX_DENSE_MATRIX_ENTRIES {
+                    return crate::kernel::diag::fail_in(
+                        "zeros",
                         crate::kernel::diag::DiagKind::Domain,
-                        Some(arg_index),
+                        Some(1),
                         format_args!(
                             "zeros({r}, {c}) exceeds the {MAX_DENSE_MATRIX_ENTRIES}-entry limit"
                         ),
@@ -3091,6 +3105,16 @@ mod tests {
 
     fn run(src: &str) -> String {
         simplify(&[linalg()], src)
+    }
+
+    #[test]
+    fn matrix_products_and_sums_require_two_operands() {
+        for name in ["matmul", "madd"] {
+            for args in ["", "list(1, 2)", "list(list(1, 2))"] {
+                let call = format!("{name}({args})");
+                assert!(!reduce_with(&[linalg()], &call, &[]).1, "{call}");
+            }
+        }
     }
 
     #[test]
@@ -5498,19 +5522,19 @@ fn install_ext(i: &mut Installer<'_>) -> Result<(), RuleError> {
             "is_symmetric",
             1,
             Kind::IsSymmetric,
-            "`is_symmetric(A)`: returns `true` if `A = A^T` and `false` otherwise.",
+            "`is_symmetric(A)`: returns `true` if `A = A^T` and `false` otherwise.\nThe argument is a matrix represented by a list of rows. Rectangular nonsquare inputs return `false`.\nSymbolic off-diagonal entries are compared by simplifying their differences.",
         ),
         (
             "is_orthogonal",
             1,
             Kind::IsOrthogonal,
-            "`is_orthogonal(A)`: returns `true` if `A^T A = I` and `false` otherwise.",
+            "`is_orthogonal(A)`: returns `true` if `A` is square and `A^T A = I`, and `false` otherwise.\nThe argument is one real matrix represented by a list of rows.\nEvery entry of the Gram matrix minus the identity must simplify to zero.",
         ),
         (
             "is_positive_definite",
             1,
             Kind::IsPositiveDefinite,
-            "`is_positive_definite(A)`: returns `true` if `A` is symmetric positive definite and `false` otherwise.",
+            "`is_positive_definite(A)`: returns `true` if numeric matrix `A` is symmetric positive definite and `false` otherwise.\nThe test checks symmetry and positivity of all elimination pivots using rational arithmetic.\nA square matrix with unresolved symbolic entries stays unevaluated.",
         ),
     ] {
         let op = i.op(OpDescriptor::new(name, Arity::Fixed(arity))
@@ -5783,16 +5807,19 @@ mod ext_tests {
         );
         let ev_rot = run("eigenvals(list(list(2, -1), list(1, 3)))");
         assert!(
-            ev_rot.contains("I"),
+            ev_rot.contains('I'),
             "expected complex eigenvalues: {ev_rot}"
         );
         let ev3 = run("eigenvals(list(list(1, 0, 0), list(0, 0, -1), list(0, 1, 0)))");
-        assert!(ev3.contains('1') && ev3.contains("I"), "{ev3}");
+        assert!(ev3.contains('1') && ev3.contains('I'), "{ev3}");
 
         // #258: det on large nested constructors
         assert_eq!(run("det(identity(10))"), "1");
-        let (_, reduced_hilb) = reduce_with(&[linalg()], "det(hilbert(8))", &[]);
-        assert!(reduced_hilb, "det(hilbert(8)) should reduce");
+        // Cauchy's determinant formula gives prod(k!, k=0..7)^4 / prod(k!, k=0..15).
+        assert_eq!(
+            run("det(hilbert(8))"),
+            "1/365356847125734485878112256000000"
+        );
 
         // #259: matexp on rotation matrix
         assert_eq!(
@@ -5905,15 +5932,59 @@ mod ext_tests {
         // #451: zeros and identity bound total entries rather than per-axis 256
         assert_eq!(run("dims(zeros(1, 257))"), "list(1, 257)");
         assert_eq!(run("dims(zeros(257, 1))"), "list(257, 1)");
-        let (over_zeros, reduced_over_zeros) = reduce_with(&[linalg()], "zeros(257, 257)", &[]);
-        assert!(
-            !reduced_over_zeros,
-            "zeros(257, 257) should be rejected: {over_zeros}"
-        );
-        let (over_id, reduced_over_id) = reduce_with(&[linalg()], "identity(257)", &[]);
-        assert!(
-            !reduced_over_id,
-            "identity(257) should be rejected: {over_id}"
-        );
+    }
+
+    #[test]
+    fn dense_constructor_limits_apply_to_entries_and_empty_axes() {
+        use crate::api::Config;
+        use crate::api::Session;
+        use crate::rules::testing::reduce_with;
+
+        // Check the whole numeric payload without rendering two 65K-entry matrices.
+        let session = Session::new();
+        for (src, shape) in [
+            ("zeros(1, 65536)", [1, 65_536]),
+            ("identity(256)", [256, 256]),
+        ] {
+            let term = session.parse(src).expect("matrix constructor");
+            let answer = session
+                .compute(term, &Config::new())
+                .expect("maximum size matrix");
+            let (dims, entries) = answer.term.as_tensor().expect("dense matrix");
+            assert_eq!(dims, shape);
+            assert_eq!(entries.len(), 65_536);
+            for (index, value) in entries.into_iter().enumerate() {
+                let on_diagonal = shape[0] == 256 && index % 257 == 0;
+                assert_eq!(
+                    value,
+                    f64::from(u8::from(on_diagonal)),
+                    "{src}, index {index}"
+                );
+            }
+        }
+        for (src, arg) in [
+            ("identity(257)", 0),
+            ("zeros(257, 257)", 1),
+            ("zeros(1, 65537)", 1),
+            ("zeros(65537, 0)", 0),
+            ("zeros(0, 65537)", 1),
+            ("zeros(0, 18446744073709551616)", 1),
+            ("identity(18446744073709551616)", 0),
+            ("identity(-1)", 0),
+            ("zeros(1/2, 1)", 0),
+        ] {
+            let ((text, reduced), diagnostics) =
+                crate::kernel::diag::capture_all(|| reduce_with(&[linalg()], src, &[]));
+            assert!(!reduced, "{src} unexpectedly returned {text}");
+            assert!(
+                diagnostics.iter().any(|diag| {
+                    diag.arg == Some(arg)
+                        && diag.op == src.split_once('(').unwrap().0
+                        && diag.kind == crate::kernel::diag::DiagKind::Domain
+                        && diag.message.contains("65536")
+                }),
+                "{src}: {diagnostics:?}"
+            );
+        }
     }
 }

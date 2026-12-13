@@ -9,6 +9,7 @@ use super::Installer;
 use super::NewObject;
 use super::Normalized;
 use super::OpError;
+use super::Output;
 use super::RuleError;
 use super::Value;
 use super::WORK;
@@ -43,7 +44,41 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             &csr_norm1::BINDING,
             &expm_multiply::BINDING,
             &expm_krylov::BINDING,
+            &phi_krylov::BINDING,
         ],
         "numerical_matrix",
     )
 }
+
+object_binding!(
+    phi_krylov,
+    "num_linear_phi_krylov",
+    "crate::kernels::matfun::phi_krylov",
+    "Sum phi_j(t A) b_j for the rows of a normalized coefficient matrix and a CSR operator. The exposure t must cancel the operator units. Returns normalized value, integrated defect estimate (not a forward error bound), steps, shortened_steps and matvecs.",
+    false,
+    (a:Handle<Csr>,coefficients:Vec<Vec<f64>>,t:Input,space:usize,tolerance:f64)->Dynamic,
+    |ctx,a,coefficients,t,space,tolerance| {
+        let d=dim(ctx,&a.value)?;
+        a.with(ctx, |a| {
+            let n=a.data.rows;
+            if n==0 || n!=a.data.cols || n>512 || coefficients.is_empty()
+                || coefficients.len()>64 || coefficients.iter().any(|b|b.len()!=n)
+                || space==0 || space>64 || tolerance<=0.0
+                || a.data.values.len().checked_mul(space).is_none_or(|work|work>WORK)
+            {
+                return Err(err("Krylov phi action shape/control/work budget exceeded"));
+            }
+            let columns=coefficients.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            let report=mf::phi_krylov(
+                |x,y|a.data.matvec(x,y),&columns,exposure(a,&t.0,&d)?,space,tolerance,None
+            ).map_err(err)?;
+            Ok(Dynamic(api::record(vec![
+                ("value",report.value.encode()?),
+                ("error_estimate",report.error_estimate.encode()?),
+                ("steps",report.steps.encode()?),
+                ("shortened_steps",report.shortened_steps.encode()?),
+                ("matvecs",report.matvecs.encode()?),
+            ])))
+        })
+    }
+);

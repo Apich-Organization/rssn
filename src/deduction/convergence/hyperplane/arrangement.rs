@@ -345,7 +345,7 @@ impl Cover {
     }
 }
 
-fn contains(
+const fn contains(
     mask: usize,
     index: usize,
 ) -> bool {
@@ -397,7 +397,7 @@ mod tests {
             axes: vec![axis; 2],
             measures: vec![ConvergenceMeasure::Lebesgue; 2],
             geometric_factors: Vec::new(),
-            outer_symbols: Default::default(),
+            outer_symbols: std::collections::BTreeSet::new(),
         };
         let context = Context::default();
         let proof = ArrangementProof::derive(&context, &source).unwrap();

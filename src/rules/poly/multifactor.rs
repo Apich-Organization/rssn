@@ -15,10 +15,16 @@
 //!   $\mathbb{F}_p$, interpolating univariate GCD fibres via Newton/Vandermonde
 //!   interpolation, and reconstructing over $\mathbb{Z}$ via CRT with exact
 //!   trial-division verification and subresultant PRS fallback.
-//! * **Kronecker & Pruned Multivariate Factorisation** (`factor`), augmented
+//! * **Affine Hensel factorisation** (`factor`), reducing a full-degree section,
+//!   recombining with modular logarithmic derivatives and lifting sparse
+//!   homogeneous layers over the rationals. A checked search keeps failed
+//!   lifts separate from proofs that a partition is impossible.
+//! * **Kronecker & Pruned Multivariate Factorisation** as a second route, augmented
 //!   with degree-vector bounds, leading/trailing coefficient divisibility filters,
 //!   multi-point evaluation pruning at $0, \pm 1, 2$, and parallel candidate
 //!   batch testing via [`crate::kernels::par`].
+
+mod lifting;
 
 use std::collections::HashSet;
 
@@ -1566,7 +1572,7 @@ fn gcd_zippel_sparse_fp(
                 ok = false;
                 break;
             };
-            for ((skel_idx, _), c) in group.iter().zip(cs.into_iter()) {
+            for ((skel_idx, _), c) in group.iter().zip(cs) {
                 if c != 0 {
                     terms.push((skeleton[*skel_idx].clone(), c));
                 }
@@ -2869,9 +2875,14 @@ fn squarefree_factors_mv(
 
 fn factor_squarefree(
     f: &Poly,
-    vars: &[u32],
     out: &mut Vec<(Poly, u32)>,
 ) -> Option<()> {
+    let mut attempts = 0;
+    if let Some(factors) = lifting::factor(f, &mut attempts) {
+        out.extend(factors.into_iter().map(|g| (g, 1)));
+        return Some(());
+    }
+    crate::cancellation::checkpoint().ok()?;
     let mut work = normalise(f.clone());
     for _ in 0..64 {
         if work.as_constant().is_some() {
@@ -2912,16 +2923,18 @@ fn factor_squarefree(
         }
         out.push((g, m));
     }
-    let _ = vars;
     None
 }
 
-/// `f = unit * prod g_i^m_i` with irreducible `g_i` of positive leading
-/// coefficient, for a polynomial with exact coefficients in the
-/// generators `vars`.
+/// Returns a product form `f = unit * prod g_i^m_i` over the rationals
+/// with positive leading coefficients for the factors.
 ///
-/// `None` when the polynomial is too large for the
-/// reduction (the caller keeps it unfactored).
+/// If the bounded
+/// searches cannot split a residual it may appear as a single piece.
+/// Callers requiring evidence of irreducibility use `factor_checked`.
+///
+/// Constants pass through unchanged. Nonconstant input with inexact
+/// coefficients and failed reductions return `None`.
 #[must_use]
 pub fn factor(
     f: &Poly,
@@ -2935,12 +2948,12 @@ pub fn factor(
     let mut out: Vec<(Poly, u32)> = Vec::new();
     for (sqf, mult) in sqf_parts {
         let mut sub = Vec::new();
-        factor_squarefree(&sqf, vars, &mut sub)?;
+        factor_squarefree(&sqf, &mut sub)?;
         for (g, m) in sub {
             if let Some((_, existing_m)) = out.iter_mut().find(|(eg, _)| *eg == g) {
-                *existing_m += m * mult;
+                *existing_m = existing_m.checked_add(m.checked_mul(mult)?)?;
             } else {
-                out.push((g, m * mult));
+                out.push((g, m.checked_mul(mult)?));
             }
         }
     }
@@ -2958,6 +2971,9 @@ pub(crate) fn factor_checked(
 ) -> Option<(Number, Vec<(Poly, u32)>)> {
     if f.is_zero() {
         return Some((Number::rat(BigRational::zero()), Vec::new()));
+    }
+    if !f.is_exact() {
+        return None;
     }
     let lead = f.leading()?.1.clone();
     let content = f.monomial_content();
@@ -2977,20 +2993,69 @@ pub(crate) fn factor_checked(
         if polynomial.as_constant().is_some() {
             continue;
         }
-        if let Some((left, right)) = split_with_completion(&polynomial, vars, &mut work)? {
-            pending.push(left);
-            pending.push(right);
-        } else if let Some((_, exponent)) = irreducible
-            .iter_mut()
-            .find(|(factor, _)| *factor == polynomial)
-        {
-            *exponent = exponent.checked_add(1)?;
+        let complete = if let Some(factors) = lifting::factor(&polynomial, &mut work) {
+            factors
         } else {
-            irreducible.push((polynomial, 1));
+            crate::cancellation::checkpoint().ok()?;
+            // A repeated factor prevents a regular line. A proper
+            // derivative GCD gives an exact split independently of the
+            // Kronecker degree box. Neither child is assumed irreducible.
+            if polynomial.support().len() >= 2
+                && let Some(split) = derivative_split(&polynomial)
+            {
+                pending.extend([split.0, split.1]);
+                continue;
+            }
+            if let CompletedSplit::Factors(left, right) =
+                split_with_completion(&polynomial, vars, &mut work)?
+            {
+                pending.extend([left, right]);
+                continue;
+            }
+            vec![polynomial]
+        };
+        for piece in complete {
+            let monic = piece.scale(&piece.leading()?.1.recip()?);
+            if let Some((_, exponent)) = irreducible.iter_mut().find(|(factor, _)| *factor == monic)
+            {
+                *exponent = exponent.checked_add(1)?;
+            } else {
+                irreducible.push((monic, 1));
+            }
         }
     }
     irreducible.sort_by_key(|(factor, _)| (factor.total_degree(), factor.len()));
     Some((lead, irreducible))
+}
+
+fn derivative_split(polynomial: &Poly) -> Option<(Poly, Poly)> {
+    // The GCD engine allocates dense coefficient vectors in each
+    // individual variable, even when the input itself is sparse.
+    let degree = polynomial.total_degree() as usize;
+    if degree.checked_mul(degree)? > CAP {
+        return None;
+    }
+    let variable = polynomial
+        .support()
+        .into_iter()
+        .min_by_key(|&v| polynomial.degree_in(v))?;
+    let common = poly_gcd(polynomial, &polynomial.derivative(variable))?;
+    if common.as_constant().is_some() {
+        return None;
+    }
+    let left = common.scale(&common.leading()?.1.recip()?);
+    let right = polynomial.div_exact(&left, CAP)?;
+    if right.as_constant().is_some() || left.mul(&right, CAP)? != *polynomial {
+        return None;
+    }
+    Some((left, right))
+}
+
+/// A completed search certifies either result. An interrupted or
+/// inconclusive search returns no certificate.
+enum CompletedSplit {
+    Factors(Poly, Poly),
+    Irreducible,
 }
 
 /// The Kronecker image is injective on the degree box of the input.
@@ -3003,7 +3068,12 @@ fn split_with_completion(
     f: &Poly,
     vars: &[u32],
     work: &mut usize,
-) -> Option<Option<(Poly, Poly)>> {
+) -> Option<CompletedSplit> {
+    // Distinct positions must denote distinct generators for the
+    // mixed-radix preimage and its degree proof to be valid.
+    if vars.iter().copied().collect::<HashSet<_>>().len() != vars.len() {
+        return None;
+    }
     let w = weights(f, vars)?;
     let dense = image(f, vars, &w)?;
     let (_, factors) = univariate::factor_checked(&dense)?;
@@ -3044,14 +3114,14 @@ fn split_with_completion(
             {
                 let left = left.scale(&left.leading()?.1.recip()?);
                 let right = right.scale(&right.leading()?.1.recip()?);
-                return Some(Some((left, right)));
+                return Some(CompletedSplit::Factors(left, right));
             }
             if !next_combination(&mut subset, n) {
                 break;
             }
         }
     }
-    Some(None)
+    Some(CompletedSplit::Irreducible)
 }
 
 #[cfg(test)]

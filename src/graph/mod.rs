@@ -28,12 +28,12 @@
 //!   `Call`/`Extern`/`Gather`; it is taken over the `f64` image of literals,
 //!   `sin`/`cos` degrade to `[-1, 1]` beyond `2π`, and boxes are not split at
 //!   poles or branch cuts. Many constants therefore stay sign-unknown.
-//! * **Extraction is a local greedy optimum (P2).** [`SizeCost`] and
-//!   [`ClosedForm`] price shape; [`EvalCost`] prices the tape instructions a
-//!   representative lowers to (weights in `extract.rs`, cached per node and
-//!   class). All are additive local proxies: no common-subexpression credit,
-//!   no register pressure or vectorisation, only reachable classes, and the
-//!   optimum is local to the classes the rules explored.
+//! * **Extraction depends on the reachable snapshot (P2).** The default
+//!   tree model prices repeated arguments separately. [`Extractor::new_dag`]
+//!   jointly prices shared classes across all roots. Its bounded search
+//!   can leave an optimality gap, reported by
+//!   [`Extractor::new_dag_with_budget`]. Neither objective models register
+//!   pressure or vectorisation.
 //! * **Search is budgeted and incomplete (P2).** The defaults (24 iterations,
 //!   20k nodes, 1000 matches per rewrite, 512 window steps, plus match fuel,
 //!   bans and plateau back-off) make [`Saturate`] mean "no change within the
@@ -57,12 +57,16 @@
 //!   proof, and opaque operators make a rule inconclusive.
 //! * **Tape derivative conventions (P2).** Reverse gradients/VJPs and
 //!   Hessian-vector products use linear tape storage; the legacy dense Hessian
-//!   uses forward passes. Third derivatives are not implemented. Opaque
+//!   uses forward passes. [`crate::backend::tape::TaylorPlan`] contracts
+//!   higher derivatives along selected directions on smooth branches. Opaque
 //!   `Call`/`Extern` first derivatives are differenced and their second
 //!   derivatives remain NaN; `abs`/`floor`/`ceil` use zero second derivative at
 //!   their kinks.
 
 mod alpha;
+mod certified;
+pub(crate) use certified::CalculusRole;
+pub(crate) use certified::checked_requirements;
 mod deduction;
 mod definition;
 pub mod dim;

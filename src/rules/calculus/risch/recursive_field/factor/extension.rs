@@ -232,15 +232,13 @@ impl<'a> Primitive<'a> {
         &self,
         value: &Value,
     ) -> Exact<Polynomial> {
-        let coordinates = self.chart.coordinates(value)?;
+        let mut coordinates = self.chart.coordinates(value)?;
         let Some(matrix) = &self.old_basis else {
             return Ok(coordinates);
         };
-        let Some(mut power) = solve::solve_field(
-            &mut matrix.clone(),
-            &mut coordinates.clone(),
-            self.chart.degree,
-        ) else {
+        let Some(mut power) =
+            solve::solve_field(&mut matrix.clone(), &mut coordinates, self.chart.degree)
+        else {
             return Err(FieldError::Arithmetic);
         };
         power = poly::trim(power);
@@ -297,7 +295,10 @@ impl<'a> Primitive<'a> {
                     return Err(FieldError::Arithmetic);
                 }
                 let pulled = factor.iter().rev().fold(Vec::new(), |sum, coefficient| {
-                    poly::add(&poly::mul(&sum, &substitution), &[coefficient.clone()])
+                    poly::add(
+                        &poly::mul(&sum, &substitution),
+                        std::slice::from_ref(coefficient),
+                    )
                 });
                 check_polynomial(&pulled)?;
                 let local = normal::gcd(squarefree, &pulled)?;

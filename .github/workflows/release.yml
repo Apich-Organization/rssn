@@ -153,10 +153,15 @@ jobs:
               ;;
           esac
           printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.rust_target }}
+      - name: Align native dependencies with the Rust macOS deployment target
+        if: runner.os == 'macOS'
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: rustc --target "$RUST_TARGET" --print deployment-target >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: "!contains(matrix.target, 'musl') && !contains(matrix.target, 'riscv64')"
         with:
@@ -179,7 +184,7 @@ jobs:
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         with:
-          version: 'v1.13.4'
+          version: 'v1.13.5'
       - name: R binding build tools
         if: matrix.target == 'linux-x86_64' || matrix.target == 'linux-aarch64'
         run: sudo apt-get install -y r-base-core r-base-dev
@@ -391,7 +396,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: System dependencies

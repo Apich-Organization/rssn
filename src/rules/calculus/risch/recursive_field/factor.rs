@@ -185,7 +185,7 @@ impl RationalChart {
                 let variable = Poly::monomial(vec![(index, 1)], Number::from(1));
                 let numerator = self.flatten_polynomial(numerator, &variable)?;
                 let denominator = self.flatten_polynomial(denominator, &variable)?;
-                numerator.quotient(denominator)
+                numerator.quotient(&denominator)
             },
             | Form::Algebraic { .. } => Err(FieldError::PresentationMismatch),
             | Form::Unfinished(error) => Err(*error),
@@ -288,7 +288,7 @@ impl RationalPolynomial {
 
     fn quotient(
         self,
-        other: Self,
+        other: &Self,
     ) -> Exact<Self> {
         if other.numerator.is_zero() {
             return Err(FieldError::NonUnit);

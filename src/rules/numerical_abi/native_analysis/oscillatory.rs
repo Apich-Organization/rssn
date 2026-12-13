@@ -312,7 +312,11 @@ object_binding!(
     }
 );
 
+#[path = "oscillatory_adaptive.rs"]
+mod adaptive;
+
 pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    adaptive::install(i)?;
     object::install(
         i,
         &[

@@ -88,7 +88,7 @@ impl Extension {
         Some(field)
     }
 
-    pub(super) fn degree(&self) -> usize {
+    pub(super) const fn degree(&self) -> usize {
         self.defining.len() - 1
     }
 
@@ -98,15 +98,20 @@ impl Extension {
     }
 
     pub(super) fn generator(&self) -> Element {
-        self.basis(1)
+        self.basis(1, Frac::constant(BigRational::one()))
     }
 
     fn basis(
         &self,
         index: usize,
+        coefficient: Frac,
     ) -> Element {
+        debug_assert!(index < self.degree());
+        if coefficient.is_zero() {
+            return Element::default();
+        }
         let mut coefficients = vec![Frac::zero(); index];
-        coefficients.push(Frac::constant(BigRational::one()));
+        coefficients.push(coefficient);
         Element(coefficients)
     }
 
@@ -125,7 +130,7 @@ impl Extension {
         &self,
         coefficient: Frac,
     ) -> Element {
-        Element(trim(vec![coefficient]))
+        self.basis(0, coefficient)
     }
 
     pub(super) fn add(
@@ -138,7 +143,7 @@ impl Extension {
         for (coefficient, other) in output.iter_mut().zip(&b.0) {
             *coefficient = coefficient.add(other)?;
         }
-        Some(Element(trim(output)))
+        self.element(output)
     }
 
     pub(super) fn sub(
@@ -146,7 +151,7 @@ impl Extension {
         a: &Element,
         b: &Element,
     ) -> Option<Element> {
-        Some(Element(sub(a.0.clone(), &b.0)?))
+        self.element(sub(a.0.clone(), &b.0)?)
     }
 
     pub(super) fn mul(
@@ -210,7 +215,7 @@ impl Extension {
             a.0.iter()
                 .map(|coefficient| coefficient.mul(scalar))
                 .collect::<Option<_>>()?;
-        Some(Element(trim(scaled)))
+        self.element(scaled)
     }
 
     pub(super) fn pow(
@@ -218,7 +223,7 @@ impl Extension {
         base: &Element,
         exponent: i64,
     ) -> Option<Element> {
-        let mut result = self.basis(0);
+        let mut result = self.scalar(Frac::constant(BigRational::one()));
         let mut power = if exponent < 0 {
             self.inverse(base)?
         } else {

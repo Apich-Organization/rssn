@@ -16,6 +16,8 @@
 
 RSSN combines a symbolic expression engine, numerical kernels and physics simulations. A Rust session can differentiate a formula, evaluate it at a point and compile it for repeated use. Python, Julia, C++ and R clients call the same native library. [Binding guides](bindings/README.md)
 
+The [numerical callback guide](docs/NUMERICS.md#adaptive-quadrature-with-session-callbacks) covers one-sided integration and sparse grid cubature. The [binding contract](bindings/api/CONTRACT.md) explains how to refresh the language interfaces.
+
 ## One derivative, two results
 
 RSSN 0.3.0 requires Rust 1.100 or newer. In an existing Cargo project, add the library with `cargo add rssn@0.3.0`. To try a local release checkout first, use `cargo add --path ../rssn`. Put the following in `src/main.rs` and run `cargo run`.
@@ -41,6 +43,10 @@ fn main() -> Result<(), ComputeError> {
 
 `Session::compute` can integrate `x*exp(atan(x))/(1+x^2)^(3/2)` as a mixed differential-field problem. Rust callers can ask `Session::analyze_integral` for a checked primitive, an exact residual, or a scoped obstruction with a replayable certificate. The same session supplies lexical premises for conditional rewrites and measure-interchange checks. [Examples and supported fragments](docs/SYMBOLIC_REASONING.md)
 
+Symbolic integration also handles selected products of Airy, Bessel and polylogarithmic functions. Rust numerical kernels expose adaptive hp quadrature, sparse Smolyak grids, extrapolation of orders 4–20 and Parareal time parallelism. [Numerical interfaces and error assumptions](docs/NUMERICS.md)
+
+[Multivariate factorization](docs/MULTIFACTOR.md) uses affine sections to avoid large mixed-radix degree boxes. The Rust kernels also support [continuous homotopy certificates and loop groups](docs/HOMOTOPY_TUBES.md) and [TT-cross sampling of implicit tensors](docs/TT_CROSS.md).
+
 ## Automated proving and certified operator interchange
 
 RSSN fuses its Conditional E-graph (`CERG`) with the Trusted Proof Kernel (`TPK`) inside `Session::compute`. Polynomial sum-of-squares (`PolySign`) facts unlock conditional rewrites automatically, `CertifiedKernelBridge` verifies Schwarz mixed-partial symmetry, dominated/monotone convergence, and improper Leibniz interchange certificates, and branch refinement merges equal conditional arms on the e-graph.
@@ -48,12 +54,15 @@ RSSN fuses its Conditional E-graph (`CERG`) with the Trusted Proof Kernel (`TPK`
 ```rust
 use std::sync::Arc;
 use rssn::api::*;
-use rssn::deduction::{AnalyticPredicate, Context, Predicate};
+use rssn::deduction::{Context, Predicate};
 
 let ctx = Context::default()
     .with_real("x")
     .with_real("y")
-    .assuming_predicate(Predicate::Analytic(AnalyticPredicate::C1Binary(Arc::from("K"))));
+    .assuming_predicate(Predicate::Custom {
+        name: Arc::from("C2Binary"),
+        args: vec![Arc::from("K")],
+    });
 let s = Session::new();
 let cfg = Config::new().with_deduction(ctx);
 

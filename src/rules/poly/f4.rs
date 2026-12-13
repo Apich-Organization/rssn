@@ -723,8 +723,8 @@ pub(crate) fn f4_basis_modular_q(
                 for (m, c) in p_poly.terms() {
                     let c_int = c.to_integer();
                     map.entry(m.clone())
-                        .and_modify(|e| e.1 = c_int.clone())
-                        .or_insert((BigInt::zero(), c_int));
+                        .and_modify(|e| e.1.clone_from(&c_int))
+                        .or_insert_with(|| (BigInt::zero(), c_int));
                 }
                 *acc_poly = map
                     .into_iter()

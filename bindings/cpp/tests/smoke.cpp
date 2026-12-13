@@ -203,6 +203,19 @@ int main() {
 
   // The value ABI: operators whose arguments are native objects.
   {
+    // #353: C reachability includes operators that require native cells.
+    expect(requires_native_value("num_backend_current") &&
+               requires_native_value("num_native_device_gpu_probe") &&
+               requires_native_value("num_native_root_system_new") &&
+               requires_native_value("num_homology_filtration") &&
+               !requires_native_value("diff") &&
+               !requires_native_value(nullptr),
+           "native calls have a separate capability query");
+    expect(rejects_invalid_arg(
+               [&] { (void)session.apply("num_backend_current", {}); }),
+           "a native backend cannot be constructed by term application");
+    expect(num_backend_current().kind() == "opaque",
+           "the generated native wrapper returns a value");
     const Value backend = session.call_value("num_backend_current");
     expect(backend.kind() == "opaque", "a backend handle is an opaque value");
     const Value name = session.call_value("num_backend_name", backend);
@@ -282,10 +295,10 @@ int main() {
 
   // #348: all 17 operator aliases resolve via op_spec().
   const char *aliases[] = {
-      "airy_ai",    "airy_ai_prime", "airy_bi",     "airy_bi_prime",
-      "anger_j",    "bessel_i",      "bessel_j",    "bessel_k",
-      "bessel_y",   "chebyshev_t",   "chebyshev_u", "erfc_inv",
-      "fresnel_c",  "fresnel_s",     "lambert_w",   "lambert_w_m1",
+      "airy_ai",   "airy_ai_prime", "airy_bi",     "airy_bi_prime",
+      "anger_j",   "bessel_i",      "bessel_j",    "bessel_k",
+      "bessel_y",  "chebyshev_t",   "chebyshev_u", "erfc_inv",
+      "fresnel_c", "fresnel_s",     "lambert_w",   "lambert_w_m1",
       "weber_e",
   };
   bool all_aliases_found = true;
@@ -300,7 +313,8 @@ int main() {
   // #351: nullptr guards on lookup and array overloads.
   expect(op_spec(nullptr) == nullptr, "op_spec(nullptr) returns nullptr");
   expect(find_unit(nullptr) == nullptr, "find_unit(nullptr) returns nullptr");
-  expect(lookup_unit(nullptr) == nullptr, "lookup_unit(nullptr) returns nullptr");
+  expect(lookup_unit(nullptr) == nullptr,
+         "lookup_unit(nullptr) returns nullptr");
   expect(lookup_constant(nullptr) == nullptr,
          "lookup_constant(nullptr) returns nullptr");
   expect(lookup_scenario(nullptr) == nullptr,
@@ -313,14 +327,13 @@ int main() {
       return error.status() == Status::NullArgument;
     }
   };
-  expect(rejects_null_arg(
-             [&] { (void)session.apply("add", nullptr, 2); }),
+  expect(rejects_null_arg([&] { (void)session.apply("add", nullptr, 2); }),
          "Session::apply rejects null array with count > 0");
   expect(rejects_null_arg([] { (void)apply("add", nullptr, 2); }),
          "free apply rejects null array with count > 0");
-  expect(rejects_null_arg(
-             [&] { (void)session.call_values("add", nullptr, 2); }),
-         "Session::call_values rejects null array with count > 0");
+  expect(
+      rejects_null_arg([&] { (void)session.call_values("add", nullptr, 2); }),
+      "Session::call_values rejects null array with count > 0");
 
   // A simulation, and its catalog.
   expect(lookup_scenario("ising") != nullptr,

@@ -10,6 +10,10 @@
 //! expressed: [`ClosedForm`] forbids heavy operators, so a class only has a
 //! closed-form extraction once some rule has actually reduced the request.
 
+mod dag;
+
+pub use dag::DagBounds;
+
 use std::cell::RefCell;
 
 use super::id::ClassId;
@@ -818,73 +822,39 @@ impl Extractor {
         Self { local, best }
     }
 
-    /// Computes a DAG-aware (common-subexpression-sharing) extraction under
-    /// `model` for `roots`. Shared subexpressions across e-classes are priced
-    /// once rather than once per occurrence.
+    /// Optimise common subexpressions jointly across all roots. This uses
+    /// the bounded search of [`Self::new_dag_with_budget`] with 65,536
+    /// candidate visits per independent component.
     #[must_use]
     pub fn new_dag(
         graph: &Graph,
         roots: &[NodeId],
         model: &dyn CostModel,
     ) -> Self {
-        let classes = reachable(graph, roots);
-        let mut ext = Self::for_classes(graph, &classes, model);
-        let Some(mut best_total) = ext.dag_cost_for_roots(graph, roots, model) else {
-            return ext;
-        };
-
-        for _pass in 0..4 {
-            let mut improved = false;
-            let active = ext.active_indices(graph, roots);
-            for (idx, &class) in classes.iter().enumerate() {
-                if !active.get(idx).copied().unwrap_or(false) || graph.pinned(class).is_some() {
-                    continue;
-                }
-                let Some(prev) = ext.best[idx] else {
-                    continue;
-                };
-                for cand in graph.enodes(class) {
-                    if cand == prev.1 {
-                        continue;
-                    }
-                    let Some(own) = model.cost(graph, cand) else {
-                        continue;
-                    };
-                    let mut cyclic = false;
-                    for &child in graph.children(cand) {
-                        if let Some(&child_idx) = ext.local.get(&graph.find(child).raw())
-                            && ext.reaches_index(
-                                graph,
-                                child_idx,
-                                u32::try_from(idx).unwrap_or(NOT_REACHED),
-                            )
-                        {
-                            cyclic = true;
-                            break;
-                        }
-                    }
-                    if cyclic {
-                        continue;
-                    }
-                    ext.best[idx] = Some((own, cand));
-                    if let Some(new_total) = ext.dag_cost_for_roots(graph, roots, model)
-                        && new_total < best_total
-                    {
-                        best_total = new_total;
-                        improved = true;
-                        break;
-                    }
-                    ext.best[idx] = Some(prev);
-                }
-            }
-            if !improved {
-                break;
-            }
-        }
-        ext
+        Self::new_dag_with_budget(graph, roots, model, 65_536).0
     }
 
-    /// Total DAG-aware cost (counting each shared subexpression once) of `root`.
+    /// Optimise the sum of own costs of selected reachable classes.
+    /// Repeated children are free after their first use. Pins are opaque
+    /// unit-cost answers. Concrete selectors of deferred conditionals are
+    /// priced in a separate, shared syntax DAG, as they cannot be rewritten.
+    /// `scale` influences the initial tree and [`Self::cost`], not the DAG sum.
+    ///
+    /// The bounds apply to all roots together on the [`reachable`] snapshot.
+    /// A zero budget still supplies an acyclic incumbent when one exists.
+    /// Missing bounds mean that some root has no admissible finite term.
+    #[must_use]
+    pub fn new_dag_with_budget(
+        graph: &Graph,
+        roots: &[NodeId],
+        model: &dyn CostModel,
+        visits_per_component: usize,
+    ) -> (Self, Option<DagBounds>) {
+        dag::optimise(graph, roots, model, visits_per_component)
+    }
+
+    /// Shared cost of the selected DAG. Returns `None` if the root is
+    /// absent, a choice is forbidden, or the selected dependencies cycle.
     #[must_use]
     pub fn dag_cost(
         &self,
@@ -892,97 +862,7 @@ impl Extractor {
         root: NodeId,
         model: &dyn CostModel,
     ) -> Option<u64> {
-        self.dag_cost_for_roots(graph, &[root], model)
-    }
-
-    fn dag_cost_for_roots(
-        &self,
-        graph: &Graph,
-        roots: &[NodeId],
-        model: &dyn CostModel,
-    ) -> Option<u64> {
-        let mut seen = vec![false; self.best.len()];
-        let mut stack: Vec<u32> = roots
-            .iter()
-            .filter_map(|&r| self.local.get(&graph.find(r).raw()).copied())
-            .collect();
-        let mut total = 0_u64;
-        while let Some(idx) = stack.pop() {
-            let slot = seen.get_mut(idx as usize)?;
-            if *slot {
-                continue;
-            }
-            *slot = true;
-            let (_, enode) = self.best.get(idx as usize).copied().flatten()?;
-            let own = model.cost(graph, enode)?;
-            total = total.saturating_add(own);
-            for &child in graph.children(enode) {
-                let cidx = *self.local.get(&graph.find(child).raw())?;
-                if !seen.get(cidx as usize).copied().unwrap_or(true) {
-                    stack.push(cidx);
-                }
-            }
-        }
-        Some(total)
-    }
-
-    fn active_indices(
-        &self,
-        graph: &Graph,
-        roots: &[NodeId],
-    ) -> Vec<bool> {
-        let mut seen = vec![false; self.best.len()];
-        let mut stack: Vec<u32> = roots
-            .iter()
-            .filter_map(|&r| self.local.get(&graph.find(r).raw()).copied())
-            .collect();
-        while let Some(idx) = stack.pop() {
-            let Some(slot) = seen.get_mut(idx as usize) else {
-                continue;
-            };
-            if *slot {
-                continue;
-            }
-            *slot = true;
-            if let Some((_, enode)) = self.best.get(idx as usize).copied().flatten() {
-                for &child in graph.children(enode) {
-                    if let Some(&cidx) = self.local.get(&graph.find(child).raw()) {
-                        stack.push(cidx);
-                    }
-                }
-            }
-        }
-        seen
-    }
-
-    fn reaches_index(
-        &self,
-        graph: &Graph,
-        from: u32,
-        target: u32,
-    ) -> bool {
-        let mut seen = vec![false; self.best.len()];
-        let mut stack = vec![from];
-        while let Some(idx) = stack.pop() {
-            if idx == target {
-                return true;
-            }
-            let Some(slot) = seen.get_mut(idx as usize) else {
-                continue;
-            };
-            if *slot {
-                continue;
-            }
-            *slot = true;
-            if let Some((_, enode)) = self.best.get(idx as usize).copied().flatten() {
-                for &child in graph.children(enode) {
-                    if let Some(&cidx) = self.local.get(&graph.find(child).raw()) {
-                        stack.push(cidx);
-                    }
-                }
-            }
-        }
-        false
+        dag::price(self, graph, root, model)
     }
 
     /// The best `(cost, e-node)` of `class`, if it was reachable and has an

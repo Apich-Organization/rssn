@@ -435,6 +435,10 @@ pub struct UnitResolver(pub fn(&Graph, NodeId, &DimArena) -> Option<UnitInfo>);
 #[derive(Copy, Clone)]
 pub struct UnitTextResolver(pub fn(&Graph, &str, &DimArena) -> Option<UnitInfo>);
 
+/// The dimension rule describes the successful scalar branch. An explicit
+/// absence still checks the arguments but has no scalar dimension.
+pub(crate) struct OptionalScalar;
+
 /// Context passed to [`DimRule::Custom`].
 pub struct DimCtx<'a> {
     /// The graph being analysed.
@@ -1697,7 +1701,7 @@ pub fn default_rule(name: &str) -> Option<DimRule> {
         | "list" | "tensor" | "vector" | "matrix" => DimRule::List,
         | "eq" | "lt" | "le" | "gt" | "ge" | "ne" => DimRule::Compare,
         | "and" | "or" | "xor" | "not" | "implies" | "iff" | "true" | "false" | "converges"
-        | "dimension" => DimRule::NonMetric,
+        | "dimension" | "None" => DimRule::NonMetric,
         | "oo" | "infinity" | "big_o" => DimRule::Any,
         | "apply" => DimRule::UnknownFunction,
         | "diff" => DimRule::Diff { f: 0, x: 1 },

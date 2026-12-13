@@ -101,13 +101,15 @@ fn extract_pivot_submatrix(
     }
 }
 
+type ReducedSystem = (Vec<(usize, usize)>, Vec<Vec<Q>>, Vec<Q>);
+
 /// Exact Gauss-Jordan RREF over `Q` for tiny systems (`rows <= 4 && cols <= 4`).
 /// Returns `(pivot_cols, rref_a, rref_b)`.
 fn rref_small(
     mut a: Vec<Vec<Q>>,
     mut b: Vec<Q>,
     cols: usize,
-) -> (Vec<(usize, usize)>, Vec<Vec<Q>>, Vec<Q>) {
+) -> ReducedSystem {
     let rows = a.len();
     let mut pivot_cols = Vec::with_capacity(rows.min(cols));
     let mut pivot_row = 0usize;
@@ -317,7 +319,7 @@ pub(in crate::rules::calculus) fn solve_sparse_nullspace(
 pub(in crate::rules::calculus) fn null_vector_rational(
     rows: &[Vec<Q>],
     cols: usize,
-) -> Option<Option<Vec<Q>>> {
+) -> super::CheckedSearch<Vec<Q>> {
     let matrix = dense_to_sparse(rows, cols);
     let (vec, _) = solve_sparse_nullspace(&matrix)?;
     Some(vec)

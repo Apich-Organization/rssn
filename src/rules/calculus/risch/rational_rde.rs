@@ -722,7 +722,7 @@ pub(super) fn affine_exponential(
         }
         let residue = evaluate_at(&current.scale_poly(&linear)?, &pole)?;
         if !residue.is_zero() {
-            current = current.sub(&Frac::new(&[residue.clone()], &linear)?)?;
+            current = current.sub(&Frac::new(std::slice::from_ref(&residue), &linear)?)?;
             simple.push((pole, residue));
         }
     }
@@ -732,7 +732,10 @@ pub(super) fn affine_exponential(
     solution = solution.add(&solve(&a, &current, max_degree).ok()??)?;
     let mut check = operator(&solution)?;
     for (pole, residue) in &simple {
-        check = check.add(&Frac::new(&[residue.clone()], &[-pole, Q::one()])?)?;
+        check = check.add(&Frac::new(
+            std::slice::from_ref(residue),
+            &[-pole, Q::one()],
+        )?)?;
     }
     (check == *b).then_some((solution, simple))
 }
@@ -1123,7 +1126,7 @@ fn positive_integer(
 }
 
 /// Solves A*P' + B*P = C through descending coefficient elimination. When
-/// n*A_lc + B_lc vanishes, first project the resonant column and C onto the
+/// n*`A_lc` + `B_lc` vanishes, first project the resonant column and C onto the
 /// complement of the other columns. The residue then fixes the free scalar
 /// or proves inconsistency.
 struct PolynomialEquation<F> {
@@ -1508,7 +1511,7 @@ mod tests {
     fn parametric_rde_retains_a_resonant_polynomial_column() {
         let q = |n: i64| Q::from_integer(n.into());
         let half = Q::new(1.into(), 2.into());
-        let a = Frac::new(&[half.clone(), q(-1)], &[q(0), q(-1), q(1)]).unwrap();
+        let a = Frac::new(&[half, q(-1)], &[q(0), q(-1), q(1)]).unwrap();
         let x = Frac::polynomial(&[q(0), q(1)]);
         let moment = Frac::new(&[q(1)], &[q(-2), q(1)]).unwrap();
         let b = x

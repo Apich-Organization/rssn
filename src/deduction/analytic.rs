@@ -48,7 +48,7 @@ pub struct IntegralInterchange(FixedIntervalDerivative, Certificate);
 impl IntegralInterchange {
     /// The exact theorem instance checked by this certificate.
     #[must_use]
-    pub fn claim(&self) -> &FixedIntervalDerivative {
+    pub const fn claim(&self) -> &FixedIntervalDerivative {
         &self.0
     }
 }
@@ -56,6 +56,10 @@ impl IntegralInterchange {
 /// Why a requested differentiation under a definite integral can or cannot
 /// use the fixed-interval theorem.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Preserve direct matching on the proven integral certificate in the public interchange API."
+)]
 pub enum IntegralInterchangeDecision {
     /// The request is outside the supported operator and binder pattern.
     UnsupportedForm,
@@ -80,9 +84,10 @@ pub enum InterchangeRequirement {
     FixedBounds,
 }
 
-/// A fixed-interval derivative whose integrand is a composition. The
-/// integrand's box slots are the varied parameter and integration coordinate,
-/// in that order. The parameter here names the point of differentiation.
+/// A fixed-interval derivative whose integrand is a composition.
+///
+/// The integrand's box slots are the varied parameter and integration
+/// coordinate, in that order. The parameter names the point of differentiation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ComposedIntegral {
     /// The concrete integrand, with both varied coordinates abstracted.
@@ -240,6 +245,7 @@ impl Context {
         mut self,
         function: impl Into<Arc<str>>,
     ) -> Self {
+        self.decision_cache.clear();
         self.c1_binary.insert(function.into());
         self
     }
@@ -259,13 +265,13 @@ impl Context {
 
     pub(crate) fn decide_integral_interchange(
         &self,
-        claim: FixedIntervalDerivative,
+        claim: impl std::borrow::Borrow<FixedIntervalDerivative>,
     ) -> IntegralInterchangeDecision {
-        if let Some(proof) = self.prove_integral_interchange(&claim) {
-            IntegralInterchangeDecision::Proven(proof)
-        } else {
-            IntegralInterchangeDecision::Missing(self.integral_interchange_requirements(&claim))
-        }
+        let claim = claim.borrow();
+        self.prove_integral_interchange(claim).map_or_else(
+            || IntegralInterchangeDecision::Missing(self.integral_interchange_requirements(claim)),
+            IntegralInterchangeDecision::Proven,
+        )
     }
 
     /// Replay the theorem instance against the currently active premises.

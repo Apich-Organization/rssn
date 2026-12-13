@@ -55,7 +55,7 @@ pub(in crate::rules::calculus) struct PlaneObstruction {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Evidence {
     Nonprincipal {
-        bound: TorsionBound,
+        bound: Box<TorsionBound>,
         zero_space: Principal,
     },
     SecondKind(NonElementary),
@@ -76,7 +76,7 @@ impl PlaneObstruction {
         self.recheck().unwrap_or(false)
     }
 
-    pub(in crate::rules::calculus) fn degree(&self) -> usize {
+    pub(in crate::rules::calculus) const fn degree(&self) -> usize {
         self.defining.len() - 1
     }
 
@@ -140,11 +140,11 @@ pub(in crate::rules::calculus) fn explicit_plane_obstruction(
     x: NodeId,
     defining: Vec<QPoly>,
 ) -> Option<Box<PlaneObstruction>> {
-    let curve = Curve::new(defining.clone()).ok()?;
+    let curve = Curve::new(defining).ok()?;
     curve.plane_model()?;
     let input = super::syntax::lower_explicit(graph, curve.extension(), aliases, input, x)?;
     let PlaneIntegration::Obstruction(proof) = resolve_logarithm(
-        &defining,
+        curve.defining(),
         &curve,
         &input,
         true,
@@ -180,11 +180,11 @@ pub(in crate::rules::calculus) fn analyze_plane_residues(
     defining: Vec<QPoly>,
     integrand: Vec<Frac>,
 ) -> Option<PlaneIntegration> {
-    let curve = Curve::new(defining.clone()).ok()?;
+    let curve = Curve::new(defining).ok()?;
     curve.plane_model()?;
     let input = curve.extension().element(integrand)?;
     resolve_logarithm(
-        &defining,
+        curve.defining(),
         &curve,
         &input,
         true,
@@ -262,7 +262,7 @@ pub(in crate::rules::calculus) fn analyze_plane(
             return Some(answer);
         }
         if record_obstruction {
-            partial(&curve, &input, reduction, local)
+            partial(&curve, &input, &reduction, local)
         } else {
             None
         }
@@ -272,7 +272,7 @@ pub(in crate::rules::calculus) fn analyze_plane(
 fn partial(
     curve: &Curve,
     input: &Element,
-    reduction: Reduction,
+    reduction: &Reduction,
     local: LocalBudget,
 ) -> Option<PlaneIntegration> {
     if reduction.primitive().is_zero() || !reduction.check(curve, input, local).ok()? {
@@ -349,7 +349,7 @@ fn resolve_logarithm(
                 defining: defining.to_vec(),
                 integrand: input.coefficients().to_vec(),
                 evidence: Evidence::Nonprincipal {
-                    bound,
+                    bound: Box::new(bound),
                     zero_space: decision,
                 },
             };

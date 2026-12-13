@@ -372,10 +372,10 @@ impl Graph {
                 }
                 if self.ops().get(op).name.as_ref() == "atan2" && children.len() == 2 {
                     let (y, x) = (first, second);
-                    if y.has(Facts::REAL)
-                        && x.has(Facts::REAL)
-                        && (y.has(Facts::NONZERO) || x.has(Facts::POSITIVE))
-                    {
+                    // A nonzero ordinate avoids the cut. On the axis the
+                    // positive abscissa fixes the angle without a side choice.
+                    let off_cut = y.has(Facts::NONZERO) || x.has(Facts::POSITIVE);
+                    if y.has(Facts::REAL) && x.has(Facts::REAL) && off_cut {
                         facts = facts | Facts::REAL;
                         if y.has(Facts::POSITIVE) {
                             facts = facts | Facts::POSITIVE;

@@ -22,8 +22,8 @@
 //!   functions unless stated otherwise, and the in-place helpers (`median`,
 //!   `min`, `max`, `mode`, `skewness`, `kurtosis`, `iqr`) sort or partially
 //!   sort their input.
-//! * The distribution objects wrap `statrs`; the valid parameter ranges and
-//!   the numerical accuracy are inherited from it. `inverse_cdf` returns `NaN`
+//! * `NormalDist` shares its numerical kernels with [`Distribution::Normal`].
+//!   The other objects wrap `statrs`. `inverse_cdf` returns `NaN`
 //!   outside `[0, 1]` instead of panicking. The estimators in this module take
 //!   the full sample; streaming means and covariances are available through
 //!   [`crate::kernels::online_stats::OnlineCovariance`].
@@ -36,13 +36,12 @@ use statrs::distribution::Continuous;
 use statrs::distribution::ContinuousCDF;
 use statrs::distribution::Discrete;
 use statrs::distribution::DiscreteCDF;
-use statrs::distribution::Normal;
 use statrs::distribution::Uniform;
 use statrs::statistics::Data;
-use statrs::statistics::Distribution as _;
 use statrs::statistics::Max;
 use statrs::statistics::Min;
 
+use crate::kernels::distributions::Distribution;
 use crate::kernels::krylov::exact_product_sum_integer;
 use crate::kernels::numeric_common::scale_product;
 use crate::kernels::numeric_common::scaled_difference;
@@ -251,7 +250,7 @@ pub fn correlation(
 }
 
 /// Represents a Normal (Gaussian) distribution.
-pub struct NormalDist(Normal);
+pub struct NormalDist(Distribution);
 
 impl NormalDist {
     /// Creates a new `NormalDist` instance.
@@ -262,9 +261,12 @@ impl NormalDist {
         mean: f64,
         std_dev: f64,
     ) -> Result<Self, String> {
-        Normal::new(mean, std_dev)
-            .map(NormalDist)
-            .map_err(|e| e.to_string())
+        let normal = Distribution::Normal {
+            mu: mean,
+            sigma: std_dev,
+        };
+        normal.validate().map_err(|e| e.to_string())?;
+        Ok(Self(normal))
     }
 
     /// Returns the probability density function (PDF) value at `x`.
@@ -294,10 +296,7 @@ impl NormalDist {
         &self,
         x: f64,
     ) -> f64 {
-        let mu = self.0.mean().unwrap_or(0.0);
-        let sigma = self.0.std_dev().unwrap_or(1.0);
-        let z = scaled_difference(x, mu, sigma);
-        0.5 * crate::kernels::special::erfc_numerical(-z / std::f64::consts::SQRT_2)
+        self.0.cdf(x)
     }
 
     /// Returns the quantile (inverse CDF) at probability `p`.
@@ -309,10 +308,7 @@ impl NormalDist {
         &self,
         p: f64,
     ) -> f64 {
-        if !(0.0..=1.0).contains(&p) {
-            return f64::NAN;
-        }
-        self.0.inverse_cdf(p)
+        self.0.quantile(p).unwrap_or(f64::NAN)
     }
 }
 

@@ -50,7 +50,7 @@ Every field of an `OpInfo` is filled for every operator, because a host that gen
 
 ### Signature derivation
 
-A host generating typed bindings cannot work from names. Every non-leaf operator therefore has at least one signature, and it is *derived from what the registration states*, never guessed:
+The kernel uses explicit declarations first and reviewed overlays second. When neither exists, it derives a baseline signature from the registration using the following rules.
 
 | The operator declares | Therefore |
 |---|---|
@@ -60,15 +60,19 @@ A host generating typed bindings cannot work from names. Every non-leaf operator
 | `Arity::Variadic` | the last parameter repeats |
 | `OpFlags::LEAF` | no call signature; a `dynamic_reason` instead |
 
-Every non-leaf operator also has the **symbolic contract** — `n` terms in, one term out. An operator with a scalar evaluator therefore has two overloads, `(Real, …) -> Real` and `(Term, …) -> Term`, which is exactly what the engine does: `sin(0.5)` folds, `sin(x)` stays a term.
+The derivation also provides a symbolic contract with `n` term arguments and a term result. A derived scalar evaluator can therefore accept both a number such as `sin(0.5)` and a symbolic expression such as `sin(x)`. Explicit declarations and overlays define their own overload sets.
 
 `SignatureSource` says where a signature came from: `Declared` (the rule set wrote it), `Overlay` (a human corrected it in `signatures.overlay.json`), `Derived` (the rules above), `Witnessed` (derived, plus overloads the engine was seen to satisfy), or `None`.
+
+The standard manifest requires a declaration, a reviewed overlay or replay evidence for each operator. After regenerating the table, run `bazel test //:witness_test` and `cargo test --test manifest_completeness --test signature_overlay`. Replay rejects missing overloads and obsolete evidence. The integration tests also compare the source table, embedded table, and exported examples and signatures, including result refinements. The `mode` result stays symbolic because a tie yields `None`. Both graph canonicalization operations accept directed and undirected graphs and return a pair of integer tensors of ranks one and two. The Aevia bridge exposes those fields as `order` and `adjacency`. For `poly_eval` the point is mandatory, and the remaining coefficients have the same scalar type.
+
+A finite trace cannot establish how many optional arguments an operator accepts. Every variadic registration needs a declaration or a reviewed overlay. For example, `exp_map(A, n)` uses an integer Taylor order, `lorenz` accepts zero or three parameters, and PDE solvers accept a third argument grouping the conditions. When two overloads accept repeated arguments, the coherence check compares their fixed prefixes at the first shared arity and checks one additional repetition if both accept it. All later positions repeat the same pair of types.
 
 The overlay is the type source for operators whose rule set declares no signature, and only for those: a declared signature wins, so an overlay entry for an operator that already declares one would be dead weight that silently disagrees with the code the day the declaration changes. The file therefore holds exactly the operators the manifest reports as `overlay`-sourced, and `tests/signature_overlay.rs` fails when the two sets drift apart in either direction — an entry for an operator that is not registered, or an entry the manifest never reads.
 
 ### Witnessed signatures
 
-For operators such as `factorint` or `groebner`, a registration that supplies only arity derives the broad symbolic contract `(Term, ..) -> Term`. Evidence from successful graph computations can give a more specific result.
+For operators such as `factorint`, a registration that supplies only arity derives the broad symbolic contract `(Term, ..) -> Term`. Evidence from successful graph computations can give a more specific result.
 
 `kernel::sort` closes the gap with evidence the engine already produces. A finished run leaves a request such as `factorint(360)` in the same equivalence class as its answer `list(list(2, 3), list(3, 2), list(5, 1))`; that class is a typing judgement. The module
 
@@ -77,6 +81,8 @@ For operators such as `factorint` or `groebner`, a registration that supplies on
 3. `signature-mine` treats the log as a source of *calls*, not of truths (a test may have loaded only some rule sets, and an application is never evidence about itself: `gcd(12, 18)` alone in its class says nothing about `gcd`). It runs every distinct call again on the full engine, keeps the ones that are answered, clusters them by the kinds of their arguments and joins each cluster (anti-unification);
 4. **probes** each candidate: the numbers in its witnesses' reduced arguments are shifted, shapes kept, and the call is run again. This stops `sin(0) = 0` from typing `sin` as `(Int) -> Int`, or one matrix of perfect squares from typing `matsqrt` as integer-valued; with fewer than three facts and a symbolic argument, exact number leaves of the result are widened to expressions as well;
 5. keeps a signature when it says something about the *answer* and its parameter list is comparable with, or disjoint from, every other overload of the operator. One whose parameters equal an overload the registration already states is kept as a **refinement** of that overload's result (`holonomic_zero: (Term, Term) -> Bool` next to the symbolic contract), listed separately in the manifest and taking no part in resolution.
+
+The recorder retains the two shortest distinct examples per operator, arity kind, argument sorts and result sort, breaking ties by spelling. The miner applies the same selection when it merges logs, so input order cannot affect the sample. Malformed lines and empty replays fail before writing. When replacing `signatures.witnessed.json`, the miner also checks that every operator without a reviewed contract still has replay evidence. It writes the replacement to a sibling file and renames it after a successful flush.
 
 ```text
 bazel run //:refresh_witness   # collect the corpus and regenerate the table
@@ -322,7 +328,11 @@ A result that is more than one number is a `Value::Record` with a declared `Flat
 | `OdeSolutionView` | `t`, `y`, `flatten_order`, `events`, `nfev`, `rejected` |
 | `SimResult` | `scenario`, `t`, `fields`, `schema` |
 
-`Session::solve_structured` lifts the `solve` operator's `list(...)` into a `Solutions`, and `OdeSolution::view` names an integrator's anonymous columns.
+A proved absence is a closed `None` term. The value interface maps it to and from the `None` variant with no payload. For example, `primitive_root(8)` and `mode(list(1,2,3))` both reduce to `None`, while `primitive_root(n)` remains symbolic until the modulus is known. The numerical descriptive kernel resolves ties by choosing the smallest observation.
+
+`Session::solve_structured` and `Session::solve_complex_structured` return `Solutions` over the real and complex domains respectively. Both expand symbolic lists into separate roots and reject unresolved solver calls. `OdeSolution::view` names an integrator's anonymous columns.
+
+For closed complex coefficients outside the rational solver, `solve_complex` accepts polynomials up to degree 16. It checks that each coefficient is independent of the unknown before applying Aberth–Ehrlich. A transcendental equation such as `sin(x)-x=0` stays unresolved. A finite Taylor expansion cannot certify its root set.
 
 An empty `multiplicities` means the solver did not distinguish them; it does not mean "all one" as a claim. `complete` is true only when the solver answered in its exhaustive `list(...)` form; a single root found on the way is reported with `complete = false`, because it is not a claim that the others do not exist.
 

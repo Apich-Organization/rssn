@@ -20,6 +20,10 @@
 //! [`OpId`](crate::graph::OpId)s are registration-order dependent and must
 //! never be persisted; `OpKey` is what a cache key or a generated binding
 //! stores.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::fmt;
 

@@ -5,7 +5,7 @@
 //! is `D_x P_m + a P_m = B_m`. If m is more than one above the RHS degree,
 //! divide the next equation by a nonzero homogeneous rational solution.
 //! Independence of the primitive differentials modulo rational exact
-//! differentials then forces all partial derivatives of P_m to vanish.
+//! differentials then forces all partial derivatives of `P_m` to vanish.
 //! Thus every needed degree is at most deg(B)+1. At a vertical pole the
 //! generator derivations lower total degree and have at most a simple
 //! pole. The highest total degree at the maximum pole order obeys the
@@ -46,7 +46,7 @@ pub(super) fn solve(
     rates: &[Frac],
     rhs: &Polynomial,
     allow_base_logs: bool,
-) -> Option<Option<Solution>> {
+) -> super::super::CheckedSearch<Solution> {
     if rhs.is_empty() {
         return Some(Some(Solution {
             polynomial: Polynomial::new(),

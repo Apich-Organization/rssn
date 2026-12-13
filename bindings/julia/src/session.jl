@@ -566,7 +566,7 @@ function eval_term(term::Term,
     return ComplexF64(out_re[], out_im[])
 end
 
-"""Simultaneously substitute `from => to` pairs in `term` in one DAG-memoized pass."""
+"""Simultaneously substitute free keys in `term`, avoiding capture. Outer matches take precedence."""
 function substitute(term::Term, pairs::Pair{Term, Term}...)
     ptr = _require_open(term.session)
     from_handles = UInt32[p.first.handle for p in pairs]
@@ -601,12 +601,6 @@ function eval_batch!(out::Vector{Float64}, prog::CompiledTerm, columns::Vector{V
     return out
 end
 
-cfactor(expr; session = nothing) = _apply("cfactor", (expr,), session)
-trigsimp(expr; session = nothing) = _apply("trigsimp", (expr,), session)
-elliptic_f(phi, m; session = nothing) = _apply("elliptic_f", (phi, m), session)
-elliptic_e(phi, m; session = nothing) = _apply("elliptic_e", (phi, m), session)
-gamma_inc(a, z; session = nothing) = _apply("gamma_inc", (a, z), session)
-rur(polys, vars; session = nothing) = _apply("rur", (polys, vars), session)
 
 """The inferred dimension of a term as text (`""` when none)."""
 function dimension(term::Term, config::Union{Config, Nothing} = nothing)

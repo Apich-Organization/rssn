@@ -41,7 +41,10 @@ use crate::graph::Tier;
 use crate::graph::VaryingArguments;
 use crate::graph::op::core;
 use crate::graph::rule::Installer;
-use crate::kernel::signature::DynamicReason;
+use crate::kernel::infer::term;
+use crate::kernel::signature::Signature;
+use crate::kernel::signature::TypeExpr;
+use crate::kernel::signature::Variadic;
 
 use super::interchange::lower_analytic;
 use super::interchange::lower_analytic_from as lower_scoped;
@@ -78,7 +81,30 @@ pub(super) fn install(
     infinity: OpId,
 ) -> Result<(), RuleError> {
     let tag = |i: &mut Installer<'_>, descriptor: OpDescriptor, syntax, dimension| {
-        let op = i.op(descriptor.dynamic_reason(DynamicReason::Request))?;
+        let signature = match syntax {
+            | MeasureSyntax::Lebesgue | MeasureSyntax::Counting => {
+                Signature::new(Vec::new(), term())
+            },
+            | MeasureSyntax::Named => Signature::new(vec![TypeExpr::Symbol], term()),
+            | MeasureSyntax::FiniteAtomic => {
+                Signature::new(Vec::new(), term()).variadic(Variadic {
+                    min: 0,
+                    max: None,
+                    elem: term(),
+                })
+            },
+            | MeasureSyntax::Atom => Signature::new(vec![TypeExpr::Real, TypeExpr::Real], term()),
+            | MeasureSyntax::Restrict | MeasureSyntax::Weighted => {
+                Signature::new(vec![term(); 2], term())
+            },
+            | MeasureSyntax::Integral => {
+                Signature::new(
+                    vec![term(), TypeExpr::Symbol, term(), term(), term()],
+                    term(),
+                )
+            },
+        };
+        let op = i.op(descriptor.signature(signature.with_dim(dimension)))?;
         i.graph().ops_mut().set_attr(op, syntax);
         i.dim(op, dimension);
         Ok::<OpId, RuleError>(op)
@@ -146,7 +172,7 @@ pub(super) fn install(
         .set_attr(integral, VaryingArguments(&[1]));
     let joint = super::joint_measure::install(i)?;
     let op = i.op(OpDescriptor::new("swap_measure_integrals", Arity::Fixed(1))
-        .flags(OpFlags::HEAVY).cost(1000).dynamic_reason(DynamicReason::Request)
+        .flags(OpFlags::HEAVY).cost(1000).signature(Signature::new(vec![term()],term()).with_dim(DimRule::Same(0)))
         .doc("Reverse the nested measure integrals after checking Tonelli or Fubini, keeping the original indicator domain."))?;
     i.dim(op, DimRule::Same(0));
     i.kernel(
@@ -390,7 +416,7 @@ fn lower_region(
     })
 }
 
-fn infinity_sign(
+pub(super) fn infinity_sign(
     graph: &Graph,
     node: NodeId,
     infinity: OpId,
@@ -419,6 +445,10 @@ struct EndpointInput<'a> {
 }
 
 impl EndpointInput<'_> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Endpoint lowering needs the axis orientation, ambient domain, symbol scope and remaining budget together"
+    )]
     fn endpoint(
         &self,
         graph: &Graph,
@@ -589,7 +619,7 @@ fn request(
     })
 }
 
-pub(crate) fn explain(
+pub fn explain(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -600,7 +630,7 @@ pub(crate) fn explain(
     context.decide_measure_integral(plan.claim)
 }
 
-pub(crate) fn check(
+pub fn check(
     graph: &Graph,
     root: NodeId,
     context: &Context,
@@ -747,7 +777,7 @@ impl SwapMeasure {
         let &[request_node] = graph.children(root) else {
             return None;
         };
-        if self.joint.accepts(graph, request_node) {
+        if super::joint_measure::JointSwap::accepts(graph, request_node) {
             return self.joint.verified(graph, root, request_node);
         }
         let plan = request(graph, request_node)?;

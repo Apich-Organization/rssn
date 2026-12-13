@@ -35,13 +35,28 @@ pub(super) fn series_solution(
     x0: NodeId,
     degree: NodeId,
 ) -> Option<NodeId> {
-    let n_max = usize::try_from(cx.graph.number_of(degree)?.to_i64()?)
-        .ok()
-        .filter(|&n| n <= 60)?;
+    let requested = cx.graph.number_of(degree)?;
+    let Some(n_max) = requested
+        .to_i64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n <= 60)
+    else {
+        return crate::kernel::diag::fail_in(
+            "ode_series",
+            crate::kernel::diag::DiagKind::Domain,
+            Some(3),
+            format_args!("ode_series requires an exact integer order in 0..=60, got {requested}"),
+        );
+    };
     let problem: Problem = parse(cx.graph, equation, unknown)?;
     let order = problem.order();
     if n_max < order {
-        return None;
+        return crate::kernel::diag::fail_in(
+            "ode_series",
+            crate::kernel::diag::DiagKind::Domain,
+            Some(3),
+            format_args!("series order {n_max} is below the differential equation order {order}"),
+        );
     }
     let x = problem.x;
     // y = Σ c_k (x - x0)^k with symbols c_k.

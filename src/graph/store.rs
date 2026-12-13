@@ -15,13 +15,17 @@
 //!    `f(a) = f(b)`).
 //!
 //! Parent pointers are intrusive singly linked lists as well ("use lists"),
-//! concatenated in O(1) on union and walked by [`Graph::rebuild`] to repair
-//! congruence.
+//! concatenated in O(1) on union. [`Graph::rebuild`] rekeys only users
+//! of the displaced representative. Closed intervals in the append-only
+//! lists survive later concatenations, even in cyclic classes.
 //!
 //! Nodes whose canonical form coincides with an older node of the same class
 //! are flagged *redundant*: they stay valid concrete terms but are skipped
 //! by matching, so the e-graph never processes the same e-node twice.
 
+mod rebuild;
+
+use rebuild::UseSpan;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -381,8 +385,8 @@ pub struct Graph {
     memo: HashTable,
     /// Built on demand for inspection and sort tracing.
     by_op: OnceLock<FastMap<OpId, Vec<NodeId>>>,
-    pending: Vec<NodeId>,
-    analysis_pending: Vec<NodeId>,
+    pending: Vec<UseSpan>,
+    analysis_pending: Vec<UseSpan>,
     stamp: u32,
     class_count: usize,
     unions: u64,
@@ -1783,6 +1787,26 @@ impl Graph {
         None
     }
 
+    /// Look up a product already represented by a sorted multiset of
+    /// operand classes. A stale bucket can miss during a pending rebuild,
+    /// but a hit always compares the complete, current canonical key.
+    pub(super) fn ac_class(
+        &self,
+        op: OpId,
+        key: &[u32],
+    ) -> Option<ClassId> {
+        let flags = self.ops.get(op).flags;
+        if flags.has(OpFlags::DEFER_BRANCHES)
+            || !flags.has(OpFlags::ASSOCIATIVE)
+            || !flags.has(OpFlags::COMMUTATIVE)
+        {
+            return None;
+        }
+        let hash = hash_key(op, PayloadId::NONE, key);
+        self.memo_lookup(hash, op, PayloadId::NONE, key)
+            .map(|id| self.find(id))
+    }
+
     fn memo_insert(
         &mut self,
         chash: u64,
@@ -1854,6 +1878,38 @@ impl Graph {
         self.n_mut(b).ring_next = an;
     }
 
+    /// Deferred selectors are frozen in the congruence key. Their evaluation
+    /// can require a symbol even when a sibling spelling omits it. Visit the
+    /// raw DAG once, then check scope only for names declared by a binder.
+    fn selector_inputs(
+        &self,
+        selector: NodeId,
+    ) -> Vec<SymbolId> {
+        let mut seen = super::id::FastSet::default();
+        let mut bound = super::id::FastSet::default();
+        let mut symbols = Vec::new();
+        let mut pending = vec![selector];
+        while let Some(node) = pending.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            if let Some(symbol) = self.as_symbol(node) {
+                symbols.push(symbol);
+                continue;
+            }
+            let children = self.children(node);
+            if let Some(binder) = self.ops.get(self.op(node)).binder
+                && let Some(&declaration) = children.get(usize::from(binder.var))
+                && let Some(symbol) = self.as_symbol(declaration)
+            {
+                bound.insert(symbol);
+            }
+            pending.extend_from_slice(children);
+        }
+        symbols.retain(|&s| !bound.contains(&s) || self.contains_free(selector, s));
+        symbols
+    }
+
     /// Computes the analysis data of a single node from its children.
     fn make(
         &self,
@@ -1889,8 +1945,15 @@ impl Graph {
                 .and_then(|&v| self.as_symbol(v))?;
             Some((usize::from(b.var), b.scope, var))
         });
+        let frozen = self.ops.get(node.op).flags.has(OpFlags::DEFER_BRANCHES);
         for (i, &child) in children.iter().enumerate() {
-            let free = self.free_symbols(self.find(child));
+            let concrete;
+            let free = if i == 0 && frozen {
+                concrete = self.selector_inputs(child);
+                concrete.as_slice()
+            } else {
+                self.free_symbols(self.find(child))
+            };
             match binder {
                 | Some((var_index, _, _)) if var_index == i => {},
                 | Some((_, scope, var)) if i < 32 && scope & (1 << i) != 0 => {
@@ -2038,6 +2101,11 @@ impl Graph {
                 touched: 0,
             },
         );
+        // Only a displaced representative can invalidate a child key.
+        // Capture *both* pre-union lists for directional analysis updates.
+        let winner_users = UseSpan::of(self.c(ClassId(win.0)));
+        let loser_users = UseSpan::of(&lost);
+        self.pending.extend(loser_users);
         // Concatenate use lists.
         if lost.uses_head != NO_USE {
             let tail = self.c(ClassId(win.0)).uses_tail;
@@ -2075,7 +2143,6 @@ impl Graph {
         }
         let class = self.c_mut(ClassId(win.0));
         class.size = class.size.saturating_add(lost.size);
-        let had_konst = !class.konst.is_none();
         if prefer_lost {
             class.konst = lost.konst;
         }
@@ -2093,34 +2160,20 @@ impl Graph {
         }
         let before = class.free.len();
         class.free.retain(|s| lost.free.binary_search(s).is_ok());
-        let shrunk = class.free.len() != before || class.free.len() != lost.free.len();
+        let winner_shrank = class.free.len() != before;
+        let loser_shrank = class.free.len() != lost.free.len();
         class.approx = match (class.approx, lost.approx) {
             | (Some(x), Some(y)) => Some(if x.rad <= y.rad { x } else { y }),
             | (x, y) => x.or(y),
         };
-        if shrunk || (!had_konst && !lost.konst.is_none()) {
-            self.analysis_pending.push(win);
+        if winner_shrank {
+            self.analysis_pending.extend(winner_users);
+        }
+        if loser_shrank {
+            self.analysis_pending.extend(loser_users);
         }
         self.touch(ClassId(win.0));
-        self.pending.push(win);
         true
-    }
-
-    /// Restores congruence closure and re-propagates analysis data after a
-    /// batch of unions. Returns the number of additional unions implied by
-    /// congruence.
-    pub fn rebuild(&mut self) -> u64 {
-        let before = self.unions;
-        loop {
-            while let Some(class) = self.pending.pop() {
-                self.repair(class);
-            }
-            let Some(class) = self.analysis_pending.pop() else {
-                break;
-            };
-            self.propagate(class);
-        }
-        self.unions.saturating_sub(before)
     }
 
     fn next_stamp(&mut self) -> u32 {
@@ -2132,63 +2185,6 @@ impl Graph {
             self.stamp = 1;
         }
         self.stamp
-    }
-
-    /// Re-canonicalises the parents of `class` after it absorbed another.
-    fn repair(
-        &mut self,
-        class: NodeId,
-    ) {
-        let root = self.find_compress(class);
-        let stamp = self.next_stamp();
-        let mut cell = {
-            let data = self.c_mut(ClassId(root.0));
-            data.uses_tail = NO_USE;
-            std::mem::replace(&mut data.uses_head, NO_USE)
-        };
-        let mut key = std::mem::take(&mut self.scratch);
-        key.clear();
-        while let Some(&UseCell { node: user, next }) = self.uses.get(cell as usize) {
-            cell = next;
-            if self.n(user).flags & REDUNDANT != 0 || self.n(user).stamp == stamp {
-                continue;
-            }
-            self.n_mut(user).stamp = stamp;
-            self.memo_remove(user);
-            self.canonical_key(user, &mut key);
-            let (op, payload) = (self.n(user).op, self.n(user).payload);
-            let chash = hash_key(op, payload, &key);
-            if let Some(twin) = self.memo_lookup(chash, op, payload, &key) {
-                self.n_mut(user).flags |= REDUNDANT;
-                self.record_congruence(user, twin);
-                self.union(user, twin);
-            } else {
-                self.memo_insert(chash, user);
-                let now = self.find_compress(root);
-                self.push_use(ClassId(now.0), user);
-            }
-        }
-        self.scratch = key;
-    }
-
-    /// Recomputes the analysis data of the parents of `class`.
-    fn propagate(
-        &mut self,
-        class: NodeId,
-    ) {
-        let root = self.find(class);
-        for user in self.users(root) {
-            let fresh = self.make(user);
-            let target = self.find_compress(user);
-            let data = self.c_mut(ClassId(target.0));
-            let before = data.free.len();
-            data.free.retain(|s| fresh.free.binary_search(s).is_ok());
-            if data.free.len() != before {
-                self.revision = self.revision.wrapping_add(1);
-                self.touch(ClassId(target.0));
-                self.analysis_pending.push(target);
-            }
-        }
     }
 
     // ------------------------------------------------------------------

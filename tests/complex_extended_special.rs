@@ -354,3 +354,29 @@ fn complex_anger_weber_and_kelvin_records_match_references() {
         }
     }
 }
+
+#[test]
+fn signed_exponential_integrals_keep_finite_high_order_values() {
+    let session = Session::new();
+    let ctx = CallCtx::new();
+    let eval = |order: i32, z| {
+        session.call_value(
+            "num_special_complex_exp_integral_en_signed",
+            &[Value::int(order), complex(z)],
+            &ctx,
+        )
+    };
+    let z = C::new(1.5, 0.25);
+    near(
+        rssn_complex(&eval(-1, z).unwrap()),
+        (-z).exp() * (z + 1.0) / (z * z),
+        1e-14,
+    );
+    let z = C::new(200.0, 0.0);
+    let high = rssn_complex(&eval(-200, z).unwrap());
+    assert!(high.re > 0.0 && high.im == 0.0);
+    near(high * z / (-z).exp(), C::new(18.39844385537915, 0.0), 1e-12);
+    assert!(eval(i32::MIN, z).is_err());
+    assert!(eval(-4097, z).is_err());
+    assert!(eval(-2, C::new(0.0, 0.0)).is_err());
+}

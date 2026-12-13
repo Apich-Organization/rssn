@@ -5,7 +5,9 @@
 //! A compressed-sparse-row matrix ([`Csr`]), Jacobi, ILU(0) and IC(0)
 //! preconditioners, and the iterative solvers conjugate gradients (CG),
 //! restarted GMRES and `BiCGSTAB`, all matrix-free: they only need a
-//! matrix-vector product closure.
+//! matrix-vector product closure. For many right-hand sides, [`block`]
+//! advances a rank-adaptive block and learns solution directions shared by
+//! the whole batch, including subsequent solves with a changed operator.
 //!
 //! A sparse direct solver complements them: [`Csr::sparse_lu`] performs a
 //! left-looking Gilbert-Peierls LU factorisation with threshold pivoting
@@ -674,6 +676,7 @@ pub struct IterResult {
 mod accurate_dot;
 #[path = "krylov/iterative.rs"]
 mod iterative;
+pub use iterative::block;
 
 /// Correctly rounded signed significand and exponent without underflow.
 pub(crate) fn exact_product_sum_scaled<I>(pairs: I) -> (f64, i32)

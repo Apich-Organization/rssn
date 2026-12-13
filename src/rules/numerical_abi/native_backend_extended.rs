@@ -489,7 +489,7 @@ object_binding!(tape_eval_columns,"num_native_tape_eval_columns","crate::backend
 if rows.checked_mul(t.tape.insts.len()+t.tape.args.len()).is_none_or(|n|n>100_000_000)||rows.checked_mul(t.frame.outputs.len()).is_none_or(|n|n>LIMIT){return Err(api::error("native column work/allocation budget exceeded"));}let cols=physical_columns(ctx,&columns.0,rows,t.frame.inputs.iter().map(|s|(s.value,&s.dim)))?;let params=points(ctx,&p.0,&t.frame.params)?;let slices=cols.iter().map(Vec::as_slice).collect::<Vec<_>>();let mut output=vec![vec![0.0;rows];t.frame.outputs.len()];let mut out=output.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>();t.tape.eval_columns(&slices,&params,&mut out);column_values(output,&t.frame.outputs)})});
 object_binding!(compiled_multi_eval_batch,"num_native_compiled_multi_eval_batch","crate::backend::CompiledMulti::eval_batch","Actual multiple-output batch executor with per-column physical domains and bounded rows.",false,(a:Handle<Multi>,rows:usize,columns:Input,p:Input)->Dynamic,|ctx,a,rows,columns,p|{a.with(ctx,|t|{
 if rows.checked_mul(t.frame.outputs.len()).is_none_or(|n|n>LIMIT)||rows>16384||rows.checked_mul(t.work_per_row).is_none_or(|n|n>100_000_000){return Err(api::error("native compiled batch budget exceeded"));}let cols=physical_columns(ctx,&columns.0,rows,t.frame.inputs.iter().map(|s|(s.value,&s.dim)))?;let params=points(ctx,&p.0,&t.frame.params)?;let slices=cols.iter().map(Vec::as_slice).collect::<Vec<_>>();let mut output=vec![vec![0.0;rows];t.frame.outputs.len()];let mut out=output.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>();t.native.eval_batch(&slices,&params,&mut out);column_values(output,&t.frame.outputs)})});
-object_binding!(tape_vjp,"num_native_tape_vjp","crate::backend::tape::Tape::vjp","Native VJP; weights have functional/output units and each answer has functional/input units. Positive functional reference specifies the normalized objective measure.",false,(a:Handle<NativeTape>,x:Input,p:Input,weights:Input,functional_scale:Input)->Dynamic,|ctx,a,x,p,weights,functional_scale|{a.with(ctx,|t|{let x=points(ctx,&x.0,&t.frame.inputs)?;let p=points(ctx,&p.0,&t.frame.params)?;let functional=scale(ctx,&functional_scale.0)?;let w=vector(&weights.0)?;if w.len()!=t.frame.outputs.len(){return Err(api::error("VJP weight count mismatch"));}let weights=w.iter().zip(&t.frame.outputs).map(|(v,o)|{let(value,dim)=coherent_value(ctx,v)?;api::same_dimension(&dim,&ratio(&functional.dim,&o.dim,None)?)?;api::scale_product(value,&[o.value],&[functional.value])}).collect::<Result<Vec<_>,_>>()?;let mut frame=t.frame.clone();frame.outputs=vec![functional];derivative(t.tape.vjp(&x,&p,&weights),&frame,0,false)})});
+object_binding!(tape_vjp,"num_native_tape_vjp","crate::backend::tape::Tape::vjp","Native VJP; weights have functional/output units and each answer has functional/input units. Positive functional reference specifies the normalized objective measure.",false,(a:Handle<NativeTape>,x:Input,p:Input,weights:Input,functional_scale:Input)->Dynamic,|ctx,a,x,p,weights,functional_scale|{a.with(ctx,|t|{let x=points(ctx,&x.0,&t.frame.inputs)?;let p=points(ctx,&p.0,&t.frame.params)?;let(weights,frame)=weighted_frame(ctx,&t.frame,&weights.0,&functional_scale.0)?;derivative(t.tape.vjp(&x,&p,&weights),&frame,0,false)})});
 object_binding!(tape_enclose,"num_native_tape_enclose","crate::backend::tape::Tape::enclose","Native outward interval enclosure; measured bounds and coordinate references are checked. Infinite endpoints retain their sound interval meaning.",false,(a:Handle<NativeTape>,x:Input,p:Input)->Dynamic,|ctx,a,x,p|{a.with(ctx,|t|{let x=intervals(&x.0,&t.frame.inputs)?;let p=intervals(&p.0,&t.frame.params)?;let bounds=t.tape.enclose(&x,&p);let data=bounds.into_iter().zip(&t.frame.outputs).map(|(b,s)|{let b=<Interval as Scalar>::mul(b,Interval::point(s.value));Ok(api::record(vec![("lo",quantity_any(b.lo,s.dim.clone())?),("hi",quantity_any(b.hi,s.dim.clone())?)]))}).collect::<Result<Vec<_>,OpError>>()?;Ok(Dynamic(Value::Tensor(TensorValue{shape:vec![data.len()],elem:api::dynamic_type(),data})))})});
 object_binding!(tape_function_object,"num_native_tape_function_object","crate::backend::TapeFunction::from_tape","Retain the exact native TapeFunction type, including its physical frame.",false,(a:Handle<NativeTape>)->NewObject<FunctionObject>,|ctx,a|{a.with(ctx,|t|Ok(NewObject::new(FunctionObject{native:TapeFunction::from_tape(t.tape.clone()),frame:t.frame.clone()},domains(&t.frame))))});
 object_binding!(tape_function_tape,"num_native_tape_function_tape","crate::backend::TapeFunction::tape","Recover the defining native tape from a retained TapeFunction without serializing internal pointers.",false,(a:Handle<FunctionObject>)->NewObject<NativeTape>,|ctx,a|{a.with(ctx,|t|Ok(NewObject::new(NativeTape{tape:t.native.tape().clone(),frame:t.frame.clone()},domains(&t.frame))))});
@@ -517,6 +517,11 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             &tape_eval_columns::BINDING,
             &compiled_multi_eval_batch::BINDING,
             &tape_vjp::BINDING,
+            &taylor_new::BINDING,
+            &taylor_width::BINDING,
+            &taylor_degree::BINDING,
+            &taylor_index::BINDING,
+            &taylor_mixed::BINDING,
             &tape_enclose::BINDING,
             &tape_function_object::BINDING,
             &tape_function_tape::BINDING,
@@ -647,3 +652,104 @@ pub(super) fn snapshot_outputs(
             .collect::<Vec<_>>(),
     )
 }
+
+fn weighted_frame(
+    ctx: &CallCtx<'_>,
+    original: &Frame,
+    weights: &Value,
+    reference: &Value,
+) -> Result<(Vec<f64>, Frame), OpError> {
+    let functional = scale(ctx, reference)?;
+    let w = vector(weights)?;
+    if w.len() != original.outputs.len() {
+        return Err(api::error("VJP weight count mismatch"));
+    }
+    let weights = w
+        .iter()
+        .zip(&original.outputs)
+        .map(|(v, o)| {
+            let (value, dim) = coherent_value(ctx, v)?;
+            api::same_dimension(&dim, &ratio(&functional.dim, &o.dim, None)?)?;
+            api::scale_product(value, &[o.value], &[functional.value])
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut frame = original.clone();
+    frame.outputs = vec![functional];
+    Ok((weights, frame))
+}
+
+const MAX_TAYLOR_WIDTH: usize = 4096;
+impl NativeType for tape::TaylorPlan {
+    const KIND: &'static str = "rssn/native/backend/taylor-plan/v1";
+    const MAX_BYTES: usize = MAX_TAYLOR_WIDTH * 8 + 1024;
+
+    fn validate(&self) -> Result<(), OpError> {
+        if self.width() > MAX_TAYLOR_WIDTH {
+            return Err(api::error("Taylor coefficient storage budget exceeded"));
+        }
+        Ok(())
+    }
+}
+
+object_binding!(
+    taylor_new,
+    "num_native_taylor_plan",
+    "crate::backend::tape::TaylorPlan::new",
+    "Create a session-local Taylor plan from positive per-axis orders. Width is the product of orders plus one per axis, bounded by the requested coefficient limit and 4096.",
+    true,
+    (orders:Vec<usize>,max_coefficients:usize)->NewObject<tape::TaylorPlan>,
+    |_,orders,max_coefficients| {
+        let plan=tape::TaylorPlan::new(&orders,max_coefficients.min(MAX_TAYLOR_WIDTH)).map_err(api::error)?;
+        Ok(NewObject::normalized(plan))
+    }
+);
+object_binding!(
+    taylor_width,
+    "num_native_taylor_width",
+    "crate::backend::tape::TaylorPlan::width",
+    "Coefficient count per Taylor block, including the constant.",
+    true,
+    (plan:Handle<tape::TaylorPlan>)->usize,
+    |ctx,plan| plan.with(ctx,|p|Ok(p.width()))
+);
+object_binding!(
+    taylor_degree,
+    "num_native_taylor_total_degree",
+    "crate::backend::tape::TaylorPlan::total_degree",
+    "Total degree at a zero-based coefficient index, or None outside the plan.",
+    true,
+    (plan:Handle<tape::TaylorPlan>,index:usize)->Option<usize>,
+    |ctx,plan,index| plan.with(ctx,|p|Ok(p.total_degree(index)))
+);
+object_binding!(
+    taylor_index,
+    "num_native_taylor_index",
+    "crate::backend::tape::TaylorPlan::index",
+    "Zero-based coefficient index for an exponent vector with the first axis varying fastest. Returns None for missing, extra or out-of-range powers.",
+    true,
+    (plan:Handle<tape::TaylorPlan>,powers:Vec<usize>)->Option<usize>,
+    |ctx,plan,powers| plan.with(ctx,|p|Ok(p.index(&powers)))
+);
+object_binding!(
+    taylor_mixed,
+    "num_native_taylor_mixed_gradient",
+    "crate::backend::tape::TaylorPlan::mixed_gradient",
+    "Differentiate the weighted tape gradient along one row of normalized input increments per Taylor axis, repeated according to its order. Points and parameters use their physical domains. Weights have functional/output units and results have functional/input units.",
+    false,
+    (plan:Handle<tape::TaylorPlan>,a:Handle<NativeTape>,x:Input,p:Input,weights:Input,functional_scale:Input,directions:Vec<Vec<f64>>)->Dynamic,
+    |ctx,plan,a,x,p,weights,functional_scale,directions| {
+        plan.with(ctx, |plan| a.with(ctx, |t| {
+            let width=plan.width();
+            let nodes=t.tape.insts.len().saturating_add(t.tape.args.len()).max(1);
+            if nodes.saturating_mul(width).saturating_mul(width)>8_388_608 {
+                return Err(api::error("Taylor sweep work budget exceeded"));
+            }
+            let x=points(ctx,&x.0,&t.frame.inputs)?;
+            let p=points(ctx,&p.0,&t.frame.params)?;
+            let(weights,frame)=weighted_frame(ctx,&t.frame,&weights.0,&functional_scale.0)?;
+            let directions=directions.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            let gradient=plan.mixed_gradient(&t.tape,&x,&p,&weights,&directions).map_err(api::error)?;
+            derivative(gradient,&frame,0,false)
+        }))
+    }
+);

@@ -1,6 +1,16 @@
 //! Good prime reductions of coefficient-field specializations.
 
-use super::*;
+use super::Barrett;
+use super::BigRational;
+use super::BigUint;
+use super::Budget;
+use super::Field;
+use super::JacobianOrder;
+use super::KummerModel;
+use super::PrimePlace;
+use super::finite;
+use super::is_prime_miller_rabin;
+use super::torsion_multiple;
 
 pub(in crate::rules::calculus) type RelativeKummerOrder = JacobianOrder;
 

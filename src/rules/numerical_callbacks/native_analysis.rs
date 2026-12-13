@@ -50,6 +50,16 @@ struct Scalar {
     callbacks: usize,
 }
 const GK_BREAKPOINTS: usize = 20;
+const HP: usize = 21;
+const HP_BREAKPOINTS: usize = 22;
+const SMOLYAK: usize = 23;
+
+fn hp_error(error: q::HpError) -> OpError {
+    match error {
+        | q::HpError::Cancelled => crate::cancellation::Cancelled.into(),
+        | error => domain(error.to_string()),
+    }
+}
 
 fn rule(k: usize) -> Result<q::GkRule, OpError> {
     match k {
@@ -82,7 +92,12 @@ impl EvalDyn for Scalar {
             TypeExpr::Int,
         ];
         for _ in 0..self.callbacks {
-            args.push(function(vec![TypeExpr::Float], TypeExpr::Float));
+            let inputs = match self.kind {
+                | HP_BREAKPOINTS => vec![TypeExpr::Float, TypeExpr::Int],
+                | SMOLYAK => vec![tensor_type(1, DimExpr::Dimless)],
+                | _ => vec![TypeExpr::Float],
+            };
+            args.push(function(inputs, TypeExpr::Float));
         }
         typed(
             args,
@@ -119,14 +134,14 @@ impl EvalDyn for Scalar {
     ) -> Result<Value, OpError> {
         let signature = self.signature();
         let callbacks = Callbacks::new(ctx, args, &signature, 5, count(&args[4], 4)?)?;
-        let with_breakpoints = self.kind == GK_BREAKPOINTS;
-        if with_breakpoints && matches!(&args[0], Value::Tensor(t) if t.data.len() > 1_000_004) {
-            return Err(domain("too many Gauss–Kronrod parameters or breakpoints"));
+        let variable_length = matches!(self.kind, GK_BREAKPOINTS | HP_BREAKPOINTS | SMOLYAK);
+        if variable_length && matches!(&args[0], Value::Tensor(t) if t.data.len() > 1_000_004) {
+            return Err(domain("too many quadrature parameters or breakpoints"));
         }
         let p = vector(
             &args[0],
             &DimExpr::Dimless,
-            (!with_breakpoints).then_some(self.np),
+            (!variable_length).then_some(self.np),
             0,
             ctx,
         )?;
@@ -210,7 +225,7 @@ impl EvalDyn for Scalar {
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 15 => {
-                s::solve_root(&f, p[0], p[1], k[0])
+                s::solve_root(f, p[0], p[1], k[0])
                     .and_then(|v| {
                         let res = f(v).abs();
                         if !res.is_finite() || res > p[1].max(f64::from_bits(1)) {
@@ -222,7 +237,7 @@ impl EvalDyn for Scalar {
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 16 => {
-                s::solve_root_bisection(&f, (p[0], p[1]), p[2], k[0])
+                s::solve_root_bisection(f, (p[0], p[1]), p[2], k[0])
                     .map(|v| {
                         let residual = f(v).abs();
                         let final_width = (p[1] - p[0]).abs() * 0.5_f64.powi(k[0].min(1074) as i32);
@@ -233,7 +248,7 @@ impl EvalDyn for Scalar {
                     .map_err(|e| domain(format!("{e:?}")))
             },
             | 17 => {
-                s::solve_root_newton(&f, g, p[0], p[1], k[0])
+                s::solve_root_newton(f, g, p[0], p[1], k[0])
                     .and_then(|v| {
                         let res = f(v).abs();
                         if !res.is_finite() || res > p[1].max(f64::from_bits(1)) {
@@ -254,6 +269,69 @@ impl EvalDyn for Scalar {
             | 19 => {
                 let r = crate::kernels::series::sum_to_infinity(f, k[0] as i64, p[0], k[1]);
                 Ok((r.value, Some(r.error), Some(r.error <= p[0])))
+            },
+            | HP => {
+                q::integrate_hp(f, p[0], p[1], p[2], p[3], k[0])
+                    .map(|report| integral(report.integral))
+                    .map_err(hp_error)
+            },
+            | HP_BREAKPOINTS => {
+                let [a, b, abs_tol, rel_tol, points @ ..] = p.as_slice() else {
+                    return Err(domain("expected [a,b,abs_tol,rel_tol,...breakpoints]"));
+                };
+                q::integrate_hp_breakpoints(
+                    |x, side| {
+                        let direction = match side {
+                            | q::HpSide::Interior => 0,
+                            | q::HpSide::FromLeft => -1,
+                            | q::HpSide::FromRight => 1,
+                        };
+                        callbacks
+                            .call(0, &[Value::Float(x), Value::int(direction)], |v| {
+                                scalar(&v, &DimExpr::Dimless, 5, ctx)
+                            })
+                            .unwrap_or(f64::NAN)
+                    },
+                    *a,
+                    *b,
+                    points,
+                    *abs_tol,
+                    *rel_tol,
+                    k[0],
+                )
+                .map(|report| integral(report.integral))
+                .map_err(hp_error)
+            },
+            | SMOLYAK => {
+                let [abs_tol, rel_tol, bounds @ ..] = p.as_slice() else {
+                    return Err(domain("expected [abs_tol,rel_tol,...lower,...upper]"));
+                };
+                if bounds.is_empty() || !bounds.len().is_multiple_of(2) {
+                    return Err(domain(
+                        "expected equally sized nonempty lower and upper bounds",
+                    ));
+                }
+                let (lo, hi) = bounds.split_at(bounds.len() / 2);
+                q::cubature_smolyak(
+                    |point| {
+                        let input = super::native_callbacks::vec_value(point, &DimExpr::Dimless);
+                        callbacks
+                            .call(0, &[input], |v| scalar(&v, &DimExpr::Dimless, 5, ctx))
+                            .unwrap_or(f64::NAN)
+                    },
+                    lo,
+                    hi,
+                    *abs_tol,
+                    *rel_tol,
+                    k[0],
+                )
+                .map(|report| integral(report.integral))
+                .map_err(|error| {
+                    match error {
+                        | q::SmolyakError::Cancelled => crate::cancellation::Cancelled.into(),
+                        | error => domain(error.to_string()),
+                    }
+                })
             },
             | GK_BREAKPOINTS => {
                 let [a, b, abs_tol, rel_tol, breakpoints @ ..] = p.as_slice() else {
@@ -331,6 +409,49 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     systems::install(i)?;
     newton_cg::install(i)?;
     visitors::install(i)?;
+    register(
+        i,
+        "num_analysis_quadrature_integrate_hp_scaled",
+        "crate::kernels::quadrature::integrate_hp",
+        "Adaptive hp integration of f(x) with parameters [a,b,abs_tol,rel_tol]. D scales the coordinate. Pass parameters, integer controls [max_evaluations], positive reference scales D and E (integrand), callback budget, then the callback. Value and error have dimension D*E. The convergence flag distinguishes numerical exhaustion from callback failure.",
+        6,
+        Scalar {
+            kind: HP,
+            mode: Mode::Integral,
+            np: 4,
+            ni: 1,
+            callbacks: 1,
+        },
+    )?;
+    register(
+        i,
+        "num_analysis_quadrature_integrate_hp_breakpoints_scaled",
+        "crate::kernels::quadrature::integrate_hp_breakpoints",
+        "Adaptive hp integration with [a,b,abs_tol,rel_tol,...sorted interior breakpoints]. The callback f(x,side) takes an Int side of -1 for a limit from the left, +1 from the right and 0 in the interior. D scales the coordinate. Pass parameters, integer controls [max_evaluations], positive reference scales D and E (integrand), callback budget, then the callback. Value and error have dimension D*E. The convergence flag distinguishes numerical exhaustion from callback failure.",
+        6,
+        Scalar {
+            kind: HP_BREAKPOINTS,
+            mode: Mode::Integral,
+            np: 4,
+            ni: 1,
+            callbacks: 1,
+        },
+    )?;
+    register(
+        i,
+        "num_analysis_quadrature_cubature_smolyak_scaled",
+        "crate::kernels::quadrature::cubature_smolyak",
+        "Adaptive sparse grid cubature. Parameters [abs_tol,rel_tol,...lower,...upper] concatenate two equal-length bounds. The callback takes a normalized coordinate vector. D scales the whole volume, the product of all coordinate scales. Pass parameters, integer controls [max_evaluations], positive reference scales D and E (integrand), callback budget, then the callback. Value and error have dimension D*E. The convergence flag distinguishes numerical exhaustion from callback failure.",
+        6,
+        Scalar {
+            kind: SMOLYAK,
+            mode: Mode::Integral,
+            np: 4,
+            ni: 1,
+            callbacks: 1,
+        },
+    )?;
+
     register(
         i,
         "num_analysis_quadrature_integrate_scaled",
@@ -432,7 +553,7 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     register(
         i,
         "num_analysis_integrate_adaptive_scaled",
-        "crate::kernels::integrate::adaptive_quadrature",
+        "crate::kernels::integrate::adaptive_quadrature_with_error",
         "Normalized native integrate::adaptive_quadrature: parameters Float vector length3, exact nonnegative integer controls length0, positive coordinate reference D,positive value reference E,evaluation budget,then1 normalized Float callbacks. Results restore D*E for integrals,D for roots,E for sums. Error=None means native method supplies no finite error estimate; convergence flag retains native stopping status where available.",
         6,
         Scalar {
@@ -633,8 +754,6 @@ mod tests {
     use crate::api::Session;
     use crate::kernel::NativeCallback;
     use crate::kernel::call::CallCtx;
-    use crate::kernel::signature::DimExpr;
-    use crate::kernel::signature::RepExpr;
     use crate::kernel::signature::Signature;
     use crate::kernel::signature::TypeExpr;
     use crate::kernel::value::TensorValue;
@@ -658,13 +777,10 @@ mod tests {
                 fn_sig.clone(),
             )))
             .unwrap();
-        // Issue #419: mixed Int + Float tensor has Dyn(term, None) elem type.
+        // Issue #419: use the same mixed-cell schema as ffi::value::cell_tensor.
         let params = Value::Tensor(TensorValue {
             shape: vec![3],
-            elem: TypeExpr::Dyn(RepExpr {
-                repr: "term".into(),
-                dim: None,
-            }),
+            elem: crate::kernel::infer::term(),
             data: vec![
                 Value::Int(BigInt::from(0)),
                 Value::Float(1.0),
@@ -696,20 +812,16 @@ mod tests {
         let mut converged = None;
         let mut error = None;
         for (k, v) in &rec.fields {
-            if k == "converged" {
-                if let Value::Variant(var) = v {
-                    if var.tag == "Some" {
-                        if let Some(Value::Bool(b)) = var.payload.first() {
-                            converged = Some(*b);
-                        }
-                    }
-                }
+            let Value::Variant(var) = v else { continue };
+            if var.tag != "Some" {
+                continue;
+            }
+            if k == "converged"
+                && let Some(Value::Bool(b)) = var.payload.first()
+            {
+                converged = Some(*b);
             } else if k == "error" {
-                if let Value::Variant(var) = v {
-                    if var.tag == "Some" {
-                        error = var.payload.first().cloned();
-                    }
-                }
+                error = var.payload.first().cloned();
             }
         }
         assert_eq!(converged, Some(true));
@@ -796,6 +908,5 @@ mod tests {
             &ctx,
         );
         assert!(pole_err.is_err(), "1/x has no root; expected error");
-        let _ = DimExpr::Dimless;
     }
 }

@@ -22,6 +22,8 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+mod pair;
+
 use super::EqualitySupport;
 use super::id::FastSet;
 use super::id::NodeId;
@@ -815,7 +817,7 @@ impl TreeWindow {
                         .is_some_and(|child| self.may_match(graph, pat, child))
                 }
         });
-        if !possible {
+        if !possible || (commutative && arity >= 16 && !self.possible_pair(graph, cell, pats)) {
             return false;
         }
         scratch.children.clear();
@@ -872,7 +874,22 @@ impl TreeWindow {
         cell: CellId,
     ) -> bool {
         match pat {
-            | Pat::Node(op, _) => self.op(cell) == *op,
+            | Pat::Node(op, args) => {
+                if self.op(cell) != *op {
+                    return false;
+                }
+                if self.atom(cell).is_some() {
+                    return args.is_empty();
+                }
+                let arity = self.arity(cell);
+                let flags = graph.ops().get(*op).flags;
+                arity == args.len()
+                    || (arity > args.len()
+                        && args.len() >= 2
+                        && matches!(args.last(), Some(Pat::Var(_)))
+                        && flags.has(OpFlags::COMMUTATIVE)
+                        && flags.has(OpFlags::ASSOCIATIVE))
+            },
             | Pat::Num(n) => self.number(graph, cell) == Some(n),
             | Pat::Exact(node) => self.atom(cell).is_some_and(|a| graph.same(a, *node)),
             | Pat::Var(_) => true,
@@ -1209,7 +1226,10 @@ impl<'r> RewriteIndex<'r> {
         extract: impl Fn(&'r R) -> Option<&'r Rewrite>,
     ) -> Self {
         let mut by_op: super::id::FastMap<OpId, Vec<&'r Rewrite>> =
-            super::id::FastMap::with_capacity_and_hasher(groups.len(), Default::default());
+            super::id::FastMap::with_capacity_and_hasher(
+                groups.len(),
+                std::hash::BuildHasherDefault::default(),
+            );
         for (op, indices) in groups {
             let mut list = Vec::with_capacity(indices.len());
             for &idx in indices {
@@ -1738,6 +1758,49 @@ mod tests {
         // Only the literals introduced by rules and guard-free commits were
         // interned: the intermediates never reached the graph.
         assert!(g.len() <= before + 1, "graph grew by {}", g.len() - before);
+    }
+
+    #[test]
+    fn wide_pair_filter_preserves_nonlinear_and_absorbing_matches() {
+        let mut g = graph();
+        let rules = rewrites(
+            &mut g,
+            &[
+                "double: ?x + ?x => 2 * ?x",
+                "collect: ?x + ?c * ?x => (1 + ?c) * ?x if number(?c)",
+                "shared: ?x * ?y + ?x * ?z => ?x * (?y + ?z)",
+            ],
+        );
+        let padding = (0..20).map(|i| g.sym(&format!("u{i}"))).collect::<Vec<_>>();
+        for (index, a, b, expected) in [
+            (0, "x*y", "y*x", true),
+            (0, "x*y", "x*z", false),
+            (1, "x*y", "3*y*x", true),
+            (1, "x*y", "3*y*z", false),
+            (1, "x", "2*x", true),
+            (1, "x", "a*x", false),
+            (2, "x*y*z", "w*x*v", true),
+            (2, "x*y*z", "w*t*v", false),
+        ] {
+            let rule = &rules[index];
+            let left = g.parse(a).expect("left operand");
+            let right = g.parse(b).expect("right operand");
+            let mut terms = vec![left, right];
+            for wide in [false, true] {
+                if wide {
+                    terms.extend_from_slice(&padding);
+                }
+                let sum = g.node(core::ADD, &terms);
+                let mut window = TreeWindow::carve(&g, sum, 128);
+                window.flatten(&g);
+                let root = window.root();
+                assert_eq!(
+                    window.find_match(&mut g, rule, root).is_some(),
+                    expected,
+                    "{a} + {b}, wide={wide}"
+                );
+            }
+        }
     }
 
     #[test]

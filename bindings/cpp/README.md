@@ -34,12 +34,16 @@ bazel build //:ffi_dev
 bazel test //:ffi_native_clients_test
 ```
 
-Or by hand:
+On Linux and macOS, compile from the extracted archive root. Adjust `libdir` if the shared library lives elsewhere.
 
 ```sh
-g++ -std=c++17 -I bindings/cpp/include -I . \
-    bindings/cpp/tests/smoke.cpp -L<dir> -lrssn -o smoke
+libdir="$(pwd)"
+c++ -std=c++17 -I bindings/cpp/include -I . \
+    bindings/cpp/tests/smoke.cpp -L"$libdir" -lrssn -Wl,-rpath,"$libdir" -o smoke
+./smoke
 ```
+
+On macOS, `otool -D "$libdir/librssn.dylib"` should report `@rpath/librssn.dylib`. For an executable that moves with its library, use `-Wl,-rpath,@loader_path`.
 
 CMake accepts a full shared-library path or a directory via `RSSN_LIB`.
 Pass `-DRSSN_LIBRARY=/path/to/link/library` to choose a link library explicitly.
@@ -256,7 +260,7 @@ spec->ffi;          // true
       std::cout << session.current_backend() << '\n';
 
   `op_spec(name)->ffi` is `true` for every operator: the value ABI carries
-  native objects and host callbacks alike. For record outputs, `Value::field(name)`
+  native objects and host callbacks alike. Use `requires_native_value(name)` to identify operators that require a native handle or callback. Their generated wrappers return `Value`. `Session::apply` rejects these calls with `InvalidArgument`. For record outputs, `Value::field(name)`
   retrieves a single field and `Value::field_name(index)` reads its label.
 
       const auto moments = session.call_value(

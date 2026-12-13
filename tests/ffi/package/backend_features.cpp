@@ -37,11 +37,11 @@ std::string name(Session &session, const Value &backend) {
 Value compile(Session &session, const Value *backend) {
   const auto metre =
       session.value(1.0).with_coherent_dimension(R"({"base":"Length"})");
-  const auto reference = session.call_value("num_backend_reference", metre);
   std::vector<Value> names;
   names.push_back(session.value("x"));
   std::vector<Value> references;
-  references.push_back(reference.clone());
+  references.push_back(session.call_value("num_backend_reference", metre));
+  const auto &reference = references.front();
   const auto inputs = value_tensor_cells(session.raw(), names, {names.size()});
   const auto scales =
       value_tensor_cells(session.raw(), references, {references.size()});

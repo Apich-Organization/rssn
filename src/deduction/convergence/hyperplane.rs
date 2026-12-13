@@ -204,7 +204,7 @@ impl HyperplaneProof {
         epsilon: &Rational,
     ) -> Option<Rational> {
         let transverse = self.chart.transverse_coordinate();
-        let mass = self.outer_mass(claim, transverse)?;
+        let mass = Self::outer_mass(claim, transverse)?;
         Some(mass * self.section_bound(claim, transverse, epsilon)?)
     }
 
@@ -218,7 +218,7 @@ impl HyperplaneProof {
         if length.is_zero() {
             return Some(Rational::zero());
         }
-        let mass = self.outer_mass(claim, transverse)?;
+        let mass = Self::outer_mass(claim, transverse)?;
         if mass.is_zero() {
             return Some(Rational::zero());
         }
@@ -260,7 +260,6 @@ impl HyperplaneProof {
     }
 
     fn outer_mass(
-        &self,
         claim: &ConvergenceClaim,
         transverse: usize,
     ) -> Option<Rational> {
@@ -332,7 +331,7 @@ impl AmplitudeProof {
         }
     }
 
-    fn bound(&self) -> Option<&Rational> {
+    const fn bound(&self) -> Option<&Rational> {
         let Self::Numerical(bound) = self else {
             return None;
         };

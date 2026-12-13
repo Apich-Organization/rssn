@@ -103,6 +103,15 @@ enum class RssnStatus {
 struct Ball;
 
 /**
+ * A thread-safe cooperative cancellation token. Opaque.
+ *
+ * Hosts create a token with `rssn_cancel_token_new`, attach it to a
+ * configuration with `rssn_config_cancel_token`, and may call
+ * `rssn_cancel_token_cancel` from any thread while a computation is running.
+ */
+struct RssnCancelToken;
+
+/**
  * A compiled numeric evaluator (`f64^n -> f64`) produced by
  * `rssn_term_compile`.
  */
@@ -380,6 +389,46 @@ RssnStatus rssn_callback_signatures(const RssnSession *session, const char *op,
                                     size_t index, char **out);
 
 /**
+ * Signals cancellation on `token`. Safe to call from any thread while `token`
+ * is live. Null is ignored.
+ *
+ * # Safety
+ * `token` must be null or a live `RssnCancelToken` pointer.
+ */
+void rssn_cancel_token_cancel(const RssnCancelToken *token);
+
+/**
+ * Releases a cancellation token. Null is ignored.
+ *
+ * # Safety
+ * `token` must be null or a pointer returned by `rssn_cancel_token_new`
+ * and not yet freed.
+ */
+void rssn_cancel_token_free(RssnCancelToken *token);
+
+/**
+ * Returns whether `token` has been cancelled. Returns `false` for null.
+ *
+ * # Safety
+ * `token` must be null or a live `RssnCancelToken` pointer.
+ */
+bool rssn_cancel_token_is_cancelled(const RssnCancelToken *token);
+
+/**
+ * Creates a new cancellation token (initially not cancelled). Free it with
+ * `rssn_cancel_token_free`.
+ */
+RssnCancelToken *rssn_cancel_token_new();
+
+/**
+ * Clears the cancellation flag on `token`. Null is ignored.
+ *
+ * # Safety
+ * `token` must be null or a live `RssnCancelToken` pointer.
+ */
+void rssn_cancel_token_reset(const RssnCancelToken *token);
+
+/**
  * Checks an operator commutativity / interchange certificate (`"schwarz"`,
  * `"dct"`,
  * `"mct"`, `"improper_leibniz"`, or `"custom"`) against `ctx` and writes JSON
@@ -555,8 +604,9 @@ RssnStatus rssn_config_assume(RssnConfig *config, const char *name,
 RssnStatus rssn_config_bind(RssnConfig *config, const char *name, double value);
 
 /**
- * Limits the search: at most `max_iterations` outer iterations and
- * `max_nodes` graph nodes. Zero keeps the current value.
+ * Limits outer iterations. Each may run several reduction rounds.
+ * Exploration starts only below `max_nodes`. Reductions and cleanup can
+ * still grow the graph. Zero keeps the corresponding current setting.
  *
  * # Safety
  * `config` must be a live configuration.
@@ -572,6 +622,17 @@ RssnStatus rssn_config_budget(RssnConfig *config, size_t max_iterations,
  * `config` must be a live configuration.
  */
 RssnStatus rssn_config_bypass_dimensions(RssnConfig *config);
+
+/**
+ * Attaches a cancellation token to `config`, or clears it when `token` is
+ * null.
+ *
+ * # Safety
+ * `config` must be a live configuration; `token` must be null or a live
+ * `RssnCancelToken`.
+ */
+RssnStatus rssn_config_cancel_token(RssnConfig *config,
+                                    const RssnCancelToken *token);
 
 /**
  * Registers a new base dimension `name` (for example `"Currency"`).
@@ -640,6 +701,15 @@ RssnStatus rssn_config_set_context(RssnConfig *config, const RssnContext *ctx);
  * `config` must be a live configuration.
  */
 RssnStatus rssn_config_symbolic(RssnConfig *config);
+
+/**
+ * Sets the wall-clock time limit on `config` in milliseconds. Zero clears the
+ * time limit.
+ *
+ * # Safety
+ * `config` must be a live configuration.
+ */
+RssnStatus rssn_config_time_limit_ms(RssnConfig *config, uint64_t ms);
 
 /**
  * Registers a custom commutativity axiom in `ctx` from a JSON
@@ -754,11 +824,12 @@ RssnStatus rssn_dimension(const RssnSession *session, uint32_t term,
                           const RssnConfig *config, char **out);
 
 /**
- * The stable code of dimension diagnostic `index` of the most recent
+ * The stable code of diagnostic `index` of the most recent
  * computation on this thread.
  *
- * The code is one of the [`DimError::code`] strings such as `"mismatch"`,
- * `"unknown_unit"` or `"unannotated"`, or null when `index` is out of range.
+ * Codes include [`DimError::code`] strings such as `"mismatch"` or
+ * `"unknown_unit"`, operator findings such as `"rssn.diag.domain"` and
+ * `"unknown_operator"`. Returns null when `index` is out of range.
  *
  * The pointer is valid until the next computation on the same thread; it must
  * not be freed. A computation that reports no findings clears the list, so a
@@ -769,7 +840,7 @@ RssnStatus rssn_dimension(const RssnSession *session, uint32_t term,
 const char *rssn_dimension_code(size_t index);
 
 /**
- * Number of dimension diagnostics reported by the most recent computation on
+ * Number of diagnostic codes reported by the most recent computation on
  * this thread; `0` when it reported none (or when no computation has run).
  *
  * A strict-mode conflict is one finding (its code is the conflict kind); an
@@ -980,6 +1051,16 @@ uint32_t rssn_term_apply(const RssnSession *session, const char *op,
                          const uint32_t *args, size_t count);
 
 /**
+ * Copies a binary literal into a session. Embedded zero bytes are data.
+ *
+ * # Safety
+ * `session` must be live. For a nonzero length, `data` must point to
+ * `len` readable bytes in a single allocation.
+ */
+uint32_t rssn_term_bytes(const RssnSession *session, const uint8_t *data,
+                         size_t len);
+
+/**
  * Compiles `term` as a numeric function of `var_names[0..var_count]`.
  * Free with `rssn_compiled_free`. Returns null on failure.
  *
@@ -1052,8 +1133,8 @@ uint32_t rssn_term_rational(const RssnSession *session, int64_t numerator,
                             int64_t denominator);
 
 /**
- * Simultaneously substitutes `from_terms[i] -> to_terms[i]` in `term` in one
- * DAG-memoized pass (`O(V + E)`). Returns `RSSN_NO_TERM` on error.
+ * Simultaneously substitutes free keys in `term` without capture.
+ * Outer matches take precedence. Returns `RSSN_NO_TERM` on error.
  *
  * # Safety
  * `session` must be a live session; `from_terms` and `to_terms` must hold
@@ -1080,6 +1161,16 @@ uint32_t rssn_term_sym(const RssnSession *session, const char *name);
  */
 RssnStatus rssn_term_tensor_data(const RssnSession *session, uint32_t term,
                                  RssnTensor *out);
+
+/**
+ * Copies a binary literal into a buffer released by `rssn_bytes_free`.
+ * Neither output is written on failure.
+ *
+ * # Safety
+ * `session` must be live. Both output pointers must be writable and disjoint.
+ */
+RssnStatus rssn_term_to_bytes(const RssnSession *session, uint32_t term,
+                              uint8_t **out, size_t *out_len);
 
 /**
  * Stores the value of a literal number term in `*out`.

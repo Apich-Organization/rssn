@@ -293,6 +293,7 @@ fn denest_node(
 /// Factors a positive integer `m` into `(s, k)` such that `m = s^2 * k`
 /// with `k` square-free (up to trial-division bound `1_000_000`).
 fn split_square_free(m: &BigInt) -> Option<(BigInt, BigInt)> {
+    const MAX_TRIAL_DIVISOR: u128 = 1_000_000;
     if !m.is_positive() {
         return None;
     }
@@ -303,7 +304,6 @@ fn split_square_free(m: &BigInt) -> Option<(BigInt, BigInt)> {
     let mut rem = u128::try_from(m).ok()?;
     let mut square = 1u128;
     let mut d = 2u128;
-    const MAX_TRIAL_DIVISOR: u128 = 1_000_000;
     while d <= MAX_TRIAL_DIVISOR && d.saturating_mul(d) <= rem {
         let sq = d * d;
         while rem.is_multiple_of(sq) {

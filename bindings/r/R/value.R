@@ -226,6 +226,11 @@ value_tensor <- function(value) {
     cell <- value_cell(value)
     tryCatch({
         raw <- .Call(C_rssn_value_to_tensor, session_ptr, cell)
+        # No element reaches the numeric conversion check on an empty
+        # tensor. Recover its declared element type from the shared cell.
+        if (!length(raw$data) && value_kind(value) == "tensor") {
+            return(.rssn_empty_tensor(value_json(value)$tensor$elem, raw$dim))
+        }
         .rssn_array(raw$data, raw$dim)
     }, rssn_error = function(condition) {
         if (value_kind(value) != "tensor") stop(condition)
@@ -233,16 +238,7 @@ value_tensor <- function(value) {
         shape <- unlist(info$tensor$shape, use.names = FALSE)
         n <- value_len(value)
         if (is.null(shape)) shape <- n
-        if (n == 0L) {
-            elem <- tolower(as.character(info$tensor$elem %||% ""))
-            empty <- switch(elem,
-                bool = logical(),
-                string = character(),
-                complex = complex(),
-                numeric()
-            )
-            return(.rssn_array(empty, shape))
-        }
+        if (n == 0L) return(.rssn_empty_tensor(info$tensor$elem, shape))
         elements <- lapply(seq_len(n), function(index) {
             child <- value[[index]]
             on.exit(close(child))
@@ -274,6 +270,17 @@ value_tensor <- function(value) {
 tensor <- function(x) {
     if (inherits(x, "rssn_answer")) x <- x$term
     value_tensor(value_new(x, .rssn_session_of(x)))
+}
+
+.rssn_empty_tensor <- function(element, shape) {
+    kind <- if (is.character(element) && length(element) == 1L) tolower(element) else ""
+    data <- switch(kind,
+        bool = logical(),
+        string = character(),
+        complex = complex(),
+        numeric()
+    )
+    .rssn_array(data, shape)
 }
 
 # Row-major data plus extents as an R array (column-major, permuted back).
@@ -347,16 +354,19 @@ value_tensor_cells <- function(values, shape, session = NULL, exemplar = NULL) {
     if (length(values) && !is.null(exemplar)) stop("an element exemplar requires an empty tensor")
     arguments <- if (is.null(exemplar)) values else list(exemplar)
     session <- session %||% .rssn_argument_session(arguments)
+    .rssn_value(session, .rssn_tensor_cells_handle(arguments, shape, session, exemplar))
+}
+
+.rssn_tensor_cells_handle <- function(arguments, shape, session, exemplar = NULL) {
     session_ptr <- .rssn_session_ptr(session)
     extents <- as.integer(shape)
-    cell <- .rssn_with_cells(arguments, session, function(cells) {
+    .rssn_with_cells(arguments, session, function(cells) {
         if (is.null(exemplar)) {
             .Call(C_rssn_value_new_tensor_cells, session_ptr, cells, extents, 0L)
         } else {
             .Call(C_rssn_value_new_tensor_cells, session_ptr, integer(), extents, cells[[1L]])
         }
     })
-    .rssn_value(session, cell)
 }
 
 #' Attach a concrete dimension to a coherent Float value
@@ -440,6 +450,17 @@ value_of <- value_new
     }
     if (is.function(x)) {
         stop("a function is a value only as an operator argument: pass it to call_value()")
+    }
+    # Non-numeric arrays need typed cells, including a one-element array
+    # (which must not become a scalar) and shapes with an empty axis.
+    if (!is.null(dim(x)) && (is.logical(x) || is.character(x) || is.complex(x))) {
+        shape <- dim(x)
+        if (!length(x)) {
+            exemplar <- switch(typeof(x), logical = FALSE, character = "", complex = 0i)
+            return(.rssn_tensor_cells_handle(list(exemplar), shape, session, exemplar))
+        }
+        data <- as.vector(aperm(x, rev(seq_along(shape))))
+        return(.rssn_tensor_cells_handle(data, shape, session))
     }
     if (is.logical(x)) {
         if (length(x) == 1L) {

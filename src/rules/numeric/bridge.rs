@@ -1863,7 +1863,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         name: "mad",
         params: "v",
         eval: mad,
-        doc: "`mad(x)`: raw median absolute deviation of sample `x` (see `mad_sigma(x)` for the `1.4826`-scaled normal-consistent estimator).",
+        doc: "`mad(x)`: raw median absolute deviation of sample `x`.\nThe result is the median of `abs(x_i - median(x))`.\nFor the normal-consistent estimate use `mad_sigma(x)`, which scales by approximately 1.4826.",
     },
     Entry {
         name: "mad_sigma",

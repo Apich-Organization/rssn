@@ -49,7 +49,7 @@ pub(in crate::rules::calculus) fn analyze(
         return None;
     }
     over_rational_base(cx, functions, input, x, |cx, domain| {
-        analyze_over_domain(cx, functions, input, x, domain, generator)
+        analyze_over_domain(cx, functions, input, x, domain, *generator)
     })
 }
 
@@ -59,7 +59,7 @@ fn analyze_over_domain(
     input: NodeId,
     x: NodeId,
     domain: &Domain,
-    generator: &crate::rules::calculus::risch::Generator,
+    generator: crate::rules::calculus::risch::Generator,
 ) -> Option<Result<NodeId, Obstruction>> {
     if !domain.generator.algebraic_independence_can_be_certified() {
         return None;
@@ -68,7 +68,7 @@ fn analyze_over_domain(
     let extension = domain.extension()?;
     let mut reader = domain.decoder(cx.graph, &extension, x);
     let rate = primitive_rate(&mut reader, generator)?;
-    let mut laurent = LaurentReader::new(reader, std::slice::from_ref(generator));
+    let mut laurent = LaurentReader::new(reader, std::slice::from_ref(&generator));
     let polynomial = laurent
         .read(input)
         .filter(|terms| terms.keys().all(|mode| mode[0] >= 0));
@@ -95,7 +95,7 @@ fn analyze_over_domain(
             logarithms,
             algebraic_logs,
             polynomial,
-        } = fraction.reduce(&field.constant(rate.clone()))?
+        } = fraction.reduce(&field.constant(&rate))?
         else {
             return Some(Err(Obstruction::NormalResidue(order)));
         };
@@ -225,7 +225,7 @@ fn analyze_over_domain(
 
 pub(super) fn primitive_rate(
     reader: &mut Lower<'_, '_>,
-    generator: &crate::rules::calculus::risch::Generator,
+    generator: crate::rules::calculus::risch::Generator,
 ) -> Option<Element> {
     let extension = reader.extension;
     let &[argument] = reader.graph.children(generator.node) else {
@@ -273,7 +273,7 @@ impl<'f, 'a, 'g> FractionReader<'f, 'a, 'g> {
         }
     }
 
-    pub(super) fn graph(&self) -> &'g crate::graph::Graph {
+    pub(super) const fn graph(&self) -> &'g crate::graph::Graph {
         self.lower.graph
     }
 
@@ -298,7 +298,7 @@ impl<'f, 'a, 'g> FractionReader<'f, 'a, 'g> {
         let value = if node == self.generator {
             Fraction::generator()
         } else if let Some(coefficient) = self.lower.read(node, 0) {
-            Fraction::constant(self.field.constant(coefficient))
+            Fraction::constant(self.field.constant(&coefficient))
         } else if graph.ops().lookup(crate::rules::calculus::poly_eval::NAME)
             == Some(graph.op(node))
         {

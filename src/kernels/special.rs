@@ -1186,8 +1186,8 @@ pub fn legendre_p(
     let mut p_curr = x;
 
     for k in 2..=n {
-        let p_next =
-            (f64::from(2 * k - 1) * x).mul_add(p_curr, -(f64::from(k - 1) * p_prev)) / f64::from(k);
+        let p_next = ((2.0 * f64::from(k) - 1.0) * x).mul_add(p_curr, -(f64::from(k - 1) * p_prev))
+            / f64::from(k);
 
         p_prev = p_curr;
 
@@ -1396,7 +1396,7 @@ pub fn binomial(
 ///   `ζ(-1) = -1/12`, `ζ(-3) = 1/120`, ... follow from the same formula.
 ///
 /// Returns `NaN` for `NaN` or `-∞`, and `±∞` where the value overflows
-/// (roughly `s < -170`).
+/// (the negative odd values remain finite through `s = -259`).
 #[must_use]
 #[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against sentinel / integer-valued input is intended
 pub fn riemann_zeta(s: f64) -> f64 {
@@ -1404,41 +1404,17 @@ pub fn riemann_zeta(s: f64) -> f64 {
         return f64::NAN;
     }
 
-    if (s - 1.0).abs() < 1e-15 {
+    if s == 1.0 {
         return f64::INFINITY;
     }
 
     if (s - 1.0).abs() < 0.1 {
-        // Laurent series at the pole, with the Stieltjes constants:
-        // zeta(s) = 1/(s - 1) + sum_n (-1)^n gamma_n (s - 1)^n / n!.
-        const STIELTJES: [f64; 9] = [
-            std::f64::consts::EULER_GAMMA,
-            -0.072_815_845_483_676_72,
-            -0.009_690_363_192_872_318,
-            0.002_053_834_420_303_346,
-            0.002_325_370_065_467_3,
-            0.000_793_323_817_301_062_7,
-            -0.000_238_769_345_430_199_6,
-            -0.000_527_289_567_057_751,
-            -0.000_352_123_353_803_039_5,
-        ];
         let e = s - 1.0;
-        let mut sum = 0.0;
-        let mut power = 1.0;
-        let mut factorial = 1.0;
-        for (n, g) in STIELTJES.iter().enumerate() {
-            if n > 0 {
-                factorial *= n as f64;
-            }
-            let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
-            sum += sign * g * power / factorial;
-            power *= e;
-        }
-        return 1.0 / e + sum;
+        return 1.0 / e + zeta_regular_part(e);
     }
 
     if s > 1.0 {
-        return hurwitz_zeta(s, 1.0);
+        return hurwitz_euler_maclaurin(s, 1.0);
     }
 
     if s == 0.0 {
@@ -1454,17 +1430,39 @@ pub fn riemann_zeta(s: f64) -> f64 {
         return 0.0;
     }
 
-    // sin(pi s / 2) with exact argument reduction modulo 4.
-    let r = s - 4.0 * (s / 4.0).floor();
-    let sin_part = (std::f64::consts::FRAC_PI_2 * r).sin();
-    let one_minus_s = 1.0 - s;
-    let zeta_reflected = hurwitz_zeta(one_minus_s, 1.0);
-    let g = gamma(one_minus_s);
-    if g.is_infinite() {
-        // Overflow: only the sign is meaningful.
-        return (sin_part.signum() * zeta_reflected.signum()) * f64::INFINITY;
+    let reflected = 1.0 - s;
+    let factor = sin_pi(0.5 * s) * hurwitz_euler_maclaurin(reflected, 1.0);
+    hurwitz_scale(reflected, factor)
+}
+
+/// Analytic remainder ζ(1 + e) − 1/e. Taking the offset directly
+/// avoids rounding away tiny shifts near the pole.
+fn zeta_regular_part(e: f64) -> f64 {
+    // Laurent series at the pole, with the Stieltjes constants:
+    // zeta(s) = 1/(s - 1) + sum_n (-1)^n gamma_n (s - 1)^n / n!.
+    const STIELTJES: [f64; 9] = [
+        std::f64::consts::EULER_GAMMA,
+        -0.072_815_845_483_676_72,
+        -0.009_690_363_192_872_318,
+        0.002_053_834_420_303_346,
+        0.002_325_370_065_467_3,
+        0.000_793_323_817_301_062_7,
+        -0.000_238_769_345_430_199_6,
+        -0.000_527_289_567_057_751,
+        -0.000_352_123_353_803_039_5,
+    ];
+    let mut sum = 0.0;
+    let mut power = 1.0;
+    let mut factorial = 1.0;
+    for (n, g) in STIELTJES.iter().enumerate() {
+        if n > 0 {
+            factorial *= n as f64;
+        }
+        let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+        sum += sign * g * power / factorial;
+        power *= e;
     }
-    (2.0_f64).powf(s) * std::f64::consts::PI.powf(s - 1.0) * sin_part * g * zeta_reflected
+    sum
 }
 
 /// Borwein's eta-series weights `d_k = N Σ_{i<=k} (N+i-1)! 4^i / ((N-i)! (2i)!)`,
@@ -1682,86 +1680,168 @@ pub fn bernoulli_poly(
     sum
 }
 
+/// Reduce before multiplying by π, preserving zeros and their neighboring
+/// representable arguments. The parity test works for negative integers too.
+pub(super) fn sin_pi(x: f64) -> f64 {
+    let n = x.round();
+    let value = (std::f64::consts::PI * (x - n)).sin();
+    if n % 2.0 == 0.0 {
+        value
+    } else {
+        -value
+    }
+}
+
+/// Multiply by 2 Γ(t) / (2π)^t without overflowing Γ(t) on its own.
+fn hurwitz_scale(
+    t: f64,
+    value: f64,
+) -> f64 {
+    if value == 0.0 {
+        return value;
+    }
+    let log_pref = std::f64::consts::LN_2 + ln_gamma_numerical(t) - t * std::f64::consts::TAU.ln();
+    (log_pref + value.abs().ln()).exp().copysign(value)
+}
+
 /// Computes the Hurwitz zeta function ζ(s, q) for real s and q.
 /// Defined as Σ_{n=0}^∞ 1/(n+q)^s.
 #[must_use]
-#[allow(
-    clippy::cast_sign_loss,
-    reason = "precision/range checked by caller invariants"
-)] // operand is non-negative by construction (index/count)
-#[allow(clippy::float_cmp, reason = "intentional lint suppression")] // exact comparison against a sentinel / integer-valued input is intended
 pub fn hurwitz_zeta(
     s: f64,
     q: f64,
 ) -> f64 {
-    if s.is_nan() || q.is_nan() || q.is_infinite() || s == f64::NEG_INFINITY || s < -1e4 || q < -1e6
-    {
-        // (very negative orders would need Bernoulli polynomials of
-        // astronomical degree)
+    if s.is_nan() || !q.is_finite() || s < -1e4 || (q <= 0.0 && q.fract() == 0.0) {
         return f64::NAN;
     }
     if s == f64::INFINITY {
-        return if q > 1.0 {
+        return if q < 0.0 {
+            f64::NAN
+        } else if q > 1.0 {
             0.0
-        } else if q == 1.0 {
-            1.0
-        } else {
+        } else if q < 1.0 {
             f64::INFINITY
+        } else {
+            1.0
         };
     }
-    if q <= 0.0 {
-        // If q is a non-positive integer, the function is undefined/infinite.
-        if q == q.round() {
-            return f64::NAN;
-        }
-        // Use the recurrence relation: ζ(s, q) = ζ(s, q+1) + q^(-s)
-        return hurwitz_zeta(s, q + 1.0) + q.powf(-s);
-    }
-
-    if (s - 1.0).abs() < 1e-15 {
+    if crate::kernels::exact_eq(s, 1.0) {
         return f64::INFINITY;
     }
+    if q > 0.0 {
+        return hurwitz_positive(s, q);
+    }
+    // A nonintegral power of a negative term has no real principal value.
+    if s.fract() != 0.0 {
+        return f64::NAN;
+    }
+    let sign = if s % 2.0 == 0.0 { 1.0 } else { -1.0 };
+    let tail = hurwitz_positive(s, 1.0 - q);
+    if s <= 0.0 {
+        // B_n(1-q) = (-1)^n B_n(q).
+        return -sign * tail;
+    }
+    // Reflect the whole negative prefix at once. Pair the two periodic
+    // contributions first so odd orders at half-integers cancel exactly.
+    let r = (-q).fract();
+    if sign < 0.0 && crate::kernels::exact_eq(r, 0.5) {
+        return tail;
+    }
+    let periodic = hurwitz_positive(s, 1.0 - r) + sign * hurwitz_positive(s, r);
+    periodic - sign * tail
+}
 
-    // If s is a non-positive integer, we can use Bernoulli polynomials:
-    // ζ(-n, q) = -B_{n+1}(q) / (n+1)
-    if s <= 0.0 && s == s.round() {
-        let n = (-s) as u32;
-        return -bernoulli_poly(n + 1, q) / f64::from(n + 1);
+fn hurwitz_positive(
+    s: f64,
+    q: f64,
+) -> f64 {
+    if s > 0.0 || q >= 15.0_f64.max(-s) {
+        return hurwitz_euler_maclaurin(s, q);
+    }
+    if crate::kernels::exact_eq(q, 1.0) {
+        return riemann_zeta(s);
+    }
+    if s < 0.0 && crate::kernels::exact_eq(q, 0.5) {
+        return (s * std::f64::consts::LN_2).exp_m1() * riemann_zeta(s);
+    }
+    if s > -6.0 && s.fract() == 0.0 {
+        let n = (-s) as u32 + 1;
+        return -bernoulli_poly(n, q) / f64::from(n);
     }
 
-    // For s < -4.0, Euler-Maclaurin suffers catastrophic cancellation.
-    // Use Hurwitz's formula on q0 in (0, 1], then shift back to q:
-    // zeta(s, q0) = 2 * Gamma(1 - s) / (2*pi)^(1 - s) * sum_{n>=1} sin(2*pi*n*q0 + pi*s/2) / n^(1 - s).
-    if s < -4.0 {
-        let shift = if q > 1.0 {
-            (q - 1.0).ceil() as usize
+    // Only shift in the compact region where the direct Euler–Maclaurin
+    // expansion would cancel large terms. The work never scales with huge q.
+    let shift = (q - 1.0).ceil().max(0.0) as u32;
+    let base = q - f64::from(shift);
+    let mut result = if s <= -6.0 {
+        hurwitz_fourier(s, base)
+    } else {
+        hurwitz_taylor(s, base)
+    };
+    for j in 0..shift {
+        result -= (base + f64::from(j)).powf(-s);
+    }
+    result
+}
+
+/// Taylor expansion around q=1, with one recurrence for q < 1/2.
+/// The ratio after the first few terms is bounded by 1/2. Keep the
+/// vanishing factor of the rising factorial paired with the pole at ζ(1).
+fn hurwitz_taylor(
+    s: f64,
+    q: f64,
+) -> f64 {
+    let (delta, prefix) = if q < 0.5 {
+        (q, q.powf(-s))
+    } else {
+        (q - 1.0, 0.0)
+    };
+    let mut sum = riemann_zeta(s) + prefix;
+    let mut coefficient = 1.0;
+    for k in 1..=64 {
+        let v = s + f64::from(k - 1);
+        let multiplier = -delta * coefficient / f64::from(k);
+        let regular = if v.abs() < 0.1 {
+            v.mul_add(zeta_regular_part(v), 1.0)
         } else {
-            0
+            v * riemann_zeta(1.0 + v)
         };
-        let q0 = q - (shift as f64);
-        let one_minus_s = 1.0 - s;
-        let phase_s = std::f64::consts::FRAC_PI_2 * (s - 4.0 * (s / 4.0).floor());
-        let (sin_s, cos_s) = phase_s.sin_cos();
-        let mut series = 0.0;
-        for n in 1..=2000_usize {
-            let nf = n as f64;
-            let (sin_q, cos_q) = (std::f64::consts::TAU * nf * q0).sin_cos();
-            let term = (sin_q * cos_s + cos_q * sin_s) * nf.powf(-one_minus_s);
-            series += term;
-            if n > 4 && term.abs() < 1e-16 * series.abs().max(1e-300) {
-                break;
-            }
-        }
-        let log_pref = std::f64::consts::LN_2 + ln_gamma(one_minus_s)
-            - one_minus_s * std::f64::consts::TAU.ln();
-        let mut val = log_pref.exp() * series;
-        for j in 0..shift {
-            val -= (q0 + (j as f64)).powf(-s);
-        }
-        return val;
+        sum = multiplier.mul_add(regular, sum);
+        coefficient = multiplier * v;
     }
+    sum
+}
 
-    // For other cases, use Euler-Maclaurin summation.
+/// Hurwitz's Fourier expansion on (0,1]. A single zero summand cannot
+/// certify convergence. Bound the full remaining tail by ∫_N^∞ x^(s-1) dx.
+fn hurwitz_fourier(
+    s: f64,
+    q: f64,
+) -> f64 {
+    let mut sum = 0.0;
+    let mut n = 1.0_f64;
+    let phase = (0.5 * s) % 2.0;
+    loop {
+        let envelope = n.powf(s);
+        let sine = if phase.fract() == 0.0 {
+            let wave = sin_pi(2.0 * n * q);
+            if phase == 0.0 { wave } else { -wave }
+        } else {
+            sin_pi((2.0 * n).mul_add(q, phase))
+        };
+        sum = sine.mul_add(envelope / n, sum);
+        if envelope <= -s * 1e-18 {
+            break;
+        }
+        n += 1.0;
+    }
+    hurwitz_scale(1.0 - s, sum)
+}
+
+fn hurwitz_euler_maclaurin(
+    s: f64,
+    q: f64,
+) -> f64 {
     // Choose M such that M + q >= 15.0
     let m = if q >= 15.0 {
         0
@@ -1778,7 +1858,15 @@ pub fn hurwitz_zeta(
 
     // Euler-Maclaurin terms:
     // term_1 = S^(1-s) / (s - 1)
-    let term1 = s_val.powf(1.0 - s) / (s - 1.0);
+    let term1 = if s < 0.0 {
+        let leading = (s_val / (s - 1.0)) * s_val.powf(-s);
+        if leading.is_infinite() {
+            return leading;
+        }
+        leading
+    } else {
+        s_val.powf(1.0 - s) / (s - 1.0)
+    };
     // term_2 = S^(-s) / 2
     let term2 = 0.5 * s_val.powf(-s);
 
@@ -1844,14 +1932,7 @@ pub fn polygamma_numerical(
         1.0
     };
     let n_fact = factorial(u64::from(n));
-    let mut z_pos = z;
-    let mut acc = 0.0;
-    let exp = -(i32::try_from(n + 1).unwrap_or(i32::MAX));
-    while z_pos <= 0.0 {
-        acc += z_pos.powi(exp);
-        z_pos += 1.0;
-    }
-    factor * n_fact * (hurwitz_zeta(f64::from(n + 1), z_pos) + acc)
+    factor * n_fact * hurwitz_zeta(f64::from(n) + 1.0, z)
 }
 
 // ============================================================================
@@ -2404,7 +2485,7 @@ pub fn bessel_i(
     nu: f64,
     x: f64,
 ) -> f64 {
-    if nu.is_nan() || x.is_nan() {
+    if !nu.is_finite() || x.is_nan() {
         return f64::NAN;
     }
     if x < 0.0 {
@@ -2433,25 +2514,26 @@ pub fn bessel_i(
     if nu == 1.0 {
         return bessel_i1(x);
     }
-    let order = if is_integer_order(nu) {
-        if x.is_finite()
-            && let Some(n) = num_traits::ToPrimitive::to_i32(&nu)
-        {
+    if x.is_infinite() {
+        return f64::INFINITY;
+    }
+    if is_integer_order(nu) {
+        if let Some(n) = num_traits::ToPrimitive::to_i32(&nu) {
             return crate::kernels::special_ext::bessel_in(n, x);
         }
-        nu.abs()
-    } else {
-        nu
-    };
+        // Even when the order no longer fits i32, the positive kernel
+        // admits a bounded large-order expansion without cancellation.
+        return crate::kernels::special_ext::bessel_i_debye(nu.abs(), x)
+            .1
+            .exp();
+    }
+    let order = nu;
     let pi = std::f64::consts::PI;
     let main = quad(
         |theta| (x * theta.cos()).exp() * (order * theta).cos(),
         0.0,
         pi,
     ) / pi;
-    if is_integer_order(order) {
-        return main;
-    }
     let tail = quad(
         |t| (-x * t.cosh() - order * t).exp(),
         0.0,

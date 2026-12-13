@@ -26,6 +26,82 @@ import rssn  # noqa: E402
 
 
 class LibraryTests(unittest.TestCase):
+    def test_complex_operators_agree_on_arithmetic_and_parsed_terms(self) -> None:
+        with rssn.Session() as session:
+            z = session.sym("z")
+            circle = session.parse("circle(0,2)")
+            for operator, built, source, args in (
+                (rssn.poles, 1 / (z - 1), "1/(z-1)", (z,)),
+                (rssn.is_entire, 1 / z, "1/z", (z,)),
+                (rssn.zeros_of, z**2 - 1, "z^2-1", (z,)),
+                (rssn.contour_integral, 1 / z, "1/z", (z, circle)),
+                (rssn.count_zeros_poles, 1 / z, "1/z", (z, circle)),
+            ):
+                with self.subTest(operator=operator.__name__):
+                    built_answer = session.compute(operator(built, *args, session=session))
+                    parsed = session.parse(source)
+                    parsed_answer = session.compute(operator(parsed, *args, session=session))
+                    self.assertTrue(built_answer.reduced)
+                    self.assertEqual(built_answer.text, parsed_answer.text)
+
+    def test_solve_reports_omitted_nonreal_roots(self) -> None:
+        with rssn.Session() as session:
+            for equation, real_count, complex_count in (
+                ("x^2-4", 2, 2), ("x^2-2", 2, 2), ("x^2+1", 0, 2),
+                ("x^2+x+1", 0, 2), ("x^3-1", 1, 3),
+            ):
+                with self.subTest(equation=equation):
+                    real = session.compute(f"solve({equation},x)")
+                    full = session.compute(f"solve_complex({equation},x)")
+                    self.assertEqual("rssn.diag.domain" in real.diagnostic_codes,
+                                     real_count != complex_count)
+                    self.assertNotIn("rssn.diag.domain", full.diagnostic_codes)
+                    for answer, count in ((real, real_count), (full, complex_count)):
+                        self.assertTrue(answer.reduced)
+                        self.assertTrue(answer.text.startswith("list("))
+                        self.assertEqual(0 if answer.text == "list()" else
+                                         answer.text.count(",") + 1, count)
+
+    def test_complex_solver_requires_a_polynomial(self) -> None:
+        with rssn.Session() as session:
+            for equation in ("sin(x)-x", "x^2+sin(x)", "x^2+I*x^32"):
+                with self.subTest(equation=equation):
+                    answer = session.compute(f"solve_complex({equation},x)")
+                    self.assertFalse(answer.reduced, answer.text)
+            for equation in ("x^2+1", "x^2-I"):
+                answer = session.compute(f"solve_complex({equation},x)")
+                self.assertTrue(answer.reduced)
+                self.assertTrue(answer.text.startswith("list("), answer.text)
+
+    def test_canonical_graph_form_survives_relabeling(self) -> None:
+        with rssn.Session() as session:
+            graphs = [session.parse(f"graph(3,list(list({edge})))")
+                      for edge in ("0,1", "1,2")]
+            forms = [session.compute(rssn.graph_canonical_form(g, session=session))
+                     for g in graphs]
+            self.assertTrue(all(answer.reduced for answer in forms))
+            self.assertEqual(forms[0].text, forms[1].text)
+            labels = [session.compute(rssn.graph_canonical_labeling(g, session=session))
+                      for g in graphs]
+            self.assertTrue(all(answer.reduced for answer in labels))
+            self.assertNotEqual(labels[0].text, labels[1].text)
+
+    def test_no_generator_for_a_noncyclic_unit_group(self) -> None:
+        with rssn.Session() as session:
+            self.assertEqual(session.compute("primitive_root(7)").text, "3")
+            self.assertEqual(session.compute("primitive_root(8)").text, "None")
+            self.assertFalse(session.compute("primitive_root(n)").reduced)
+
+    def test_nonunique_mode_has_a_distinct_absent_result(self) -> None:
+        with rssn.Session() as session:
+            for sample in ("1,2,3", "2,3,2,3"):
+                answer = session.compute(f"mode(list({sample}))")
+                self.assertTrue(answer.reduced)
+                self.assertEqual(answer.text, "None")
+                self.assertIsNone(answer.value)
+            self.assertEqual(session.compute("mode(list(1,2,2))").text, "2")
+            self.assertEqual(session.compute("percentile(list(1,2,3),150)").text, "NaN")
+
     def test_source_checkout_searches_bazel_before_cargo(self) -> None:
         from rssn import _ffi
 
@@ -79,6 +155,29 @@ class SessionTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.session.close()
+
+    def test_adapter_docs_describe_the_public_call(self) -> None:
+        from rssn import _ops
+
+        self.assertIn("mad_sigma(x)", _ops.mad.__doc__)
+        self.assertNotIn("`normal`", _ops.mad.__doc__)
+        left = _ops.num_integrate_left_infinite.__doc__
+        self.assertIn("(-infinity, bound]", left)
+        self.assertIn("reflects", left)
+        self.assertNotIn("[a, inf)", left)
+
+    def test_documented_keywords_and_nested_list_terms(self) -> None:
+        s = self.session
+        encoded = rssn.bch_encode(data=[1, 0, 1], t=1, session=s)
+        self.assertEqual(s.compute(encoded).text, s.compute("bch_encode(list(1,0,1),1)").text)
+        point = rssn.barycentric(p=[0, 0], a=[0, 0], b=[1, 0], c=[0, 1], session=s)
+        self.assertEqual(s.compute(point).text, "list(1, 0, 0)")
+        self.assertEqual(s.compute(rssn.bezier(P=[[0, 1], [2, 3]], t=0, session=s)).text, "list(0, 1)")
+
+    def test_generated_mp_const_uses_native_text(self) -> None:
+        pi = rssn.mp_const("pi", 4, session=self.session)
+        self.assertEqual(pi.text(), "3.142")
+        self.assertIn("Returns a Value", rssn.mp_const.__doc__)
 
     def test_embedded_nul_does_not_truncate_text_or_scientific_inputs(self) -> None:
         s = self.session
@@ -257,8 +356,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.session.dimension("price", config), "Currency")
 
     def test_budget(self) -> None:
-        config = rssn.Config().budget(max_iterations=1, max_nodes=64)
-        self.session.compute("diff(sin(x), x)", config)  # must not raise
+        expression = "not(and(not(a),not(b)))"
+        with rssn.Session() as session:
+            normal = session.compute(expression)
+        with rssn.Session() as session:
+            limited = session.compute(expression, rssn.Config().budget(max_iterations=1))
+        with rssn.Session() as session:
+            blocked = session.compute(expression, rssn.Config().budget(max_nodes=1))
+        self.assertEqual(normal.text, "or(a, b)")
+        self.assertEqual(limited.iterations, 1)
+        self.assertNotEqual(limited.text, normal.text)
+        self.assertEqual(blocked.text, "not(and(not(a), not(b)))")
 
     def test_assumptions(self) -> None:
         config = rssn.Config().assume("n", rssn.Assumption.INTEGER)
@@ -277,6 +385,22 @@ class ErrorTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.session.close()
+
+    def test_term_constructor_failures_preserve_native_status(self) -> None:
+        from rssn import _ffi
+
+        lib = _ffi.library()
+        cases = (
+            ("rssn_term_parse", lambda: self.session.parse("x")),
+            ("rssn_term_sym", lambda: self.session.sym("x")),
+            ("rssn_term_apply", lambda: self.session.apply("sin", self.session.parse("x"))),
+        )
+        with patch.object(lib, "rssn_last_error_status", return_value=rssn.Status.PANIC):
+            for name, construct in cases:
+                with self.subTest(name=name), patch.object(lib, name, return_value=_ffi.RSSN_NO_TERM):
+                    with self.assertRaises(rssn.RssnError) as caught:
+                        construct()
+                    self.assertEqual(caught.exception.status, rssn.Status.PANIC)
 
     def test_parse_error(self) -> None:
         with self.assertRaises(rssn.RssnError) as caught:
@@ -353,6 +477,23 @@ class FacadeTests(unittest.TestCase):
 
 
 class CheckedFacadeTests(unittest.TestCase):
+    def test_classical_requests_need_coherent_si_values(self) -> None:
+        with rssn.Session() as session:
+            names = [name for name in rssn.OPS if name.startswith("num_classical_")]
+            self.assertIn("num_classical_mass_energy", names)
+            for name in names:
+                with self.subTest(name=name):
+                    facade = getattr(rssn, name)
+                    self.assertIn("checked=True", facade.__doc__)
+                    request = facade(*([1.0] * rssn.OPS[name][0]), session=session)
+                    self.assertFalse(session.compute(request).reduced)
+            with self.assertRaises(rssn.RssnError) as caught:
+                rssn.num_classical_mass_energy(1.0, session=session, checked=True)
+            self.assertEqual(caught.exception.status, rssn.Status.INVALID_ARGUMENT)
+            with rssn.Value.of(session, 1.0) as raw, raw.with_coherent_dimension({"base": "Mass"}) as mass:
+                with rssn.num_classical_mass_energy(mass, checked=True) as energy:
+                    self.assertAlmostEqual(energy.float() / 299792458**2, 1.0)
+
     def test_dynamic_facade_accepts_native_arguments_and_preserves_term_calls(self) -> None:
         with rssn.Session() as session:
             request = rssn.num_special_ext_lerch(-1234.0, 2.0, 1.0, session=session)
@@ -767,6 +908,72 @@ class CallbackTests(unittest.TestCase):
         self.assertAlmostEqual(float(answer[0]), math.sqrt(2.0), places=11)
         self.assertGreater(float(answer[1]), 0.0)
 
+    def test_scaled_quadrature_checks_mixed_parameter_cells(self) -> None:
+        # #419: mixed lists use the FFI's dynamic term element type.
+        name = "num_analysis_integrate_adaptive_scaled"
+        for lower in (0, 0.0):
+            with self.subTest(lower=lower), self.session.call_value(
+                name, [lower, math.pi, 1e-9], [], 1.0, 1.0, 2000, math.sin
+            ) as answer:
+                self.assertAlmostEqual(float(answer["value"]), 2.0, places=9)
+        calls = []
+        with self.assertRaises(rssn.RssnError):
+            self.session.call_value(
+                name, [0, "pi", 1e-9], [], 1.0, 1.0, 2000, calls.append
+            )
+        self.assertEqual(calls, [])
+
+    def test_adaptive_rk4_checks_minimum_step_and_relative_control(self) -> None:
+        # #374 and #383: use the automatically inferred host callback.
+        def solve(atol, rtol, h_min):
+            return self.session.call_value(
+                "num_ode_rk4_adaptive", 0.0, 1.0, [1.0], atol, rtol, 0.02,
+                h_min, 2.0, 500, 5000, lambda t, y: [-y[0]],
+            )
+
+        with solve(0.0, 1e-8, 1e-8) as answer, answer["states"] as states:
+            self.assertAlmostEqual(float(states[len(states) - 1]), math.exp(-1), places=7)
+        for h_min in (0.99, 1.0, 2.0):
+            with self.subTest(h_min=h_min), self.assertRaisesRegex(rssn.RssnError, "work limit"):
+                solve(1e-12, 1e-12, h_min)
+        for atol, rtol in ((0.0, 0.0), (-1e-6, 1e-6)):
+            with self.subTest(atol=atol), self.assertRaisesRegex(rssn.RssnError, "tolerances"):
+                solve(atol, rtol, 1e-8)
+        with self.assertRaises(rssn.RssnError):
+            self.session.call_value(
+                "num_ode_rk4_adaptive", 0.0, 1.0, [1.0], 0.0, 1e-8, 0.02,
+                1e-8, 0.1, 500, 5000, lambda t, y: [-y[0], 0.0],
+            )
+        self.assertEqual(self.session.callback_count(), 0)
+
+    def test_delay_and_algebraic_solvers_accept_inferred_vector_callbacks(self) -> None:
+        # Constant derivative makes the final states independent of step spacing.
+        bounds = (0.0, 0.2, [1.0], [1.0])
+        controls = (1e-7, 1e-6, 0.02, 1e-8, 0.05, 500, 5000)
+        newton = (1e-10, 10)
+        scales = (1.0, 1.0, 1.0, 1.0)
+        cases = [
+            ("num_dde_constant_adaptive", 0.8, (
+                *bounds, *controls, lambda t, y, past: [-past[0][0]], lambda t: [1.0],
+            )),
+            ("num_dae_implicit_adaptive", 1.2, (
+                *bounds, *controls, *newton, lambda t, y, v: [v[0] - 1.0],
+            )),
+            ("num_dae_index1_adaptive", 1.2, (
+                *bounds, *scales, *controls, *newton,
+                lambda t, y, z: [z[0]], lambda t, y, z: [z[0] - 1.0],
+            )),
+            ("num_dae_index2_adaptive", 1.2, (
+                *bounds, *scales, *controls, *newton,
+                lambda t, y, z: [z[0]], lambda t, y: [y[0] - 1.0 - t],
+            )),
+        ]
+        for name, expected, args in cases:
+            with self.subTest(name=name), self.session.call_value(name, *args) as answer:
+                with answer["states"] as states:
+                    self.assertAlmostEqual(float(states[len(states) - 1]), expected, places=7)
+                self.assertEqual(self.session.callback_count(), 0)
+
     def test_the_generated_facade_takes_callables(self) -> None:
         answer = rssn.num_brent(1.0, 2.0, 1e-12, 64, self.residual, session=self.session)
         self.assertAlmostEqual(float(answer[0]), math.sqrt(2.0), places=11)
@@ -975,8 +1182,7 @@ class RegressionTests(unittest.TestCase):
         self.assertTrue(ans.latex)
         self.assertTrue(ans.typst)
         self.assertTrue(ans.pretty)
-        with self.assertRaises(rssn.RssnError):
-            ans.tensor()
+        self.assertAlmostEqual(ans.tensor(), 1.0 / 3.0)
         self.assertEqual(mat.tensor(), [[1.0, 2.0], [3.0, 4.0]])
 
     def test_config_bind_enables_numeric_by_default(self) -> None:
@@ -1017,13 +1223,38 @@ class RegressionTests(unittest.TestCase):
             with self.assertRaises(rssn.RssnError):
                 s.compute_all(["1+1", "((("], errors="raise")
 
+    def test_literal_payloads_are_data(self) -> None:
+        # #209
+        with rssn.Session() as s:
+            self.assertEqual(rssn.OPS["lit"][:2], (1, 1))
+            self.assertEqual(rssn.OPS["sym"][:2], (1, 1))
+            self.assertEqual(rssn.sym("α", session=s), s.sym("α"))
+            for value, text in [(5, "5"), (False, "false"), (True, "true"), ("x+1", '"x+1"')]:
+                self.assertEqual(rssn.lit(value, session=s).text, text)
+                self.assertEqual(s.apply("lit", value).text, text)
+
+    def test_binary_literal_round_trip(self) -> None:
+        with rssn.Session() as s:
+            data = bytearray(b"abc\x00\xff")
+            term = rssn.lit(data, session=s)
+            data.clear()
+            self.assertEqual(term.to_bytes(), b"abc\x00\xff")
+            self.assertEqual(s.apply("lit", b"").to_bytes(), b"")
+            with self.assertRaises(rssn.RssnError) as raised:
+                s.int(1).to_bytes()
+            self.assertEqual(raised.exception.status, rssn.Status.NO_VALUE)
+
     def test_sym_rejects_non_identifier_names(self) -> None:
         # #243
         with rssn.Session() as s:
-            for bad in ("x+1", "1", "", " ", "a b"):
+            for bad in ("x+1", "1", "", " ", "a b", "a\u0301", "true", "pi", "π", "I", "num_backend_current"):
                 with self.subTest(name=bad), self.assertRaises(ValueError):
                     s.sym(bad)
-            self.assertEqual(str(s.sym("alpha_1")), "alpha_1")
+            for name in ("alpha_1", "α", "sin"):
+                with self.subTest(name=name):
+                    symbol = s.sym(name)
+                    self.assertEqual(symbol, s.parse(symbol.text))
+                    self.assertEqual(symbol ** 2, s.parse((symbol ** 2).text))
 
     def test_numeric_config_is_not_shared_mutable_state(self) -> None:
         # #403

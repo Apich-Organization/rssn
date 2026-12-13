@@ -69,6 +69,21 @@ toolchain, select a compatible compiler with `--repo_env=CXX=/path/to/c++`.
 | `bazel run //:refresh_bindings_from_manifest -- --manifest manifest.json` | Refresh facades from an already linked build |
 | `bazel run //:refresh_witness` | Collect a fresh test trace and mine `signatures.witnessed.json` |
 
+## Third-party license notices
+
+After changing dependencies, `Cargo.lock`, `about.toml` or `about.hbs`, regenerate
+`ATTRIBUTIONS.md` from the repository root and review the diff.
+
+```sh
+cargo install --locked cargo-about@0.9.3
+cargo fetch --locked
+bazel run //:refresh_attributions
+bazel test //:attributions_check_test
+```
+
+CI runs this check separately from `//:test`. It uses `cargo about generate --frozen`
+in temporary storage and fails if the checked-in notice is missing or stale.
+
 ## Rust and C artifacts
 
 `bazel build //:rustlib` builds the `rlib` used by downstream crates.

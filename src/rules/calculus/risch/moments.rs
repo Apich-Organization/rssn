@@ -340,7 +340,7 @@ pub(super) fn reduce_combined(
 /// coefficients. The low edge cancels using D(y^k), the high edge
 /// using n*c*y^(n-1)*y^k. They leave precisely -1..n-2.
 pub(super) fn laurent_reduction(
-    input: Laurent,
+    input: &Laurent,
     divisor: &Q,
     n: i64,
 ) -> Option<(Laurent, Laurent)> {
@@ -374,7 +374,7 @@ pub(super) fn laurent_reduction(
         let rate_power = power.checked_add(n)?.checked_sub(1)?;
         add_moment(&mut check, rate_power, divisor * coefficient);
     }
-    (check == input).then_some((exact, residual))
+    (&check == input).then_some((exact, residual))
 }
 
 fn add_moment(
@@ -461,7 +461,7 @@ mod tests {
     fn both_edges_reduce_to_the_same_finite_moment_family() {
         let q = |value: i64| Q::from_integer(value.into());
         let input = BTreeMap::from([(-4, q(2)), (-1, q(3)), (0, q(1)), (7, q(8))]);
-        let (exact, remainder) = laurent_reduction(input, &q(2), 3).unwrap();
+        let (exact, remainder) = laurent_reduction(&input, &q(2), 3).unwrap();
         assert!(exact.first_key_value().is_some_and(|(key, _)| *key < 0));
         assert!(exact.last_key_value().is_some_and(|(key, _)| *key > 0));
         assert!(remainder.keys().all(|&key| (-1..=1).contains(&key)));

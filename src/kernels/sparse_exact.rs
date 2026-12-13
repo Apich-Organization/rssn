@@ -192,17 +192,6 @@ pub use crate::kernels::modular::Montgomery as MontGfp;
 
 use crate::kernels::modular::Barrett;
 
-/// A Montgomery context for a modulus the row-accumulation kernel can handle.
-///
-/// An inner product adds up to sixteen products of residues below `p` in a
-/// `u128` before reducing once, which stays below `2^128` only while `p < 2^62`.
-/// A larger modulus keeps the plain reduction path: the shared `Montgomery`
-/// type has no such bound, so the restriction belongs to this caller and is
-/// applied here rather than assumed of the context.
-fn mont_for_rows(p: u64) -> Option<MontGfp> {
-    (p < (1 << 62)).then(|| MontGfp::new(p)).flatten()
-}
-
 /// Division-free Barrett arithmetic for any modulus.
 ///
 /// The implementation is [`crate::kernels::modular::Barrett`].
@@ -2064,162 +2053,6 @@ pub fn solve_dixon_multi(
     }
 }
 
-/// Flattened Compressed Sparse Row (CSR) matrix in Montgomery domain for
-/// division-free Wiedemann Krylov sequences.
-///
-/// Each row product accumulates `u128` products in Montgomery representation
-/// and performs a single `MontGfp::redc` at the end of the row (chunked every
-/// 16 entries so `u128` never overflows for `p < 2^62`).
-struct MontgomeryCsr {
-    rows: usize,
-    cols: usize,
-    row_ptr: Vec<usize>,
-    col_idx: Vec<usize>,
-    val_mont: Vec<u64>,
-    mont: Option<MontGfp>,
-    field: Gfp,
-}
-
-impl MontgomeryCsr {
-    fn new(
-        matrix: &SparseMat<u64>,
-        field: Gfp,
-    ) -> Self {
-        let nnz = matrix.nnz();
-        let mut row_ptr = Vec::with_capacity(matrix.rows.saturating_add(1));
-        let mut col_idx = Vec::with_capacity(nnz);
-        let mut val_mont = Vec::with_capacity(nnz);
-        let mont = mont_for_rows(field.p);
-        row_ptr.push(0);
-        for row in &matrix.data {
-            for &(c, v) in row {
-                let vr = v % field.p;
-                if vr != 0 {
-                    col_idx.push(c);
-                    val_mont.push(mont.map_or(vr, |m| m.to_mont(vr)));
-                }
-            }
-            row_ptr.push(col_idx.len());
-        }
-        Self {
-            rows: matrix.rows,
-            cols: matrix.cols,
-            row_ptr,
-            col_idx,
-            val_mont,
-            mont,
-            field,
-        }
-    }
-
-    #[inline]
-    fn row_dot(
-        &self,
-        row: usize,
-        x: &[usize],
-    ) -> usize {
-        let start = self.row_ptr[row];
-        let end = self.row_ptr[row + 1];
-        if start == end {
-            return 0;
-        }
-        let cols = &self.col_idx[start..end];
-        let vals = &self.val_mont[start..end];
-        self.mont.map_or_else(
-            || {
-                let p = u128::from(self.field.p);
-                let mut sum = 0_u128;
-                for (&c, &v) in cols.iter().zip(vals) {
-                    sum = (sum + u128::from(v) * (x[c] as u128)) % p;
-                }
-                (sum as u64) as usize
-            },
-            |m| {
-                // For p < 2^62, each product is < 2^124, so up to 16 products fit in u128 (< 2^128).
-                // Chunking by 16 and taking redc or modulo p*2^64 avoids all overflow and hardware division!
-                let mut total = 0_u64;
-                for (c_chunk, v_chunk) in cols.chunks(16).zip(vals.chunks(16)) {
-                    let mut sum = 0_u128;
-                    for (&c, &v) in c_chunk.iter().zip(v_chunk) {
-                        sum += u128::from(v) * (x[c] as u128);
-                    }
-                    // Split 128-bit sum into low 64 bits and high 64 bits:
-                    // redc(lo) + hi mod p = sum * R^{-1} mod p.
-                    let lo = u128::from(sum as u64);
-                    let hi = (sum >> 64) as u64;
-                    let red_lo = m.redc(lo);
-                    let red_hi = if hi >= m.modulus() {
-                        hi % m.modulus()
-                    } else {
-                        hi
-                    };
-                    let chunk_val = m.add_mont(red_lo, red_hi);
-                    total = m.add_mont(total, chunk_val);
-                }
-                total as usize
-            },
-        )
-    }
-
-    fn spmv_into(
-        &self,
-        x: &[usize],
-        y: &mut Vec<usize>,
-    ) {
-        let n = self.rows;
-        let nnz = self.col_idx.len();
-        let work_per_row = (nnz / n.max(1)).max(4);
-        let grain = if crate::execution::should_split_work(n, work_per_row) {
-            128
-        } else {
-            usize::MAX
-        };
-        crate::kernels::par::map_indexed_into(n, grain, y, |i| self.row_dot(i, x));
-    }
-
-    #[inline]
-    fn dot(
-        &self,
-        u: &[u64],
-        w: &[usize],
-    ) -> u64 {
-        self.mont.map_or_else(
-            || {
-                let mut dom = self.field;
-                let mut acc = 0_u64;
-                for (&a, &b) in u.iter().zip(w) {
-                    let term = dom.mul(&a, &(b as u64));
-                    acc = dom.add(&acc, &term);
-                }
-                acc
-            },
-            |m| {
-                // u is in standard domain, w is instandard domain (< p).
-                // Delayed u128 accumulation with chunks of 16, single reduction per chunk!
-                let mut total = 0_u64;
-                for (u_chunk, w_chunk) in u.chunks(16).zip(w.chunks(16)) {
-                    let mut sum = 0_u128;
-                    for (&ui, &wi) in u_chunk.iter().zip(w_chunk) {
-                        sum += u128::from(ui) * (wi as u128);
-                    }
-                    let lo = u128::from(sum as u64);
-                    let hi = (sum >> 64) as u64;
-                    let red_lo = m.redc(lo);
-                    let red_hi = if hi >= m.modulus() {
-                        hi % m.modulus()
-                    } else {
-                        hi
-                    };
-                    // chunk_val = sum * R^{-1} mod p; we convert back via mul_mont(..., r2_mod_p) at the end!
-                    let chunk_val = m.add_mont(red_lo, red_hi);
-                    total = m.add_mont(total, chunk_val);
-                }
-                m.mul_mont(total, m.r2_mod())
-            },
-        )
-    }
-}
-
 /// Whether `A x = b` holds exactly for an integer matrix and vector.
 fn verifies(
     matrix: &SparseMat<BigInt>,
@@ -2239,150 +2072,34 @@ fn verifies(
 // Black-box methods over a prime field
 // ---------------------------------------------------------------------------
 
-/// Berlekamp-Massey: the shortest linear recurrence of a sequence over
-/// `GF(p)`, as the monic connection polynomial `c` (lowest degree first)
-/// with `sum_k c[k] * s[i + k] = 0` for every `i`.
+mod wiedemann;
+
+/// Find the shortest linear recurrence over `GF(p)` with Berlekamp–Massey.
+///
+/// Returns the monic connection polynomial `c` (lowest degree first)
+/// with `sum_k c[k] * s[i + k] = 0` for every complete window.
+/// Returns an empty vector for an invalid field.
 #[must_use]
 pub fn berlekamp_massey(
     sequence: &[u64],
     field: Gfp,
 ) -> Vec<u64> {
-    let mut dom = field;
-    let mont = mont_for_rows(field.p);
-    // c(x) = 1 + c1 x + ...: s[i] + c1 s[i-1] + ... = 0.
-    let mut c: Vec<u64> = vec![1];
-    let mut prev: Vec<u64> = vec![1];
-    let mut len = 0_usize;
-    let mut shift = 1_usize;
-    let mut last = 1_u64;
-    for i in 0..sequence.len() {
-        let mut d = sequence[i] % field.p;
-        let bound = len.min(c.len() - 1);
-        if let Some(m) = mont
-            && bound > 0
-        {
-            // Delayed u128 accumulation in chunks of 16, single reduction per chunk!
-            let mut total = 0_u64;
-            let mut k = 1_usize;
-            while k <= bound {
-                let end = (k + 16).min(bound + 1);
-                let mut sum = 0_u128;
-                for idx in k..end {
-                    sum += u128::from(c[idx]) * u128::from(sequence[i - idx] % field.p);
-                }
-                let lo = u128::from(sum as u64);
-                let hi = (sum >> 64) as u64;
-                let red_lo = m.redc(lo);
-                let red_hi = if hi >= m.modulus() {
-                    hi % m.modulus()
-                } else {
-                    hi
-                };
-                let chunk_val = m.add_mont(red_lo, red_hi);
-                total = m.add_mont(total, chunk_val);
-                k = end;
-            }
-            let inner = m.mul_mont(total, m.r2_mod());
-            d = m.add_mont(d, inner);
-        } else {
-            for k in 1..=bound {
-                let term = dom.mul(&c[k], &sequence[i - k]);
-                d = dom.add(&d, &term);
-            }
-        }
-        if d == 0 {
-            shift += 1;
-            continue;
-        }
-        let Some(coef) = dom.div(&d, &last) else {
-            break;
-        };
-        let old = c.clone();
-        if c.len() < prev.len() + shift {
-            c.resize(prev.len() + shift, 0);
-        }
-        if let Some(m) = mont {
-            let coef_mont = m.to_mont(coef);
-            for (k, &v) in prev.iter().enumerate() {
-                let term = m.mul_mont(coef_mont, v);
-                c[k + shift] = m.sub_mont(c[k + shift], term);
-            }
-        } else {
-            for (k, v) in prev.iter().enumerate() {
-                let term = dom.mul(&coef, v);
-                c[k + shift] = dom.sub(&c[k + shift], &term);
-            }
-        }
-        if 2 * len <= i {
-            len = i + 1 - len;
-            prev = old;
-            last = d;
-            shift = 1;
-        } else {
-            shift += 1;
-        }
-    }
-    c.resize(len + 1, 0);
-    // Reverse into the form sum_k m[k] s[i + k] = 0, monic at the top.
-    c.reverse();
-    c
+    wiedemann::recurrence(sequence, field)
 }
 
-/// A small deterministic generator for the random projections.
-struct Lcg(u64);
-
-impl Lcg {
-    const fn next(
-        &mut self,
-        field: Gfp,
-    ) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % field.p
-    }
-}
-
-/// The minimal polynomial of the sequence `u^T A^i v`, `i = 0, 1, ...`,
-/// using the flattened Montgomery CSR representation and pooled Krylov buffers.
-fn projected_minpoly_csr(
-    csr: &MontgomeryCsr,
-    u: &[u64],
-    v: &[u64],
-) -> Option<Vec<u64>> {
-    if u.len() != csr.rows || v.len() != csr.cols {
-        return None;
-    }
-    let n = csr.rows;
-    let pool = crate::kernels::reuse::global_pool();
-    let mut w = pool.scratch_usize(n);
-    let mut next_w = pool.scratch_usize(n);
-    w.clear();
-    w.extend(v.iter().map(|&val| (val % csr.field.p) as usize));
-    let steps = 2 * n + 2;
-    let mut sequence = Vec::with_capacity(steps);
-    for step in 0..steps {
-        sequence.push(csr.dot(u, &w));
-        if step + 1 < steps {
-            csr.spmv_into(&w, &mut next_w);
-            std::mem::swap(&mut *w, &mut *next_w);
-        }
-    }
-    Some(berlekamp_massey(&sequence, csr.field))
-}
-
-/// The minimal polynomial of a square matrix over `GF(p)` by Wiedemann's
-/// algorithm, monic, lowest degree first.
+/// Exact minimal polynomial of a square matrix over `GF(p)`, monic,
+/// lowest degree first. Returns `None` on invalid shape or field, or
+/// cancellation. The empty matrix has minimal polynomial `1`.
 ///
-/// The algorithm flattens `matrix` once into a Montgomery-domain CSR
-/// workspace, multiplies by the matrix `2n` times per trial with delayed
-/// `u128` row accumulation, and leases Krylov vectors from
-/// [`crate::kernels::reuse::global_pool`]: no entry of the matrix is ever
-/// changed, so there is no fill-in. One random projection yields a divisor
-/// of the minimal polynomial, and the right one with probability at least
-/// `1 - 2n/p`; the result here is the least common multiple over `trials`
-/// projections (seeded, so the function is deterministic). `None` when the
-/// matrix is not square.
+/// Seeded scalar projections run in bounded parallel batches, up to
+/// `trials.max(1)` probes. Their least common multiple divides the true
+/// polynomial. Full degree proves equality. Otherwise the algorithm verifies
+/// rows of the annihilator, propagates zero rows by commutation with `A`,
+/// and recovers missing factors from nonzero residuals. Changing the seed,
+/// trial count or worker count affects work but never the result.
+///
+/// No matrix powers are formed. Certification can require checking every
+/// row separately in the worst case.
 #[must_use]
 pub fn minpoly_wiedemann(
     matrix: &SparseMat<u64>,
@@ -2390,30 +2107,20 @@ pub fn minpoly_wiedemann(
     trials: usize,
     seed: u64,
 ) -> Option<Vec<u64>> {
-    let n = matrix.rows;
-    if n != matrix.cols {
-        return None;
-    }
-    let csr = MontgomeryCsr::new(matrix, field);
-    let mut rng = Lcg(seed | 1);
-    let mut best: Vec<u64> = vec![1];
-    for _ in 0..trials.max(1) {
-        let u: Vec<u64> = (0..n).map(|_| rng.next(field)).collect();
-        let v: Vec<u64> = (0..n).map(|_| rng.next(field)).collect();
-        let m = projected_minpoly_csr(&csr, &u, &v)?;
-        best = poly_lcm(&best, &m, field);
-    }
-    Some(best)
+    wiedemann::minpoly(matrix, field, trials, seed)
 }
 
-/// Solves a square non-singular system `A x = b` over `GF(p)` by Wiedemann's
-/// algorithm.
+/// Solves a square nonsingular system `A x = b` over `GF(p)` by Wiedemann's
+/// algorithm. Every returned vector passes a separate check against the
+/// original sparse matrix.
 ///
-/// Flattens `matrix` once into a Montgomery-domain CSR workspace and leases
-/// Krylov vectors from [`crate::kernels::reuse::global_pool`].
-/// Returns `None` when the projection does not determine a solution
-/// (singular matrix, or an unlucky projection in each of the `trials`). A
-/// returned vector always satisfies `A x = b`.
+/// Each projection recovers a factor of the current residual's minimal
+/// polynomial. Its constant term gives a solution correction, and its
+/// degree decreases the remaining Krylov dimension bound. Up to
+/// `trials.max(1)` random projections are used, then deterministic
+/// nonzero-coordinate probes complete the solve even in small fields.
+/// Returns `None` for invalid input, cancellation or a singular system
+/// with no solution in the Krylov space generated by `b`.
 #[must_use]
 pub fn solve_wiedemann(
     matrix: &SparseMat<u64>,
@@ -2422,72 +2129,7 @@ pub fn solve_wiedemann(
     trials: usize,
     seed: u64,
 ) -> Option<Vec<u64>> {
-    let n = matrix.rows;
-    if n != matrix.cols || b.len() != n {
-        return None;
-    }
-    let csr = MontgomeryCsr::new(matrix, field);
-    let pool = crate::kernels::reuse::global_pool();
-    let mut w = pool.scratch_usize(n);
-    let mut next_w = pool.scratch_usize(n);
-    let mut dom = field;
-    let mut rng = Lcg(seed | 1);
-    let b_reduced: Vec<u64> = b.iter().map(|&v| v % field.p).collect();
-
-    for _ in 0..trials.max(1) {
-        let u: Vec<u64> = (0..n).map(|_| rng.next(field)).collect();
-        let m = projected_minpoly_csr(&csr, &u, &b_reduced)?;
-        // m(A) b = 0 with m(0) != 0 gives x = -(1/m0) sum_{k>=1} m_k A^(k-1) b.
-        let Some(m0_inv) = m.first().and_then(|&c| field.inv(c)) else {
-            continue;
-        };
-        let mut x = vec![0_u64; n];
-        w.clear();
-        w.extend(b_reduced.iter().map(|&v| v as usize));
-        let coeffs = &m[1..];
-        for (step, &coefficient) in coeffs.iter().enumerate() {
-            if coefficient != 0 {
-                if let Some(mont) = csr.mont {
-                    let c_mont = mont.to_mont(coefficient);
-                    for (xi, &wi) in x.iter_mut().zip(w.iter()) {
-                        let term = mont.mul_mont(c_mont, wi as u64);
-                        *xi = mont.add_mont(*xi, term);
-                    }
-                } else {
-                    for (xi, &wi) in x.iter_mut().zip(w.iter()) {
-                        let term = dom.mul(&coefficient, &(wi as u64));
-                        *xi = dom.add(xi, &term);
-                    }
-                }
-            }
-            if step + 1 < coeffs.len() {
-                csr.spmv_into(&w, &mut next_w);
-                std::mem::swap(&mut *w, &mut *next_w);
-            }
-        }
-        let scale = dom.neg(&m0_inv);
-        if let Some(mont) = csr.mont {
-            let scale_mont = mont.to_mont(scale);
-            for xi in &mut x {
-                *xi = mont.mul_mont(*xi, scale_mont);
-            }
-        } else {
-            for xi in &mut x {
-                *xi = dom.mul(xi, &scale);
-            }
-        }
-        w.clear();
-        w.extend(x.iter().map(|&v| v as usize));
-        csr.spmv_into(&w, &mut next_w);
-        if next_w
-            .iter()
-            .zip(&b_reduced)
-            .all(|(&got, &want)| (got as u64) == want)
-        {
-            return Some(x);
-        }
-    }
-    None
+    wiedemann::solve(matrix, b, field, trials, seed)
 }
 
 fn poly_trim(p: &mut Vec<u64>) {
@@ -2595,15 +2237,16 @@ fn poly_lcm(
     b: &[u64],
     field: Gfp,
 ) -> Vec<u64> {
-    let g = poly_gcd(a, b, field);
-    let mut l = poly_div_exact(&poly_mul(a, b, field), &g, field);
-    poly_trim(&mut l);
-    if let Some(inv) = l.last().and_then(|&c| field.inv(c)) {
-        for c in &mut l {
-            *c = field.mul_mod(*c, inv);
-        }
+    // Both inputs are monic. Divide first to avoid a doubled degree
+    // and a quadratic product when projections overlap.
+    if a == b || b.len() == 1 {
+        return a.to_vec();
     }
-    l
+    if a.len() == 1 {
+        return b.to_vec();
+    }
+    let g = poly_gcd(a, b, field);
+    poly_mul(&poly_div_exact(a, &g, field), b, field)
 }
 
 #[cfg(test)]
@@ -2949,6 +2592,94 @@ mod tests {
         );
         assert!(solve_wiedemann(&projection, &[1, 2, 3, 4], field, 3, 5).is_none());
         assert!(minpoly_wiedemann(&SparseMat::zeros(2, 3), field, 1, 1).is_none());
+    }
+
+    #[test]
+    fn wiedemann_recovers_invisible_primary_factors() {
+        let mut field = Gfp::new(2);
+        // J2(1) ⊕ J3(0) ⊕ J1(1). Over GF(2), a single projection can
+        // miss either Jordan chain or any part of its multiplicity.
+        let a = SparseMat::from_triplets(
+            &mut field,
+            6,
+            6,
+            [
+                (0, 0, 1),
+                (0, 1, 1),
+                (1, 1, 1),
+                (2, 3, 1),
+                (3, 4, 1),
+                (5, 5, 1),
+            ],
+        )
+        .unwrap();
+        for seed in [1, 3, 7, 129] {
+            assert_eq!(
+                minpoly_wiedemann(&a, field, 1, seed),
+                Some(vec![0, 0, 0, 1, 0, 1])
+            );
+        }
+        // Three identical chains have minimal polynomial x^32. Batch
+        // size, seed and the amount of row propagation must not change it.
+        let chains = SparseMat::from_triplets(
+            &mut field,
+            96,
+            96,
+            (1_usize..96)
+                .filter(|&i| !i.is_multiple_of(32))
+                .map(|i| (i - 1, i, 1)),
+        )
+        .unwrap();
+        let mut expected = vec![0; 33];
+        expected[32] = 1;
+        assert_eq!(minpoly_wiedemann(&chains, field, 4, 17), Some(expected));
+    }
+
+    #[test]
+    fn wiedemann_corrects_a_partial_solve_and_rejects_bad_fields() {
+        let mut field = Gfp::new(2);
+        let jordan = SparseMat::from_triplets(
+            &mut field,
+            4,
+            4,
+            (0..4)
+                .map(|i| (i, i, 1))
+                .chain((0..3).map(|i| (i, i + 1, 1))),
+        )
+        .unwrap();
+        // Seed 129 has u[0] = 0, so u cannot see the full chain of e_3.
+        assert_eq!(
+            solve_wiedemann(&jordan, &[0, 0, 0, 1], field, 1, 129),
+            Some(vec![1; 4])
+        );
+        assert_eq!(
+            solve_wiedemann(&jordan, &[0; 4], field, 1, 129),
+            Some(vec![0; 4])
+        );
+        for modulus in [0, 1, 4, 21] {
+            let bad = Gfp::new(modulus);
+            assert!(minpoly_wiedemann(&jordan, bad, 1, 1).is_none());
+            assert!(solve_wiedemann(&jordan, &[0; 4], bad, 1, 1).is_none());
+            assert_eq!(berlekamp_massey(&[1, 1], bad), [] as [u64; 0]);
+        }
+    }
+
+    #[test]
+    fn wiedemann_preserves_full_width_residues() {
+        let p = u64::MAX - 58;
+        let mut field = Gfp::new(p);
+        let a = SparseMat::from_triplets(
+            &mut field,
+            2,
+            2,
+            [(0, 0, p - 1), (0, 1, p - 1), (1, 1, p - 1)],
+        )
+        .unwrap();
+        assert_eq!(minpoly_wiedemann(&a, field, 1, 1), Some(vec![1, 2, 1]));
+        assert_eq!(
+            solve_wiedemann(&a, &[p + 2, p + 1], field, 1, 1),
+            Some(vec![p - 1; 2])
+        );
     }
 
     /// The field arithmetic must agree with `u128` arithmetic for every prime

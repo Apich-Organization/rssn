@@ -196,7 +196,7 @@ impl Differentiate {
 }
 
 /// Implicit differentiation on a simple root branch of P(x,Y):
-/// D Y = -D_x P(x,Y)/P_Y(x,Y).
+/// D Y = -`D_x` `P(x,Y)/P_Y(x,Y)`.
 fn algebraic_root_derivative(
     graph: &mut Graph,
     root: NodeId,

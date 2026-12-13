@@ -224,7 +224,8 @@ fn defined_operators_expose_binding_and_variation_before_scoped_search() {
         ])
     })
     .needs(rssn::rules::calculus());
-    let session = Session::with_rules(&[definitions.clone()]).expect("operators install");
+    let session =
+        Session::with_rules(std::slice::from_ref(&definitions)).expect("operators install");
     let base = Config::empty().with(definitions);
     let x = RealForm::symbol("x");
     let assumption = Comparison::new(x, Relation::Ge, &RealForm::default());
@@ -270,7 +271,8 @@ fn lexical_definition_expansion_preserves_free_symbols_inside_integrals() {
         ])
     })
     .needs(rssn::rules::calculus());
-    let session = Session::with_rules(&[definitions.clone()]).expect("operators install");
+    let session =
+        Session::with_rules(std::slice::from_ref(&definitions)).expect("operators install");
     let ordinary = Config::empty().with(definitions);
     let scoped = ordinary
         .clone()

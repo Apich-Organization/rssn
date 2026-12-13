@@ -712,7 +712,7 @@ pub(super) fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
             "num_integrate_left_infinite",
             "crate::kernels::quadrature::integrate_semi_infinite",
             Quad::LeftInfinite,
-            "Left-infinite quadrature over (-infinity, bound]: finite_bound, tolerance, max_evaluations, callback. Returns { value, error, evaluations, converged }. For [bound, +infinity) use `num_integrate_semi_infinite`. Callback failures propagate unchanged.",
+            "Left-infinite quadrature over (-infinity, bound] with finite_bound, tolerance, max_evaluations, callback.\nThe integrator reflects the interval internally. Supply the original function at its original coordinates.\nReturns { value, error, evaluations, converged }. For [bound, +infinity) use `num_integrate_semi_infinite`. Callback failures propagate unchanged.",
         ),
         (
             "num_integrate_infinite",

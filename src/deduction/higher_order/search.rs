@@ -2,6 +2,7 @@
 
 mod application;
 mod equality;
+mod ideal;
 mod substitution;
 
 use application::Application;
@@ -25,7 +26,6 @@ use super::terms::open;
 use super::terms::same_sort;
 use super::verifier::Certificate;
 use super::verifier::Kernel;
-use super::verifier::check;
 
 const MAX_WITNESSES: usize = 24;
 const MAX_FACTS: usize = 64;
@@ -50,18 +50,26 @@ pub enum SearchResult {
     Unknown(UnknownReason),
 }
 
-pub(super) type EquivalenceHints =
-    fn(&[Term], &[Sort], &[(usize, usize)], &mut usize, usize) -> Check<Vec<u32>>;
+pub(super) type EquivalenceHints = for<'a> fn(
+    &'a [Term],
+    &[Sort],
+    &[(usize, usize)],
+    &mut usize,
+    usize,
+) -> Check<crate::graph::higher_order::Closure<'a>>;
 
-pub(super) fn discover(
+pub(super) type CheckedSearch<T> = Result<(Proof, T), UnknownReason>;
+
+pub(super) fn discover<T>(
     theory: &Theory,
     goal: &Goal,
     limits: Limits,
     hint: EquivalenceHints,
-) -> Check<SearchResult> {
+    replay: fn(&Theory, &Goal, &Certificate, Limits) -> Check<T>,
+) -> Check<CheckedSearch<T>> {
     let kernel = match Kernel::new(theory, goal, limits) {
         | Ok(kernel) => kernel,
-        | Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
+        | Err(CheckError::Budget) => return Ok(Err(UnknownReason::Budget)),
         | Err(error) => return Err(error),
     };
     let mut search = Search {
@@ -85,19 +93,19 @@ pub(super) fn discover(
             } else {
                 UnknownReason::Unresolved
             };
-            return Ok(SearchResult::Unknown(reason));
+            return Ok(Err(reason));
         },
-        | Err(CheckError::Budget) => return Ok(SearchResult::Unknown(UnknownReason::Budget)),
+        | Err(CheckError::Budget) => return Ok(Err(UnknownReason::Budget)),
         | Err(error) => return Err(error),
     };
     let replay_limit = Limits {
         steps: search.kernel.work.steps,
         depth: limits.depth,
     };
-    match check(theory, goal, &certificate, replay_limit) {
-        | Ok(()) => Ok(SearchResult::Proven(certificate)),
-        | Err(CheckError::Budget) => Ok(SearchResult::Unknown(UnknownReason::Budget)),
-        | Err(_) => Ok(SearchResult::Unknown(UnknownReason::Unresolved)),
+    match replay(theory, goal, &certificate, replay_limit) {
+        | Ok(result) => Ok(Ok((certificate, result))),
+        | Err(CheckError::Budget) => Ok(Err(UnknownReason::Budget)),
+        | Err(_) => Ok(Err(UnknownReason::Unresolved)),
     }
 }
 
@@ -126,14 +134,19 @@ type Attempt = Check<Option<Proof>>;
 // First widen the number of cases whose consequences match the goal or its
 // guards. A broader pass also tries other cases and undetermined witnesses.
 // Every pass and the final replay spend from the same work budget.
+enum Fallback {
+    Focused,
+    Postponed,
+    Enabled,
+}
+
 struct Schedule {
     case_limit: usize,
     active_cases: usize,
     branch_steps: usize,
     postponed_cases: bool,
     postponed_work: bool,
-    allow_fallback: bool,
-    postponed_fallback: bool,
+    fallback: Fallback,
 }
 
 impl Schedule {
@@ -144,20 +157,23 @@ impl Schedule {
             branch_steps: (steps / 8).clamp(1024, 8192),
             postponed_cases: false,
             postponed_work: false,
-            allow_fallback: false,
-            postponed_fallback: false,
+            fallback: Fallback::Focused,
         }
     }
 
-    fn can_split(&mut self) -> bool {
+    const fn can_split(&mut self) -> bool {
         let allowed = self.active_cases < self.case_limit;
         self.postponed_cases |= !allowed;
         allowed
     }
 
-    fn allow_fallback(&mut self) -> bool {
-        self.postponed_fallback |= !self.allow_fallback;
-        self.allow_fallback
+    const fn allow_fallback(&mut self) -> bool {
+        if matches!(self.fallback, Fallback::Enabled) {
+            true
+        } else {
+            self.fallback = Fallback::Postponed;
+            false
+        }
     }
 
     fn broaden(
@@ -166,7 +182,7 @@ impl Schedule {
         available: usize,
     ) -> bool {
         let more_work = self.postponed_work && self.branch_steps < available;
-        let depth = if self.allow_fallback {
+        let depth = if matches!(self.fallback, Fallback::Enabled) {
             depth
         } else {
             depth.min(FOCUSED_CASE_LIMIT)
@@ -181,9 +197,10 @@ impl Schedule {
         if more_work || more_cases {
             return true;
         }
-        if !self.allow_fallback && (self.postponed_fallback || self.postponed_cases) {
-            self.allow_fallback = true;
-            self.postponed_fallback = false;
+        if !matches!(self.fallback, Fallback::Enabled)
+            && (matches!(self.fallback, Fallback::Postponed) || self.postponed_cases)
+        {
+            self.fallback = Fallback::Enabled;
             self.case_limit = 0;
             return true;
         }
@@ -314,6 +331,18 @@ impl Search<'_> {
             if needs_guess {
                 deferred.push(plan);
             }
+        }
+        if let Term::Equal(left, right) = goal
+            && (matches!(left.as_ref(), Term::AddReal(..) | Term::MultiplyReal(..))
+                || matches!(right.as_ref(), Term::AddReal(..) | Term::MultiplyReal(..))
+                || facts.iter().any(|fact| {
+                    matches!(&fact.term, Term::Equal(a,b) | Term::LessEqual(a,b)
+                    if matches!(a.as_ref(), Term::MultiplyReal(..) | Term::AddReal(..))
+                        || matches!(b.as_ref(), Term::MultiplyReal(..) | Term::AddReal(..)))
+                }))
+            && let Some(proof) = self.branch(|search| search.ideal(goal, &facts, depth))?
+        {
+            return Ok(Some(proof));
         }
         if existential && let Some(proof) = self.introduce(goal, &facts, depth)? {
             return Ok(Some(proof));

@@ -904,6 +904,38 @@ fn a_bad_dimension_declaration_is_diagnosed_and_strict_rejects_it() {
 }
 
 #[test]
+fn real_only_solve_exposes_omitted_roots_in_json() {
+    let session = rssn_session_new();
+    assert!(!session.is_null());
+    // SAFETY: the session owns every parsed term and each JSON result is freed once.
+    unsafe {
+        for src in ["solve(x^2+1,x)", "solve(x^3-1,x)"] {
+            let request = rssn_term_parse(session, c(src).as_ptr());
+            assert_ne!(request, RSSN_NO_TERM);
+            let mut json = ptr::null_mut();
+            assert_ok(rssn_compute_json(
+                session,
+                request,
+                ptr::null(),
+                &raw mut json,
+            ));
+            let doc: serde_json::Value = serde_json::from_str(&owned(json)).unwrap();
+            assert_eq!(
+                doc["diagnostic_codes"],
+                serde_json::json!(["rssn.diag.domain"])
+            );
+            assert!(
+                doc["diagnostics"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("solve_complex")
+            );
+        }
+        rssn_session_free(session);
+    }
+}
+
+#[test]
 fn diagnostic_codes_populated_in_compute_record() {
     let s = rssn_session_new();
     let config = rssn_config_new();
@@ -1920,6 +1952,40 @@ fn cancel_token_and_time_limit_ffi_work() {
 
         rssn_cancel_token_free(token);
         rssn_config_free(config);
+        rssn_session_free(session);
+    }
+}
+
+#[test]
+fn binary_literals_copy_inputs_and_leave_outputs_untouched_on_error() {
+    let session = rssn_session_new();
+    // SAFETY: all buffers and the session live through the calls. Each returned
+    // slice is freed once, including the zero-length slice.
+    unsafe {
+        let mut bytes = [0_u8, 255, 17];
+        let term = rssn_term_bytes(session, bytes.as_ptr(), bytes.len());
+        bytes.fill(1);
+        assert_ne!(term, RSSN_NO_TERM);
+        let empty = rssn_term_bytes(session, ptr::null(), 0);
+        let mut out = ptr::null_mut();
+        let mut len = usize::MAX;
+        assert_eq!(rssn_term_bytes(session, ptr::null(), 1), RSSN_NO_TERM);
+        assert_eq!(rssn_last_error_status(), RssnStatus::NullArgument);
+        let number = rssn_term_int(session, 3);
+        assert_eq!(
+            rssn_term_to_bytes(session, number, &raw mut out, &raw mut len),
+            RssnStatus::NoValue
+        );
+        assert!(out.is_null());
+        assert_eq!(len, usize::MAX);
+        for (id, expected) in [(term, &[0_u8, 255, 17][..]), (empty, &[][..])] {
+            assert_eq!(
+                rssn_term_to_bytes(session, id, &raw mut out, &raw mut len),
+                RssnStatus::Ok
+            );
+            assert_eq!(std::slice::from_raw_parts(out, len), expected);
+            rssn_bytes_free(out, len);
+        }
         rssn_session_free(session);
     }
 }

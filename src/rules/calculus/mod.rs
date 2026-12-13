@@ -23,6 +23,7 @@
 pub(crate) mod abelian;
 mod algebraic;
 mod algebraic_field;
+pub(crate) use algebraic_field::hermite_fraction;
 mod algebraic_hermite;
 mod algebraic_logpart;
 mod algebraic_quadratic;
@@ -74,6 +75,9 @@ use crate::graph::dim::DimCtx;
 use crate::graph::dim::DimError;
 use crate::graph::dim::DimTerm;
 use crate::graph::rule::Installer;
+use crate::kernel::infer::term;
+use crate::kernel::signature::Signature;
+use crate::kernel::signature::TypeExpr;
 
 use super::elementary::elementary;
 use super::poly::poly;
@@ -413,13 +417,32 @@ fn dimensionless_value(
     Ok(DimTerm::dimensionless())
 }
 
+// A compatible host registration may already implement an operator.
+// Only a fresh built-in gets authority to instantiate an analytic theorem.
+fn install_calculus_role(
+    i: &mut Installer<'_>,
+    role: crate::graph::CalculusRole,
+    descriptor: OpDescriptor,
+) -> Result<crate::graph::OpId, RuleError> {
+    let fresh = i.graph().ops().lookup_exact(&descriptor).is_none();
+    let op = i.op(descriptor)?;
+    if fresh {
+        i.graph().ops_mut().set_attr(op, role);
+    }
+    Ok(op)
+}
+
 fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     evaluate_at::install(i)?;
     poly_eval::install(i)?;
-    let diff_op = i.op(OpDescriptor::new("diff", Arity::Fixed(2))
-        .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
-        .cost(100)
-        .doc("`diff(f, x)`: symbolic derivative of `f` with respect to `x`."))?;
+    let diff_op = install_calculus_role(
+        i,
+        crate::graph::CalculusRole::Derivative,
+        OpDescriptor::new("diff", Arity::Fixed(2))
+            .flags(OpFlags::HEAVY.with(OpFlags::OPAQUE_ON_APPLY))
+            .cost(100)
+            .doc("`diff(f, x)`: symbolic derivative of `f` with respect to `x`."),
+    )?;
 
     partials(i, "pow", &["?b * ?a^(?b - 1)", "?a^?b * ln(?a)"])?;
     partials(i, "exp", &["exp(?a)"])?;
@@ -480,7 +503,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .flags(OpFlags::HEAVY)
         .cost(100)
         .doc("`integral(f, x)`: symbolic indefinite integral (antiderivative) of `f` with respect to `x`."))?;
-    let defint = i.op(OpDescriptor::new("defint", Arity::Fixed(4))
+    let defint = install_calculus_role(i, crate::graph::CalculusRole::Integral, OpDescriptor::new("defint", Arity::Fixed(4))
         .flags(OpFlags::HEAVY)
         .cost(100)
         .binder(1, 0b1)
@@ -498,23 +521,29 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         vec![diff_op],
         interchange::SchwarzSymmetry { derivative: diff_op },
     );
-    let infinity = i.op(OpDescriptor::new("oo", Arity::Fixed(0))
-        .eval(|_| f64::INFINITY)
-        .doc("`oo`: positive real infinity (`+infinity`)."))?;
+    let infinity = install_calculus_role(
+        i,
+        crate::graph::CalculusRole::Infinity,
+        OpDescriptor::new("oo", Arity::Fixed(0))
+            .eval(|_| f64::INFINITY)
+            .doc("`oo`: positive real infinity (`+infinity`)."),
+    )?;
     i.graph()
         .ops_mut()
         .set_attr(infinity, OnReals(Facts::POSITIVE));
+    let interval_integral =
+        |dim| Signature::new(vec![term(), TypeExpr::Symbol, term(), term()], term()).with_dim(dim);
     let lebesgue = i.op(OpDescriptor::new("lebesgue_integral", Arity::Fixed(4))
         .flags(OpFlags::HEAVY)
         .cost(100)
         .binder(1, 0b1)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(interval_integral(DimRule::Integral { f: 0, x: 1 }))
         .doc("Extended-real Lebesgue integral over a possibly unbounded closed interval."))?;
     let counting = i.op(OpDescriptor::new("counting_integral", Arity::Fixed(4))
         .flags(OpFlags::HEAVY)
         .cost(100)
         .binder(1, 0b1)
-        .dynamic_reason(crate::kernel::signature::DynamicReason::Request)
+        .signature(interval_integral(DimRule::SumOver { f: 0, index: 1 }))
         .doc("Extended-real integral with counting measure on the integers in an interval."))?;
     i.dim(counting, DimRule::SumOver { f: 0, index: 1 });
     general_measure::install(i, infinity)?;
@@ -574,7 +603,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         integrate::Quadrature { defint },
     );
     // limit(f, x, a) and limit(f, x, a, plus|minus); x is bound in f.
-    let limit = i.op(OpDescriptor::new("limit", Arity::Variadic)
+    let limit = install_calculus_role(i, crate::graph::CalculusRole::Limit, OpDescriptor::new("limit", Arity::Variadic)
         .flags(OpFlags::HEAVY)
         .cost(100)
         .binder(1, 0b1)
@@ -628,17 +657,17 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         taylor: i.op(request(
             "taylor",
             4,
-            "`taylor(f, x, a, n)`: Taylor polynomial of `f` about `x = a` up to degree `n`.",
+            "`taylor(f, x, a, n)`: Taylor polynomial of `f` about `x = a` up to degree `n`. The expansion order must be an exact integer in `0..=512`.",
         ))?,
         laurent: i.op(request(
             "laurent",
             4,
-            "`laurent(f, x, a, n)`: Laurent/Puiseux series expansion of `f` about `x = a` up to order `n`.",
+            "`laurent(f, x, a, n)`: Laurent/Puiseux series expansion of `f` about `x = a` up to order `n`. The expansion order must be an exact integer in `0..=512`.",
         ))?,
         fourier: i.op(request(
             "fourier_series",
             4,
-            "`fourier_series(f, x, L, n)`: trigonometric Fourier series of `f(x)` on `[-L, L]` up to `n` harmonics.",
+            "`fourier_series(f, x, L, n)`: trigonometric Fourier series of `f(x)` on `[-L, L]` up to `n` harmonics. The expansion order must be an exact integer in `0..=512`.",
         ))?,
         sum,
         product: i.op(request(

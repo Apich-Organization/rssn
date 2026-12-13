@@ -202,7 +202,7 @@ fn casbench_a_ffi() {
     let rterm = unsafe { rssn_term_parse(session, real_expr.as_ptr()) };
     let prog = unsafe { rssn_term_compile(session, rterm, [x_name.as_ptr()].as_ptr(), 1) };
     assert!(!prog.is_null());
-    let xs = vec![0.0, 1.0, 2.0, 3.0];
+    let xs = [0.0, 1.0, 2.0, 3.0];
     let mut out = vec![0.0; 4];
     assert_eq!(
         unsafe { rssn_compiled_eval_batch(prog, [xs.as_ptr()].as_ptr(), 1, 4, out.as_mut_ptr()) },

@@ -83,7 +83,7 @@ pub(super) fn integrate(
             let multiplier = rate.mul(&Elem::from_q(&Q::from_integer(power.into())));
             match monomial_rde::solve_certified(&multiplier, &coefficient, &lower, tower) {
                 | Some(Some(primitive)) => {
-                    exact = exact.add(&primitive.mul(&generator.pow_i(power)?))
+                    exact = exact.add(&primitive.mul(&generator.pow_i(power)?));
                 },
                 | Some(None) => return Some(Err(Obstruction::RischEquation)),
                 | None => unresolved = true,

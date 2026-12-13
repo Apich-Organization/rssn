@@ -85,17 +85,17 @@ fn resolves_the_singular_reciprocal_cubic_into_disjoint_smooth_charts() {
     let other = fiber.jet(&curve, branch, &y, -2, 3, budget).unwrap();
     assert_eq!(rational_jet(&other), q(&[0, -1, 0, 0, -1]));
     assert_eq!(
-        fiber.check_jet(&curve, branch, &y, -2, 3, &other, budget),
+        fiber.check_jet(&curve, branch, &y, -2..3, &other, budget),
         Ok(true)
     );
     let truncated = LaurentJet::proposed(-2, 3, other.coefficients()[..4].to_vec());
     assert_eq!(
-        fiber.check_jet(&curve, branch, &y, -2, 3, &truncated, budget),
+        fiber.check_jet(&curve, branch, &y, -2..3, &truncated, budget),
         Ok(false)
     );
     let shifted = LaurentJet::proposed(-1, 4, other.coefficients().to_vec());
     assert_eq!(
-        fiber.check_jet(&curve, branch, &y, -2, 3, &shifted, budget),
+        fiber.check_jet(&curve, branch, &y, -2..3, &shifted, budget),
         Ok(false)
     );
     let mut incomplete = fiber;
@@ -121,13 +121,13 @@ fn a_closed_finite_ramified_fiber_recovers_residue_degrees_and_uniformizers() {
                 .iter()
                 .all(|c| c.coordinates().is_empty())
         );
-        assert!(!jet.coefficients()[e as usize].coordinates().is_empty());
+        assert_ne!(jet.coefficients()[e as usize].coordinates(), []);
         let pole = curve.extension().inverse(&p_of_x).unwrap();
         let jet = fiber.jet(&curve, index, &pole, -e - 1, 1, budget).unwrap();
-        assert!(jet.coefficients()[0].coordinates().is_empty());
+        assert_eq!(jet.coefficients()[0].coordinates(), []);
         let constant = branch.residue_field();
         let _ = constant.generator();
-        assert!(!jet.coefficients()[1].coordinates().is_empty());
+        assert_ne!(jet.coefficients()[1].coordinates(), []);
     }
 }
 
@@ -158,7 +158,7 @@ fn resolves_a_finite_non_normal_order_and_preserves_mixed_residue_degrees() {
     let first = fiber.jet(&curve, rational, &y, 0, 2, budget).unwrap();
     let second = fiber.jet(&curve, quadratic, &y, 0, 2, budget).unwrap();
     assert_eq!(rational_jet(&first), q(&[0, -1]));
-    assert!(second.coefficients()[0].coordinates().is_empty());
+    assert_eq!(second.coefficients()[0].coordinates(), []);
     assert!(second.coefficients()[1].coordinates().len() > 1);
 }
 
@@ -168,7 +168,7 @@ fn rr_recovers_a_nonconstant_unit_and_detects_omitted_coverage() {
     let budget = LocalBudget::default();
     let fiber = curve.fiber(BasePlace::Infinity, budget).unwrap();
     let divisor = Divisor {
-        fibers: vec![record(fiber.clone(), |p| {
+        fibers: vec![record(fiber, |p| {
             if p.ramification() == 1 {
                 1
             } else {
@@ -302,7 +302,7 @@ fn differential_jets_include_the_base_derivative_on_both_charts() {
             q(&[0, i32::try_from(place.ramification()).unwrap()])
         );
         assert_eq!(
-            finite.check_differential_jet(&curve, index, &f, -2, 0, &proof, budget),
+            finite.check_differential_jet(&curve, index, &f, -2..0, &proof, budget),
             Ok(true)
         );
     }
@@ -330,7 +330,7 @@ fn differential_jets_include_the_base_derivative_on_both_charts() {
         assert_eq!(rational_jet(&dlog), q(&[expected]));
         let wrong_span = LaurentJet::proposed(-1, 0, vec![]);
         assert_eq!(
-            infinity.check_differential_jet(&curve, index, &f, -1, 0, &wrong_span, budget),
+            infinity.check_differential_jet(&curve, index, &f, -1..0, &wrong_span, budget),
             Ok(false)
         );
     }
@@ -364,7 +364,7 @@ fn multiple_strict_transforms_cannot_be_substituted_by_a_mismatched_fiber() {
     .unwrap();
     let budget = LocalBudget::default();
     let base = BasePlace::Finite(q(&[0, 1]));
-    let fiber = curve.fiber(base.clone(), budget).unwrap();
+    let fiber = curve.fiber(base, budget).unwrap();
     assert_eq!(sizes(&fiber), vec![(1, 1), (1, 2)]);
     let rational = fiber
         .branches()
@@ -431,16 +431,16 @@ fn exact_support_and_complete_principal_parts_do_not_drop_high_order_poles() {
         .unwrap();
     assert_eq!((complete.first(), complete.past_last()), (-3, 0));
     assert_eq!(complete.coefficients().len(), 3);
-    assert!(!complete.coefficients()[0].coordinates().is_empty());
+    assert_ne!(complete.coefficients()[0].coordinates(), []);
     assert_eq!(
-        fiber.check_differential_jet(&curve, ramified, &integrand, -3, 0, &complete, budget),
+        fiber.check_differential_jet(&curve, ramified, &integrand, -3..0, &complete, budget),
         Ok(true)
     );
     let residue_only = fiber
         .differential_jet(&curve, ramified, &integrand, -1, 0, budget)
         .unwrap();
     assert_eq!(
-        fiber.check_differential_jet(&curve, ramified, &integrand, -3, 0, &residue_only, budget),
+        fiber.check_differential_jet(&curve, ramified, &integrand, -3..0, &residue_only, budget),
         Ok(false)
     );
 }

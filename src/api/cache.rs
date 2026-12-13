@@ -122,6 +122,7 @@ pub struct StoredAnswer {
     pub reduced: bool,
     pub dimension: Option<Dimension>,
     pub diagnostics: Vec<DimError>,
+    pub operator_diagnostics: Vec<crate::kernel::diag::Diag>,
     pub scope_support: Option<crate::graph::EqualitySupport>,
     pub report: Report,
 }

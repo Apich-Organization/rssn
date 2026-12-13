@@ -153,8 +153,10 @@ impl ObservationFiber {
 }
 
 /// A conditional law and whether it is determined almost everywhere on
-/// this cell by the joint measure. On measured intervals the model chooses
-/// a constant representative. Zero-marginal versions are conventional.
+/// this cell by the joint measure.
+///
+/// On measured intervals the model chooses a constant representative.
+/// Zero-marginal versions are conventional.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KernelVersion<'a, T> {
     /// The kernel on a positive-marginal cell or label.

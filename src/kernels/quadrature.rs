@@ -6,7 +6,8 @@
 //!   user-specified interior breakpoints, and infinite ranges via variable transformations;
 //! * double-exponential rules (tanh-sinh, exp-sinh, sinh-sinh) for endpoint
 //!   singularities and infinite ranges;
-//! * Clenshaw-Curtis rules;
+//! * fixed and adaptive Clenshaw–Curtis rules, including guarded degree
+//!   refinement and bisection with a shared sample budget ([`integrate_hp`]);
 //! * Filon-type quadrature for oscillatory integrands;
 //! * tensor-product Filon 2-D rules for a linear phase ([`filon2d`],
 //!   [`filon2d_complex`]) and a general-phase fallback ([`oscillatory2d`]);
@@ -14,6 +15,8 @@
 //!   Monte Carlo, variance-reduced Monte Carlo (antithetic variates,
 //!   stratification, Gaussian importance sampling) and quasi-Monte Carlo
 //!   with Halton and Sobol sequences;
+//! * dimension-adaptive Smolyak sparse grids with off-grid residual checks
+//!   ([`cubature_smolyak`], [`cubature_smolyak_par`]);
 //! * adaptive Genz-Malik cubature (embedded degree 7/5 rule,
 //!   error-driven subdivision) on hyperrectangles.
 //!
@@ -29,9 +32,9 @@
 //! # Limitations
 //!
 //! Adaptive error control is available in one dimension ([`integrate_gk`],
-//! [`tanh_sinh`], [`exp_sinh`], [`sinh_sinh`], [`clenshaw_curtis`]) and on
-//! axis-aligned boxes ([`cubature_genz_malik`], [`cubature_nested`]). The
-//! following remain true.
+//! [`tanh_sinh`], [`exp_sinh`], [`sinh_sinh`], [`integrate_hp`]) and on
+//! axis-aligned boxes ([`cubature_genz_malik`], [`cubature_nested`],
+//! [`cubature_smolyak`]). The following remain true.
 //!
 //! * There is no adaptive rule on a ball or an implicitly defined region.
 //!   [`integrate_triangle`] adaptively
@@ -112,6 +115,23 @@ pub struct Integral {
 
 #[path = "quadrature/gk.rs"]
 mod gk;
+mod hp;
+mod partition;
+mod smolyak;
+
+pub use hp::HpError;
+pub use hp::HpReport;
+pub use hp::HpSide;
+pub use hp::HpStop;
+pub use hp::integrate_hp;
+pub use hp::integrate_hp_breakpoints;
+pub use hp::integrate_hp_breakpoints_par;
+pub use hp::integrate_hp_par;
+pub use smolyak::SmolyakError;
+pub use smolyak::SmolyakReport;
+pub use smolyak::SmolyakStop;
+pub use smolyak::cubature_smolyak;
+pub use smolyak::cubature_smolyak_par;
 
 /// Gauss-Kronrod rule family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

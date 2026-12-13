@@ -1,6 +1,6 @@
 //! Transport a quadratic algebraic differential to the radical
 //! presentation required by the residue-divisor integrator.
-//! The selected RootOf branch is restored after the computation.
+//! The selected `RootOf` branch is restored after the computation.
 
 use std::collections::HashMap;
 

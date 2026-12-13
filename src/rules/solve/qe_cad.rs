@@ -1,12 +1,14 @@
 //! Cylindrical algebraic decomposition by exact projection and lifting.
 //!
 //! The decomposition is built over the variables in the order given (the
-//! first variable is projected first, the last one is lifted last). Its
-//! projection is Collins' set: for every polynomial all coefficients in the
-//! eliminated variable (which also covers the nullification of leading
-//! coefficients), the resultant with its derivative (the discriminant up to
+//! last variable is eliminated first and lifted last). Its
+//! initial projection for sampling and quantifier elimination uses all
+//! coefficients of each polynomial in the eliminated variable, the
+//! resultant with its derivative (the discriminant up to
 //! a factor of the leading coefficient), and the pairwise resultants. The
-//! set is projected recursively down to one variable.
+//! set is projected recursively down to one variable. If lifting detects a
+//! degree drop or nullification, the entire tower is rebuilt with Collins
+//! reducta, charging both passes to the same step budget.
 //!
 //! Lifting evaluates the projection polynomials at an exact algebraic
 //! sample point of the lower-dimensional cell, isolates the real roots of
@@ -122,7 +124,7 @@ impl CadLimits {
 /// Projection operator used to construct a CAD tower.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CadProjectionKind {
-    /// McCallum's reduced projection (leading coefficients, discriminants, pairwise resultants).
+    /// `McCallum`'s reduced projection (leading coefficients, discriminants, pairwise resultants).
     McCallum,
     /// Hong's projection (all coefficients, discriminants, pairwise resultants).
     Hong,
@@ -226,41 +228,33 @@ pub(crate) fn project(
     project_with_kind(polys, variable, CadProjectionKind::Hong, limits)
 }
 
-/// Constructs all non-constant reducta of `p` in `variable` (from full degree down to 1).
+/// Constructs all positive-degree reducta in descending order of degree.
 fn reducta_in(
-    p: &MPoly,
+    coefficients: &[MPoly],
     variable: u32,
-) -> Vec<MPoly> {
-    let mut coeffs = p.coefficients_in(variable);
-    while coeffs.last().is_some_and(MPoly::is_zero) {
-        coeffs.pop();
-    }
+    limits: &CadLimits,
+) -> Option<Vec<MPoly>> {
+    // Each nonzero coefficient gives one new reductum. Reuse its prefix
+    // and avoid building discarded powers for gaps in a sparse polynomial.
+    let mut red = coefficients.first()?.clone();
     let mut out = Vec::new();
-    for top in (1..coeffs.len()).rev() {
-        if coeffs[top].is_zero() {
+    for (power, coeff) in coefficients.iter().enumerate().skip(1) {
+        if coeff.is_zero() {
             continue;
         }
-        let mut red = MPoly::zero();
-        for (power, coeff) in coeffs.iter().take(top + 1).enumerate() {
-            if coeff.is_zero() {
-                continue;
-            }
-            let term = if power == 0 {
-                coeff.clone()
-            } else {
-                let var_pow = MPoly::monomial(
-                    vec![(variable, u32::try_from(power).unwrap_or(u32::MAX))],
-                    BigRational::one(),
-                );
-                coeff.mul(&var_pow, usize::MAX).unwrap_or_default()
-            };
-            red = red.add(&term);
+        limits.spend()?;
+        let var_pow = MPoly::monomial(
+            vec![(variable, u32::try_from(power).ok()?)],
+            BigRational::one(),
+        );
+        red = red.add(&coeff.mul(&var_pow, limits.terms)?);
+        if red.len() > limits.terms {
+            return None;
         }
-        if !red.is_zero() {
-            out.push(red);
-        }
+        out.push(red.clone());
     }
-    out
+    out.reverse();
+    Some(out)
 }
 
 /// The projection of `polys` onto the variables below `variable` using `kind`.
@@ -339,7 +333,7 @@ pub(crate) fn project_with_kind(
                 for c in coefficients {
                     push_projection(&mut out, c, limits)?;
                 }
-                let red_p = reducta_in(p, variable);
+                let red_p = reducta_in(coefficients, variable, limits)?;
                 for rp in &red_p {
                     if rp.degree_in(variable) >= 2 {
                         let derivative = rp.derivative(variable);
@@ -351,10 +345,7 @@ pub(crate) fn project_with_kind(
                     if coefficient_lists.get(j).is_none_or(|c| c.len() < 2) {
                         continue;
                     }
-                    let Some(q) = polys.get(j) else {
-                        continue;
-                    };
-                    let red_q = reducta_in(q, variable);
+                    let red_q = reducta_in(coefficient_lists.get(j)?, variable, limits)?;
                     for rp in &red_p {
                         for rq in &red_q {
                             limits.spend()?;
@@ -830,10 +821,14 @@ impl Lift<'_> {
                 // product is generally reducible over the current field, and
                 // extending by a reducible polynomial loses the field property
                 // the primitive-element construction relies on.
-                let factor = parts
-                    .iter()
-                    .find(|part| interval_contains_root(part, lo, hi, &mut work) == Some(true))
-                    .unwrap_or(&product);
+                let mut selected = None;
+                for part in &parts {
+                    if interval_contains_root(part, lo, hi, &mut work)? {
+                        selected = Some(part);
+                        break;
+                    }
+                }
+                let factor = selected?;
                 // A linear factor already has its root in the current field;
                 // use it directly instead of adjoining an isomorphic copy.
                 let linear = if f_degree(factor) == Some(1) {
@@ -926,17 +921,6 @@ fn sector_context(
     }
 }
 
-/// The projection sets `P[k]` (polynomials in variables `0..k`) used by the
-/// lifting.
-#[must_use]
-pub(crate) fn projections(
-    polys: &[MPoly],
-    variables: usize,
-    limits: &CadLimits,
-) -> Option<Vec<Vec<MPoly>>> {
-    projections_with_kind(polys, variables, CadProjectionKind::Hong, limits)
-}
-
 /// The projection sets `P[k]` using the specified projection operator.
 #[must_use]
 pub(crate) fn projections_with_kind(
@@ -995,7 +979,7 @@ pub(crate) fn cells(
     variables: usize,
     limits: &CadLimits,
 ) -> Option<Vec<Cell>> {
-    cells_with_kind(polys, variables, CadProjectionKind::Hong, limits).map(|(c, _)| c)
+    cells_with_fallback(polys, variables, CadProjectionKind::Hong, limits).map(|(c, _, _)| c)
 }
 
 /// The cells of a sign-invariant decomposition of `R^n` for `polys` using
@@ -1011,6 +995,9 @@ pub(crate) fn cells_with_fallback(
     let (cells, proj, nullified, lc_dropped) =
         cells_with_kind_status(polys, variables, preferred, limits)?;
     if preferred != CadProjectionKind::Collins && (nullified || lc_dropped) {
+        // Release the provisional fields and samples before building a
+        // potentially larger decomposition.
+        drop((cells, proj));
         let (collins_cells, collins_proj, _, _) =
             cells_with_kind_status(polys, variables, CadProjectionKind::Collins, limits)?;
         return Some((collins_cells, collins_proj, CadProjectionKind::Collins));
@@ -1018,22 +1005,14 @@ pub(crate) fn cells_with_fallback(
     Some((cells, proj, preferred))
 }
 
-fn cells_with_kind(
-    polys: &[MPoly],
-    variables: usize,
-    kind: CadProjectionKind,
-    limits: &CadLimits,
-) -> Option<(Vec<Cell>, Vec<Vec<MPoly>>)> {
-    let (c, p, _, _) = cells_with_kind_status(polys, variables, kind, limits)?;
-    Some((c, p))
-}
+type LiftStatus = (Vec<Cell>, Vec<Vec<MPoly>>, bool, bool);
 
 fn cells_with_kind_status(
     polys: &[MPoly],
     variables: usize,
     kind: CadProjectionKind,
     limits: &CadLimits,
-) -> Option<(Vec<Cell>, Vec<Vec<MPoly>>, bool, bool)> {
+) -> Option<LiftStatus> {
     let projection = projections_with_kind(polys, variables, kind, limits)?;
     let truth = |_: &[i32]| true;
     let mut lift = Lift {
@@ -1075,45 +1054,52 @@ pub(crate) fn quantify(
     truth: &dyn Fn(&[i32]) -> bool,
     limits: &CadLimits,
 ) -> Option<(Vec<ParamCell>, Vec<MPoly>)> {
-    let projection = projections(polys, variables, limits)?;
-    // The cells of the parameter space are determined by the whole
-    // projection tower below `params`, not only by the top level: every
-    // polynomial there involves parameter variables only.
-    let mut parameter_polys: Vec<MPoly> = Vec::new();
-    for level in 1..=params {
-        let Some(set) = projection.get(level) else {
-            continue;
-        };
-        for p in set {
-            if p.as_constant().is_none() && !p.is_zero() {
-                let p = p.positive_leading();
-                if !parameter_polys.contains(&p) {
-                    parameter_polys.push(p);
+    // A changed tower also changes the parameter basis. Recompute the
+    // truth table and its defining polynomials together on the second pass.
+    for kind in [CadProjectionKind::Hong, CadProjectionKind::Collins] {
+        let projection = projections_with_kind(polys, variables, kind, limits)?;
+        // The cells of the parameter space are determined by the whole
+        // projection tower below `params`, not only by the top level: every
+        // polynomial there involves parameter variables only.
+        let mut parameter_polys: Vec<MPoly> = Vec::new();
+        for level in 1..=params {
+            let Some(set) = projection.get(level) else {
+                continue;
+            };
+            for p in set {
+                if p.as_constant().is_none() && !p.is_zero() {
+                    let p = p.positive_leading();
+                    if !parameter_polys.contains(&p) {
+                        parameter_polys.push(p);
+                    }
                 }
             }
         }
+        if parameter_polys.len() > limits.projection {
+            return None;
+        }
+        let mut lift = Lift {
+            polys,
+            projection: &projection,
+            parameter_polys: &parameter_polys,
+            variables,
+            params,
+            exists,
+            truth,
+            limits,
+            collect: false,
+            leaves: Vec::new(),
+            params_out: Vec::new(),
+            work: 0,
+            nullified: Counter::new(false),
+            lc_dropped: Counter::new(false),
+        };
+        lift.build()?;
+        if kind == CadProjectionKind::Collins || !(lift.nullified.get() || lift.lc_dropped.get()) {
+            return Some((lift.params_out, parameter_polys));
+        }
     }
-    if parameter_polys.len() > limits.projection {
-        return None;
-    }
-    let mut lift = Lift {
-        polys,
-        projection: &projection,
-        parameter_polys: &parameter_polys,
-        variables,
-        params,
-        exists,
-        truth,
-        limits,
-        collect: false,
-        leaves: Vec::new(),
-        params_out: Vec::new(),
-        work: 0,
-        nullified: Counter::new(false),
-        lc_dropped: Counter::new(false),
-    };
-    lift.build()?;
-    Some((lift.params_out, parameter_polys))
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -1254,7 +1240,7 @@ fn build_sample_point(cell: &Cell) -> Option<CadSamplePoint> {
 /// Builds a graph-independent [`CadCertificate`] for a complete sign-invariant
 /// cell table of `polys` in `0..variables`.
 ///
-/// Uses McCallum projection with automatic Collins fallback on nullification or
+/// Uses `McCallum` projection with automatic Collins fallback on nullification or
 /// leading-coefficient drop.
 #[cfg(test)]
 #[must_use]
@@ -1270,7 +1256,7 @@ pub fn certify_cells(
 /// semi-algebraic decision (`Exists`, `Forall`, or `CellTable`) over `polys`
 /// in `0..variables`.
 ///
-/// Uses McCallum projection with automatic Collins fallback on nullification or
+/// Uses `McCallum` projection with automatic Collins fallback on nullification or
 /// leading-coefficient drop.
 #[must_use]
 pub fn certify_decide(
@@ -1685,10 +1671,9 @@ impl CadCertificate {
                     if deg_in_var >= 1 {
                         let fdeg = f_degree(&fibre);
                         if self.projection_kind != CadProjectionKind::Collins
-                            && (fdeg.is_none()
-                                || fdeg.is_some_and(|d| {
-                                    d < usize::try_from(deg_in_var).unwrap_or(usize::MAX)
-                                }))
+                            && fdeg.is_none_or(|d| {
+                                d < usize::try_from(deg_in_var).unwrap_or(usize::MAX)
+                            })
                         {
                             return Err(format!(
                                 "cell {cell_idx} level {level}: nullification or lc-drop requires Collins projection"
@@ -1731,13 +1716,13 @@ impl CadCertificate {
         let any_true = self.cells.iter().any(|c| c.satisfies_formula);
         let all_true = self.cells.iter().all(|c| c.satisfies_formula);
         let consistent = match (self.quantifier, self.decision) {
-            | (CadQuantifier::Exists, CadDecision::Exists) => any_true,
-            | (CadQuantifier::Exists, CadDecision::Unsat) => !any_true,
-            | (CadQuantifier::Forall, CadDecision::Forall | CadDecision::Valid) => all_true,
+            | (CadQuantifier::Exists | CadQuantifier::CellTable, CadDecision::Exists) => any_true,
+            | (CadQuantifier::Exists | CadQuantifier::CellTable, CadDecision::Unsat) => !any_true,
+            | (
+                CadQuantifier::Forall | CadQuantifier::CellTable,
+                CadDecision::Forall | CadDecision::Valid,
+            ) => all_true,
             | (CadQuantifier::Forall, CadDecision::Unsat) => !all_true,
-            | (CadQuantifier::CellTable, CadDecision::Valid | CadDecision::Forall) => all_true,
-            | (CadQuantifier::CellTable, CadDecision::Exists) => any_true,
-            | (CadQuantifier::CellTable, CadDecision::Unsat) => !any_true,
             | _ => false,
         };
         if !consistent {
@@ -1847,6 +1832,47 @@ mod tests {
             .filter_map(|c| c.signs.first().copied())
             .collect();
         assert!(signs.contains(&-1) && signs.contains(&0) && signs.contains(&1));
+    }
+
+    #[test]
+    fn degree_drop_rebuilds_both_sampling_and_quantifier_towers() {
+        // p = x*y^2 + y + x drops degree at x = 0. Its linear reductum
+        // y + x and q = y + 1 meet at x = 1. The original resultant
+        // 2*x - 1 and discriminant 1 - 4*x^2 do not give that section.
+        let p = x()
+            .mul(&y().pow(2, 100).unwrap(), 100)
+            .unwrap()
+            .add(&y())
+            .add(&x());
+        let q = y().add(&MPoly::constant(integer(1)));
+        let polys = [p, q];
+        let samples = cells(&polys, 2, &CadLimits::default()).expect("degree-drop CAD");
+        assert!(samples.iter().any(|cell| {
+            cell.open.first() == Some(&false)
+                && cell.sample.first().and_then(Elem::constant) == Some(integer(1))
+        }));
+
+        let (table, basis) = quantify(
+            &polys,
+            2,
+            1,
+            true,
+            &|signs| signs.first() == Some(&0),
+            &CadLimits::default(),
+        )
+        .expect("degree-drop quantification");
+        let at_one = signs_at(
+            &basis,
+            &[Elem::one()],
+            &mut Field::rational_field().unwrap(),
+        )
+        .unwrap();
+        assert!(at_one.contains(&0));
+        let section = table
+            .iter()
+            .find(|row| row.signs == at_one)
+            .expect("x = 1 section");
+        assert!(!section.truth, "y^2 + y + 1 has no real roots");
     }
 
     #[test]
@@ -2022,9 +2048,12 @@ mod tests {
             .unwrap_or_default()
             .add(&y().pow(2, 100).unwrap_or_default())
             .add(&MPoly::constant(integer(1)));
-        let unsat_cert = certify_decide(&[pos.clone()], 2, CadQuantifier::Exists, &|signs| {
-            signs[0] <= 0
-        })
+        let unsat_cert = certify_decide(
+            std::slice::from_ref(&pos),
+            2,
+            CadQuantifier::Exists,
+            &|signs| signs[0] <= 0,
+        )
         .expect("unsat cert");
         assert_eq!(unsat_cert.decision, CadDecision::Unsat);
         assert!(unsat_cert.verify().is_ok(), "{:?}", unsat_cert.verify());
@@ -2071,7 +2100,7 @@ mod tests {
         assert!(bad_decision.verify().is_err());
 
         // 5. Missing input polynomial in top projection level.
-        let mut missing_top = base.clone();
+        let mut missing_top = base;
         missing_top.projection[1].clear();
         assert!(missing_top.verify().is_err());
 

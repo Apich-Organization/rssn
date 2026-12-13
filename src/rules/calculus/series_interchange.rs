@@ -218,8 +218,8 @@ impl IntegrateSeries {
         let Some(first) = graph
             .as_number(first)
             .filter(|number| number.is_exact())
-            .and_then(|number| number.to_rational())
-            .filter(|number| number.is_integer())
+            .and_then(crate::graph::number::Number::to_rational)
+            .filter(num_rational::Ratio::is_integer)
         else {
             return SeriesInterchangeDecision::UnsupportedForm;
         };
@@ -356,7 +356,7 @@ impl GeometricFactor<'_> {
     }
 }
 
-pub(crate) fn explain_series_interchange(
+pub fn explain_series_interchange(
     graph: &Graph,
     request: NodeId,
     context: &Context,
@@ -375,7 +375,7 @@ pub(crate) fn explain_series_interchange(
     .decide(graph, request, context)
 }
 
-pub(crate) fn explain_geometric_series_interchange(
+pub fn explain_geometric_series_interchange(
     graph: &Graph,
     request: NodeId,
     context: &Context,

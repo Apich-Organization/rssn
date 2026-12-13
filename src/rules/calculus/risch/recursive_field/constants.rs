@@ -113,14 +113,14 @@ impl Seeds {
             }
             // If an explicit selection is outside the arithmetic budget,
             // the usual formal presentation remains available to the lowerer.
-            let _ = output.adjoin(input);
+            let _ = output.adjoin(&input);
         }
         Some(output)
     }
 
     fn adjoin(
         &mut self,
-        input: Input,
+        input: &Input,
     ) -> Option<()> {
         let components =
             trager::constant_components(&self.branch.modulus, &input.root.modulus, 24)?;
@@ -199,7 +199,7 @@ impl Field {
         &self,
         coefficients: &[Q],
     ) -> super::Exact<Value> {
-        if *self == Field::rationals() {
+        if *self == Self::rationals() {
             return match coefficients {
                 | [] => Ok(Value::zero()),
                 | [rational] => Ok(Value::from_q(rational)),

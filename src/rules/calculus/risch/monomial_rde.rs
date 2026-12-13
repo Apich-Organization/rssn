@@ -75,7 +75,7 @@ pub(super) fn solve(
     b: &Elem,
     level: usize,
     tower: &Tower,
-) -> Option<Option<Elem>> {
+) -> super::CheckedSearch<Elem> {
     if level != 2 {
         return None;
     }
@@ -88,7 +88,7 @@ pub(super) fn solve_certified(
     b: &Elem,
     monomial: &Monomial,
     tower: &Tower,
-) -> Option<Option<Elem>> {
+) -> super::CheckedSearch<Elem> {
     if b.is_zero() {
         return Some(Some(Elem::zero_at(2)));
     }
@@ -103,13 +103,13 @@ pub(super) fn solve_certified(
         | Monomial::Exponential(rate) => {
             let origin = edge_bound(&a, &b, &rate.neg(), false)?.max(0);
             let infinity = edge_bound(&a, &b, rate, true)?;
-            denominator = with_special_power(denominator, special, origin)?;
+            denominator = with_special_power(&denominator, special, origin)?;
             Some(infinity)
         },
         | Monomial::Tangent(rate) => {
             let pole = tangent_special_bound(&a, &b, rate, &special)?;
             let infinity = tangent_infinity_bound(&a, &b, rate)?;
-            denominator = with_special_power(denominator, special, pole)?;
+            denominator = with_special_power(&denominator, special, pole)?;
             Some(infinity)
         },
     };
@@ -182,7 +182,7 @@ fn generator_speed(monomial: &Monomial) -> Polynomial {
 }
 
 fn with_special_power(
-    denominator: Elem,
+    denominator: &Elem,
     special: Vec<Elem>,
     order: i64,
 ) -> Option<Elem> {
@@ -265,7 +265,7 @@ fn tangent_infinity_bound(
     }
 }
 
-fn positive_integer(value: &Frac) -> Option<Option<i64>> {
+fn positive_integer(value: &Frac) -> super::CheckedSearch<i64> {
     match (value.num.as_slice(), value.den.as_slice()) {
         | ([n], [_]) if n.is_integer() && n.is_positive() => Some(Some(n.to_integer().to_i64()?)),
         | _ => Some(None),
@@ -300,7 +300,7 @@ fn edge_bound(
 fn edge(
     value: &Elem,
     infinity: bool,
-) -> Option<Option<(i64, Frac)>> {
+) -> super::CheckedSearch<(i64, Frac)> {
     let (numerator, denominator) = value.parts()?;
     if numerator.is_empty() {
         return Some(None);
@@ -329,7 +329,7 @@ pub(super) fn limited(
     rate: &Elem,
     monomial: &Monomial,
     tower: &Tower,
-) -> Option<Option<(Elem, Q)>> {
+) -> super::CheckedSearch<(Elem, Q)> {
     if b.is_zero() {
         return Some(Some((Elem::zero_at(2), Q::zero())));
     }
@@ -348,7 +348,7 @@ pub(super) fn limited(
     if !special.is_empty() {
         let pole =
             multiplicity(b.parts()?.1, &special)?.max(multiplicity(rate.parts()?.1, &special)?);
-        q = with_special_power(q, special, pole)?;
+        q = with_special_power(&q, special, pole)?;
     }
     let b_degree = edge(&b, true)??.0.max(edge(&rate, true)??.0);
     let extra = match monomial {
@@ -432,7 +432,7 @@ fn solve_polynomial(
     c: &[Frac],
     speed: &[Frac],
     degree: usize,
-) -> Option<Option<Polynomial>> {
+) -> super::CheckedSearch<Polynomial> {
     solve_parametric_polynomial(a, b, c, &[], speed, degree)
 }
 
@@ -443,7 +443,7 @@ fn solve_parametric_polynomial(
     parameter: &[Frac],
     speed: &[Frac],
     degree: usize,
-) -> Option<Option<Polynomial>> {
+) -> super::CheckedSearch<Polynomial> {
     let count = degree.checked_add(1)?;
     let uses_parameter = !parameter.is_empty();
     let dimension = count.checked_add(usize::from(uses_parameter))?;
@@ -671,10 +671,10 @@ mod tests {
         // solve. The t² equation selects P=1 from the differential
         // system's affine space of solutions.
         let answer = solve_polynomial(
-            &[one.clone()],
+            std::slice::from_ref(&one),
             &[zero.clone(), one.clone()],
             &[zero.clone(), one.clone()],
-            &[zero.clone()],
+            std::slice::from_ref(&zero),
             1,
         )
         .unwrap()

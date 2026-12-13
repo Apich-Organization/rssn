@@ -352,7 +352,7 @@ fn distinguishes_zero_residues_from_an_unreduced_higher_order_pole() {
     let field = rational_field();
     let budget = LocalBudget::default();
     let proof = project(&curve, &inverse_y, &field, Options::default(), budget).unwrap();
-    assert!(proof.directions().is_empty());
+    assert_eq!(proof.directions(), []);
     assert_eq!(proof.check(&curve, &inverse_y, &field, budget), Ok(true));
     let x = scalar(&curve, &[0, 1], &[1]);
     let higher = extension.mul(&x, &inverse_y).unwrap();

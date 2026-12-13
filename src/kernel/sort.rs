@@ -683,7 +683,11 @@ impl Fact {
     pub fn parse(line: &str) -> Option<Self> {
         let mut fields = line.splitn(5, '\t');
         let op = fields.next()?.to_owned();
-        let variadic = fields.next()? == "v";
+        let variadic = match fields.next()? {
+            | "v" => true,
+            | "f" => false,
+            | _ => return None,
+        };
         let params_text = fields.next()?;
         let params = if params_text.is_empty() {
             Vec::new()
@@ -695,6 +699,9 @@ impl Fact {
         };
         let result = Sort::parse(fields.next()?)?;
         let witness = fields.next()?.to_owned();
+        if op.is_empty() || witness.is_empty() || witness.contains(['\t', '\n', '\r']) {
+            return None;
+        }
         Some(Self {
             op,
             variadic,
@@ -744,6 +751,7 @@ fn is_core(op: OpId) -> bool {
         core::APPLY,
         core::LIST,
         core::EQ,
+        core::ABSENT,
     ]
     .contains(&op)
 }
@@ -760,7 +768,7 @@ fn fact_of(
         params.push(classify(graph, graph.find(child), memo, 0)?);
     }
     let witness = graph.display(node);
-    if witness.len() > MAX_WITNESS || witness.contains('\t') || witness.contains('\n') {
+    if witness.len() > MAX_WITNESS || witness.contains(['\t', '\n', '\r']) {
         return None;
     }
     Some(Fact {
@@ -772,10 +780,65 @@ fn fact_of(
     })
 }
 
+type TraceKey = (String, bool, Vec<Sort>, Sort);
+
+/// Select the shortest distinct examples per observed sort combination,
+/// breaking ties by spelling. The log may include earlier, displaced
+/// candidates because it is append-only. Apply the same selection when
+/// reading it to make the sample independent of test scheduling.
+#[derive(Default)]
+struct TraceSample(BTreeMap<TraceKey, Vec<String>>);
+
+impl TraceSample {
+    fn insert(
+        &mut self,
+        fact: &Fact,
+    ) -> bool {
+        let key = (
+            fact.op.clone(),
+            fact.variadic,
+            fact.params.clone(),
+            fact.result.clone(),
+        );
+        let examples = self.0.entry(key).or_default();
+        let rank = (fact.witness.len(), &fact.witness);
+        let Err(pos) = examples.binary_search_by(|s| (s.len(), s).cmp(&rank)) else {
+            return false;
+        };
+        if pos >= MAX_WITNESSES {
+            return false;
+        }
+        examples.insert(pos, fact.witness.clone());
+        examples.truncate(MAX_WITNESSES);
+        true
+    }
+}
+
+/// Merge append-only sort traces into a deterministic, bounded replay set.
+#[must_use]
+pub fn canonical_trace(facts: &[Fact]) -> Vec<Fact> {
+    let mut sample = TraceSample::default();
+    for fact in facts {
+        sample.insert(fact);
+    }
+    let mut out = Vec::new();
+    for ((op, variadic, params, result), examples) in sample.0 {
+        for witness in examples {
+            out.push(Fact {
+                op: op.clone(),
+                variadic,
+                params: params.clone(),
+                result: result.clone(),
+                witness,
+            });
+        }
+    }
+    out
+}
+
 struct Recorder {
     file: std::fs::File,
-    /// Facts already written, with the length of the witness they carry.
-    seen: HashMap<(String, Vec<Sort>, Sort), usize>,
+    seen: TraceSample,
 }
 
 fn recorder() -> Option<&'static Mutex<Recorder>> {
@@ -790,7 +853,7 @@ fn recorder() -> Option<&'static Mutex<Recorder>> {
                 .ok()?;
             Some(Mutex::new(Recorder {
                 file,
-                seen: HashMap::new(),
+                seen: TraceSample::default(),
             }))
         })
         .as_ref()
@@ -816,14 +879,7 @@ pub fn observe(graph: &Graph) {
     };
     let mut text = String::new();
     for fact in facts {
-        let key = (fact.op.clone(), fact.params.clone(), fact.result.clone());
-        // A fact is written once, and again only for a much shorter witness.
-        let better = guard
-            .seen
-            .get(&key)
-            .is_none_or(|&len| fact.witness.len().saturating_mul(2) < len);
-        if better {
-            guard.seen.insert(key, fact.witness.len());
+        if guard.seen.insert(&fact) {
             text.push_str(&fact.line());
             text.push('\n');
         }
@@ -1056,8 +1112,12 @@ pub fn relation(
     if a == b {
         return Relation::Equal;
     }
+    parameter_relation(a.iter().zip(b))
+}
+
+fn parameter_relation<'a>(pairs: impl Iterator<Item = (&'a TypeExpr, &'a TypeExpr)>) -> Relation {
     let (mut below, mut above) = (true, true);
-    for (x, y) in a.iter().zip(b) {
+    for (x, y) in pairs {
         match type_order(x, y) {
             | TypeOrder::Equal => {},
             | TypeOrder::Below => above = false,
@@ -1070,7 +1130,8 @@ pub fn relation(
         }
     }
     match (below, above) {
-        | (true, _) => Relation::Below,
+        | (true, true) => Relation::Equal,
+        | (true, false) => Relation::Below,
         | (_, true) => Relation::Above,
         | _ => Relation::Overlapping,
     }
@@ -1165,28 +1226,28 @@ pub fn coherent(
     kept: &[Signature],
     new: &Signature,
 ) -> bool {
+    fn minimum(sig: &Signature) -> usize {
+        sig.params.len() + sig.variadic.as_ref().map_or(0, |v| usize::from(v.min))
+    }
+    fn parameters(sig: &Signature) -> impl Iterator<Item = &TypeExpr> {
+        sig.params
+            .iter()
+            .chain(sig.variadic.iter().flat_map(|v| std::iter::repeat(&v.elem)))
+    }
+
     kept.iter().all(|old| {
-        if old.variadic.is_some() || new.variadic.is_some() {
-            // A variadic overload is compared on its element type alone.
-            let elem = |s: &Signature| {
-                s.variadic
-                    .as_ref()
-                    .map_or_else(|| s.params.clone(), |v| vec![v.elem.clone()])
-            };
-            return match (old.variadic.is_some(), new.variadic.is_some()) {
-                | (true, true) => {
-                    matches!(
-                        relation(&elem(old), &elem(new)),
-                        Relation::Below | Relation::Above | Relation::Disjoint
-                    )
-                },
-                | _ => false,
-            };
-        }
-        matches!(
-            relation(&old.params, &new.params),
-            Relation::Below | Relation::Above | Relation::Disjoint
-        )
+        // At the first common arity both fixed prefixes are present.
+        // Every further position compares the same pair of repeated types,
+        // so only one more comparison can change the ordering.
+        let first = minimum(old).max(minimum(new));
+        [first, first.saturating_add(1)].into_iter().all(|n| {
+            !old.accepts_arity(n)
+                || !new.accepts_arity(n)
+                || matches!(
+                    parameter_relation(parameters(old).zip(parameters(new)).take(n)),
+                    Relation::Below | Relation::Above | Relation::Disjoint
+                )
+        })
     })
 }
 
@@ -1378,6 +1439,33 @@ pub fn probe(
 pub const THIN_SUPPORT: usize = 3;
 
 /// `node` with its number literals shifted (also inside lists).
+/// Scale a numerical skew-symmetric matrix along its Lie algebra. Independent
+/// entry shifts break the rotation generator and force a general eigensolve.
+fn shifted_skew(
+    graph: &mut Graph,
+    rows: &[NodeId],
+    round: i64,
+) -> Option<NodeId> {
+    for (i, &row) in rows.iter().enumerate() {
+        for (j, &cell) in graph.children(row).iter().enumerate().skip(i) {
+            let opposite = graph.children(rows[j])[i];
+            if graph.as_number(cell)? != &graph.as_number(opposite)?.neg() {
+                return None;
+            }
+        }
+    }
+    let factor = Number::Int((round + 1).into());
+    let mut scaled = Vec::with_capacity(rows.len());
+    for &row in rows {
+        let mut cells = graph.children(row).to_vec();
+        for cell in &mut cells {
+            *cell = graph.num(graph.as_number(*cell)?.mul(&factor));
+        }
+        scaled.push(graph.node(core::LIST, &cells));
+    }
+    Some(graph.node(core::LIST, &scaled))
+}
+
 fn shift(
     graph: &mut Graph,
     node: NodeId,
@@ -1407,6 +1495,43 @@ fn shift(
     }
     if graph.op(node) == core::LIST && depth < 4 {
         let children = graph.children(node).to_vec();
+        // Preserve the structural zeros of triangular matrices. Filling the
+        // empty half turns a simple triangular spectrum into the roots of
+        // an unrelated dense characteristic polynomial. Still perturb every
+        // diagonal entry, including zero, to probe non-nilpotent inputs.
+        if depth == 0
+            && children.len() >= 2
+            && children.iter().all(|&row| {
+                graph.op(row) == core::LIST && graph.children(row).len() == children.len()
+            })
+        {
+            let triangular = [true, false].into_iter().any(|upper| {
+                children.iter().enumerate().all(|(i, &row)| {
+                    graph.children(row).iter().enumerate().all(|(j, &cell)| {
+                        i == j
+                            || (i < j) == upper
+                            || graph.as_number(cell).is_some_and(Number::is_zero)
+                    })
+                })
+            });
+            if triangular {
+                let mut rows = Vec::with_capacity(children.len());
+                for (i, &row) in children.iter().enumerate() {
+                    let mut cells = graph.children(row).to_vec();
+                    for (j, cell) in cells.iter_mut().enumerate() {
+                        if i == j || !graph.as_number(*cell).is_some_and(Number::is_zero) {
+                            *cell = shift(graph, *cell, round, j, changed, depth + 2);
+                        }
+                    }
+                    rows.push(graph.node(core::LIST, &cells));
+                }
+                return graph.node(core::LIST, &rows);
+            }
+            if let Some(scaled) = shifted_skew(graph, &children, round) {
+                *changed = true;
+                return scaled;
+            }
+        }
         let shifted: Vec<NodeId> = children
             .iter()
             .enumerate()
@@ -1600,6 +1725,11 @@ pub fn refinements_for(desc: &OpDescriptor) -> Vec<&'static Witnessed> {
 /// and refinements).
 #[must_use]
 pub fn witnessed_for(desc: &OpDescriptor) -> Vec<&'static Witnessed> {
+    // A prior trace can still contain the operator while a declaration is
+    // being added. Never export its superseded refinements to a host.
+    if crate::kernel::infer::reviewed(desc).is_some() {
+        return Vec::new();
+    }
     let Some(entries) = shipped().ops.get(&*desc.name) else {
         return Vec::new();
     };
@@ -1624,6 +1754,32 @@ mod tests {
     use crate::graph::Env;
     use crate::graph::Saturate;
     use crate::rules;
+
+    #[test]
+    fn shifted_triangular_probes_preserve_structural_zeros() {
+        for (src, expected) in [
+            (
+                "list(list(0,1,1/2),list(0,0,1),list(0,0,0))",
+                "list(list(1,3,3/4),list(0,2,4),list(0,0,3))",
+            ),
+            (
+                "list(list(0,0,0),list(1,0,0),list(2,3,0))",
+                "list(list(1,0,0),list(2,2,0),list(3,5,3))",
+            ),
+            ("list(list(2,1),list(0,2))", "list(list(3,3),list(0,4))"),
+            (
+                "list(list(0,-2,2),list(2,0,-1),list(-2,1,0))",
+                "list(list(0,-4,4),list(4,0,-2),list(-4,2,0))",
+            ),
+            ("list(0,1,2)", "list(1,3,5)"),
+        ] {
+            let (mut graph, root) = solved(&rules::standard(), src);
+            let mut changed = false;
+            let shifted = shift(&mut graph, root, 1, 0, &mut changed, 0);
+            assert!(changed);
+            assert_eq!(graph.display(shifted).replace(' ', ""), expected);
+        }
+    }
 
     fn solved(
         sets: &[crate::graph::RuleSet],
@@ -1703,6 +1859,41 @@ mod tests {
             Sort::Tuple(vec![Sort::Int, Sort::Bool]).type_expr(),
             TypeExpr::Record(fields) if fields.len() == 2 && fields[0].0 == "_0"
         ));
+    }
+
+    #[test]
+    fn trace_sampling_survives_reordering_and_displaced_examples() {
+        let mut facts = ["f(100)", "f(2)", "f(1)", "f(0)", "f(1)"].map(|witness| {
+            Fact {
+                op: "f".into(),
+                variadic: false,
+                params: vec![Sort::Int],
+                result: Sort::Int,
+                witness: witness.into(),
+            }
+        });
+        let capture = |calls: &[Fact]| {
+            let mut recorder = TraceSample::default();
+            let log = calls
+                .iter()
+                .filter(|fact| recorder.insert(fact))
+                .cloned()
+                .collect::<Vec<_>>();
+            canonical_trace(&log)
+        };
+        let expected = vec![facts[3].clone(), facts[2].clone()];
+        assert_eq!(capture(&facts), expected);
+        facts.reverse();
+        assert_eq!(capture(&facts), expected);
+        facts[0].result = Sort::Bool;
+        assert_eq!(canonical_trace(&facts).len(), 3);
+        for bad in [
+            "f\tx\tInt\tInt\tf(1)",
+            "f\tf\tInt\tInt\t",
+            "f\tf\tInt\tInt\tf(1)\tbad",
+        ] {
+            assert!(Fact::parse(bad).is_none());
+        }
     }
 
     #[test]
@@ -1788,6 +1979,27 @@ mod tests {
         let sort = sort_of_node(&g, root).expect("a list has a sort");
         assert_eq!(sort.array(), None);
         assert!(matches!(sort, Sort::List { rect: false, .. }));
+    }
+
+    #[test]
+    fn variadic_coherence_checks_the_prefix_and_the_first_repetition() {
+        let term = crate::kernel::infer::term;
+        let repeated = |first, elem, min, max| {
+            Signature::new(vec![first], term()).variadic(Variadic { min, max, elem })
+        };
+        let narrow = repeated(TypeExpr::Int, term(), 0, None);
+        let same_tail = repeated(term(), term(), 0, None);
+        let crossed = repeated(term(), TypeExpr::Int, 0, None);
+        let same_prefix = repeated(TypeExpr::Int, TypeExpr::Int, 0, None);
+        let only_one = repeated(term(), TypeExpr::Int, 0, Some(0));
+        let at_least_two = repeated(TypeExpr::Int, TypeExpr::Int, 1, None);
+        let kept = std::slice::from_ref(&narrow);
+        assert!(coherent(kept, &same_tail));
+        assert!(!coherent(kept, &crossed));
+        assert!(!coherent(kept, &same_prefix));
+        assert!(coherent(kept, &only_one));
+        assert!(coherent(kept, &at_least_two));
+        assert!(coherent(&[only_one], &at_least_two));
     }
 
     #[test]

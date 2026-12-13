@@ -396,6 +396,42 @@ fn series_orders_above_forty() {
 }
 
 #[test]
+fn materialized_series_enforce_the_order_before_allocating() {
+    // The limit concerns the requested output order, not the input degree.
+    assert_eq!(run("taylor(x^1000 + x, x, 0, 1)"), "x");
+    assert_eq!(run("taylor(1, x, 0, 512)"), "1");
+    assert_eq!(run("laurent(1, x, 0, 512)"), "1");
+    assert_eq!(run("fourier_series(0, x, 1, 512)"), "0");
+    for (name, args) in [
+        ("taylor", "exp(x), x, 0"),
+        ("laurent", "1/x, x, 0"),
+        ("fourier_series", "x, x, pi"),
+    ] {
+        for order in [
+            "513",
+            "-1",
+            "3/2",
+            "9223372036854775807",
+            "18446744073709551616",
+        ] {
+            let src = format!("{name}({args}, {order})");
+            let ((text, reduced), findings) =
+                crate::kernel::diag::capture_all(|| reduce_with(&[calculus()], &src, &[]));
+            assert!(!reduced && text.starts_with(name), "{src}: {text}");
+            assert!(
+                findings.iter().any(|diag| {
+                    diag.arg == Some(3)
+                        && diag.op == name
+                        && diag.kind == crate::kernel::diag::DiagKind::Domain
+                        && diag.message.contains("512")
+                }),
+                "{src}: {findings:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sums_and_products() {
     assert_eq!(run("sum(k^2, k, 1, 4)"), "30");
     assert_eq!(run("sum(a^k, k, 0, 2)"), "a^2 + a + 1");
@@ -1518,6 +1554,9 @@ fn bessel_antiderivatives() {
         "besselj(1, 2*x)",
         "3*besselj(1, x) + 2*bessely(1, x)",
         "x*besselj(0, x)",
+        // x J2(x) = 2 J1(x) - x J0(x), so a primitive is
+        // -2 J0(x) - x J1(x). Accept any verified recurrence basis.
+        "x*besselj(2, x)",
         "x*bessely(0, x)",
         "x*besseli(0, x)",
         "x*besselk(0, x)",
@@ -1543,7 +1582,6 @@ fn bessel_antiderivatives() {
     // forms that are not elementary in Bessel functions stay unevaluated
     for f in [
         "besselj(0, x)",
-        "x*besselj(2, x)",
         "besselj(2, x)",
         "besselj(0, x)*besselj(2, x)",
         "besselj(1, x^2)",
@@ -1782,4 +1820,106 @@ fn issue_regressions_integration_and_series() {
     assert!(!s_red && s_bad.contains("sum("), "{s_bad}");
     let (p_bad, p_red) = reduce_with(&[calculus()], "product(k, k, 1, 2.5)", &[]);
     assert!(!p_red && p_bad.contains("product("), "{p_bad}");
+}
+
+#[test]
+fn symbolic_requests_declare_their_binders_and_preserve_pending_results() {
+    use crate::graph::Engine;
+    use crate::graph::Graph;
+    use crate::kernel::SignatureSource;
+    use crate::kernel::infer::signatures;
+    use crate::kernel::infer::term;
+    use crate::kernel::overload::Best;
+    use crate::kernel::overload::best_types;
+    use crate::kernel::signature::TypeExpr::Bool;
+    use crate::kernel::signature::TypeExpr::Int;
+    use crate::kernel::signature::TypeExpr::Real;
+    use crate::kernel::signature::TypeExpr::String;
+    use crate::kernel::signature::TypeExpr::Symbol;
+
+    let mut graph = Graph::new();
+    assert!(Engine::install(&mut graph, &[calculus(), crate::rules::logic()]).is_ok());
+    let declared = |name: &str| {
+        let op = graph
+            .ops()
+            .lookup(name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let (overloads, source) = signatures(graph.ops().get(op));
+        assert_eq!(source, SignatureSource::Declared, "{name}");
+        let [signature] = overloads.as_slice() else {
+            panic!("expected one symbolic overload for {name}")
+        };
+        assert_eq!(signature.ret, term(), "{name}");
+        assert!(signature.dim.is_some(), "{name}");
+        overloads
+    };
+    for (name, args) in [
+        ("assumption_real", vec![term()]),
+        ("assumption_integer", vec![term()]),
+        ("assumption_scalar_nonzero", vec![term()]),
+        ("assumption_c1", vec![Symbol]),
+        ("assumption_continuous", vec![Symbol]),
+        ("assumption_measurable", vec![Symbol]),
+        ("assumption_nonnegative", vec![Symbol]),
+        ("assumption_absolutely_integrable", vec![Symbol]),
+        ("assumption_measure_sigma_finite", vec![Symbol]),
+        ("assumption_measure_mass_at_most", vec![Symbol, Real]),
+        ("assumption_measure_lebesgue_dominated", vec![Symbol, Real]),
+        (
+            "assumption_geometric",
+            vec![Symbol, Int, Real, Real, Real, Real],
+        ),
+        ("ite", vec![term(); 3]),
+        ("exact_ite", vec![term(); 3]),
+        ("guarded", vec![term(); 3]),
+        ("evaluate_at", vec![term(), Symbol, term()]),
+        ("lebesgue_integral", vec![term(), Symbol, term(), term()]),
+        ("counting_integral", vec![term(), Symbol, term(), term()]),
+        ("measure_lebesgue", vec![]),
+        ("measure_counting", vec![]),
+        ("measure_named", vec![Symbol]),
+        ("measure_atom", vec![Real, Real]),
+        ("measure_weighted", vec![term(); 2]),
+        ("measure_restrict", vec![term(); 2]),
+        (
+            "measure_integral",
+            vec![term(), Symbol, term(), term(), term()],
+        ),
+        ("swap_measure_integrals", vec![term()]),
+        ("measure_fiber", vec![Real, Symbol, term()]),
+        ("joint_label_integral", vec![term(), Symbol, term()]),
+        ("joint_observation_integral", vec![term(), Symbol, term()]),
+        ("joint_label_posterior", vec![term(), Symbol]),
+        ("joint_observation_given_label", vec![term(), Symbol]),
+    ] {
+        let overloads = declared(name);
+        let sig = &overloads[0];
+        assert_eq!(sig.params, args, "{name}");
+        assert!(sig.variadic.is_none(), "{name}");
+        assert_eq!(best_types(&overloads, &args), Best::Unique(0), "{name}");
+        if let Some(at) = args.iter().position(|arg| arg == &Symbol) {
+            let mut invalid = args;
+            invalid[at] = String;
+            assert_eq!(best_types(&overloads, &invalid), Best::None, "{name}");
+        }
+    }
+    assert_eq!(
+        best_types(&declared("ite"), &[Bool, Real, String]),
+        Best::Unique(0)
+    );
+    let atomic = declared("measure_atomic");
+    assert_eq!(best_types(&atomic, &[]), Best::Unique(0));
+    assert_eq!(best_types(&atomic, &[term(), term()]), Best::Unique(0));
+    let law = declared("finite_joint_measure");
+    for count in [0, 1, 64, 65] {
+        let mut args = vec![Int, Real];
+        args.extend(vec![term(); count]);
+        let expected = if (1..=64).contains(&count) {
+            Best::Unique(0)
+        } else {
+            Best::None
+        };
+        assert_eq!(best_types(&law, &args), expected);
+    }
+    assert_eq!(best_types(&law, &[Int, String, term()]), Best::None);
 }

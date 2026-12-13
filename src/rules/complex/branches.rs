@@ -398,13 +398,13 @@ pub(super) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             let arg_op = i.graph().ops().lookup("arg").ok_or_else(|| {
                 RuleError::Invalid {
                     rule: "branch/arg-branch".into(),
-                    reason: "missing arg".into(),
+                    reason: "missing arg",
                 }
             })?;
             let pi_op = i.graph().ops().lookup("pi").ok_or_else(|| {
                 RuleError::Invalid {
                     rule: "branch/arg-branch".into(),
-                    reason: "missing pi".into(),
+                    reason: "missing pi",
                 }
             })?;
             i.kernel(

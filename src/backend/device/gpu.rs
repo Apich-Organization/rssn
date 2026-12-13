@@ -130,6 +130,18 @@ pub struct WgpuDevice {
     late_error: Arc<Mutex<Option<String>>>,
 }
 
+pub(crate) fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    // Concurrent device creation on Linux can crash the Vulkan loader in
+    // vkSetDebugUtilsObjectNameEXT, even for wgpu's internal staging buffers.
+    // Keep validation and wgpu diagnostics, but omit driver-facing labels.
+    if cfg!(target_os = "linux") && backends.contains(wgpu::Backends::VULKAN) {
+        desc.flags.insert(wgpu::InstanceFlags::DISCARD_HAL_LABELS);
+    }
+    desc
+}
+
 /// Usable wgpu adapters in device preference order.
 ///
 /// Device IDs keep the original wgpu enumeration ordinal. Adapters in the
@@ -143,9 +155,7 @@ pub fn probe() -> Vec<Arc<dyn Device>> {
         wgpu::Backends::PRIMARY
     };
     let backends = wgpu::Backends::from_env().unwrap_or(default_backends);
-    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-    desc.backends = backends;
-    let instance = wgpu::Instance::new(desc);
+    let instance = wgpu::Instance::new(instance_descriptor(backends));
     let adapters = pollster::block_on(instance.enumerate_adapters(backends));
     let mut devices = adapters
         .into_iter()
@@ -581,6 +591,7 @@ impl Device for WgpuDevice {
                     }
                 },
             }
+            drop(view);
         }
         staging.unmap();
         self.take_late_error()
@@ -844,6 +855,23 @@ impl Device for WgpuDevice {
 mod tests {
     use super::DeviceType;
     use super::adapter_priority;
+
+    #[test]
+    fn vulkan_label_policy_preserves_validation_and_backend_selection() {
+        for backends in [
+            wgpu::Backends::PRIMARY,
+            wgpu::Backends::all(),
+            wgpu::Backends::GL,
+        ] {
+            let desc = super::instance_descriptor(backends);
+            let mut expected = wgpu::InstanceFlags::default();
+            if cfg!(target_os = "linux") && backends.contains(wgpu::Backends::VULKAN) {
+                expected.insert(wgpu::InstanceFlags::DISCARD_HAL_LABELS);
+            }
+            assert_eq!(desc.backends, backends);
+            assert_eq!(desc.flags, expected);
+        }
+    }
 
     #[test]
     fn adapter_priority_preserves_ordinals_and_order_within_a_class() {

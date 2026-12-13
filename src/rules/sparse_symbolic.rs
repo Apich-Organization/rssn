@@ -177,6 +177,38 @@ struct Sparse {
     kind: Kind,
 }
 
+/// Execute sparse arithmetic during list broadcasting. Emitting a heavy
+/// request here would let scalar normalization collect S+S into 2*S and
+/// discard the request before the reduction tier ever visits it.
+pub(super) fn broadcast(
+    cx: &mut Cx<'_>,
+    node: NodeId,
+    args: &[NodeId],
+) -> Option<NodeId> {
+    let op = cx.graph.op(node);
+    let ctor = cx.graph.ops().lookup("sparse")?;
+    match (op, args) {
+        | (core::ADD, [first, rest @ ..]) => {
+            let kernel = Sparse {
+                op,
+                ctor,
+                kind: Kind::Add,
+            };
+            rest.iter()
+                .try_fold(*first, |acc, &rhs| kernel.compute(cx, node, &[acc, rhs]))
+        },
+        | (core::MUL, [_, _]) => {
+            Sparse {
+                op,
+                ctor,
+                kind: Kind::Scale,
+            }
+            .compute(cx, node, args)
+        },
+        | _ => None,
+    }
+}
+
 /// A matrix read from a term: over the rationals when every entry is a
 /// number, over terms otherwise.
 enum Matrix {
@@ -225,11 +257,22 @@ struct RowMap {
     indices: Vec<usize>,
 }
 
+fn restore_columns<E>(
+    matrix: &mut SparseMat<E>,
+    cols: usize,
+    columns: &[usize],
+) -> Option<()> {
+    for (j, _) in matrix.data.iter_mut().flatten() {
+        *j = *columns.get(*j)?;
+    }
+    matrix.cols = cols;
+    Some(())
+}
+
 impl Sparse {
     /// The shape and raw `(row, column, value)` entries (zero-based) of a
     /// `sparse(...)` term.
     fn validate_error(
-        &self,
         graph: &mut Graph,
         args: &[NodeId],
     ) -> Option<String> {
@@ -318,9 +361,15 @@ impl Sparse {
         cx: &mut Cx<'_>,
         node: NodeId,
     ) -> Option<(Matrix, Option<RowMap>)> {
-        const MAX_ROWS_PER_TRIPLET: usize = 4;
+        let raw = self.raw(cx.graph, node)?;
+        Self::compact_entries(cx, raw)
+    }
 
-        let (rows, cols, mut entries) = self.raw(cx.graph, node)?;
+    fn compact_entries(
+        cx: &mut Cx<'_>,
+        (rows, cols, mut entries): RawEntries,
+    ) -> Option<(Matrix, Option<RowMap>)> {
+        const MAX_ROWS_PER_TRIPLET: usize = 4;
         let row_map = (rows > entries.len().saturating_mul(MAX_ROWS_PER_TRIPLET)).then(|| {
             let mut indices: Vec<usize> = entries.iter().map(|&(i, _, _)| i).collect();
             indices.sort_unstable();
@@ -396,14 +445,6 @@ impl Sparse {
         graph.node(self.ctor, &[m, n, list])
     }
 
-    fn write(
-        &self,
-        graph: &mut Graph,
-        matrix: &Matrix,
-    ) -> NodeId {
-        self.write_rows(graph, matrix, None)
-    }
-
     fn write_rows(
         &self,
         graph: &mut Graph,
@@ -418,7 +459,14 @@ impl Sparse {
                     .triplets()
                     .map(|(i, j, v)| (original_index(i), j, linalg::rational_node(graph, v)))
                     .collect();
-                self.build(graph, original_rows(m.rows), m.cols, entries)
+                let canonical = self.build(graph, original_rows(m.rows), m.cols, entries);
+                // Scalar collection can prefer 2*S to the entries of S+S.
+                // Pin completed rational matrices only, so symbolic entries
+                // remain eligible for subsequent simplification.
+                if matches!(self.kind, Kind::Add | Kind::Scale | Kind::Matmul) {
+                    graph.pin(canonical);
+                }
+                canonical
             },
             | Matrix::Symbolic(m) => {
                 let entries = m
@@ -505,50 +553,82 @@ impl Sparse {
                 Some(int_node(cx.graph, count))
             },
             | (Kind::Transpose, [s]) => {
-                let t = match self.read(cx, *s)? {
-                    | Matrix::Exact(m) => Matrix::Exact(m.transpose()),
-                    | Matrix::Symbolic(m) => Matrix::Symbolic(m.transpose()),
-                };
-                Some(self.write(cx.graph, &t))
+                let (rows, cols, mut entries) = self.raw(cx.graph, *s)?;
+                for (i, j, _) in &mut entries {
+                    std::mem::swap(i, j);
+                }
+                let (matrix, map) = Self::compact_entries(cx, (cols, rows, entries))?;
+                Some(self.write_rows(cx.graph, &matrix, map.as_ref()))
             },
-            | (Kind::Add | Kind::Matmul, [a, b]) => {
-                let left = self.read(cx, *a)?;
-                let right = self.read(cx, *b)?;
-                let product = self.kind == Kind::Matmul;
-                let result = match (left, right) {
+            | (Kind::Add, [a, b]) => {
+                let (rows, cols, mut entries) = self.raw(cx.graph, *a)?;
+                let (m, n, other) = self.raw(cx.graph, *b)?;
+                if (rows, cols) != (m, n) {
+                    return None;
+                }
+                // Addition is the same stable duplicate-position reduction
+                // as construction. It needs no allocation per logical row.
+                entries.extend(other);
+                let (matrix, map) = Self::compact_entries(cx, (rows, cols, entries))?;
+                Some(self.write_rows(cx.graph, &matrix, map.as_ref()))
+            },
+            | (Kind::Matmul, [a, b]) => {
+                let (rows, inner, mut left) = self.raw(cx.graph, *a)?;
+                let (m, cols, mut right) = self.raw(cx.graph, *b)?;
+                if m != inner {
+                    return None;
+                }
+                // The product kernel uses a marker per output column and a
+                // row per inner index. Compress both axes before invoking it.
+                let mut shared: Vec<_> = left
+                    .iter()
+                    .map(|t| t.1)
+                    .chain(right.iter().map(|t| t.0))
+                    .collect();
+                shared.sort_unstable();
+                shared.dedup();
+                let mut columns: Vec<_> = right.iter().map(|t| t.1).collect();
+                columns.sort_unstable();
+                columns.dedup();
+                for (_, j, _) in &mut left {
+                    *j = shared.binary_search(j).ok()?;
+                }
+                for (i, j, _) in &mut right {
+                    *i = shared.binary_search(i).ok()?;
+                    *j = columns.binary_search(j).ok()?;
+                }
+                let (left, map) = Self::compact_entries(cx, (rows, shared.len(), left))?;
+                let right = Self::read_entries(cx, shared.len(), columns.len(), right)?;
+                let mut result = match (left, right) {
                     | (Matrix::Exact(x), Matrix::Exact(y)) => {
-                        Matrix::Exact(if product {
-                            x.matmul(&mut Rationals, &y)?
-                        } else {
-                            x.add(&mut Rationals, &y)?
-                        })
+                        Matrix::Exact(x.matmul(&mut Rationals, &y)?)
                     },
                     | (x, y) => {
                         let x = self.symbolic(cx.graph, x);
                         let y = self.symbolic(cx.graph, y);
-                        let mut terms = Terms { cx };
-                        Matrix::Symbolic(if product {
-                            x.matmul(&mut terms, &y)?
-                        } else {
-                            x.add(&mut terms, &y)?
-                        })
+                        Matrix::Symbolic(x.matmul(&mut Terms { cx }, &y)?)
                     },
                 };
-                Some(self.write(cx.graph, &result))
+                match &mut result {
+                    | Matrix::Exact(matrix) => restore_columns(matrix, cols, &columns)?,
+                    | Matrix::Symbolic(matrix) => restore_columns(matrix, cols, &columns)?,
+                }
+                Some(self.write_rows(cx.graph, &result, map.as_ref()))
             },
             | (Kind::Scale, [c, s]) => {
                 let c = best(cx.graph, *c)?;
                 if cx.graph.op(c) == core::LIST {
                     return None;
                 }
-                let result = match (self.read(cx, *s)?, rational(cx.graph, c)) {
+                let (matrix, map) = self.read_compact(cx, *s)?;
+                let result = match (matrix, rational(cx.graph, c)) {
                     | (Matrix::Exact(m), Some(q)) => Matrix::Exact(m.scale(&mut Rationals, &q)),
                     | (m, _) => {
                         let m = self.symbolic(cx.graph, m);
                         Matrix::Symbolic(m.scale(&mut Terms { cx }, &c))
                     },
                 };
-                Some(self.write(cx.graph, &result))
+                Some(self.write_rows(cx.graph, &result, map.as_ref()))
             },
             | (Kind::Matvec, [s, v]) => {
                 let v = linalg::vector(cx.graph, *v)?;
@@ -569,14 +649,30 @@ impl Sparse {
                 Some(linalg::list(cx.graph, &items))
             },
             | (Kind::Rank, [s]) => {
-                let rank = match self.read(cx, *s)? {
+                let (rows, _, mut entries) = self.raw(cx.graph, *s)?;
+                // Deleting empty rows and columns preserves rank.
+                let mut columns: Vec<_> = entries.iter().map(|t| t.1).collect();
+                columns.sort_unstable();
+                columns.dedup();
+                for (_, j, _) in &mut entries {
+                    *j = columns.binary_search(j).ok()?;
+                }
+                let (matrix, _) = Self::compact_entries(cx, (rows, columns.len(), entries))?;
+                let rank = match matrix {
                     | Matrix::Exact(m) => sx::rank(&mut Rationals, &m),
                     | Matrix::Symbolic(m) => sx::rank(&mut Terms { cx }, &m),
                 };
                 Some(int_node(cx.graph, rank))
             },
             | (Kind::Det, [s]) => {
-                match self.read(cx, *s)? {
+                let (rows, cols, entries) = self.raw(cx.graph, *s)?;
+                if rows != cols {
+                    return None;
+                }
+                if entries.len() < rows {
+                    return Some(cx.graph.int(0));
+                }
+                match Self::read_entries(cx, rows, cols, entries)? {
                     | Matrix::Exact(m) => {
                         let d = sx::det_rational(&m)?;
                         Some(linalg::rational_node(cx.graph, &d))
@@ -777,10 +873,10 @@ impl Kernel for Sparse {
                 Outcome::Equal(canonical)
             },
             | None => {
-                if self.kind == Kind::Normalize {
-                    if let Some(msg) = self.validate_error(cx.graph, &args) {
-                        cx.graph.record_domain_error(node, msg);
-                    }
+                if self.kind == Kind::Normalize
+                    && let Some(msg) = Self::validate_error(cx.graph, &args)
+                {
+                    cx.graph.record_domain_error(node, msg);
                 }
                 Outcome::Pass
             },
@@ -808,7 +904,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             kind: Kind::Normalize,
         },
     );
-    let table: [(&str, u8, Kind, DimRule, &str); 20] = [
+    let table: [(&str, u8, Kind, DimRule, &str); 21] = [
         (
             "sp_from_dense",
             1,
@@ -843,6 +939,13 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             Kind::Dims,
             DimRule::NonMetric,
             "`sp_dims(sp)`: returns `[rows, cols]` for a `sparse` matrix.",
+        ),
+        (
+            "nnz",
+            1,
+            Kind::Nnz,
+            DimRule::NonMetric,
+            "`nnz(sp)`: counts nonzero entries of a sparse matrix after merging duplicate positions, as in `sp_nnz(sp)`.",
         ),
         (
             "sp_nnz",
@@ -995,6 +1098,10 @@ mod tests {
         assert_eq!(run(&format!("sp_dims({A})")), "list(3, 3)");
         assert_eq!(run(&format!("sp_nnz({A})")), "4");
         assert_eq!(
+            run("nnz(sparse(3,3,list(list(1,1,1),list(1,1,-1),list(2,2,7))))"),
+            "1"
+        );
+        assert_eq!(
             run("sp_identity(2)"),
             "sparse(2, 2, list(list(1, 1, 1), list(2, 2, 1)))"
         );
@@ -1119,6 +1226,7 @@ mod tests {
         let cfg = Config::new();
         for src in [
             "sparse(2, 2, list(list(1, 3, 1)))",
+            "sparse(2, 2, list(list(3, 1, 1)))",
             "sparse(2, 2, list(list(0, 0, 1)))",
             "sparse(-1, 2, list())",
         ] {

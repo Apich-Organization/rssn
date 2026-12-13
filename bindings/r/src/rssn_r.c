@@ -1396,48 +1396,48 @@ SEXP C_rssn_context_free(SEXP ext) {
 
 SEXP C_rssn_context_assume_real(SEXP ext, SEXP name) {
     if (api.context_assume_real == NULL) Rf_error("rssn_context_assume_real not available");
-    check_status(api.context_assume_real(R_ExternalPtrAddr(ext), as_cstring(name)));
+    check_status(api.context_assume_real(as_handle(ext, "context"), as_cstring(name)));
     return R_NilValue;
 }
 
 SEXP C_rssn_context_assume_comparison(SEXP ext, SEXP lhs, SEXP rel, SEXP rhs) {
     if (api.context_assume_comparison == NULL) Rf_error("rssn_context_assume_comparison not available");
     check_status(api.context_assume_comparison(
-        R_ExternalPtrAddr(ext), as_cstring(lhs), as_cstring(rel), as_cstring(rhs)));
+        as_handle(ext, "context"), as_cstring(lhs), as_cstring(rel), as_cstring(rhs)));
     return R_NilValue;
 }
 
 SEXP C_rssn_context_assume_analytic(SEXP ext, SEXP kind, SEXP fn_name) {
     if (api.context_assume_analytic == NULL) Rf_error("rssn_context_assume_analytic not available");
     check_status(api.context_assume_analytic(
-        R_ExternalPtrAddr(ext), as_cstring(kind), as_cstring(fn_name)));
+        as_handle(ext, "context"), as_cstring(kind), as_cstring(fn_name)));
     return R_NilValue;
 }
 
 SEXP C_rssn_context_assume_predicate(SEXP ext, SEXP name, SEXP args_json) {
     if (api.context_assume_predicate == NULL) Rf_error("rssn_context_assume_predicate not available");
     check_status(api.context_assume_predicate(
-        R_ExternalPtrAddr(ext), as_cstring(name), as_cstring(args_json)));
+        as_handle(ext, "context"), as_cstring(name), as_cstring(args_json)));
     return R_NilValue;
 }
 
 SEXP C_rssn_context_add_implication(SEXP ext, SEXP rule_name, SEXP premise_json, SEXP conclusion_json) {
     if (api.context_add_implication == NULL) Rf_error("rssn_context_add_implication not available");
     check_status(api.context_add_implication(
-        R_ExternalPtrAddr(ext), as_cstring(rule_name), as_cstring(premise_json), as_cstring(conclusion_json)));
+        as_handle(ext, "context"), as_cstring(rule_name), as_cstring(premise_json), as_cstring(conclusion_json)));
     return R_NilValue;
 }
 
 SEXP C_rssn_context_add_commutativity_axiom(SEXP ext, SEXP axiom_json) {
     if (api.context_add_commutativity_axiom == NULL) Rf_error("rssn_context_add_commutativity_axiom not available");
     check_status(api.context_add_commutativity_axiom(
-        R_ExternalPtrAddr(ext), as_cstring(axiom_json)));
+        as_handle(ext, "context"), as_cstring(axiom_json)));
     return R_NilValue;
 }
 
 SEXP C_rssn_config_set_context(SEXP cfg, SEXP ctx) {
     if (api.config_set_context == NULL) Rf_error("rssn_config_set_context not available");
-    check_status(api.config_set_context(R_ExternalPtrAddr(cfg), R_ExternalPtrAddr(ctx)));
+    check_status(api.config_set_context(as_handle(cfg, "config"), as_handle(ctx, "context")));
     return R_NilValue;
 }
 
@@ -1451,7 +1451,7 @@ SEXP C_rssn_prove_poly_sign_json(SEXP req_json) {
 SEXP C_rssn_prove_predicate_json(SEXP ctx, SEXP pred_json) {
     if (api.prove_predicate_json == NULL) Rf_error("rssn_prove_predicate_json not available");
     char *out = NULL;
-    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : as_handle(ctx, "context");
     check_status(api.prove_predicate_json(ctx_ptr, as_cstring(pred_json), &out));
     return take_string(out);
 }
@@ -1459,7 +1459,7 @@ SEXP C_rssn_prove_predicate_json(SEXP ctx, SEXP pred_json) {
 SEXP C_rssn_decide_branch_json(SEXP ctx, SEXP pred_json) {
     if (api.decide_branch_json == NULL) Rf_error("rssn_decide_branch_json not available");
     char *out = NULL;
-    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : as_handle(ctx, "context");
     check_status(api.decide_branch_json(ctx_ptr, as_cstring(pred_json), &out));
     return take_string(out);
 }
@@ -1467,7 +1467,7 @@ SEXP C_rssn_decide_branch_json(SEXP ctx, SEXP pred_json) {
 SEXP C_rssn_check_interchange_json(SEXP ctx, SEXP req_json) {
     if (api.check_interchange_json == NULL) Rf_error("rssn_check_interchange_json not available");
     char *out = NULL;
-    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : as_handle(ctx, "context");
     check_status(api.check_interchange_json(ctx_ptr, as_cstring(req_json), &out));
     return take_string(out);
 }
@@ -1475,39 +1475,39 @@ SEXP C_rssn_check_interchange_json(SEXP ctx, SEXP req_json) {
 SEXP C_rssn_analyze_integral_json(SEXP session, SEXP term, SEXP var, SEXP cfg) {
     if (api.analyze_integral_json == NULL) Rf_error("rssn_analyze_integral_json not available");
     char *out = NULL;
-    void *cfg_ptr = Rf_isNull(cfg) ? NULL : R_ExternalPtrAddr(cfg);
+    void *cfg_ptr = Rf_isNull(cfg) ? NULL : as_handle(cfg, "config");
     check_status(api.analyze_integral_json(
-        R_ExternalPtrAddr(session), (uint32_t)Rf_asInteger(term), (uint32_t)Rf_asInteger(var), cfg_ptr, &out));
+        as_handle(session, "session"), (uint32_t)Rf_asInteger(term), (uint32_t)Rf_asInteger(var), cfg_ptr, &out));
     return take_string(out);
 }
 
 SEXP C_rssn_explain_interchange_json(SEXP session, SEXP term, SEXP ctx) {
     if (api.explain_interchange_json == NULL) Rf_error("rssn_explain_interchange_json not available");
     char *out = NULL;
-    void *ctx_ptr = Rf_isNull(ctx) ? NULL : R_ExternalPtrAddr(ctx);
+    void *ctx_ptr = Rf_isNull(ctx) ? NULL : as_handle(ctx, "context");
     check_status(api.explain_interchange_json(
-        R_ExternalPtrAddr(session), (uint32_t)Rf_asInteger(term), ctx_ptr, &out));
+        as_handle(session, "session"), (uint32_t)Rf_asInteger(term), ctx_ptr, &out));
     return take_string(out);
 }
 
 SEXP C_rssn_session_register_operator_json(SEXP session, SEXP spec_json, SEXP callback_cell) {
     if (api.session_register_operator_json == NULL) Rf_error("rssn_session_register_operator_json not available");
     check_status(api.session_register_operator_json(
-        R_ExternalPtrAddr(session), as_cstring(spec_json), (uint32_t)Rf_asInteger(callback_cell)));
+        as_handle(session, "session"), as_cstring(spec_json), (uint32_t)Rf_asInteger(callback_cell)));
     return R_NilValue;
 }
 
 SEXP C_rssn_session_register_rewrites_json(SEXP session, SEXP tier, SEXP rules_json) {
     if (api.session_register_rewrites_json == NULL) Rf_error("rssn_session_register_rewrites_json not available");
     check_status(api.session_register_rewrites_json(
-        R_ExternalPtrAddr(session), as_cstring(tier), as_cstring(rules_json)));
+        as_handle(session, "session"), as_cstring(tier), as_cstring(rules_json)));
     return R_NilValue;
 }
 
 SEXP C_rssn_session_register_commutativity_json(SEXP session, SEXP axiom_json) {
     if (api.session_register_commutativity_json == NULL) Rf_error("rssn_session_register_commutativity_json not available");
     check_status(api.session_register_commutativity_json(
-        R_ExternalPtrAddr(session), as_cstring(axiom_json)));
+        as_handle(session, "session"), as_cstring(axiom_json)));
     return R_NilValue;
 }
 

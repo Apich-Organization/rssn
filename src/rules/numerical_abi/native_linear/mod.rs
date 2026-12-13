@@ -275,6 +275,7 @@ static BINDINGS: &[&api::Binding] = &[
     &linear_train_norm::BINDING,
     &linear_train_truncation_error::BINDING,
     &linear_train_entry::BINDING,
+    &train_contract_product::BINDING,
     &linear_train_to_dense::BINDING,
     &linear_train_to_dense_with_limit::BINDING,
     &linear_train_add::BINDING,
@@ -311,3 +312,30 @@ mod csc;
 
 mod matfun;
 mod matrix_field;
+
+object_binding!(
+    train_contract_product,
+    "num_linear_train_contract_product",
+    "crate::kernels::tensor_train::TensorTrain::contract_product",
+    "Contract a tensor train against dimensionless product weights, concatenated in mode order with one weight per mode entry. Returns a scalar in the train's units without forming the dense tensor.",
+    true,
+    (train:Handle<Train>,weights:Vec<f64>)->Dynamic,
+    |ctx,train,weights| {
+        let d = dim(ctx,&train.value)?;
+        train.with(ctx, |train| {
+            let mut remaining = weights.as_slice();
+            let mut modes = Vec::new();
+            for &extent in train.data.shape() {
+                let (mode, rest) = remaining.split_at_checked(extent)
+                    .ok_or_else(||err("missing tensor-train mode weights"))?;
+                modes.push(mode);
+                remaining = rest;
+            }
+            if !remaining.is_empty() {
+                return Err(err("extra tensor-train mode weights"));
+            }
+            let value = train.data.contract_product(&modes).map_err(err)?;
+            Ok(Dynamic(api::quantity(api::scale_product(value,&[train.scale],&[])?, d)?))
+        })
+    }
+);

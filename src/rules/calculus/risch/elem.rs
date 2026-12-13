@@ -152,6 +152,8 @@ pub struct Ext {
     pub den: Vec<Elem>,
 }
 
+type PolynomialPair<'a> = (Cow<'a, [Elem]>, Cow<'a, [Elem]>);
+
 impl Elem {
     pub fn depth(&self) -> usize {
         match self {
@@ -382,7 +384,7 @@ impl Elem {
     fn cancel_pair<'a>(
         num: &'a [Self],
         den: &'a [Self],
-    ) -> Option<(Cow<'a, [Self]>, Cow<'a, [Self]>)> {
+    ) -> Option<PolynomialPair<'a>> {
         if num.len() <= 1 || den.len() <= 1 {
             return Some((Cow::Borrowed(num), Cow::Borrowed(den)));
         }
