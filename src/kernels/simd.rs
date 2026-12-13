@@ -2,11 +2,12 @@
 //!
 //! Uses [`crate::execution::host_environment`] (probed once at startup and
 //! cached in a `OnceLock`) to select AVX2+FMA kernels on `x86_64`, NEON kernels
-//! on `aarch64`, and falls back to 4-way unrolled scalar loops on other targets.
+//! on `aarch64`, and variable-length RVV kernels on `riscv64`. Other hosts
+//! use scalar loops.
 //! When compiled with `-C target-feature=+avx2,+fma` or `+neon`, dispatch folds
 //! to a compile-time constant with zero runtime overhead.
-//! Every reduction uses a fixed lane tree so results are deterministic across
-//! runs on the same host.
+//! Reductions use a fixed order on a given host. RVV sums carry the
+//! accumulator through ordered reductions across variable-length chunks.
 
 #![allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
 
@@ -27,8 +28,39 @@ fn has_avx2_fma() -> bool {
 
 #[inline]
 #[cfg(target_arch = "aarch64")]
-fn has_neon() -> bool {
+pub(crate) fn has_neon() -> bool {
     cfg!(target_feature = "neon") || crate::execution::host_environment().simd().neon
+}
+
+#[cfg(target_arch = "riscv64")]
+pub(crate) mod lanes;
+#[cfg(target_arch = "riscv64")]
+mod rvv;
+
+#[cfg(target_arch = "riscv64")]
+pub(crate) fn has_rvv() -> bool {
+    crate::execution::host_environment().simd().rvv
+}
+
+#[cfg(target_arch = "aarch64")]
+use has_neon as has_vector;
+#[cfg(target_arch = "riscv64")]
+use has_rvv as has_vector;
+#[cfg(target_arch = "aarch64")]
+use neon as vector;
+#[cfg(target_arch = "riscv64")]
+use rvv as vector;
+
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub(crate) fn has_avx2_or_neon() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        has_avx2_fma()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        has_neon()
+    }
 }
 
 /// Computes the dot product `sum_i a[i] * b[i]` over `0..a.len().min(b.len())`.
@@ -47,10 +79,10 @@ pub fn dot_f64(
         // and `n <= a.len()` and `n <= b.len()`.
         return unsafe { avx2::dot_f64(a.as_ptr(), b.as_ptr(), n) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n <= a.len().min(b.len())`.
-        return unsafe { neon::dot_f64(a.as_ptr(), b.as_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n <= a.len().min(b.len())`.
+        return unsafe { vector::dot_f64(a.as_ptr(), b.as_ptr(), n) };
     }
     scalar::dot_f64(&a[..n], &b[..n])
 }
@@ -66,10 +98,10 @@ pub fn sum_f64(x: &[f64]) -> f64 {
         // SAFETY: `has_avx2_fma()` verified AVX2 support at runtime.
         return unsafe { avx2::sum_f64(x.as_ptr(), x.len()) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support.
-        return unsafe { neon::sum_f64(x.as_ptr(), x.len()) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support.
+        return unsafe { vector::sum_f64(x.as_ptr(), x.len()) };
     }
     scalar::sum_f64(x)
 }
@@ -85,10 +117,10 @@ pub fn norm2_sq_f64(x: &[f64]) -> f64 {
         // SAFETY: `has_avx2_fma()` verified AVX2 and FMA support at runtime.
         return unsafe { avx2::norm2_sq_f64(x.as_ptr(), x.len()) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support.
-        return unsafe { neon::norm2_sq_f64(x.as_ptr(), x.len()) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support.
+        return unsafe { vector::norm2_sq_f64(x.as_ptr(), x.len()) };
     }
     scalar::norm2_sq_f64(x)
 }
@@ -104,10 +136,10 @@ pub fn l1_norm_f64(x: &[f64]) -> f64 {
         // SAFETY: `has_avx2_fma()` verified AVX2 support at runtime.
         return unsafe { avx2::l1_norm_f64(x.as_ptr(), x.len()) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support.
-        return unsafe { neon::l1_norm_f64(x.as_ptr(), x.len()) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support.
+        return unsafe { vector::l1_norm_f64(x.as_ptr(), x.len()) };
     }
     scalar::l1_norm_f64(x)
 }
@@ -123,10 +155,10 @@ pub fn linf_norm_f64(x: &[f64]) -> f64 {
         // SAFETY: `has_avx2_fma()` verified AVX2 support at runtime.
         return unsafe { avx2::linf_norm_f64(x.as_ptr(), x.len()) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support.
-        return unsafe { neon::linf_norm_f64(x.as_ptr(), x.len()) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support.
+        return unsafe { vector::linf_norm_f64(x.as_ptr(), x.len()) };
     }
     scalar::linf_norm_f64(x)
 }
@@ -148,10 +180,10 @@ pub fn axpy_f64(
         unsafe { avx2::axpy_f64(alpha, x.as_ptr(), y.as_mut_ptr(), n) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n <= x.len().min(y.len())`.
-        unsafe { neon::axpy_f64(alpha, x.as_ptr(), y.as_mut_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n <= x.len().min(y.len())`.
+        unsafe { vector::axpy_f64(alpha, x.as_ptr(), y.as_mut_ptr(), n) };
         return;
     }
     scalar::axpy_f64(alpha, &x[..n], &mut y[..n]);
@@ -175,10 +207,10 @@ pub fn axpby_f64(
         unsafe { avx2::axpby_f64(alpha, x.as_ptr(), beta, y.as_mut_ptr(), n) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n <= x.len().min(y.len())`.
-        unsafe { neon::axpby_f64(alpha, x.as_ptr(), beta, y.as_mut_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n <= x.len().min(y.len())`.
+        unsafe { vector::axpby_f64(alpha, x.as_ptr(), beta, y.as_mut_ptr(), n) };
         return;
     }
     scalar::axpby_f64(alpha, &x[..n], beta, &mut y[..n]);
@@ -198,10 +230,10 @@ pub fn scale_f64(
         unsafe { avx2::scale_f64(alpha, x.as_mut_ptr(), x.len()) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support.
-        unsafe { neon::scale_f64(alpha, x.as_mut_ptr(), x.len()) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support.
+        unsafe { vector::scale_f64(alpha, x.as_mut_ptr(), x.len()) };
         return;
     }
     scalar::scale_f64(alpha, x);
@@ -224,10 +256,10 @@ pub fn add_into_f64(
         unsafe { avx2::add_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n` does not exceed any slice length.
-        unsafe { neon::add_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n` does not exceed any slice length.
+        unsafe { vector::add_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
     scalar::add_into_f64(&a[..n], &b[..n], &mut out[..n]);
@@ -250,10 +282,10 @@ pub fn sub_into_f64(
         unsafe { avx2::sub_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n` does not exceed any slice length.
-        unsafe { neon::sub_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n` does not exceed any slice length.
+        unsafe { vector::sub_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
     scalar::sub_into_f64(&a[..n], &b[..n], &mut out[..n]);
@@ -276,10 +308,10 @@ pub fn hadamard_mul_into_f64(
         unsafe { avx2::hadamard_mul_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support, and `n` does not exceed any slice length.
-        unsafe { neon::hadamard_mul_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support, and `n` does not exceed any slice length.
+        unsafe { vector::hadamard_mul_into_f64(a.as_ptr(), b.as_ptr(), out.as_mut_ptr(), n) };
         return;
     }
     scalar::hadamard_mul_into_f64(&a[..n], &b[..n], &mut out[..n]);
@@ -309,11 +341,11 @@ pub fn complex_mul_into(
         }
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 2 {
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 2 {
         // SAFETY: `Complex64` has layout `[f64; 2]` and `n` does not exceed any slice length.
         unsafe {
-            neon::complex_mul_into(
+            vector::complex_mul_into(
                 a.as_ptr().cast::<f64>(),
                 b.as_ptr().cast::<f64>(),
                 out.as_mut_ptr().cast::<f64>(),
@@ -349,11 +381,11 @@ pub fn complex_mul_conj_into(
         }
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 2 {
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 2 {
         // SAFETY: `Complex64` has layout `[f64; 2]` and `n` does not exceed any slice length.
         unsafe {
-            neon::complex_mul_conj_into(
+            vector::complex_mul_conj_into(
                 a.as_ptr().cast::<f64>(),
                 b.as_ptr().cast::<f64>(),
                 out.as_mut_ptr().cast::<f64>(),
@@ -400,11 +432,11 @@ pub fn complex_mul_in_place(
         }
         return;
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 2 {
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 2 {
         // SAFETY: `Complex64` has layout `[f64; 2]`; `a` and `b` are disjoint borrows.
         unsafe {
-            neon::complex_mul_in_place(a.as_mut_ptr().cast::<f64>(), b.as_ptr().cast::<f64>(), n);
+            vector::complex_mul_in_place(a.as_mut_ptr().cast::<f64>(), b.as_ptr().cast::<f64>(), n);
         }
         return;
     }
@@ -429,11 +461,11 @@ pub fn complex_dot_conj(
             avx2::complex_dot_conj(a.as_ptr().cast::<f64>(), b.as_ptr().cast::<f64>(), n)
         };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 2 {
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 2 {
         // SAFETY: `Complex64` has layout `[f64; 2]`, and `n <= a.len().min(b.len())`.
         return unsafe {
-            neon::complex_dot_conj(a.as_ptr().cast::<f64>(), b.as_ptr().cast::<f64>(), n)
+            vector::complex_dot_conj(a.as_ptr().cast::<f64>(), b.as_ptr().cast::<f64>(), n)
         };
     }
     scalar::complex_dot_conj(&a[..n], &b[..n])
@@ -465,10 +497,10 @@ pub fn min_max_f64(x: &[f64]) -> Option<(f64, f64)> {
         // SAFETY: `has_avx2_fma()` verified AVX2 support at runtime and `x` is non-empty.
         return Some(unsafe { avx2::min_max_f64(x.as_ptr(), x.len()) });
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && x.len() >= 4 {
-        // SAFETY: `has_neon()` verified NEON support and `x.len() >= 4`.
-        return Some(unsafe { neon::min_max_f64(x.as_ptr(), x.len()) });
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && x.len() >= 4 {
+        // SAFETY: `has_vector()` verified vector support and `x.len() >= 4`.
+        return Some(unsafe { vector::min_max_f64(x.as_ptr(), x.len()) });
     }
     Some(scalar::min_max_f64(x))
 }
@@ -491,10 +523,10 @@ pub fn centered_stats_f64(
         // SAFETY: `has_avx2_fma()` verified AVX2+FMA support and `n <= a.len().min(b.len())`.
         return unsafe { avx2::centered_stats_f64(a.as_ptr(), b.as_ptr(), n, mean_a, mean_b) };
     }
-    #[cfg(target_arch = "aarch64")]
-    if has_neon() && n >= 4 {
-        // SAFETY: `has_neon()` verified NEON support and `n <= a.len().min(b.len())`.
-        return unsafe { neon::centered_stats_f64(a.as_ptr(), b.as_ptr(), n, mean_a, mean_b) };
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+    if has_vector() && n >= 4 {
+        // SAFETY: `has_vector()` verified vector support and `n <= a.len().min(b.len())`.
+        return unsafe { vector::centered_stats_f64(a.as_ptr(), b.as_ptr(), n, mean_a, mean_b) };
     }
     scalar::centered_stats_f64(&a[..n], &b[..n], mean_a, mean_b)
 }
@@ -2274,6 +2306,35 @@ mod tests {
             hadamard_mul_into_f64(&a, &b, &mut out_simd);
             scalar::hadamard_mul_into_f64(&a, &b, &mut out_ref);
             assert_eq!(out_simd, out_ref);
+        }
+    }
+
+    #[test]
+    fn short_operands_bound_vector_loads_and_stores() {
+        let a = sample_vec(37, 0.1);
+        let b = sample_vec(31, 0.5);
+        let mut out = [42.0; 39];
+        add_into_f64(&a[1..], &b, &mut out[1..]);
+        assert_eq!(out[0], 42.0);
+        assert_eq!(&out[32..], &[42.0; 7]);
+        for i in 0..31 {
+            assert_eq!(out[i + 1], a[i + 1] + b[i]);
+        }
+
+        let x = [Complex64::new(1.0, -2.0); 19];
+        let y = [Complex64::new(-3.0, 4.0); 17];
+        let sentinel = Complex64::new(10.0, 11.0);
+        let mut dst = [sentinel; 20];
+        complex_mul_conj_into(&x, &y, &mut dst[1..]);
+        assert_eq!(dst[0], sentinel);
+        assert_eq!(&dst[1..18], &[x[0] * y[0].conj(); 17]);
+        assert_eq!(&dst[18..], &[sentinel; 2]);
+
+        for index in 0..31 {
+            let mut values = [1.0; 31];
+            values[index] = f64::NAN;
+            let (lo, hi) = min_max_f64(&values).unwrap_or_default();
+            assert!(lo.is_nan() && hi.is_nan() && linf_norm_f64(&values).is_nan());
         }
     }
 

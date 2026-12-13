@@ -124,9 +124,10 @@ fn interior<const VOLUME: bool>(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
-fn avx<const VOLUME: bool>(
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+fn vector<const VOLUME: bool>(
     rows: [&[f64]; 5],
     out: &mut [f64],
     c2: [f64; 3],
@@ -150,19 +151,28 @@ pub(super) fn advance_row<const VOLUME: bool>(
         row(start - plane),
         row(start + plane),
     ];
-    #[cfg(target_arch = "x86_64")]
-    if cfg!(all(target_feature = "avx2", target_feature = "fma")) || {
-        let simd = crate::execution::host_environment().simd();
-        simd.avx2 && simd.fma
-    } {
-        // SAFETY: the probed CPU supports both target features.
-        #[allow(unsafe_code, reason = "FFI/JIT/SIMD boundary requires unsafe")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if crate::kernels::simd::has_avx2_or_neon() {
+        // SAFETY: the CPU probe covers this architecture's vector features.
+        #[allow(unsafe_code, reason = "runtime-checked SIMD boundary")]
         unsafe {
-            avx::<VOLUME>(rows, out, grid.courant2);
-        };
+            vector::<VOLUME>(rows, out, grid.courant2);
+        }
         return;
     }
-    // AArch64's baseline includes Advanced SIMD.
+    #[cfg(target_arch = "riscv64")]
+    if crate::kernels::simd::has_rvv() {
+        // SAFETY: V is present and all five inputs and the output cover nx entries.
+        #[allow(unsafe_code, reason = "runtime-checked SIMD boundary")]
+        unsafe {
+            crate::kernels::simd::lanes::stencil::<true, VOLUME>(
+                rows,
+                &mut out[..nx],
+                grid.courant2,
+            );
+        }
+        return;
+    }
     interior::<VOLUME>(rows, out, grid.courant2);
 }
 

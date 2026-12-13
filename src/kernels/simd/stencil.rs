@@ -13,6 +13,18 @@ pub fn heat_row(
     assert_eq!(above.len(), row.len());
     assert_eq!(below.len(), row.len());
     let end = row.len().saturating_sub(1);
+    #[cfg(target_arch = "riscv64")]
+    if super::has_rvv() {
+        // SAFETY: V is present, and all rows have equal lengths. Heat has no z faces.
+        unsafe {
+            super::lanes::stencil::<false, false>(
+                [row, above, below, row, row],
+                out,
+                [rx, ry, 0.0],
+            );
+        }
+        return;
+    }
     let x = 1;
     #[cfg(target_arch = "x86_64")]
     let x = if super::has_avx2_fma() {
@@ -47,17 +59,29 @@ pub fn wave_row_1d(
     let interior = out.len() - 2;
     let out = &mut out[1..=interior];
     let past = &past[1..=interior];
-    #[cfg(target_arch = "x86_64")]
-    if interior >= 8 && super::has_avx2_fma() {
-        // SAFETY: the runtime probe covers AVX2 and FMA, and slices bound all lanes.
-        return unsafe { wave_row_1d_avx(out, past, current, squared_spacing, squared_distance) };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if interior >= 8 && super::has_avx2_or_neon() {
+        // SAFETY: the CPU probe covers this architecture's vector features.
+        unsafe {
+            wave_row_1d_vector(out, past, current, squared_spacing, squared_distance);
+        }
+        return;
+    }
+    #[cfg(target_arch = "riscv64")]
+    if interior >= 8 && current.len() >= 2 && super::has_rvv() {
+        // SAFETY: the probe covers V and the kernel bounds VL by the row lengths.
+        unsafe {
+            super::lanes::wave_row_1d(out, past, current, squared_spacing, squared_distance);
+        }
+        return;
     }
     wave_row_1d_loop(out, past, current, squared_spacing, squared_distance);
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
-unsafe fn wave_row_1d_avx(
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn wave_row_1d_vector(
     out: &mut [f64],
     past: &[f64],
     current: &[f64],
@@ -163,4 +187,30 @@ unsafe fn heat_neon(
         }
     }
     x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stencil_tails_leave_boundaries_unchanged() {
+        let row: [f64; 39] = std::array::from_fn(|i| ((i * i + 1) as f64) * 0.3);
+        let above = row.map(|r| r * 0.3);
+        let below = row.map(|r| r * 0.6);
+        for n in [2, 3, 10, 17, 38, 39] {
+            let mut out = [-99.0; 39];
+            let mut want = out;
+            heat_row(&above[..n], &row[..n], &below[..n], &mut out[..n], 0.1, 0.2);
+            for i in 1..n - 1 {
+                let x = (-2.0_f64).mul_add(row[i], row[i + 1]) + row[i - 1];
+                let y = (-2.0_f64).mul_add(row[i], below[i]) + above[i];
+                want[i] = row[i] + 0.1 * x + 0.2 * y;
+            }
+            assert_eq!(out, want);
+            wave_row_1d(&mut out[..n], &above[..n], &row[..n], 0.33, 0.43);
+            wave_row_1d_loop(&mut want[1..n - 1], &above[1..n - 1], &row[..n], 0.33, 0.43);
+            assert_eq!(out, want);
+        }
+    }
 }

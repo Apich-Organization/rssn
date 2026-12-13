@@ -427,6 +427,14 @@ the requested frames. For a fixed kernel and fixed parameters, wgpu reuses buffe
 bindings and submits up to 32 step dispatches together. GPU `F64` on wgpu uses
 double-single arithmetic. [Resident execution](../src/backend/device/field.rs) · [Precision](#double-single-arithmetic)
 
+RSSN selects AVX2/FMA on x86-64, NEON on AArch64 and RVV 1.0 on Linux
+RV64GC when the kernel advertises V in the ELF hardware capabilities. A
+single RV64GC binary also runs without V. Vector loops use the actual lane
+count returned by `vsetvli`, including short tails. The reported two FP64
+lanes are a scheduling minimum, not a fixed vector length. The same dispatch
+covers real and complex vector operations, time integration and particle
+updates. Reduction order and fused rounding can differ across architectures.
+
 The CPU uses row-wise SIMD for applicable stencils and processes several target
 particles at once in direct N-body, preserving each target's source summation
 order. Acoustic CPML updates contiguous face rows, electrostatic PIC reuses the
