@@ -57,6 +57,5 @@ keywords:
   - Symbolic Mathematics
   - Advanced Algebras
 license: Apache-2.0
-commit: 17852857b3f302d12c1f5ed53a90042558932211
-version: 0.3.0
-date-released: '2026-12-01'
+version: 0.3.1
+date-released: '2026-12-13'

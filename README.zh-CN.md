@@ -18,7 +18,7 @@ RSSN 集成了符号表达式引擎、数值内核与物理仿真。一个 Rust 
 
 ## 同一导数的两种结果
 
-RSSN 0.3.0 需要 Rust 1.100 或更高版本。在已有 Cargo 项目中运行 `cargo add rssn@0.3.0` 即可添加依赖。要先试用本地发布分支，可改用 `cargo add --path ../rssn`。将下面的代码保存为 `src/main.rs`，运行 `cargo run`。
+RSSN 0.3.1 需要 Rust 1.100 或更高版本。在已有 Cargo 项目中运行 `cargo add rssn@0.3.1` 即可添加依赖。要先试用本地发布分支，可改用 `cargo add --path ../rssn`。将下面的代码保存为 `src/main.rs`，运行 `cargo run`。
 
 ```rust
 use rssn::api::*;

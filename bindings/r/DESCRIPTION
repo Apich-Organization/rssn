@@ -1,7 +1,7 @@
 Package: rssn
 Type: Package
 Title: Scientific Computing with the rssn Engine
-Version: 0.3.0
+Version: 0.3.1
 Authors@R: c(
     person("The rssn developers", role = c("aut", "cre"),
            email = "developers@rssn.invalid")

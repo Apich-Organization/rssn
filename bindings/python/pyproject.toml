@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rssn"
-version = "0.3.0"
+version = "0.3.1"
 description = "Python bindings for rssn: symbolic, numeric and simulation kernels through one API"
 readme = "README.md"
 requires-python = ">=3.9"

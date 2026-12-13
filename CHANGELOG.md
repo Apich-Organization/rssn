@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Proofs and symbolic computation
 
 - A shared judgment checker connects the slotted e-graph, proposition graph and proof DAG. Sessions verify scoped theorems, branch merges, higher-order witnesses, polynomial signs and sum-of-squares certificates. Proof diagnostics retain missing premises and provenance. [Reasoning guide](docs/SYMBOLIC_REASONING.md)
@@ -75,5 +77,6 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Double-single GPU logarithms use an explicit range reduction and series evaluation, which preserves precision for small positive values on Intel Arc. [GPU precision](docs/BACKENDS.md#gpu-source-targets-and-precision)
 - Python and Julia preserve booleans, wide integers, complex values and tensor shapes across native calls. Julia also preserves rational values. [Value contract](bindings/api/CONTRACT.md)
 
-[Unreleased]: https://github.com/Apich-Organization/rssn/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Apich-Organization/rssn/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Apich-Organization/rssn/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Apich-Organization/rssn/compare/8b0ac97de9e15d446a38cddede3f50649d262564...v0.3.0

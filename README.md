@@ -20,7 +20,7 @@ The [numerical callback guide](docs/NUMERICS.md#adaptive-quadrature-with-session
 
 ## One derivative, two results
 
-RSSN 0.3.0 requires Rust 1.100 or newer. In an existing Cargo project, add the library with `cargo add rssn@0.3.0`. To try a local release checkout first, use `cargo add --path ../rssn`. Put the following in `src/main.rs` and run `cargo run`.
+RSSN 0.3.1 requires Rust 1.100 or newer. In an existing Cargo project, add the library with `cargo add rssn@0.3.1`. To try a local release checkout first, use `cargo add --path ../rssn`. Put the following in `src/main.rs` and run `cargo run`.
 
 ```rust
 use rssn::api::*;

@@ -6,6 +6,8 @@
 
 ## [未发布]
 
+## [0.3.1] - 2026-12-13
+
 ### 证明与符号计算
 
 - 统一判断检查器连接带槽等式图、命题图与证明 DAG。会话可验证作用域定理、分支合并、高阶见证、多项式符号与平方和证书。证明诊断保留缺失前提与来源。[推理指南](docs/SYMBOLIC_REASONING.zh.md)
@@ -75,5 +77,6 @@
 - GPU 双单精度对数采用显式区间缩减和级数求值，修复 Intel Arc 上极小正数的精度偏差。[GPU 精度](docs/BACKENDS.zh.md#gpu-源代码目标与精度)
 - Python 与 Julia 在原生调用中保留布尔值、宽整数、复数和张量形状，Julia 还保留有理数。[值接口约定](bindings/api/CONTRACT.zh-CN.md)
 
-[未发布]: https://github.com/Apich-Organization/rssn/compare/v0.3.0...HEAD
+[未发布]: https://github.com/Apich-Organization/rssn/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Apich-Organization/rssn/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Apich-Organization/rssn/compare/8b0ac97de9e15d446a38cddede3f50649d262564...v0.3.0

@@ -2227,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "rssn"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "assert_approx_eq",
  "basin",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "rssn-api-gen"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cbindgen",
  "rssn-api-model",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "rssn-api-model"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "quote",
  "syn 3.0.10",
