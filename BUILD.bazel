@@ -21,6 +21,7 @@ filegroup(
             "bindings/**",
             "scripts/**",
             "docs/**",
+            "preprint/check.py",
             "*.json",
             "*.h",
             "*.hpp",

@@ -94,6 +94,7 @@ def benchmark_ci(build, args):
 
 def rustdoc(build):
     build.python("scripts/check_doc_editions.py")
+    build.python("preprint/check.py")
     build.cargo(["doc", "--workspace", "--no-deps", "--all-features"])
 
 
