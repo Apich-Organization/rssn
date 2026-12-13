@@ -24,6 +24,10 @@
 //!   ([`Session::term_of`](crate::api::Session::term_of)). A `Value::Term`
 //!   from *another* session is refused, because a node id means nothing
 //!   outside the graph that minted it.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::fmt;
 

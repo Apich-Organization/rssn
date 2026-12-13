@@ -14,6 +14,10 @@
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use rssn::graph::Arity;
@@ -31,6 +35,65 @@ use rssn::kernel::sort::Replay;
 use rssn::kernel::sort::Sort;
 
 const OUTPUT: &str = "signatures.witnessed.json";
+
+// A probe can enter a kernel between budget checks. Cancel its whole
+// execution scope on timeout, including any cooperating Rayon workers.
+// Never join an unresponsive kernel on the deadline path.
+fn replay_with_deadline<T: Send + 'static>(
+    deadline: Duration,
+    probe: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RecvTimeoutError> {
+    let token = Arc::new(AtomicBool::new(false));
+    let worker_token = Arc::clone(&token);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _scope = rssn::cancellation::install(worker_token);
+        let _ = sender.send(probe());
+    });
+    let outcome = receiver.recv_timeout(deadline);
+    if outcome.is_err() {
+        token.store(true, Ordering::Relaxed);
+    }
+    outcome
+}
+
+/// Check the replacement against the registration, independently of any
+/// witnesses embedded in the binary that is generating it.
+fn uncovered(
+    template: &Graph,
+    table: &sort::WitnessedTable,
+) -> Vec<String> {
+    use rssn::kernel::SignatureSource;
+    template.ops().iter().filter_map(|(_, desc)| {
+        let (_, source) = rssn::kernel::infer::signatures(desc);
+        if matches!(source, SignatureSource::Declared | SignatureSource::Overlay) {
+            return None;
+        }
+        let covered = table.ops.get(desc.name.as_ref()).is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                !entry.refines && !entry.witnesses.is_empty() && matches!(desc.arity, Arity::Fixed(n)
+                    if entry.signature.variadic.is_none() && entry.signature.params.len() == usize::from(n))
+            })
+        });
+        (!covered).then(|| desc.name.to_string())
+    }).collect()
+}
+
+fn replace_table(
+    path: &std::path::Path,
+    json: &str,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let pending = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let mut file = std::fs::File::create_new(&pending)?;
+    let result = writeln!(file, "{json}").and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| std::fs::rename(&pending, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(pending);
+    }
+    result
+}
 
 fn main() -> ExitCode {
     let mut check = false;
@@ -72,34 +135,38 @@ fn main() -> ExitCode {
         time_limit: Some(Duration::from_secs(20)),
         ..Budget::default()
     };
-    // The budget is checked between engine iterations; a single kernel can
-    // still take arbitrarily long on arguments nobody tested (probing shifts
-    // the numbers of a witness). Each run therefore happens on its own thread
-    // with a deadline. A run that misses it is reported and treated as
-    // unanswered; its thread is abandoned, which is acceptable for an offline
-    // tool and impossible to do better without cancellation in the engine.
-    let engine = std::sync::Arc::new(engine);
-    let run = move |graph: &mut Graph, root: NodeId| {
+    let engine = Arc::new(engine);
+    let failed = std::cell::Cell::new(false);
+    let run = |graph: &mut Graph, root: NodeId| {
+        if failed.get() {
+            return;
+        }
         let mut owned = graph.clone();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let (engine, budget) = (std::sync::Arc::clone(&engine), budget.clone());
-        std::thread::spawn(move || {
+        let (engine, budget) = (Arc::clone(&engine), budget.clone());
+        let outcome = replay_with_deadline(Duration::from_secs(45), move || {
             engine.run(&mut owned, &[root], &Env::symbolic(), &Saturate, &budget);
-            let _ = sender.send(owned);
+            owned
         });
-        match receiver.recv_timeout(Duration::from_secs(45)) {
+        match outcome {
             | Ok(done) => *graph = done,
-            | Err(_) => {
-                eprintln!(
-                    "signature-mine: no answer within 45 s, skipped: {}",
-                    graph.display(root)
-                );
+            | Err(error) => {
+                failed.set(true);
+                let reason = match error {
+                    | RecvTimeoutError::Timeout => "cancelled after 45 seconds",
+                    | RecvTimeoutError::Disconnected => "worker exited without returning a result",
+                };
+                eprintln!("signature-mine: probe {reason} for {}", graph.display(root));
             },
         }
     };
 
     if check {
-        return check_shipped(&template, &run);
+        let status = check_shipped(&template, &run);
+        return if failed.get() {
+            ExitCode::from(2)
+        } else {
+            status
+        };
     }
     if inputs.is_empty() {
         eprintln!("signature-mine: give at least one trace file (see --help)");
@@ -125,8 +192,15 @@ fn main() -> ExitCode {
     }
     // A fact about an operator this build does not have is not evidence.
     facts.retain(|fact| template.ops().lookup(&fact.op).is_some());
-    facts.sort_by(|a, b| (&a.op, &a.params, &a.witness).cmp(&(&b.op, &b.params, &b.witness)));
-    facts.dedup();
+    if malformed != 0 || facts.is_empty() {
+        eprintln!(
+            "signature-mine: {} malformed lines, {} usable facts, leaving {output} unchanged",
+            malformed,
+            facts.len()
+        );
+        return ExitCode::from(2);
+    }
+    let mut facts = sort::canonical_trace(&facts);
 
     let existing = |name: &str, arity: usize, variadic: bool| -> Vec<Signature> {
         template
@@ -169,6 +243,21 @@ fn main() -> ExitCode {
     });
 
     let (table, stats) = sort::mine(&template, &facts, &existing, &binder, &run);
+    if failed.get() || table.ops.is_empty() {
+        eprintln!("signature-mine: incomplete or empty replay, leaving {output} unchanged");
+        return ExitCode::from(2);
+    }
+    let path = std::path::Path::new(&output);
+    if path.file_name().is_some_and(|name| name == OUTPUT) {
+        let missing = uncovered(&template, &table);
+        if !missing.is_empty() {
+            eprintln!(
+                "signature-mine: missing evidence for {}, leaving {output} unchanged",
+                missing.join(", ")
+            );
+            return ExitCode::from(2);
+        }
+    }
     let json = match serde_json::to_string_pretty(&table) {
         | Ok(json) => json,
         | Err(error) => {
@@ -176,7 +265,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         },
     };
-    if let Err(error) = std::fs::write(&output, format!("{json}\n")) {
+    if let Err(error) = replace_table(path, &json) {
         eprintln!("signature-mine: cannot write {output}: {error}");
         return ExitCode::from(2);
     }
@@ -204,9 +293,26 @@ fn check_shipped(
 ) -> ExitCode {
     let table = sort::shipped();
     let mut failures: BTreeMap<String, String> = BTreeMap::new();
+    for name in uncovered(template, table) {
+        failures.insert(name, "missing witnessed overload".to_owned());
+    }
     let mut replayed = 0_usize;
     for (name, entries) in &table.ops {
+        let exported = template.ops().lookup_all(name).iter().any(|&id| {
+            let desc = template.ops().get(id);
+            let (_, source) = rssn::kernel::infer::signatures(desc);
+            source == rssn::kernel::SignatureSource::Witnessed
+                && sort::witnessed_for(desc).len() == entries.len()
+        });
+        if !exported {
+            failures.insert(name.clone(), "obsolete or incompatible evidence".to_owned());
+            continue;
+        }
         for entry in entries {
+            if entry.witnesses.is_empty() {
+                failures.insert(name.clone(), "signature has no replay inputs".to_owned());
+                continue;
+            }
             let Some(result) = Sort::parse(&entry.result) else {
                 failures.insert(name.clone(), format!("unreadable sort `{}`", entry.result));
                 continue;
@@ -252,9 +358,76 @@ fn check_shipped(
         eprintln!("signature-mine: {name}: {why}");
     }
     eprintln!(
-        "signature-mine: {} of {} operators have a stale witness; re-run the miner",
-        failures.len(),
-        table.ops.len()
+        "signature-mine: witness check failed for {} operators; re-run the miner",
+        failures.len()
     );
     ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Duration;
+    use super::RecvTimeoutError;
+    use super::replay_with_deadline;
+
+    #[test]
+    fn embedded_witnesses_cannot_hide_a_partial_replacement() {
+        let mut graph = super::Graph::new();
+        super::Engine::install(&mut graph, &rssn::rules::standard()).expect("standard operators");
+        let empty = super::sort::WitnessedTable::default();
+        let uncovered = super::uncovered(&graph, &empty);
+        assert!(uncovered.iter().any(|name| name == "factorint"));
+        assert!(!uncovered.iter().any(|name| name == "inverse"));
+        assert!(!uncovered.iter().any(|name| name.starts_with("num_")));
+
+        // Refinements alone leave the manifest with a Derived signature.
+        let mut table = super::sort::shipped().clone();
+        assert!(
+            !super::uncovered(&graph, &table)
+                .iter()
+                .any(|name| name == "factorint")
+        );
+        for entry in table.ops.get_mut("factorint").expect("factorint evidence") {
+            entry.refines = true;
+        }
+        assert!(
+            super::uncovered(&graph, &table)
+                .iter()
+                .any(|name| name == "factorint")
+        );
+    }
+
+    #[test]
+    fn writing_a_table_replaces_the_whole_file() {
+        let path =
+            std::env::temp_dir().join(format!("rssn-witness-test-{}.json", std::process::id()));
+        let file = std::fs::File::create_new(&path).expect("fresh test path");
+        drop(file);
+        super::replace_table(&path, "[]").expect("replace");
+        let data = std::fs::read_to_string(&path).expect("read result");
+        std::fs::remove_file(path).expect("cleanup");
+        assert_eq!(data, "[]\n");
+    }
+
+    #[test]
+    fn deadline_cancels_the_worker_scope() {
+        let (ack, completed) = std::sync::mpsc::channel();
+        let result = replay_with_deadline(Duration::ZERO, move || {
+            let start = std::time::Instant::now();
+            while !rssn::cancellation::is_cancelled() && start.elapsed() < Duration::from_secs(5) {
+                std::thread::yield_now();
+            }
+            let _ = ack.send(rssn::cancellation::is_cancelled());
+        });
+        assert_eq!(result, Err(RecvTimeoutError::Timeout));
+        assert_eq!(completed.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
+
+    #[test]
+    fn probe_can_return_normally() {
+        assert_eq!(
+            replay_with_deadline(Duration::from_secs(10), rssn::cancellation::is_cancelled),
+            Ok(false)
+        );
+    }
 }

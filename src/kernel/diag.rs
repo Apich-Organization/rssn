@@ -384,8 +384,20 @@ pub fn fail<T>(
     arg: Option<usize>,
     message: fmt::Arguments<'_>,
 ) -> Option<T> {
+    fail_in("", kind, arg, message)
+}
+
+/// Like [`fail`], but attributes a finding to the named operator before
+/// returning it to a symbolic session. No allocation without a collector.
+#[must_use]
+pub(crate) fn fail_in<T>(
+    op: &str,
+    kind: DiagKind,
+    arg: Option<usize>,
+    message: fmt::Arguments<'_>,
+) -> Option<T> {
     if active() {
-        let mut diag = Diag::new(kind, message.to_string());
+        let mut diag = Diag::new(kind, message.to_string()).in_op(op);
         diag.arg = arg;
         report(diag);
     }

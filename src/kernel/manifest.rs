@@ -25,6 +25,10 @@
 //! binary, and smaller as CBOR. A host that only needs part of it should
 //! read the CBOR form and skip what it does not use: the encoding is
 //! self-describing enough to do that without a full parse.
+#![expect(
+    clippy::useless_let_if_seq,
+    reason = "bincode-next 3.2.1 derives generate mutable flags for field layout checks"
+)]
 
 use std::collections::BTreeMap;
 

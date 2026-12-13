@@ -67,15 +67,21 @@ pub fn signatures(desc: &OpDescriptor) -> (Vec<Signature>, SignatureSource) {
     (signatures.into_owned(), source)
 }
 
+/// The same precedence controls dispatch and the evidence exported to hosts.
+pub(crate) fn reviewed(desc: &OpDescriptor) -> Option<(&[Signature], SignatureSource)> {
+    if !desc.overloads.is_empty() {
+        return Some((&desc.overloads, SignatureSource::Declared));
+    }
+    overlay()
+        .get(&*desc.name)
+        .filter(|s| !s.is_empty())
+        .map(|s| (s.as_slice(), SignatureSource::Overlay))
+}
+
 /// Borrows published overloads and derives symbolic overloads on demand.
 pub(crate) fn signature_view(desc: &OpDescriptor) -> (Cow<'_, [Signature]>, SignatureSource) {
-    if !desc.overloads.is_empty() {
-        return (Cow::Borrowed(&desc.overloads), SignatureSource::Declared);
-    }
-    if let Some(declared) = overlay().get(&*desc.name)
-        && !declared.is_empty()
-    {
-        return (Cow::Borrowed(declared), SignatureSource::Overlay);
+    if let Some((signatures, source)) = reviewed(desc) {
+        return (Cow::Borrowed(signatures), source);
     }
     match derive(desc) {
         | Some(mut signatures) => {
