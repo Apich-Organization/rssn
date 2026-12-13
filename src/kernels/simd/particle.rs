@@ -20,7 +20,7 @@ pub fn pic_kick(
     #[cfg(target_arch = "riscv64")]
     if v.len() >= 8 && super::has_rvv() {
         // SAFETY: the probe covers V and the kernel bounds VL by the row lengths.
-        return unsafe { super::lanes::pic_kick(v, field, charge, mass, dt) };
+        return unsafe { super::lanes::pic_kick(v, [field, charge, mass], dt) };
     }
     pic_kick_loop(v, field, charge, mass, dt);
 }

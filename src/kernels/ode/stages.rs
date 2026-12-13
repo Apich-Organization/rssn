@@ -56,7 +56,7 @@ pub(in crate::kernels) fn combine<const N: usize>(
                     | Base::State(y) => Some(y),
                     | Base::None => None,
                 };
-                crate::kernels::simd::lanes::combine(out, state, scale, zero, terms);
+                crate::kernels::simd::lanes::combine(out, state, [scale, zero], terms);
                 n
             }
         }

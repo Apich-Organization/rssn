@@ -49,13 +49,12 @@ pub(super) unsafe fn axpy_f64(
     n: usize,
 ) {
     // SAFETY: same bounds and ISA as axpby.
-    unsafe { axpby_f64(alpha, x, 1.0, y, n) }
+    unsafe { axpby_f64([alpha, 1.0], x, y, n) }
 }
 
 pub(super) unsafe fn axpby_f64(
-    alpha: f64,
+    [alpha, beta]: [f64; 2],
     x: *const f64,
-    beta: f64,
     y: *mut f64,
     n: usize,
 ) {
@@ -155,8 +154,7 @@ pub(super) unsafe fn centered_stats_f64(
     a: *const f64,
     b: *const f64,
     n: usize,
-    mean_a: f64,
-    mean_b: f64,
+    [mean_a, mean_b]: [f64; 2],
 ) -> (f64, f64, f64) {
     let (mut cov, mut va, mut vb) = (0.0_f64, 0.0_f64, 0.0_f64);
     let mut i = 0;

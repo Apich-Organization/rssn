@@ -68,10 +68,10 @@ pub fn wave_row_1d(
         return;
     }
     #[cfg(target_arch = "riscv64")]
-    if interior >= 8 && current.len() >= 2 && super::has_rvv() {
+    if interior >= 8 && super::has_rvv() {
         // SAFETY: the probe covers V and the kernel bounds VL by the row lengths.
         unsafe {
-            super::lanes::wave_row_1d(out, past, current, squared_spacing, squared_distance);
+            super::lanes::wave_row_1d(out, past, current, [squared_spacing, squared_distance]);
         }
         return;
     }

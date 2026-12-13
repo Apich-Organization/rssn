@@ -97,9 +97,7 @@ pub(super) unsafe fn rk4_finish(
 
 pub(super) unsafe fn pic_kick(
     v: &mut [f64],
-    field: &[f64],
-    charge: &[f64],
-    mass: &[f64],
+    [field, charge, mass]: [&[f64]; 3],
     dt: f64,
 ) {
     let n = v.len();
@@ -147,10 +145,12 @@ pub(super) unsafe fn wave_row_1d(
     out: &mut [f64],
     past: &[f64],
     current: &[f64],
-    dx2: f64,
-    cdt2: f64,
+    [dx2, cdt2]: [f64; 2],
 ) {
-    let n = out.len().min(past.len()).min(current.len() - 2);
+    let n = out
+        .len()
+        .min(past.len())
+        .min(current.len().saturating_sub(2));
     let mut i = 0;
     while i < n {
         // SAFETY: n reserves two extra current elements for the right neighbor.
@@ -218,8 +218,7 @@ pub unsafe fn stencil<const WAVE: bool, const VOLUME: bool>(
 pub unsafe fn combine<const N: usize>(
     out: &mut [f64],
     base: Option<&[f64]>,
-    scale: f64,
-    zero: f64,
+    [scale, zero]: [f64; 2],
     terms: [(&[f64], f64); N],
 ) {
     #[repr(C)]
