@@ -457,6 +457,7 @@ def package_ffi(build, args, *, artifacts=None, headers=None, from_binaries=Fals
                 baseline = {
                     "x86_64": "x86-64-v3 (AVX2/FMA)",
                     "aarch64": "AArch64 Advanced SIMD (NEON)",
+                    "riscv64gc": "RV64GC (runtime RVV 1.0 dispatch on Linux)",
                 }.get(build.target.split("-", 1)[0], baseline)
             (stage / "CPU-BASELINE").write_text(f"{build.target}: {baseline}\n", encoding="ascii")
         write_tar(compressed, stage, name)
@@ -964,6 +965,8 @@ def release_policy_test(build):
         ("aarch64-unknown-linux-gnu", {"neon"}),
         ("aarch64-pc-windows-msvc", {"neon"}),
         ("aarch64-apple-darwin", {"neon"}),
+        ("riscv64gc-unknown-linux-gnu", {"a", "c", "m"}),
+        ("riscv64gc-unknown-linux-musl", {"a", "c", "m"}),
     )
     build.need_rust()
     if (build.cpu_baseline, build.lto, build.codegen_units) != ("distribution", "fat", "1"):
@@ -978,6 +981,8 @@ def release_policy_test(build):
         cfg = build.run([build.rustc_exe, "--print", "cfg", "--target", target, *flags],
                         capture_output=True, text=True).stdout
         features = set(re.findall(r'^target_feature="([^"]+)"$', cfg, re.M))
+        if target.startswith("riscv64gc-") and ("v" in features or any("+v" in flag for flag in flags)):
+            raise ValueError(f"{target} must remain runnable without the vector extension")
         if not required <= features:
             raise ValueError(f"{target} misses release target features {required - features}")
         modes = release_pass_modes(target)

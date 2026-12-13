@@ -30,7 +30,8 @@ Bazel 是参考构建系统：它产出 Rust 库、C 产物、生成的头文件
 | `//:integration_test` | 特性、契约、头文件、见证重放与四种语言绑定 |
 | `//:rust_ignored_test //:witness_test` | 长时间数值回归与版本控制签名的重放 |
 | `//:clippy_test` / `//:fmt_test` | 严格 Clippy 与 nightly rustfmt |
-| `//:docs_test` | 文档版本一致性、功能示例与指南中的 doctest |
+| `//:rustdoc_test` | 核查双语指南、本地文件链接和预印本算例，构建全特性 Rust API 文档并严格检查链接 |
+| `//:docs_test` | 完成上述检查，再运行 Rust 示例和 `rssn` 包的文档测试 |
 | `//:abelian_certificates_test` | Abelian 约化测试，并用 SymPy 1.14 独立验证证书 |
 | `//:ffi_native_clients_test` | 原生 C 与 C++ 客户端，Linux 静态链接，其余平台动态链接 |
 | `//:bindings_check_test //:bindings_test` | 生成绑定与 Python、Julia、R、C++ 测试套件 |
@@ -78,7 +79,7 @@ cc -I. examples/c/smoke.c bazel-bin/ffi_distribution/ffi/librssn.a -lm -lpthread
 
 默认 FFI 分发包含 Cranelift JIT、NumPy `.npy` I/O 与 wgpu。它使用通用目标 CPU 与展开语义，使受保护的 C 入口能返回 `RssnStatus::Panic`。FFT 规划仍可在运行时选择 CPU 指令。C 链接参数因平台而异。
 
-直接使用 Cargo 的开发构建会配置 `target-cpu=native`。常规构建脚本只依赖 Rust 标准库。生成头文件需要可选的 `dev-headers` 特性以及 `DEV=1`，从而把 cbindgen 及其依赖排除在普通 Rust 构建之外。只设 `DEV=1` 而不启用该特性会报错，避免把过期头文件当成生成成功。
+直接用 Cargo 构建时采用 Rust 目标平台的默认基线，交叉编译不会继承构建机的 CPU 设置。仅在本机运行基准测试时可设置 `RUSTFLAGS="-C target-cpu=native"`。常规构建脚本只依赖 Rust 标准库。生成头文件需要可选的 `dev-headers` 特性以及 `DEV=1`，从而把 cbindgen 及其依赖排除在普通 Rust 构建之外。只设 `DEV=1` 而不启用该特性会报错，避免把过期头文件当成生成成功。
 
 ## 必需的构建输入
 

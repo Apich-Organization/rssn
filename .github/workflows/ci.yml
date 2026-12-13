@@ -157,6 +157,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./.github/scripts/release-linux-sdk.ps1 --help
           exit $LASTEXITCODE
+      - name: Exercise both RV64GC and RVV dispatch under QEMU
+        if: startsWith(matrix.platform.target, 'riscv64gc-')
+        run: |
+          if [[ "${{ matrix.features }}" == minimal ]]; then
+            echo "QEMU_CPU=rv64,v=false" >> "$GITHUB_ENV"
+            echo "RSSN_EXPECT_RVV=0" >> "$GITHUB_ENV"
+          else
+            echo "QEMU_CPU=rv64,v=true,vlen=256,vext_spec=v1.0" >> "$GITHUB_ENV"
+            echo "RSSN_EXPECT_RVV=1" >> "$GITHUB_ENV"
+          fi
       - name: Test, document and build the workspace
         run: |
           flags=(--compile-example backend_timing --compile-example engine_timing)
