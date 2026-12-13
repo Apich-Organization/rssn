@@ -345,7 +345,7 @@ pub fn try_sparse_sos(poly: &MPoly) -> Option<PolySignWitness> {
     gram::decompose(poly)
 }
 
-/// Uses [`qe_cad::cells`] as an untrusted oracle to search for a verified
+/// Uses cylindrical algebraic decomposition to search for a verified
 /// [`PolySignWitness`] proving `poly <target> 0` under `assumptions`.
 ///
 /// # Errors

@@ -163,4 +163,4 @@ Explicit heat, transport, wave and FDTD solvers can keep evolving fields on a se
 
 The default build includes the Cranelift JIT, NumPy file support and the wgpu device backend. Use `--no-default-features` for a minimal Rust build. From a checkout, run `bazel run //:example -- quickstart` for the API tour or `bazel test //:bindings_test` for the four language suites. [Build guide](docs/BUILDING.md) · [Examples](examples/README.md) · [Numerical coverage and limitations](docs/NUMERICS.md)
 
-[Documentation](docs/README.md) · [API reference](https://docs.rs/rssn) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Apache 2.0 license](LICENSE) · [Attributions](ATTRIBUTIONS.md)
+[Documentation](docs/README.md) · [Preprint and reproduction guide](preprint/README.md) · [API reference](https://docs.rs/rssn) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Apache 2.0 license](LICENSE) · [Attributions](ATTRIBUTIONS.md)

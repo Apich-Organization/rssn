@@ -13,8 +13,8 @@
 //! # Coefficient domains
 //!
 //! The engine runs over either the rationals or a prime field `GF(p)`
-//! ([`Domain`](crate::rules::poly::field::Domain)). The domain is threaded
-//! through every arithmetic kernel of [`common`] — the matrix echelon form,
+//! ([`Domain`]). The domain is threaded
+//! through every shared arithmetic kernel — the matrix echelon form,
 //! the S-polynomial, the normal form and the final reduction — so over
 //! `GF(p)` the elimination is modular: additions and multiplications are
 //! reduced modulo `p` and a pivot is inverted with a modular inverse. Nothing
@@ -40,7 +40,7 @@
 //! # Linear algebra
 //!
 //! Elimination is sparse Gaussian elimination over the coefficient domain with
-//! [`BigRational`] coefficients: over `Q` the exact choice, not a modular or
+//! [`BigRational`](num_rational::BigRational) coefficients: over `Q` the exact choice, not a modular or
 //! floating-point one; over `GF(p)` the same exact algorithm where every
 //! addition and multiplication is reduced modulo `p` and every division is a
 //! modular inverse. Each pivot row is normalised to a unit pivot coefficient
@@ -55,7 +55,7 @@
 //! basis elements turn a runaway computation into an unevaluated request
 //! (`Outcome::Pass`) instead of a wrong or truncated answer.
 //!
-//! The final [`common::reduced_basis`] step makes the result the unique
+//! The final basis reduction makes the result the unique
 //! reduced basis for the order, so it is literally the same list as
 //! [`crate::rules::poly::groebner::groebner`] returns — and over `GF(p)`,
 //! literally the same list as [`crate::rules::poly::groebner::groebner_in`].

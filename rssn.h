@@ -948,8 +948,8 @@ void rssn_session_free(struct RssnSession *session);
 struct RssnSession *rssn_session_new(void);
 
 /**
- * Installs a TPK-certified commutativity axiom (JSON [`CommutativitySpec`])
- * into `session`'s CERG via [`CertifiedKernelBridge`](crate::graph::CertifiedKernelBridge).
+ * Registers a commutativity axiom in `session` from a JSON [`CommutativitySpec`].
+ * The proof kernel checks each proposed interchange before it takes effect.
  *
  * # Safety
  * `session` must be a live session; `axiom_json` must be NUL-terminated UTF-8.

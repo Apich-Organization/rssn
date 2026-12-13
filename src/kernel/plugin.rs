@@ -529,7 +529,7 @@ impl<'g> Registry<'g> {
         self.installer.pass(pass);
     }
 
-    /// Declares default [`Facts`] for an operator (when inputs are real, and unconditionally).
+    /// Declares default [`Facts`](crate::graph::Facts) for an operator (when inputs are real, and unconditionally).
     pub fn register_facts(
         &mut self,
         op: OpId,
@@ -560,8 +560,8 @@ impl<'g> Registry<'g> {
         self.installer.kernel(name, tier, kernel);
     }
 
-    /// Installs a TPK-certified [`CertifiedKernel`](crate::graph::CertifiedKernel)
-    /// wrapped in [`CertifiedKernelBridge`](crate::graph::CertifiedKernelBridge).
+    /// Registers a [`CertifiedKernel`](crate::graph::CertifiedKernel) through
+    /// [`Installer::certified_kernel`].
     pub fn register_certified_kernel(
         &mut self,
         tier: Tier,

@@ -182,7 +182,7 @@ impl TaylorPlan {
     /// Each direction is repeated the number of times given by its order.
     /// No factorial normalization remains in the returned vector.
     ///
-    /// For example, with orders [1,1] and directions u,v this returns
+    /// For example, with orders `[1, 1]` and directions `u`, `v` this returns
     /// `D³(wᵀF)(x)[u,v,·]` in one forward and one reverse sweep.
     ///
     /// ```

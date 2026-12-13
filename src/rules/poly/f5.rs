@@ -85,7 +85,7 @@
 //!
 //! The signature loop is arithmetic-agnostic in its criteria and
 //! signature-specific in its reduction: the coefficients live in a
-//! [`Domain`](crate::rules::poly::field::Domain), either the rationals or a
+//! [`Domain`], either the rationals or a
 //! prime field `GF(p)`. Over `GF(p)` the S-polynomial, the one-way
 //! signature-admissible normal form and every monic normalisation are modular
 //! (`a + b`, `a b`, `a b^-1` modulo `p`), so the reduced basis is computed in
@@ -1663,7 +1663,8 @@ pub fn f5_basis_with_stats(
     f5_basis_with_stats_in(&Domain::Rational, generators, order, limits)
 }
 
-/// [`f5_basis_with_stats`] over `domain`.
+/// Computes the reduced basis over `domain` and reports whether the signature
+/// criteria or the fallback matrix engine completed the computation.
 #[must_use]
 pub fn f5_basis_with_stats_in(
     domain: &Domain,

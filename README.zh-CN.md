@@ -161,4 +161,4 @@ assert!((cubic.re - cubic_re).hypot(cubic.im - cubic_im) < 1e-17);
 
 默认构建包含 Cranelift 即时编译器、NumPy 文件支持与 wgpu 设备后端。最小 Rust 构建可使用 `--no-default-features`。在源码目录运行 `bazel run //:example -- quickstart` 可体验计算 API，运行 `bazel test //:bindings_test` 可验证四种语言的绑定。[构建指南](docs/BUILDING.zh.md) · [示例索引](examples/README.zh-CN.md) · [数值算法覆盖与限制](docs/NUMERICS.zh.md)
 
-[文档](docs/README.zh.md) · [API 参考](https://docs.rs/rssn) · [变更记录](CHANGELOG.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [行为准则](CODE_OF_CONDUCT.md) · [Apache 2.0 许可证](LICENSE) · [第三方归属](ATTRIBUTIONS.md)
+[文档](docs/README.zh.md) · [预印本与复现指南](preprint/README.md) · [API 参考](https://docs.rs/rssn) · [变更记录](CHANGELOG.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [行为准则](CODE_OF_CONDUCT.md) · [Apache 2.0 许可证](LICENSE) · [第三方归属](ATTRIBUTIONS.md)

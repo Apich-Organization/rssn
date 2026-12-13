@@ -67,7 +67,7 @@ impl<T> IntegrationDecision<T> {
         }
     }
 
-    /// Converts a settled integration outcome into a structured [`ProofDiagnostic`]
+    /// Converts a settled integration outcome into a structured [`ProofDiagnostic`](crate::deduction::ProofDiagnostic)
     /// for callers that need unified failure/obstruction reporting.
     #[must_use]
     pub fn diagnostic(
@@ -98,7 +98,7 @@ impl<T> IntegrationDecision<T> {
 }
 
 impl IntegrationDecision<NodeId> {
-    /// Lifts a verified [`IntegrationDecision`] into the unified TPK [`Judgment`] algebra.
+    /// Lifts a verified [`IntegrationDecision`] into the unified TPK [`Judgment`](crate::deduction::Judgment) algebra.
     #[must_use]
     pub fn to_judgment(
         &self,

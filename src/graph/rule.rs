@@ -1320,9 +1320,9 @@ impl<'g> Installer<'g> {
         });
     }
 
-    /// Installs a [`CertifiedKernel`](super::deduction::CertifiedKernel) via
-    /// [`CertifiedKernelBridge`](super::deduction::CertifiedKernelBridge),
-    /// automatically verifying judgments and recording proof-trace edges.
+    /// Installs a [`CertifiedKernel`](crate::graph::CertifiedKernel).
+    /// The graph checks each proposed equality and records the justification
+    /// when the scheduler commits it with tracing enabled.
     pub fn certified_kernel<K: super::deduction::CertifiedKernel + 'static>(
         &mut self,
         tier: Tier,

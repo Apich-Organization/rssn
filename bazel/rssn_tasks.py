@@ -94,7 +94,11 @@ def benchmark_ci(build, args):
 
 def rustdoc(build):
     build.python("scripts/check_doc_editions.py")
-    build.cargo(["doc", "--workspace", "--no-deps", "--all-features"])
+    build.python("preprint/check.py")
+    build.cargo(["doc", "--workspace", "--no-deps", "--all-features"], env={
+        "RUSTDOCFLAGS": "-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links "
+                        "-D rustdoc::redundant_explicit_links",
+    })
 
 
 def rust_examples(build):
