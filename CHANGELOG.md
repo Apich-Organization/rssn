@@ -6,16 +6,39 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-### Added
+### Proofs and symbolic computation
 
-- The symbolic Session analyzes supported mixed differential towers with checked primitives, exact residuals, and replayable obstructions. Trager reductions cover supported absolute and relative algebraic curves, and registered identities extend selected residuals to special functions. [Integration and proof guide](docs/SYMBOLIC_REASONING.md)
-- Scoped exact-real and analytic premises feed an independent checker and the e-graph's conditional rewrite path. Typed higher-order search has explicit limits, checked binders and quantifiers, and reports the provenance of accepted equalities. [Architecture](ARCHITECTURE.md#scoped-deduction-and-integration-decisions)
-- Fubini, Tonelli and convergence decisions share a checkable measure model with dependent bounds, weighted and restricted products, some joint singularities, and finite conditional measures. [Finite joint measures](docs/FINITE_JOINT_MEASURES.md)
-- Operator contracts apply to pinned and dynamic calls, and an independent executable LIR check verifies binary64 requirements and return facts before specialization.
+- A shared judgment checker connects the slotted e-graph, proposition graph and proof DAG. Sessions verify scoped theorems, branch merges, higher-order witnesses, polynomial signs and sum-of-squares certificates. Proof diagnostics retain missing premises and provenance. [Reasoning guide](docs/SYMBOLIC_REASONING.md)
+- Applications can register operators, predicates, implications and commutativity rules. Contracts apply to both pinned and named calls. Compiled scalar paths verify binary64 requirements and return facts. [Proof and registration example](examples/automated_proving_and_interchange.rs)
+- Shared-expression extraction accounts for common subgraphs and deferred branches. Matching filters repeated variables, shards large searches and distinguishes exhausted search budgets from result limits. Substitution avoids capture under binders. [Resolution and sharing](docs/RESOLUTION_AND_CSE.md)
 
-### Fixed
+### Calculus and algebra
 
-- The optimizer uses the Basin 4.0 state and projected-tolerance APIs. It reports the selected evaluated record when available and preserves the final iterate when the solver has no evaluated selection. [Optimizer tests](tests/kernels/optimize.rs)
+- Risch–Trager–Bronstein integration handles mixed differential towers, rational and tangent differential equations, algebraic curves and selected special-function residuals. Hermite reduction handles repeated complex poles. Supported results carry replayable identities or obstructions. [Algebraic integration](docs/ALGEBRAIC_INTEGRATION.md)
+- Parameter integrals include moving endpoints. Newton–Puiseux expansions support local integration. Gosper and Zeilberger summation use exact shift reductions and normalized remainders. Gruntz limits track cancellation and recursion budgets. [Periods](docs/PERIODS.md) · [Local expansions](docs/LOCAL_EXPANSIONS.md) · [Summation](docs/GOSPER.md)
+- Fubini, Tonelli and convergence checks share dependent bounds, weighted products, singularities and finite joint measures. Mixed partial interchange requires `C2Binary`. [Finite joint measures](docs/SYMBOLIC_REASONING.md#check-interchange-and-convergence)
+- Multivariate factorization uses affine sections and modular recombination. Gröbner certificates, sparse FGLM and Wiedemann reductions extend exact solving. CAD rebuilds projections on degree drops and nullification. Complex polynomial solvers validate coefficients and reject transcendental input.
+- Integer factorization combines close-ratio searches, Pollard–Brent, ECM and a block quadratic sieve. Diophantine solvers handle more variables and signed ordered representations as sums of two squares.
+
+### Numerical methods and simulation
+
+- Verified complex root clusters, homotopy paths and loop groups complement mixed Taylor derivatives, implicit adjoints and adaptive tensor-train cross approximation. [Continuation](docs/HOMOTOPY_TUBES.md) · [Tensor trains](docs/TT_CROSS.md)
+- Block Krylov and GCROT reuse subspaces across solves. Lanczos shares projections across matrix functions. Schur and Sylvester kernels improve deflation and parallel execution. Krylov–Schur counts final residual checks in `matvecs`. [Krylov methods](docs/KRYLOV_RECYCLING.md)
+- Quadrature adds hp adaptation, Smolyak grids, reusable Filon–Legendre plans and Levin methods for stationary points and coupled Bessel oscillators. Time integration adds parallel extrapolation and Parareal. [Numerical methods](docs/NUMERICS.md)
+- `ode_series` accepts orders through 60. Adaptive RK4 accepts zero absolute tolerance for relative-only control. Solvers check callback widths, singular starts and nonfinite objectives. Simulation requests reject unknown fields and invalid parameters. DG Euler uses a limiter by default.
+- Both forms of `hyperpfq` use checked continuation. Signed orders are available for the complex exponential integral. Fixes cover distribution endpoints, improper tails, metric symmetry, the pressure unit barye and dimensional propagation through physical constants.
+
+### API changes and migration
+
+- The manifest covers 6,373 operators. Source declarations account for 4,608, reviewed signatures for 1,179 and replayed witnesses for 586. Every `num_*` operator requires a declaration. Deterministic witness mining rejects incomplete replacements and preserves the previous table on failure.
+- `graph_canonical_form` returns canonical indices and adjacency. Use `graph_canonical_labeling` for the input permutation. Undirected flow uses the final net amount. Matrix operations `madd` and `matmul` require at least two operands. Optional topology, Lie and symmetry arguments have explicit overloads.
+- Symbolic `mode` returns `None` on ties and `primitive_root` returns `None` for noncyclic unit groups. The value ABI uses an empty `None` variant. The numeric descriptive kernel still chooses the smallest tied value.
+
+### Bindings and distribution
+
+- The C ABI and Python, C++, Julia and R SDKs expose proofs, polynomial signs, interchange, branching and registration. Bindings preserve exact tensor cells, binary literals and backend errors. Python uses registered names for discovery. R preserves array shapes and rejects NUL escapes. Julia resolves release artifacts through Artifacts.
+- Linux Vulkan paths omit driver labels to avoid a loader crash while keeping validation. The SDK checks macOS install names and deployment targets. All four SDKs share 82 conformance cases. Release workflows support publication from existing artifacts and respect dry runs.
+- Updated Basin 4.1 solver selection, wgpu 31, Cranelift, bincode-next, Julia and CI actions. Bazel and CI verify third-party notices with `//:attributions_check_test`. Run `//:refresh_attributions` after dependency changes.
 
 ## [0.3.0]
 

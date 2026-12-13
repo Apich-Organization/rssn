@@ -6,16 +6,39 @@
 
 ## [未发布]
 
-### 新增
+### 证明与符号计算
 
-- 符号会话可对支持的混合微分域塔返回已核查的原函数、精确余项和可重放的障碍。Trager 约化覆盖支持的绝对及相对代数曲线，注册恒等式可将部分余项扩展为特殊函数。[积分与推理指南](docs/SYMBOLIC_REASONING.zh.md)
-- 作用域内的精确实数与解析前提进入独立检查器和等价图的条件重写。类型化高阶搜索具有明确预算，核查绑定及量词，并报告通过检查的等式所依赖的前提。
-- Fubini、Tonelli 和收敛判定共用可核查的测度模型，覆盖依赖边界、加权和限制积、部分联合奇点及有限条件测度。[有限联合测度](docs/FINITE_JOINT_MEASURES.md)
-- 算子契约同时用于固定重载与动态调用。独立检查器验证可执行 LIR 的 binary64 要求和返回事实，再允许数值专用化。
+- 统一判断检查器连接带槽等式图、命题图与证明 DAG。会话可验证作用域定理、分支合并、高阶见证、多项式符号与平方和证书。证明诊断保留缺失前提与来源。[推理指南](docs/SYMBOLIC_REASONING.zh.md)
+- 应用可注册算子、谓词、蕴含关系与交换律。固定绑定和按名称调用均校验契约，编译后的标量路径验证 binary64 前提和返回值事实。[证明与注册示例](examples/automated_proving_and_interchange.rs)
+- 公共表达式提取考虑共享子图和延迟分支。匹配器筛选重复变量、拆分大规模搜索，并区分搜索预算耗尽与结果数达到上限。绑定结构下的替换避免变量捕获。[归结与共享](docs/RESOLUTION_AND_CSE.zh.md)
 
-### 修复
+### 微积分与代数
 
-- 优化器适配 Basin 4.0 的状态与投影梯度容差接口。优先报告已评估的选中迭代点，缺少选中记录时保留最终点。[优化器测试](tests/kernels/optimize.rs)
+- Risch–Trager–Bronstein 积分覆盖混合微分塔、有理与正切微分方程、代数曲线和部分特殊函数余项。Hermite 约化处理复有理函数重极点。支持的结果附可回放恒等式或障碍证书。[代数积分](docs/ALGEBRAIC_INTEGRATION.zh.md)
+- 参数积分计入移动端点，Newton–Puiseux 展开支持局部积分。Gosper 和 Zeilberger 求和使用精确移位约化与规范化余式。Gruntz 极限跟踪消去和递归预算。[周期积分](docs/PERIODS.zh.md) · [局部展开](docs/LOCAL_EXPANSIONS.zh.md) · [求和](docs/GOSPER.zh.md)
+- Fubini、Tonelli 与收敛性检查共享依赖边界、加权乘积、奇点和有限联合测度模型。混合偏导换序要求 `C2Binary`。[有限联合测度](docs/SYMBOLIC_REASONING.zh.md#检查换序与收敛)
+- 多元分解使用仿射截面与模重组。Gröbner 证书、稀疏 FGLM 和 Wiedemann 约化扩展精确求解。CAD 遇到降次或多项式恒等消失时重建投影。复多项式求解器校验系数并拒绝超越函数输入。
+- 整数分解结合近比值搜索、Pollard–Brent、ECM 与分块二次筛。丢番图求解支持更多未知数，并枚举带符号、有顺序的两平方和表示。
+
+### 数值方法与模拟
+
+- 新增认证复根簇、同伦路径与回路群验证，以及混合 Taylor 导数、隐式伴随与自适应张量列车交叉近似。[延拓](docs/HOMOTOPY_TUBES.zh.md) · [张量列车](docs/TT_CROSS.zh.md)
+- 分块 Krylov 与 GCROT 跨求解复用子空间，Lanczos 为多个矩阵函数共享投影。Schur 和 Sylvester 内核改进降阶和并行执行。Krylov–Schur 将最终残差校验计入 `matvecs`。[Krylov 方法](docs/KRYLOV_RECYCLING.zh.md)
+- 积分新增 hp 自适应、Smolyak 网格、可复用的 Filon–Legendre 方案，以及适用于驻点和耦合 Bessel 振子的 Levin 方法。时间积分新增并行外推和 Parareal。[数值方法](docs/NUMERICS.zh.md)
+- `ode_series` 支持最高 60 阶。自适应 RK4 接受零绝对容差以便仅按相对误差控制。求解器校验回调宽度、奇异初值和非有限目标值。模拟请求拒绝未知字段及无效参数，DG Euler 默认启用限制器。
+- `hyperpfq` 的两种形式统一使用带校验的延拓。复指数积分支持带符号阶数。修正分布端点、反常积分尾部、度量对称性、压力单位 barye 和物理常数的量纲传播。
+
+### API 变更与迁移
+
+- 清单覆盖 6,373 个算子，其中源代码声明 4,608 个、人工审查签名 1,179 个、回放见证 586 个。所有 `num_*` 算子必须有声明。见证采集采用确定性采样，拒绝不完整替换，失败时保留原表。
+- `graph_canonical_form` 返回规范编号与邻接矩阵。需要输入排列时改用 `graph_canonical_labeling`。无向流按最终净流量计费。`madd` 和 `matmul` 至少需要两个操作数。拓扑、李代数和对称性算子的可选参数有显式重载。
+- 符号 `mode` 在众数并列时返回 `None`，`primitive_root` 在单位群非循环时返回 `None`。值 ABI 以空的 `None` 变体表示缺失，数值描述统计内核仍取并列值中的最小值。
+
+### 绑定与发布
+
+- C ABI 及 Python、C++、Julia、R SDK 开放证明、多项式符号、换序、分支与注册接口。绑定保留精确张量元素、二进制字面量与后端错误。Python 按注册名查找算子，R 保留数组形状并拒绝 NUL 转义，Julia 通过 Artifacts 解析发布产物。
+- Linux Vulkan 路径省略驱动调试标签以避免加载器崩溃，保留校验。SDK 检查 macOS 安装名并对齐部署目标。四种 SDK 共享 82 项一致性用例。发布流程支持从已有产物发布，并遵循试运行设置。
+- 适配 Basin 4.1 的求解结果选择，升级 wgpu 31、Cranelift、bincode-next、Julia 和 CI 操作。Bazel 与 CI 通过 `//:attributions_check_test` 校验第三方许可声明。依赖变更后运行 `//:refresh_attributions`。
 
 ## [0.3.0]
 
