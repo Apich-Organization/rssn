@@ -1290,21 +1290,21 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "bezier",
         Arity::Fixed(2),
         bezier,
-        "Evaluates a Bezier curve with control points `P` at parameter `t` using de Casteljau's algorithm.",
+        "`bezier(P, t)`: Evaluates a Bezier curve with control points `P` at parameter `t` using de Casteljau's algorithm.",
     )?;
     def_doc(
         i,
         "bezier_derivative",
         Arity::Fixed(2),
         bezier_derivative,
-        "Evaluates the derivative of a Bezier curve with control points `P` at parameter `t`.",
+        "`bezier_derivative(P, t)`: Evaluates the derivative of a Bezier curve with control points `P` at parameter `t`.",
     )?;
     def_doc(
         i,
         "bezier_split",
         Arity::Fixed(2),
         bezier_split,
-        "Splits a Bezier curve with control points `P` at parameter `t0`, returning `list(left, right)` control polygons.",
+        "`bezier_split(P, t0)`: Splits a Bezier curve with control points `P` at parameter `t0`, returning `list(left, right)` control polygons.",
     )?;
     def_doc(
         i,
@@ -1318,7 +1318,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "catmull_rom",
         Arity::Fixed(5),
         catmull_rom,
-        "Evaluates a Catmull-Rom spline segment between `p1` and `p2` using `(p0, p1, p2, p3, t)`.",
+        "`catmull_rom(p0, p1, p2, p3, t)`: Evaluates a Catmull-Rom spline segment between `p1` and `p2` using `(p0, p1, p2, p3, t)`.",
     )?;
     def_doc(
         i,
@@ -1444,7 +1444,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "barycentric",
         Arity::Fixed(4),
         barycentric,
-        "Computes numeric barycentric coordinates `list(u, v, w)` for `barycentric(p, a, b, c)` (query point `p` first, followed by triangle vertices `a`, `b`, `c`).",
+        "`barycentric(p, a, b, c)`: Computes numeric barycentric coordinates `list(u, v, w)` for query point `p` in the triangle with vertices `a`, `b`, `c`.",
     )?;
     Ok(())
 }

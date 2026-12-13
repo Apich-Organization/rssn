@@ -1543,7 +1543,7 @@ fn graph_operations() {
 
 // ---------------------------------------------------------------- canonical labelling and automorphisms
 
-/// The canonical order and adjacency matrix of `graph_canonical_form`.
+/// The canonical indices and adjacency matrix of `graph_canonical_form`.
 fn canonical_form(term: &str) -> (Vec<usize>, Vec<Vec<i64>>) {
     let out = s(&format!("graph_canonical_form({term})"));
     let parts = top_level(&out);
@@ -1621,17 +1621,26 @@ fn shrikhande_term() -> String {
 #[test]
 fn canonical_form_of_a_graph_term() {
     let cycle = canonical_form("graph_cycle(6)");
-    // the canonical form is the same for every numbering of the vertices; the
-    // *order* is only canonical up to an automorphism (12 of them for a
-    // hexagon), so it is the adjacency matrix that has to agree
+    assert_eq!(cycle.0, (0..6).collect::<Vec<_>>());
+    assert_eq!(
+        canonical_form("graph(3, list(list(0,1)))"),
+        canonical_form("graph(3, list(list(1,2)))")
+    );
     let edges: Vec<Edge> = (0..6).map(|i| (i, (i + 1) % 6, 1)).collect();
     let mut rng = Lcg(21);
     for _ in 0..6 {
         let perm = random_perm(&mut rng, 6);
         let permuted = gt(6, &permute(&edges, &perm), false);
         let other = canonical_form(&permuted);
-        assert_eq!(other.1, cycle.1, "matrix");
-        assert_eq!(other.0.len(), cycle.0.len(), "order length");
+        assert_eq!(other, cycle);
+        let witness = s(&format!("graph_canonical_labeling({permuted})"));
+        let parts = top_level(&witness);
+        assert_eq!(parts.len(), 2);
+        let order: Vec<_> = nums(&parts[0]).into_iter().map(|x| x as usize).collect();
+        assert_eq!(nested(&parts[1]), cycle.1);
+        let mut vertices = order.clone();
+        vertices.sort_unstable();
+        assert_eq!(vertices, cycle.0);
         // the order is a witness: it relabels the input to the canonical form
         let (n, permuted_edges) = parse_graph(&permuted);
         let mut adjacency = vec![vec![0_i64; n]; n];
@@ -1642,7 +1651,7 @@ fn canonical_form_of_a_graph_term() {
         for i in 0..n {
             for j in 0..n {
                 assert_eq!(
-                    cycle.1[i][j], adjacency[other.0[i]][other.0[j]],
+                    cycle.1[i][j], adjacency[order[i]][order[j]],
                     "witness ({i}, {j})"
                 );
             }
@@ -1777,4 +1786,45 @@ fn the_exact_isomorphism_test_reaches_beyond_sixty_four_vertices() {
     let shuffled = gt(80, &permute(&path_edges, &perm), false);
     assert_eq!(s(&format!("graph_isomorphic({path}, {shuffled})")), "true");
     assert_eq!(automorphisms(&shuffled).0, "2");
+}
+
+#[test]
+fn graph_isomorphism_large_symmetric_classes() {
+    // #271: a single connected graph with many interchangeable leaves
+    // exhausts canonical labelling even though a bijection is easy to prove.
+    let star: Vec<Edge> = (1..96).map(|v| (0, v, 1)).collect();
+    let moved: Vec<Edge> = (0..95).map(|v| (95, v, 7)).collect();
+    assert_eq!(
+        s(&format!(
+            "graph_isomorphic({}, {})",
+            gt(96, &star, false),
+            gt(96, &moved, false)
+        )),
+        "true"
+    );
+
+    // Many identical components may be permuted independently.
+    let matching: Vec<Edge> = (0..40).map(|i| (2 * i, 2 * i + 1, 1)).collect();
+    let moved: Vec<Edge> = (0..40).map(|i| (i, 79 - i, 1)).collect();
+    assert_eq!(
+        s(&format!(
+            "graph_isomorphic({}, {})",
+            gt(80, &matching, false),
+            gt(80, &moved, false)
+        )),
+        "true"
+    );
+
+    // Stable colours alone are insufficient, including for large graphs.
+    let two_cycles = "graph_disjoint_union(graph_cycle(40), graph_cycle(40))";
+    assert_eq!(
+        s(&format!(
+            "graph_isomorphic_heuristic(graph_cycle(80), {two_cycles})"
+        )),
+        "true"
+    );
+    assert_eq!(
+        s(&format!("graph_isomorphic(graph_cycle(80), {two_cycles})")),
+        "false"
+    );
 }

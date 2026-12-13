@@ -486,8 +486,9 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         Arity::Fixed(2),
         "`pde_classify(pde, u)`: classifies `pde` for unknown `u` by type (elliptic, parabolic, hyperbolic), order, dimension, and linearity.",
     ))?;
-    // A list of labels (`type`, order, dimension, linear, ...).
-    i.dim(op, DimRule::NonMetric);
+    // The classification record combines labels with dimensionless counts.
+    // Its reduced list must unify with the request in strict mode.
+    i.dim(op, DimRule::Container);
     i.kernel(
         "pde/pde_classify",
         Tier::Reduce,
@@ -4159,6 +4160,21 @@ mod tests {
         assert!(run("pde_classify(diff(u(x, t), t) + 2*diff(u(x, t), x) - diff(diff(u(x, t), x), x), u(x, t))").starts_with("list(advection_diffusion, 2, 2, true, true, parabolic"));
         assert!(run("pde_classify(diff(diff(u(x, t), t), t) + diff(diff(diff(diff(u(x, t), x), x), x), x), u(x, t))").starts_with("list(beam, 4, 2, true, true"));
         assert!(run("pde_classify(diff(diff(diff(diff(u(x, y), x), x), x), x) + 2*diff(diff(diff(diff(u(x, y), x), x), y), y) + diff(diff(diff(diff(u(x, y), y), y), y), y), u(x, y))").starts_with("list(biharmonic, 4, 2, true, true"));
+    }
+
+    #[test]
+    fn classification_record_has_no_scalar_dimension_conflict() {
+        let session = crate::api::Session::new();
+        let config = crate::api::Config::new().dimensions(crate::graph::DimensionMode::Strict);
+        for src in [
+            "pde_classify(a*diff(diff(u(x,y),x),x)+a*diff(diff(u(x,y),y),y),u(x,y))",
+            "pde_classify(diff(diff(u(x,t),t),t)-c^2*diff(diff(u(x,t),x),x),u(x,t))",
+        ] {
+            let ans = session
+                .compute(session.parse(src).unwrap(), &config)
+                .unwrap();
+            assert!(ans.reduced && ans.diagnostics.is_empty(), "{src}: {ans:?}");
+        }
     }
 
     #[test]

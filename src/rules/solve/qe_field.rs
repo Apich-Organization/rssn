@@ -922,52 +922,29 @@ pub(crate) fn f_isolate(
                     out.push((mid.clone(), mid.clone()));
                     let left = f_count_open_chain(&chain, &p, &a, &mid, field)?;
                     let right = f_count_open_chain(&chain, &p, &mid, &b, field)?;
-                    if left > 0 {
-                        // The midpoint is a root of a neighbouring cell; move
-                        // the new endpoint just below it so that the interval
-                        // does not end at a root.
-                        let mut upper = mid.clone();
-                        for k in 1..=128_u32 {
-                            let step = (&mid - &a)
-                                / num_traits::pow(
-                                    BigRational::from_integer(BigInt::from(2)),
-                                    usize::try_from(k).ok()?,
-                                );
-                            let candidate = &mid - &step;
-                            if candidate <= a {
-                                break;
-                            }
-                            if f_count_open_chain(&chain, &p, &candidate, &mid, field) == Some(0)
-                                && f_count_open_chain(&chain, &p, &a, &candidate, field)
-                                    == Some(left)
-                            {
-                                upper = candidate;
+                    // The split point is itself a root. Move the adjacent
+                    // endpoints strictly past it without excluding any root
+                    // of either open half. A shared endpoint at a section
+                    // would make the sector midpoint equal to that section.
+                    for (edge, count, before) in [(&a, left, true), (&b, right, false)] {
+                        if count == 0 {
+                            continue;
+                        }
+                        let mut inner = edge.clone();
+                        let mut separated = None;
+                        for _ in 0..MAX_BISECT {
+                            inner = (&mid + &inner) / &two;
+                            let (lo, hi) = if before {
+                                (edge, &inner)
+                            } else {
+                                (&inner, edge)
+                            };
+                            if f_count_open_chain(&chain, &p, lo, hi, field)? == count {
+                                separated = Some((lo.clone(), hi.clone()));
                                 break;
                             }
                         }
-                        stack.push((a, upper));
-                    }
-                    if right > 0 {
-                        let mut lower = mid.clone();
-                        for k in 1..=128_u32 {
-                            let step = (&b - &mid)
-                                / num_traits::pow(
-                                    BigRational::from_integer(BigInt::from(2)),
-                                    usize::try_from(k).ok()?,
-                                );
-                            let candidate = &mid + &step;
-                            if candidate >= b {
-                                break;
-                            }
-                            if f_count_open_chain(&chain, &p, &mid, &candidate, field) == Some(0)
-                                && f_count_open_chain(&chain, &p, &candidate, &b, field)
-                                    == Some(right)
-                            {
-                                lower = candidate;
-                                break;
-                            }
-                        }
-                        stack.push((lower, b));
+                        stack.push(separated?);
                     }
                 } else {
                     let left = f_count_open_chain(&chain, &p, &a, &mid, field)?;
@@ -1869,6 +1846,21 @@ mod tests {
         assert!(first.1 < q(0, 1), "{first:?}");
         let second = roots.get(1).cloned().unwrap_or_default();
         assert!(second.0 > q(1, 1), "{second:?}");
+    }
+
+    #[test]
+    fn nearby_algebraic_sections_never_share_a_root_endpoint() {
+        // Roots 0 and ±sqrt(2)/2^160 need more than 128 bisections
+        // to separate the central rational section from its neighbours.
+        let mut field = field_sqrt2();
+        let tiny = Elem::rational(BigRational::new(BigInt::one(), BigInt::one() << 160_usize));
+        let gap = field.mul(&field.theta(), &tiny);
+        for neighbour in [gap.neg(), gap] {
+            let p = [Elem::zero(), neighbour.neg(), Elem::one()];
+            let roots = f_isolate(&p, &mut field).expect("two distinct sections");
+            assert_eq!(roots.len(), 2);
+            assert!(roots[0].1 < roots[1].0, "{roots:?}");
+        }
     }
 
     #[test]

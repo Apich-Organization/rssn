@@ -114,14 +114,18 @@ pub(super) fn vector(
     }
     let check_elements_dim = match &tensor.elem {
         | TypeExpr::Dyn(rep) => {
-            if let Some(dim) = &rep.dim {
-                if canonical(dim)? != canonical(dimension)? {
-                    return Err(OpError::Type {
-                        expected: Box::new(tensor_type(1, dimension.clone())),
-                        got: Box::new(ctx.value_type(value)?),
-                        arg: index,
-                    });
-                }
+            // The FFI tags heterogeneous cells with infer::term(), whose
+            // Any dimension carries no unit information. Check every element
+            // against the expected dimension below, including bare numbers.
+            if let Some(dim) = &rep.dim
+                && !(rep.repr == "term" && *dim == DimExpr::Any)
+                && canonical(dim)? != canonical(dimension)?
+            {
+                return Err(OpError::Type {
+                    expected: Box::new(tensor_type(1, dimension.clone())),
+                    got: Box::new(ctx.value_type(value)?),
+                    arg: index,
+                });
             }
             true
         },
@@ -391,4 +395,44 @@ pub(super) fn install(installer: &mut Installer<'_>) -> Result<(), RuleError> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::value::DynValue;
+
+    #[test]
+    fn mixed_cells_must_each_match_the_requested_dimension() {
+        let ctx = CallCtx::new();
+        let data = |second: Value| {
+            Value::Tensor(TensorValue {
+                elem: crate::kernel::infer::term(),
+                shape: vec![2],
+                data: vec![Value::int(0), second],
+            })
+        };
+        let length = DimExpr::Base("Length".into());
+        let measured = Value::Dyn(DynValue {
+            value: Box::new(Value::Float(1.0)),
+            dim: length.clone(),
+        });
+        let plain = data(Value::Float(1.0));
+        assert_eq!(
+            vector(&plain, &DimExpr::Dimless, Some(2), 0, &ctx).unwrap(),
+            [0.0, 1.0]
+        );
+        assert!(vector(&plain, &length, Some(2), 0, &ctx).is_err());
+        assert!(vector(&data(measured), &DimExpr::Dimless, Some(2), 0, &ctx).is_err());
+        assert!(
+            vector(
+                &data(Value::Bool(true)),
+                &DimExpr::Dimless,
+                Some(2),
+                0,
+                &ctx
+            )
+            .is_err()
+        );
+    }
 }

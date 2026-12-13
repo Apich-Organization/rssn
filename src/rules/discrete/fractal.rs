@@ -1094,7 +1094,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "box_counting",
         Arity::Fixed(2),
         box_counting,
-        "Estimates the box-counting dimension of `points` using `k` automatic scales or an explicit list of box sizes.",
+        "`box_counting(points, k)`: Estimates the box-counting dimension of `points` using `k` automatic scales or an explicit list of box sizes.",
     )?;
     def_doc(
         i,

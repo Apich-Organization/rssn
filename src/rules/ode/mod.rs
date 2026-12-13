@@ -343,11 +343,20 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         .doc("`hyper2f1(a, b, c, z)`: Gauss hypergeometric function `_2F_1(a, b; c; z)`."))?;
     let hyperpfq = i.op(OpDescriptor::new("hyperpfq", Arity::Variadic)
         .eval(linear::hyper_pfq)
-        .doc("`hyperpfq(a_list, b_list, z)`: generalized hypergeometric function `_pF_q(a_1..a_p; b_1..b_q; z)`."))?;
+        .doc("`hyperpfq(a_list, b_list, z)` or `hyperpfq(p, a_1, ..., a_p, b_1, ..., b_q, z)` evaluates the generalized hypergeometric function. The integer p counts the numerator parameters."))?;
     // Hypergeometric functions are dimensionless, like `besselj` in the core
     // table: their parameters and argument are pure numbers.
     i.dim(hyper1f1, DimRule::Dimensionless);
     i.dim(hyper2f1, DimRule::Dimensionless);
+    i.graph().ops_mut().set_attr(
+        hyperpfq,
+        crate::graph::ComplexEval(linear::hyper_pfq_complex),
+    );
+    i.kernel(
+        "ode/hyperpfq_lists",
+        Tier::Normalize,
+        HypergeometricLists(hyperpfq),
+    );
     i.dim(hyperpfq, DimRule::Dimensionless);
     super::calculus::partials(i, "hyper1f1", &["", "", "?a/?b * hyper1f1(?a+1, ?b+1, ?c)"])?;
     // Darboux polynomials and the Jacobi last multiplier of a planar
@@ -1364,15 +1373,11 @@ fn constant_coefficient_basis(
     Some(basis)
 }
 
-/// Linear equations of any order: constant coefficients (with variation
-/// of parameters for a right-hand side of second-order equations and an
-/// integrating approach for first order handled elsewhere), and
-/// Cauchy–Euler equations.
-fn linear_higher_order(
+/// Extract the coefficients in ascending derivative order and the residual.
+fn linear_coefficients(
     cx: &mut Cx<'_>,
-    problem: &mut Problem,
-) -> Option<NodeId> {
-    let x = problem.x;
+    problem: &Problem,
+) -> Option<(Vec<NodeId>, NodeId)> {
     let order = problem.order();
     // Peel the equation apart: expr = sum_k a_k(x) y_k - r(x), after
     // clearing denominators in y and its derivatives (y''/y = c, say).
@@ -1398,6 +1403,72 @@ fn linear_higher_order(
     {
         return None;
     }
+    Some((coefficients, rest))
+}
+
+/// For constant coefficients a y'' + b y' + c y = f(x), two Dirichlet
+/// rows are dependent if (4ac-b²)(x₂-x₁)² / (4a²π²) is a positive integer
+/// square. The zero discriminant has a different, repeated-root basis.
+/// Test the gap exactly before Cramer's rule treats the sin/cos values at
+/// shifted endpoints as independent generators. The right-hand side and
+/// the scale of the prescribed data play no part in this rank test.
+#[allow(
+    clippy::single_call_fn,
+    reason = "keep the exact second-order rank criterion separate from condition parsing and fitting"
+)]
+fn dirichlet_resonance(
+    cx: &mut Cx<'_>,
+    problem: &Problem,
+    left: NodeId,
+    right: NodeId,
+) -> Option<bool> {
+    let (coefficients, _) = linear_coefficients(cx, problem)?;
+    let &[c, b, a] = coefficients.as_slice() else {
+        return None;
+    };
+    if coefficients
+        .iter()
+        .any(|&v| problem.depends_on_x(cx.graph, v))
+    {
+        return None;
+    }
+    let graph = &mut *cx.graph;
+    let pi_op = graph.ops().lookup("pi")?;
+    let pi = graph.node(pi_op, &[]);
+    let gap = sub(graph, right, left);
+    let four = graph.int(4);
+    let ac4 = mul(graph, &[four, a, c]);
+    let b2 = mul(graph, &[b, b]);
+    let neg_disc = sub(graph, ac4, b2);
+    let numerator = mul(graph, &[neg_disc, gap, gap]);
+    let denominator = mul(graph, &[four, a, a, pi, pi]);
+    let quotient = div(graph, numerator, denominator);
+    let limits = Limits::default();
+    let ratio = crate::rules::poly::ratio(graph, &mut Gens::default(), quotient, limits)?;
+    let square = ratio
+        .numer
+        .div_exact(&ratio.denom, limits.terms)?
+        .as_constant()?
+        .to_rational()?;
+    if !square.is_integer() || !square.is_positive() {
+        return Some(false);
+    }
+    let n = square.to_integer();
+    let root = n.sqrt();
+    Some(&root * &root == n)
+}
+
+/// Linear equations of any order: constant coefficients (with variation
+/// of parameters for a right-hand side of second-order equations and an
+/// integrating approach for first order handled elsewhere), and
+/// Cauchy–Euler equations.
+fn linear_higher_order(
+    cx: &mut Cx<'_>,
+    problem: &mut Problem,
+) -> Option<NodeId> {
+    let x = problem.x;
+    let order = problem.order();
+    let (coefficients, rest) = linear_coefficients(cx, problem)?;
     let forcing = neg(cx.graph, rest);
     let forcing = cx.simplify(forcing);
     let homogeneous = cx.graph.number_of(forcing).is_some_and(Number::is_zero);
@@ -1496,35 +1567,33 @@ fn symbolic_constant_basis(
             let two_a = mul(cx.graph, &[two, a]);
             let neg_disc_raw = neg(cx.graph, discriminant);
             let neg_disc = cx.simplify(neg_disc_raw);
-            if cx
+            if (cx
                 .graph
                 .facts(discriminant)
                 .has(crate::graph::Facts::NEGATIVE)
-                || cx.graph.facts(neg_disc).has(crate::graph::Facts::POSITIVE)
-            {
-                if let (Some(cos_op), Some(sin_op)) =
+                || cx.graph.facts(neg_disc).has(crate::graph::Facts::POSITIVE))
+                && let (Some(cos_op), Some(sin_op)) =
                     (cx.graph.ops().lookup("cos"), cx.graph.ops().lookup("sin"))
-                {
-                    let beta_num = cx.graph.node(core::POW, &[neg_disc, half]);
-                    let alpha_raw = div(cx.graph, minus_b, two_a);
-                    let alpha = cx.simplify(alpha_raw);
-                    let beta_raw = div(cx.graph, beta_num, two_a);
-                    let beta = cx.simplify(beta_raw);
-                    let bx = mul(cx.graph, &[beta, x]);
-                    let env = if cx.is_zero(alpha) {
-                        None
-                    } else {
-                        let ax = mul(cx.graph, &[alpha, x]);
-                        Some(cx.graph.node(exp, &[ax]))
-                    };
-                    let cos_bx = cx.graph.node(cos_op, &[bx]);
-                    let sin_bx = cx.graph.node(sin_op, &[bx]);
-                    let (b1, b2) = match env {
-                        | Some(e) => (mul(cx.graph, &[e, cos_bx]), mul(cx.graph, &[e, sin_bx])),
-                        | None => (cos_bx, sin_bx),
-                    };
-                    return Some(vec![cx.simplify(b1), cx.simplify(b2)]);
-                }
+            {
+                let beta_num = cx.graph.node(core::POW, &[neg_disc, half]);
+                let alpha_raw = div(cx.graph, minus_b, two_a);
+                let alpha = cx.simplify(alpha_raw);
+                let beta_raw = div(cx.graph, beta_num, two_a);
+                let beta = cx.simplify(beta_raw);
+                let bx = mul(cx.graph, &[beta, x]);
+                let env = if cx.is_zero(alpha) {
+                    None
+                } else {
+                    let ax = mul(cx.graph, &[alpha, x]);
+                    Some(cx.graph.node(exp, &[ax]))
+                };
+                let cos_bx = cx.graph.node(cos_op, &[bx]);
+                let sin_bx = cx.graph.node(sin_op, &[bx]);
+                let (b1, b2) = match env {
+                    | Some(e) => (mul(cx.graph, &[e, cos_bx]), mul(cx.graph, &[e, sin_bx])),
+                    | None => (cos_bx, sin_bx),
+                };
+                return Some(vec![cx.simplify(b1), cx.simplify(b2)]);
             }
             let root = cx.graph.node(core::POW, &[discriminant, half]);
             let mut out = Vec::new();
@@ -1938,7 +2007,7 @@ fn particular_is_valid(
                 cmap.insert(problem.x_symbol, num_complex::Complex64::new(point, 0.0));
                 cx.graph
                     .eval_complex(simplified_result, &cmap)
-                    .is_some_and(|z| z.is_finite())
+                    .is_some_and(num_complex::Complex64::is_finite)
             });
             if !any_finite {
                 return false;
@@ -2061,6 +2130,7 @@ fn apply_conditions(
     let diff = graph.ops().lookup("diff")?;
     let mut equations = Vec::new();
     let mut at_points = Vec::new();
+    let mut dirichlet_points = Vec::new();
     let mut last_point = None;
     for condition in graph.children(conditions).to_vec() {
         let &[target, value] = graph.children(condition) else {
@@ -2086,6 +2156,9 @@ fn apply_conditions(
             },
         };
         last_point = Some(point);
+        if order == 0 {
+            dirichlet_points.push(point);
+        }
         let mut expression = solution;
         for _ in 0..order {
             expression = derivative(graph, expression, problem.x)?;
@@ -2099,6 +2172,17 @@ fn apply_conditions(
         .collect();
     if equations.len() != constants.len() {
         return None;
+    }
+    if problem.order() == 2
+        && let &[left, right] = dirichlet_points.as_slice()
+        && dirichlet_resonance(cx, problem, left, right) == Some(true)
+    {
+        return crate::kernel::diag::fail_in(
+            "dsolve",
+            crate::kernel::diag::DiagKind::Singular,
+            Some(2),
+            format_args!("resonant Dirichlet conditions do not determine a unique solution"),
+        );
     }
     for at_point in at_points {
         let simplified_at = cx.simplify(at_point);
@@ -2455,6 +2539,37 @@ impl Kernel for Asymptotic {
             },
             | _ => Outcome::Pass,
         }
+    }
+}
+
+/// Normalize the public list form to the same counted argument layout
+/// used by solutions constructed by the ODE engine.
+struct HypergeometricLists(OpId);
+
+impl Kernel for HypergeometricLists {
+    fn ops(&self) -> Vec<OpId> {
+        vec![self.0]
+    }
+
+    fn reduce(
+        &self,
+        cx: &mut Cx<'_>,
+        node: NodeId,
+    ) -> Outcome {
+        let &[a, b, z] = cx.graph.children(node) else {
+            return Outcome::Pass;
+        };
+        if cx.graph.op(a) != core::LIST || cx.graph.op(b) != core::LIST {
+            return Outcome::Pass;
+        }
+        let Ok(count) = i64::try_from(cx.graph.children(a).len()) else {
+            return Outcome::Pass;
+        };
+        let mut args = vec![cx.graph.int(count)];
+        args.extend_from_slice(cx.graph.children(a));
+        args.extend_from_slice(cx.graph.children(b));
+        args.push(z);
+        Outcome::Pinned(cx.graph.node(self.0, &args))
     }
 }
 
@@ -2915,6 +3030,15 @@ mod tests {
         simplify(&[ode()], src)
     }
 
+    #[test]
+    fn hypergeometric_list_calls_use_the_counted_form() {
+        assert_eq!(
+            run("hyperpfq(list(a, b), list(c), z)"),
+            run("hyperpfq(2, a, b, c, z)")
+        );
+        assert_eq!(run("hyperpfq(list(), list(), z)"), run("hyperpfq(0, z)"));
+    }
+
     /// Solves `equation` for `y(x)` and checks the answer independently:
     /// the right-hand side of `y(x) = ...` is evaluated with finite
     /// differences for the derivatives and put back into the equation.
@@ -2924,29 +3048,25 @@ mod tests {
     ) -> String {
         let (answer, reduced) = reduce_with(&[ode()], &format!("dsolve({equation}, y(x))"), &[]);
         assert!(reduced, "{equation} was not solved: {answer}");
-        let branches: Vec<&str> = if let Some(inner) = answer
+        let branches: Vec<&str> = answer
             .strip_prefix("list(")
             .and_then(|s| s.strip_suffix(')'))
-        {
-            inner
-                .split(", y(x) = ")
-                .enumerate()
-                .map(|(i, part)| {
-                    if i == 0 {
-                        part.strip_prefix("y(x) = ")
-                            .unwrap_or_else(|| panic!("implicit answer: {answer}"))
-                    } else {
-                        part
-                    }
-                })
-                .collect()
-        } else {
-            vec![
-                answer
-                    .strip_prefix("y(x) = ")
-                    .unwrap_or_else(|| panic!("implicit answer: {answer}")),
-            ]
-        };
+            .map_or_else(
+                || {
+                    vec![
+                        answer
+                            .strip_prefix("y(x) = ")
+                            .unwrap_or_else(|| panic!("implicit answer: {answer}")),
+                    ]
+                },
+                |inner| {
+                    inner
+                        .strip_prefix("y(x) = ")
+                        .unwrap_or_else(|| panic!("implicit answer: {answer}"))
+                        .split(", y(x) = ")
+                        .collect()
+                },
+            );
         let mut total_checked = 0_usize;
         for solution in branches {
             total_checked += check_branch(equation, order, solution, &answer);
@@ -3312,15 +3432,25 @@ mod tests {
             !order_25.contains("ode_series(") && order_25.contains("x^25"),
             "expected degree-25 series, got {order_25}"
         );
-        let (order_61, reduced) = reduce_with(
-            &rules,
-            "ode_series(diff(diff(y(x), x), x) + y(x) = 0, y(x), 0, 61)",
-            &[],
-        );
+        // A nonzero coefficient at the last accepted degree exercises
+        // all 60 differentiations without a huge reference polynomial.
+        let order_60 = simplify(&rules, "ode_series(diff(y(x), x) = 60*x^59, y(x), 0, 60)");
         assert!(
-            !reduced && order_61.starts_with("ode_series("),
-            "expected order 61 to stay unevaluated, got reduced={reduced}, out={order_61}"
+            order_60 == "y(x) = C1 + x^60" || order_60 == "y(x) = x^60 + C1",
+            "expected the exact integral at the inclusive limit, got {order_60}"
         );
+        for order in ["1", "61", "-1", "3/2", "18446744073709551616"] {
+            let src = format!("ode_series(diff(diff(y(x), x), x) + y(x) = 0, y(x), 0, {order})");
+            let ((text, reduced), findings) =
+                crate::kernel::diag::capture_all(|| reduce_with(&rules, &src, &[]));
+            assert!(!reduced && text.starts_with("ode_series("), "{src}: {text}");
+            assert!(
+                findings.iter().any(|diag| {
+                    diag.arg == Some(3) && diag.kind == crate::kernel::diag::DiagKind::Domain
+                }),
+                "{src}: {findings:?}"
+            );
+        }
     }
 
     #[test]
@@ -3445,11 +3575,13 @@ mod tests {
                 "{bernoulli} differs from {want} at x = {x}: {got_value} vs {want_value}"
             );
         }
-        // First-order equations quadratic in y' that factor.
-        assert_eq!(
-            run("dsolve(diff(y(x), x)^2 - (x + y(x))*diff(y(x), x) + x*y(x) = 0, y(x))"),
-            "y(x) = 1/2*x^2 + C1"
-        );
+        // (y' - x)(y' - y) = 0 admits both x²/2 + C and C exp(x).
+        // Factor ordering may select either family. Check the original ODE.
+        let equation = "diff(y(x), x)^2 - (x + y(x))*diff(y(x), x) + x*y(x) = 0";
+        let answer = run(&format!("dsolve({equation}, y(x))"));
+        let rhs = answer.strip_prefix("y(x) = ").expect("explicit family");
+        assert!(rhs.contains("C1"), "{answer}");
+        assert_eq!(check_branch(equation, 1, rhs, &answer), 4);
     }
 
     /// The right-hand side of `y(x) = rhs` evaluated with `x`, `C1`, `C2`.
@@ -4058,6 +4190,32 @@ mod tests {
     }
 
     #[test]
+    fn shifted_dirichlet_resonance_is_independent_of_data_scale() {
+        // #249: sin(8π/7) cos(π/7) - cos(8π/7) sin(π/7) = 0.
+        // An absolute residual test alone accepts the tiny inconsistent datum.
+        for (eq, right) in [
+            ("pi^2*y(x)", "8/7"),
+            ("4*pi^2*y(x)", "9/14"),
+            ("2*diff(y(x),x)+(pi^2+1)*y(x)", "8/7"),
+        ] {
+            for value in ["1", "1/1000000000"] {
+                let src = format!(
+                    "dsolve(diff(diff(y(x),x),x)+{eq}=0,y(x),list(y(1/7)=0,y({right})={value}))"
+                );
+                let (answer, reduced) = reduce_with(&[ode()], &src, &[]);
+                assert!(!reduced && answer.starts_with("dsolve("), "{src}: {answer}");
+            }
+        }
+        // A non-square phase ratio is nonsingular, even for small data.
+        let src = "dsolve(diff(diff(y(x),x),x)+pi^2*y(x)=0,y(x),list(y(0)=0,y(1/2)=1/1000000000))";
+        let (answer, reduced) = reduce_with(&[ode()], src, &[]);
+        assert!(reduced, "{answer}");
+        let rhs = answer.strip_prefix("y(x) = ").unwrap();
+        let actual = eval(&[ode()], rhs, &[("x", 0.5)]);
+        assert!((actual - 1e-9).abs() < 1e-18, "{answer}");
+    }
+
+    #[test]
     fn regression_ode_issues_181_246_247_249_253_254() {
         // #181: Van der Pol equation must remain unevaluated (never return invalid y0#.. exponential).
         let (vdp, vdp_reduced) = reduce_with(
@@ -4103,13 +4261,31 @@ mod tests {
         );
         assert_eq!(sys_ivp, "list(u(t) = cos(t), w(t) = -sin(t))");
 
-        // #249: Resonant BVP y'' + pi^2*y = 0, y(0) = 0, y(1) = 1 has no solution -> unevaluated.
-        let (bvp, bvp_reduced) = reduce_with(
-            &[ode()],
-            "dsolve(diff(diff(y(x), x), x) + pi^2*y(x) = 0, y(x), list(y(0) = 0, y(1) = 1))",
-            &[],
-        );
-        assert!(!bvp_reduced, "resonant BVP should stay unevaluated: {bvp}");
+        // #249: At resonance the two rows of boundary data are dependent.
+        // Endpoint 1 is inconsistent, while 0 leaves a free amplitude.
+        // Neither determines a unique solution, so neither may divide by zero.
+        for (coefficient, endpoint) in [("pi^2", "1"), ("4", "pi")] {
+            for value in [1, 0] {
+                let src = format!(
+                    "dsolve(diff(diff(y(x),x),x)+{coefficient}*y(x)=0,y(x),list(y(0)=0,y({endpoint})={value}))"
+                );
+                let (bvp, reduced) = reduce_with(&[ode()], &src, &[]);
+                assert!(
+                    !reduced && bvp.starts_with("dsolve(") && !bvp.contains("/0"),
+                    "{src}: {bvp}"
+                );
+            }
+        }
+        // Moving the second boundary off the resonance gives a unique solution.
+        let bvp = run("dsolve(diff(diff(y(x),x),x)+pi^2*y(x)=0,y(x),list(y(0)=0,y(1/2)=1))");
+        let rhs = bvp.strip_prefix("y(x) = ").unwrap();
+        for x in [0.0, 0.25, 0.5] {
+            let actual = eval(&[ode()], rhs, &[("x", x)]);
+            assert!(
+                (actual - (std::f64::consts::PI * x).sin()).abs() < 1e-9,
+                "{bvp}"
+            );
+        }
 
         // #254: Delayed step forcing combined with nonzero IC via Laplace fallback.
         let ode_laplace = [ode(), crate::rules::transforms::transforms()];

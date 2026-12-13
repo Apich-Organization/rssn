@@ -39,8 +39,8 @@
 //! | `graph_bipartite_matching(g, part)`, `graph_hopcroft_karp(g, part)`, `graph_vertex_cover(g, part, matching)`, `graph_blossom(g)` | maximum matchings as `list(u, v)`, minimum vertex cover (Konig), maximum matching of a general graph |
 //! | `graph_toposort(g)`, `graph_toposort_kahn(g)`, `graph_toposort_dfs(g)` | a topological order of a digraph or `false` |
 //! | `spectral_analysis(M)`, `algebraic_connectivity(g)` | `list(eigenvals(M), eigenvects(M))`; second smallest Laplacian eigenvalue (float, numeric weights) |
-//! | `graph_isomorphic_heuristic(g, h)`, `graph_isomorphic(g, h)` | Weisfeiler-Lehman certificate (necessary condition); exact test by canonical labelling, with the exhaustive matcher as the fallback (up to 1024 vertices) |
-//! | `graph_canonical_form(g)`, `graph_automorphisms(g)` | canonical labelling `list(order, adjacency)`; automorphism group `list(order, generators, orbits)` |
+//! | `graph_isomorphic_heuristic(g, h)`, `graph_isomorphic(g, h)` | Weisfeiler-Lehman certificate (necessary condition); exact joint refinement and individualisation (up to 1024 vertices) |
+//! | `graph_canonical_form(g)`, `graph_canonical_labeling(g)`, `graph_automorphisms(g)` | invariant form, labelling with input permutation, automorphism group `list(order, generators, orbits)` |
 //! | `graph_greedy_coloring(g)`, `graph_chromatic_number(g)` | Welsh-Powell colours `0, 1, ...` per vertex; exact chromatic number (up to 40 vertices, no self-loops) |
 //! | `induced_subgraph(g, vs)`, `graph_union`, `graph_intersection`, `graph_cartesian`, `graph_tensor`, `graph_complement`, `graph_disjoint_union`, `graph_join` | graph operations |
 //!
@@ -54,12 +54,13 @@
 //! Isomorphism, canonical labelling and automorphisms compare the *shape* of a
 //! graph: weights and hyperedges are ignored and parallel edges count as a
 //! label, so two graphs that differ only in a weight are isomorphic. The
-//! triples are decided by 1-dimensional Weisfeiler-Lehman refinement followed
-//! by an individualisation-refinement search with automorphism pruning
-//! ([`crate::kernels::graph`]); `graph_isomorphic` falls back to the
-//! exhaustive matcher when the search budget runs out, and
-//! `graph_canonical_form` / `graph_automorphisms` answer only when the search
-//! is exact, because a best-effort labelling is not a canonical one.
+//! two isomorphism tests refine sparse labelled neighbourhoods jointly.
+//! The exact test individualises vertex pairs until it verifies an explicit
+//! bijection or rejects every candidate. Canonical forms and automorphisms
+//! use the separate bounded search in [`crate::kernels::graph`] and answer
+//! only when its result is exact.
+
+mod isomorphism;
 
 use std::collections::VecDeque;
 
@@ -98,7 +99,6 @@ use crate::kernels::graph::canonical_labelling;
 use crate::kernels::graph::strongly_connected_by;
 use crate::kernels::graph::topological_by;
 use crate::kernels::graph::undirected_cuts_by;
-use crate::kernels::graph::wl_equivalent;
 
 /// One adjacency entry.
 #[derive(Clone, Copy)]
@@ -996,27 +996,36 @@ fn graph_min_cost_flow(
     let mut arcs: Vec<Arc> = Vec::new();
     let mut out: Vec<Vec<usize>> = vec![Vec::new(); gr.n];
     let mut float = false;
-    for (u, list) in gr.adj.iter().enumerate() {
-        for e in list {
-            let parts = items(cx.graph, e.w)?;
-            let [cap, cost] = parts.as_slice() else {
-                return None;
-            };
-            let (cap, cost) = (cx.graph.number_of(*cap)?, cx.graph.number_of(*cost)?);
-            float |= !cap.is_exact() || !cost.is_exact();
-            let (cap, cost) = (rational(cap)?, rational(cost)?);
-            out[u].push(arcs.len());
+    for &(u, v, weight) in &gr.edges {
+        let parts = items(cx.graph, weight)?;
+        let [cap, cost] = parts.as_slice() else {
+            return None;
+        };
+        let (cap, cost) = (cx.graph.number_of(*cap)?, cx.graph.number_of(*cost)?);
+        float |= !cap.is_exact() || !cost.is_exact();
+        let (cap, cost) = (rational(cap)?, rational(cost)?);
+        if cap.is_negative() {
+            return None;
+        }
+        // Each physical edge contributes one forward/residual pair per
+        // permitted orientation. Parallel edges keep separate identities.
+        let mut orientation = |from: usize, to: usize| {
+            out[from].push(arcs.len());
             arcs.push(Arc {
-                to: e.to,
-                cap,
+                to,
+                cap: cap.clone(),
                 cost: cost.clone(),
             });
-            out[e.to].push(arcs.len());
+            out[to].push(arcs.len());
             arcs.push(Arc {
-                to: u,
+                to: from,
                 cap: BigRational::zero(),
-                cost: -cost,
+                cost: -&cost,
             });
+        };
+        orientation(u, v);
+        if !gr.directed {
+            orientation(v, u);
         }
     }
     let (mut flow, mut total) = (BigRational::zero(), BigRational::zero());
@@ -1029,9 +1038,22 @@ fn graph_min_cost_flow(
         for _ in 0..gr.n {
             let mut changed = false;
             for u in 0..gr.n {
+                if u == t {
+                    continue;
+                }
                 let Some(du) = dist[u].clone() else { continue };
                 for &id in &out[u] {
                     let arc = &arcs[id];
+                    // For an undirected edge the four entries are forward,
+                    // cancel-forward, backward, cancel-backward. If flow is
+                    // already moving in the opposite direction, only its
+                    // cancellation is admissible, at the negated cost.
+                    // Otherwise a negative edge could be charged twice.
+                    if arc.to == u
+                        || (!gr.directed && id.is_multiple_of(2) && arcs[id ^ 3].cap.is_positive())
+                    {
+                        continue;
+                    }
                     if arc.cap.is_positive() && arc.to != s {
                         // Skip if `arc.to` is already on the current path s -> ... -> u.
                         let mut on_path = false;
@@ -1066,28 +1088,28 @@ fn graph_min_cost_flow(
                 break;
             }
         }
-        let Some(dt) = dist[t].clone() else { break };
-        let mut bottleneck: Option<BigRational> = None;
+        if dist[t].is_none() {
+            break;
+        }
+        // Charge precisely the arcs we augment. A predecessor's distance
+        // can change after the last relaxation of its successor.
+        let mut path = Vec::new();
         let mut v = t;
         while v != s {
             let id = via[v];
-            let c = arcs[id].cap.clone();
-            bottleneck = Some(match bottleneck {
-                | Some(b) => b.min(c),
-                | None => c,
-            });
+            if id == usize::MAX || path.len() >= gr.n {
+                return None;
+            }
+            path.push(id);
             v = arcs[id ^ 1].to;
         }
-        let bottleneck = bottleneck?;
-        let mut v = t;
-        while v != s {
-            let id = via[v];
+        let bottleneck = path.iter().map(|&id| &arcs[id].cap).min()?.clone();
+        for id in path {
+            total += &bottleneck * &arcs[id].cost;
             arcs[id].cap -= &bottleneck;
             arcs[id ^ 1].cap += &bottleneck;
-            v = arcs[id ^ 1].to;
         }
-        flow += &bottleneck;
-        total += bottleneck * dt;
+        flow += bottleneck;
     }
     Some(V::List(vec![
         number_value(cx, &flow, float),
@@ -1798,30 +1820,19 @@ fn algebraic_connectivity(
 /// requests stay unreduced.
 const CANONICAL_LIMIT: usize = 1024;
 
-/// The largest graph for which the exhaustive matcher is used as a fallback
-/// when the individualisation–refinement budget runs out.
-const MATCH_LIMIT: usize = 64;
-
-/// The kernel view of a graph term: no vertex colours and one label per
-/// parallel edge, which is the adjacency the legacy matcher compared. Weights
-/// stay ignored, as before, and so do hyperedges.
-fn colour_graph_unbounded(gr: &Gr) -> Option<ColourGraph> {
-    let mut cg = ColourGraph::new(gr.n, gr.directed);
-    for (u, row) in multiplicity(gr).iter().enumerate() {
-        for (v, &count) in row.iter().enumerate() {
-            if count > 0 {
-                cg.set_edge(u, v, u32::try_from(count).ok()?);
-            }
-        }
-    }
-    Some(cg)
-}
-
+/// The canonical-labelling view uses the same sparse multiplicity
+/// labels as the decision procedure, ignoring weights and hyperedges.
 fn colour_graph(gr: &Gr) -> Option<ColourGraph> {
     if gr.n > CANONICAL_LIMIT {
         return None;
     }
-    colour_graph_unbounded(gr)
+    let mut cg = ColourGraph::new(gr.n, gr.directed);
+    for (u, row) in isomorphism::rows(gr, 0).into_iter().enumerate() {
+        for (v, count) in row {
+            cg.set_edge(u, v, u32::try_from(count).ok()?);
+        }
+    }
+    Some(cg)
 }
 
 /// The canonical labelling of a graph term.
@@ -1835,54 +1846,12 @@ fn canonical_labelling_of(gr: &Gr) -> Option<CanonicalLabelling> {
     form.is_exact().then_some(form)
 }
 
-fn multiplicity(gr: &Gr) -> Vec<Vec<usize>> {
-    let mut m = vec![vec![0_usize; gr.n]; gr.n];
-    for (u, list) in gr.adj.iter().enumerate() {
-        for e in list {
-            m[u][e.to] += 1;
-        }
-    }
-    m
-}
-
 fn graph_isomorphic_heuristic(
     cx: &mut Cx<'_>,
     a: &[NodeId],
 ) -> Option<V> {
     let [x, y] = a else { return None };
-    let (g1, g2) = (read(cx, *x)?, read(cx, *y)?);
-    if g1.n != g2.n || g1.directed != g2.directed {
-        return Some(V::Bool(false));
-    }
-    let (c1, c2) = (colour_graph_unbounded(&g1)?, colour_graph_unbounded(&g2)?);
-    Some(V::Bool(wl_equivalent(&c1, &c2)))
-}
-
-fn extend(
-    m1: &[Vec<usize>],
-    m2: &[Vec<usize>],
-    map: &mut Vec<usize>,
-    used: &mut [bool],
-) -> bool {
-    let k = map.len();
-    if k == m1.len() {
-        return true;
-    }
-    for c in 0..m2.len() {
-        if used[c] || m1[k][k] != m2[c][c] {
-            continue;
-        }
-        if (0..k).all(|j| m1[k][j] == m2[c][map[j]] && m1[j][k] == m2[map[j]][c]) {
-            map.push(c);
-            used[c] = true;
-            if extend(m1, m2, map, used) {
-                return true;
-            }
-            used[c] = false;
-            map.pop();
-        }
-    }
-    false
+    isomorphism::compare(&read(cx, *x)?, &read(cx, *y)?, false).map(V::Bool)
 }
 
 fn graph_isomorphic(
@@ -1890,52 +1859,29 @@ fn graph_isomorphic(
     a: &[NodeId],
 ) -> Option<V> {
     let [x, y] = a else { return None };
-    let (g1, g2) = (read(cx, *x)?, read(cx, *y)?);
-    if g1.n != g2.n || g1.directed != g2.directed {
-        return Some(V::Bool(false));
-    }
-    if g1.edges.is_empty() && g2.edges.is_empty() {
-        return Some(V::Bool(true));
-    }
-    let (Some(c1), Some(c2)) = (colour_graph(&g1), colour_graph(&g2)) else {
-        return None;
-    };
-    // The refinement certificate rejects almost every non-isomorphic pair;
-    // the canonical codes decide the rest.
-    if !wl_equivalent(&c1, &c2) {
-        return Some(V::Bool(false));
-    }
-    let budget = SearchBudget::for_size(g1.n);
-    let (f1, f2) = (
-        canonical_labelling(&c1, budget),
-        canonical_labelling(&c2, budget),
-    );
-    if f1.is_exact() && f2.is_exact() {
-        return Some(V::Bool(f1.code() == f2.code()));
-    }
-    // The budget ran out: the exhaustive matcher still settles the sizes it
-    // can handle, larger requests stay unreduced.
-    if g1.n <= MATCH_LIMIT {
-        let (m1, m2) = (multiplicity(&g1), multiplicity(&g2));
-        return Some(V::Bool(extend(
-            &m1,
-            &m2,
-            &mut Vec::new(),
-            &mut vec![false; g1.n],
-        )));
-    }
-    None
+    isomorphism::compare(&read(cx, *x)?, &read(cx, *y)?, true).map(V::Bool)
 }
 
-/// `list(canonical_order, canonical_adjacency)`.
-///
-/// The order lists the original vertices from position `0` to `n - 1` of the
-/// canonical form; the adjacency matrix is the graph in that order, with
-/// parallel edges counted, so it is the same term for every numbering of an
-/// isomorphic input.
+/// Canonical coordinates, independent of input vertex labels.
 fn graph_canonical_form(
     cx: &mut Cx<'_>,
     a: &[NodeId],
+) -> Option<V> {
+    canonical_result(cx, a, false)
+}
+
+/// Retain the permutation back to the input when a witness is requested.
+fn graph_canonical_labeling(
+    cx: &mut Cx<'_>,
+    a: &[NodeId],
+) -> Option<V> {
+    canonical_result(cx, a, true)
+}
+
+fn canonical_result(
+    cx: &mut Cx<'_>,
+    a: &[NodeId],
+    witness: bool,
 ) -> Option<V> {
     let gr = read(cx, *a.first()?)?;
     let form = canonical_labelling_of(&gr)?;
@@ -1944,7 +1890,12 @@ fn graph_canonical_form(
     let rows = (0..n)
         .map(|i| V::List((0..n).map(|j| V::Int(BigInt::from(matrix[i][j]))).collect()))
         .collect();
-    Some(V::List(vec![indices(form.order()), V::List(rows)]))
+    let order = if witness {
+        indices(form.order())
+    } else {
+        V::List((0..n).map(|i| V::Int(BigInt::from(i))).collect())
+    };
+    Some(V::List(vec![order, V::List(rows)]))
 }
 
 /// `list(group_order, generators, orbits)`.
@@ -2588,21 +2539,28 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         "graph_isomorphic_heuristic",
         Arity::Fixed(2),
         graph_isomorphic_heuristic,
-        "Tests a necessary condition for isomorphism between graphs `g` and `h` using 1-dimensional Weisfeiler-Lehman refinement.",
+        "Tests a necessary condition for isomorphism between graphs `g` and `h` using sparse 1-dimensional Weisfeiler-Lehman refinement. A true result alone does not establish isomorphism.",
     )?;
     def_doc(
         i,
         "graph_isomorphic",
         Arity::Fixed(2),
         graph_isomorphic,
-        "Tests whether graphs `g` and `h` are isomorphic (ignoring edge weights) by canonical labeling with exhaustive fallback.",
+        "Tests whether graphs `g` and `h` are isomorphic (ignoring weights and hyperedges) by joint colour refinement and exact matching of up to 1024 vertices.",
     )?;
     def_doc(
         i,
         "graph_canonical_form",
         Arity::Fixed(1),
         graph_canonical_form,
-        "Computes the canonical labeling `list(order, adjacency)` of graph `g` (up to search budget), where `adjacency` is the isomorphism-invariant canonical matrix and `order` maps canonical indices back to input vertices.",
+        "`graph_canonical_form(g)`: isomorphism-invariant list of canonical indices 0 through n-1 and the canonical adjacency matrix. Use graph_canonical_labeling for the permutation back to the input.",
+    )?;
+    def_doc(
+        i,
+        "graph_canonical_labeling",
+        Arity::Fixed(1),
+        graph_canonical_labeling,
+        "`graph_canonical_labeling(g)`: list(order, adjacency) where order maps canonical indices back to input vertices. Only adjacency is invariant under relabeling.",
     )?;
     def_doc(
         i,

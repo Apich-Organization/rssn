@@ -1138,7 +1138,7 @@ fn gebauer_moller_update(
                     discard = true;
                     break;
                 }
-            } else if divides_mono(lcm_k, &lcm_i) {
+            } else if divides_mono(lcm_k, lcm_i) {
                 // Criterion M: lcm_k strictly divides lcm_i.
                 discard = true;
                 break;
@@ -1307,12 +1307,12 @@ fn buchberger_with_cofactors(
         let mut other_cofs: Vec<Vec<GPoly>> = Vec::with_capacity(min_basis.len().saturating_sub(1));
         let mut other_sugars: Vec<u64> = Vec::with_capacity(min_basis.len().saturating_sub(1));
         for k in 0..min_basis.len() {
-            if k != idx {
-                if let (Some(h), Some(hc)) = (min_basis.get(k), min_cof.get(k)) {
-                    others.push(h.clone());
-                    other_cofs.push(hc.clone());
-                    other_sugars.push(min_sugars.get(k).copied().unwrap_or(0));
-                }
+            if k != idx
+                && let (Some(h), Some(hc)) = (min_basis.get(k), min_cof.get(k))
+            {
+                others.push(h.clone());
+                other_cofs.push(hc.clone());
+                other_sugars.push(min_sugars.get(k).copied().unwrap_or(0));
             }
         }
         let (rem, rem_cof, _) = reduce_with_basis_cofactors(
@@ -1492,7 +1492,7 @@ mod tests {
             GroebnerLimits::default(),
         )
         .unwrap();
-        assert!(!cert.spoly_witnesses.is_empty());
+        assert_ne!(cert.spoly_witnesses, [] as [SPolyReductionWitness; 0]);
         assert!(cert.verify().is_ok());
 
         // Corrupt S-poly quotient

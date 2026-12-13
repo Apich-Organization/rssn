@@ -28,9 +28,12 @@
 //! `variance_of(d)`, `mgf(d, t)` and `entropy_of(d)` are reduced to closed
 //! forms built from `exp`, `erf`, `gamma`, `beta`, `heaviside` and the two
 //! regularised incomplete functions `gamma_lr` and `beta_reg` that this
-//! rule set adds. Bounded supports are handled with `heaviside`, so the
-//! density is zero (and the distribution function 0 or 1) outside the
-//! support; the discrete distribution functions are meant for integer `x`.
+//! rule set adds. Continuous densities use the one-sided limits from
+//! within their support at finite endpoints, including `oo` for divergent
+//! limits, and vanish outside the support. Discrete
+//! masses vanish at numeric points off the integer lattice. `poisson_dist`
+//! and `chi2_dist` are aliases for `poisson` and `chi_squared`. Numeric
+//! quantiles and medians without closed forms use the distribution kernels.
 //! Floating CDF calls for the normal, lognormal, exponential, Weibull and
 //! Cauchy distributions use the shared tail-stable numerical routines.
 //! Requests without a closed form (the moment generating function of the
@@ -556,18 +559,17 @@ fn mode(
         }
     }
     let top = groups.iter().map(|g| g.1).max()?;
-    if top == 1 && xs.len() > 1 {
-        return None;
-    }
     let mut winners = groups.iter().filter(|g| g.1 == top).map(|g| g.0);
     let first = winners.next()?;
-    // Among equally frequent numbers the smallest one.
-    Some(winners.fold(first, |best, x| {
-        match (g.number_of(x), g.number_of(best)) {
-            | (Some(a), Some(b)) if a.total_cmp(b).is_lt() => x,
-            | _ => best,
-        }
-    }))
+    if winners.next().is_none() {
+        return Some(first);
+    }
+    // Distinct symbolic expressions may coincide after substitution. Only
+    // concrete observations establish the absence of a unique mode.
+    if xs.iter().all(|&x| g.number_of(x).is_some()) {
+        return Some(g.node(core::ABSENT, &[]));
+    }
+    None
 }
 
 fn covariance(
@@ -1222,6 +1224,78 @@ fn floating_cdf(
     probability.is_finite().then_some(probability)
 }
 
+/// Evaluate one-sided limits before building powers at support endpoints.
+/// For densities proportional to x^(k-1) the sign of k-1 decides the
+/// limit. Compare exact rationals, including the exact values of floats,
+/// so that a shape just above or below one is never rounded onto it.
+fn density_boundary(
+    g: &mut Graph,
+    name: &str,
+    params: &[NodeId],
+    x: NodeId,
+) -> Option<NodeId> {
+    let point = rational_of(g.number_of(x)?)?;
+    let a = *params.first()?;
+    let b = params.get(1).copied();
+    if name == "pareto" {
+        let scale = rational_of(g.number_of(a)?)?;
+        return match point.cmp(&scale) {
+            | std::cmp::Ordering::Less => Some(g.int(0)),
+            | std::cmp::Ordering::Equal => {
+                let inv_scale = pow_node(g, a, &Number::from(-1));
+                Some(product_node(g, &[b?, inv_scale]))
+            },
+            | std::cmp::Ordering::Greater => None,
+        };
+    }
+    let right_beta = name == "beta_dist" && point.is_one();
+    if !matches!(
+        name,
+        "exponential"
+            | "gamma_dist"
+            | "beta_dist"
+            | "chi_squared"
+            | "f_dist"
+            | "weibull"
+            | "lognormal"
+            | "rayleigh"
+    ) {
+        return None;
+    }
+    if point.is_negative() || (name == "beta_dist" && point > BigRational::one()) {
+        return Some(g.int(0));
+    }
+    if !point.is_zero() && !right_beta {
+        return None;
+    }
+    match name {
+        | "exponential" => return Some(a),
+        | "lognormal" | "rayleigh" => return Some(g.int(0)),
+        | _ => {},
+    }
+    let shape = if right_beta { b? } else { a };
+    let shape = rational_of(g.number_of(shape)?)?;
+    let threshold = if matches!(name, "chi_squared" | "f_dist") {
+        BigRational::from_integer(BigInt::from(2))
+    } else {
+        BigRational::one()
+    };
+    match shape.cmp(&threshold) {
+        | std::cmp::Ordering::Less => call(g, "oo", &[]),
+        | std::cmp::Ordering::Greater => Some(g.int(0)),
+        | std::cmp::Ordering::Equal => {
+            match name {
+                | "weibull" => Some(pow_node(g, b?, &Number::from(-1))),
+                | "beta_dist" if right_beta => Some(a),
+                | "gamma_dist" | "beta_dist" => b,
+                | "chi_squared" => Some(g.num(Number::fraction(1, 2)?)),
+                | "f_dist" => Some(g.int(1)),
+                | _ => None,
+            }
+        },
+    }
+}
+
 fn distribution_request(
     cx: &mut Cx<'_>,
     args: &[NodeId],
@@ -1267,7 +1341,7 @@ fn distribution_request(
     if params.len() != usize::from(family.params) {
         return Outcome::Pass;
     }
-    if matches!(request, Request::Cdf)
+    if matches!(request, Request::Cdf | Request::Pdf)
         && (params.iter().any(|&parameter| {
             matches!(g.number_of(parameter), Some(Number::Float(value)) if !value.is_finite())
         }) || matches!(g.number_of(extra[0]), Some(Number::Float(value)) if value.is_nan()))
@@ -1284,26 +1358,48 @@ fn distribution_request(
     };
     let x = extra.first().copied().unwrap_or(first);
     if matches!(request, Request::Pdf)
+        && let Some(boundary) = density_boundary(g, family.name, &params, x)
+    {
+        return Outcome::Equal(boundary);
+    }
+    if matches!(request, Request::Pdf)
         && family.name == "uniform"
         && let (Some(a_num), Some(b_num), Some(x_num)) = (
-            g.number_of(params[0]),
-            g.number_of(params[1]),
-            g.number_of(x),
+            g.number_of(params[0]).and_then(rational_of),
+            g.number_of(params[1]).and_then(rational_of),
+            g.number_of(x).and_then(rational_of),
         )
-        && a_num.total_cmp(b_num).is_lt()
+        && a_num < b_num
     {
-        if x_num.total_cmp(a_num).is_lt() || x_num.total_cmp(b_num).is_gt() {
+        // Number::total_cmp breaks numerical ties by representation.
+        if x_num < a_num || x_num > b_num {
             return Outcome::Equal(g.int(0));
         }
         let width = difference(g, params[1], params[0]);
         return Outcome::Equal(pow_node(g, width, &Number::from(-1)));
     }
     if matches!(request, Request::Pdf)
-        && family.name == "binomial_dist"
-        && let (Some(n_num), Some(k_num)) = (g.number_of(params[0]), g.number_of(x))
-        && (k_num.to_f64() < 0.0 || k_num.total_cmp(n_num).is_gt())
+        && matches!(
+            family.name,
+            "binomial_dist" | "bernoulli" | "geometric" | "negative_binomial" | "poisson"
+        )
+        && let Some(k) = g.number_of(x).and_then(rational_of)
     {
-        return Outcome::Equal(g.int(0));
+        let outside = !k.is_integer()
+            || k.is_negative()
+            || match family.name {
+                | "binomial_dist" => {
+                    g.number_of(first)
+                        .and_then(rational_of)
+                        .is_some_and(|n| k > n)
+                },
+                | "bernoulli" => k > BigRational::one(),
+                | "geometric" => k.is_zero(),
+                | _ => false,
+            };
+        if outside {
+            return Outcome::Equal(g.int(0));
+        }
     }
     let text = match request {
         | Request::Pdf => Some(family.pdf),
@@ -2289,82 +2385,12 @@ fn moment_dimension(
     Ok(order.map_or_else(|| base.clone(), |order| base.pow(&order)))
 }
 
-fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
-    let set = "stats";
-    let unary = |name: &str| OpDescriptor::new(name, Arity::Fixed(1));
-    let binary = |name: &str| OpDescriptor::new(name, Arity::Fixed(2));
-    let ternary = |name: &str| OpDescriptor::new(name, Arity::Fixed(3));
-    let request = |desc: OpDescriptor| desc.flags(OpFlags::HEAVY).cost(100);
-
-    // Distributions: inert terms and the requests on them.
-    for family in &FAMILIES {
-        i.op(OpDescriptor::new(family.name, Arity::Fixed(family.params)).doc(family.doc))?;
-    }
-    install_ext(i)?;
-    procedure(
-        i,
-        set,
-        request(binary("pdf").doc(
-            "`pdf(d, x)`: probability density function (or probability mass function) of distribution `d` at point `x`.",
-        )),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Pdf),
-    )?;
-    procedure(
-        i,
-        set,
-        request(binary("cdf").doc(
-            "`cdf(d, x)`: cumulative distribution function `P(X <= x)` of distribution `d` at point `x`. \
-             The point shares the distribution's dimension and the probability is dimensionless. \
-             Floating normal, lognormal, exponential, Weibull, and Cauchy calls use tail-stable evaluation.",
-        )),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Cdf),
-    )?;
-    procedure(
-        i,
-        set,
-        request(
-            unary("expectation")
-                .doc("`expectation(d)`: expected value (mean) `E[X]` of distribution `d`."),
-        ),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Mean),
-    )?;
-    procedure(
-        i,
-        set,
-        request(
-            unary("variance_of")
-                .doc("`variance_of(d)`: variance `Var(X) = E[(X - E[X])^2]` of distribution `d`."),
-        ),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Variance),
-    )?;
-    procedure(
-        i,
-        set,
-        request(binary("mgf").doc(
-            "`mgf(d, t)`: moment-generating function `M_X(t) = E[exp(t X)]` of distribution `d` at argument `t`.",
-        )),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Mgf),
-    )?;
-    procedure(
-        i,
-        set,
-        request(unary("entropy_of").doc(
-            "`entropy_of(d)`: differential or discrete information entropy of distribution `d`.",
-        )),
-        Tier::Reduce,
-        |cx, a| distribution_request(cx, a, Request::Entropy),
-    )?;
-
+fn install_regularized_functions(i: &mut Installer<'_>) -> Result<(), RuleError> {
     // Regularised incomplete gamma and beta functions for the cdfs.
-    let gamma_lr = i.op(binary("gamma_lr")
+    let gamma_lr = i.op(OpDescriptor::new("gamma_lr", Arity::Fixed(2))
         .eval(gamma_lr_eval)
         .doc("`gamma_lr(a, x)`: regularized lower incomplete gamma function `P(a, x) = gamma(a, x) / Gamma(a)`."))?;
-    let beta_reg = i.op(ternary("beta_reg")
+    let beta_reg = i.op(OpDescriptor::new("beta_reg", Arity::Fixed(3))
         .eval(beta_reg_eval)
         .doc("`beta_reg(a, b, x)`: regularized incomplete beta function `I_x(a, b) = B(x; a, b) / B(a, b)`."))?;
     // Only the derivative in the last argument is known; `?c` and `?d` name
@@ -2421,6 +2447,87 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         },
     );
 
+    Ok(())
+}
+
+fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
+    let set = "stats";
+    let unary = |name: &str| OpDescriptor::new(name, Arity::Fixed(1));
+    let binary = |name: &str| OpDescriptor::new(name, Arity::Fixed(2));
+    let request = |desc: OpDescriptor| desc.flags(OpFlags::HEAVY).cost(100);
+
+    // Distributions: inert terms and the requests on them.
+    for family in &FAMILIES {
+        let descriptor =
+            OpDescriptor::new(family.name, Arity::Fixed(family.params)).doc(family.doc);
+        i.op(match family.name {
+            | "poisson" => descriptor.alias("poisson_dist"),
+            | "chi_squared" => descriptor.alias("chi2_dist"),
+            | _ => descriptor,
+        })?;
+    }
+    install_ext(i)?;
+    procedure(
+        i,
+        set,
+        request(binary("pdf").doc(
+            "`pdf(d, x)`: probability density or mass of distribution `d` at `x`. Continuous densities take the one-sided limit from inside the support at finite endpoints, including `oo` for divergent limits.",
+        )),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Pdf),
+    )?;
+    procedure(
+        i,
+        set,
+        request(binary("cdf").doc(
+            "`cdf(d, x)`: cumulative distribution function `P(X <= x)` of distribution `d` at point `x`. \
+             The point shares the distribution's dimension and the probability is dimensionless. \
+             Floating normal, lognormal, exponential, Weibull, and Cauchy calls use tail-stable evaluation.",
+        )),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Cdf),
+    )?;
+    procedure(
+        i,
+        set,
+        request(
+            unary("expectation")
+                .doc("`expectation(d)`: expected value (mean) `E[X]` of distribution `d`."),
+        ),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Mean),
+    )?;
+    procedure(
+        i,
+        set,
+        request(
+            unary("variance_of")
+                .doc("`variance_of(d)`: variance `Var(X) = E[(X - E[X])^2]` of distribution `d`."),
+        ),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Variance),
+    )?;
+    procedure(
+        i,
+        set,
+        request(binary("mgf").doc(
+            "`mgf(d, t)`: moment-generating function `M_X(t) = E[exp(t X)]` of distribution `d` at argument `t`.",
+        )),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Mgf),
+    )?;
+    procedure(
+        i,
+        set,
+        request(unary("entropy_of").doc(
+            "`entropy_of(d)`: differential or discrete information entropy of distribution `d`.",
+        )),
+        Tier::Reduce,
+        |cx, a| distribution_request(cx, a, Request::Entropy),
+    )?;
+
+    install_regularized_functions(i)?;
+
     // Descriptive statistics.
     let lists: [(&str, &str, ListFn); 17] = [
         ("mean", "`mean(xs)`: arithmetic mean of list `xs`.", mean),
@@ -2451,7 +2558,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         ),
         (
             "mode",
-            "`mode(xs)`: unique most frequent value (mode) of list `xs` (remains unevaluated if there is no unique mode).",
+            "`mode(xs)`: most frequent value of list `xs`. Returns None when a nonempty numeric sample has no unique mode.",
             mode,
         ),
         (
@@ -2606,6 +2713,8 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
 
     install_inference(i)?;
 
+    i.optional_scalar("mode", DimRule::Same(0))?;
+
     // Distributions are model descriptors whose dimension is the dimension
     // of their location/scale parameter, so that `mean`, `variance` and
     // `std` of a distribution compose with the ordinary descriptive rules.
@@ -2704,7 +2813,6 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ("std", DimRule::Same(0)),
             ("sample_std", DimRule::Same(0)),
             ("median", DimRule::Same(0)),
-            ("mode", DimRule::Same(0)),
             ("skewness", DimRule::Dimensionless),
             ("kurtosis", DimRule::Dimensionless),
             ("min_of", DimRule::Same(0)),
@@ -3062,8 +3170,8 @@ mod tests {
         assert_eq!(s("median(list(7))"), "7");
         assert_eq!(s("median(list(-1, 1/2, 3))"), "1/2");
         assert_eq!(s("mode(list(1, 2, 2, 3))"), "2");
-        // Equally frequent numbers: the smallest one.
-        assert_eq!(s("mode(list(5, 3, 5, 3, 9))"), "3");
+        assert_eq!(s("mode(list(5, 3, 5, 3, 9))"), "None");
+        assert_eq!(s("mode(list(1, 2, 3))"), "None");
         assert_eq!(s("mode(list(4))"), "4");
         assert_eq!(s("covariance(list(1, 2, 3), list(2, 4, 7))"), "5/3");
         assert_eq!(s("covariance(list(1, 2, 3), list(3, 2, 1))"), "-2/3");
@@ -3143,7 +3251,7 @@ mod tests {
             "variance(list())",
             "sample_variance(list(1))",
             "median(list())",
-            "mode(list(1, 2, 3))",
+            "mode(list(x, y, z))",
             "covariance(list(1, 2), list(1, 2, 3))",
             "correlation(list(1, 2, 3), list(4, 4, 4))",
             "moment(list(1, 2), -1)",
@@ -5653,6 +5761,25 @@ fn regression_coefficients(
     Some((intercept, slope))
 }
 
+/// A point mass has identical lower and upper quantiles. The geometric
+/// term counts trials, so a certain success always occurs at trial one.
+fn point_mass(
+    graph: &mut Graph,
+    name: &str,
+    params: &[NodeId],
+) -> Option<NodeId> {
+    let (&last, _) = params.split_last()?;
+    let p = graph.number_of(last)?;
+    match name {
+        | "bernoulli" if p.is_zero() || p.is_one() => Some(last),
+        | "binomial_dist" if p.is_one() => params.first().copied(),
+        | "binomial_dist" if p.is_zero() => Some(graph.int(0)),
+        | "negative_binomial" if p.is_one() => Some(graph.int(0)),
+        | "geometric" if p.is_one() => Some(graph.int(1)),
+        | _ => None,
+    }
+}
+
 fn numeric_quantile(
     graph: &mut Graph,
     dist_node: NodeId,
@@ -5669,10 +5796,14 @@ fn numeric_quantile(
         | "f_dist" => Distribution::F { df1: p0, df2: p1? },
         | "poisson" => Distribution::Poisson { lambda: p0 },
         | "binomial_dist" => {
-            if !(p0 >= 0.0 && p0.fract() == 0.0 && p0 <= u64::MAX as f64) {
+            let trials = rational_of(graph.number_of(*params.first()?)?)?;
+            if !trials.is_integer() {
                 return None;
             }
-            Distribution::Binomial { n: p0 as u64, p: p1? }
+            Distribution::Binomial {
+                n: trials.to_integer().to_u64()?,
+                p: p1?,
+            }
         },
         | "negative_binomial" => Distribution::NegativeBinomial { r: p0, p: p1? },
         | "bernoulli" => Distribution::Binomial { n: 1, p: p0 },
@@ -5742,7 +5873,7 @@ impl Extension {
                 let p1 = params.get(1).and_then(|&id| f64_of(cx.graph, id));
                 if name == "student_t" {
                     if let Some(nu) = p0 {
-                        if nu == 4.0 {
+                        if crate::kernels::exact_eq(nu, 4.0) {
                             return Some(cx.graph.float(f64::INFINITY));
                         }
                         if nu < 4.0 {
@@ -5755,8 +5886,15 @@ impl Extension {
                 property(cx.graph, args, |e| e.kurtosis, false)
             },
             | Kind::Median => {
-                property(cx.graph, args, |e| e.median, false)
-                    .or_else(|| numeric_quantile(cx.graph, *args.first()?, 0.5))
+                let &dist = args.first()?;
+                let (name, params) = distribution(cx.graph, dist)?;
+                let numeric: Vec<_> = params.iter().map(|&p| f64_of(cx.graph, p)).collect();
+                if !admissible(family_of(&name)?, &numeric) {
+                    return None;
+                }
+                point_mass(cx.graph, &name, &params)
+                    .or_else(|| property(cx.graph, args, |e| e.median, false))
+                    .or_else(|| numeric_quantile(cx.graph, dist, 0.5))
             },
             | Kind::Mode => {
                 let (name, params) = distribution(cx.graph, *args.first()?)?;
@@ -5780,22 +5918,25 @@ impl Extension {
                             return None;
                         }
                     }
-                    if let Some((lo, hi, _)) = support(cx.graph, &name, &params) {
-                        if cx.is_zero(prob) {
-                            return Some(lo);
-                        }
-                        let one = cx.graph.int(1);
-                        if is_equal(cx, prob, one) {
-                            return Some(hi);
-                        }
-                        if let Some(p) = f64_of(cx.graph, prob)
-                            && !(0.0..=1.0).contains(&p)
+                    let simplified = cx.simplify(prob);
+                    if let Some(p) = cx.graph.number_of(simplified) {
+                        // Test exact inputs before converting them to f64. Values just
+                        // beyond one can round to the upper endpoint.
+                        if rational_of(p).is_none_or(|v| v.is_negative() || v > BigRational::one())
                         {
                             return crate::kernel::diag::fail(
                                 crate::kernel::diag::DiagKind::Domain,
                                 Some(1),
                                 format_args!("quantile probability must be in [0, 1], got {p}"),
                             );
+                        }
+                        let (zero, one) = (p.is_zero(), p.is_one());
+                        if let Some(value) = point_mass(cx.graph, &name, &params) {
+                            return Some(value);
+                        }
+                        if zero || one {
+                            let (lo, hi, _) = support(cx.graph, &name, &params)?;
+                            return Some(if zero { lo } else { hi });
                         }
                     }
                 }
@@ -6294,6 +6435,88 @@ mod ext_tests {
             run("residuals(list(0, 1, 2), list(1, 2, 2))"),
             "list(-1/6, 1/3, -1/6)"
         );
+    }
+
+    #[test]
+    fn continuous_density_limits_distinguish_poles_from_finite_endpoints() {
+        for (src, expected) in [
+            ("pdf(gamma_dist(1/2, 1), 0)", "oo"),
+            ("pdf(gamma_dist(0.5, 1), 0.0)", "oo"),
+            ("pdf(gamma_dist(3/2, 1), 0)", "0"),
+            ("pdf(gamma_dist(1, b), 0)", "b"),
+            (
+                "pdf(gamma_dist(99999999999999999/100000000000000000, 1), 0)",
+                "oo",
+            ),
+            (
+                "pdf(gamma_dist(100000000000000001/100000000000000000, 1), 0)",
+                "0",
+            ),
+            ("pdf(chi_squared(1), 0)", "oo"),
+            ("pdf(chi_squared(3), 0)", "0"),
+            ("pdf(weibull(1/2, 2), 0)", "oo"),
+            ("pdf(weibull(1, 2), 0)", "1/2"),
+            ("pdf(weibull(2, 2), 0)", "0"),
+            ("pdf(f_dist(1, 5), 0)", "oo"),
+            ("pdf(f_dist(2, 5), 0)", "1"),
+            ("pdf(f_dist(3, 5), 0)", "0"),
+            ("pdf(beta_dist(1/2, 2), 0)", "oo"),
+            ("pdf(beta_dist(3, 1/2), 1.0)", "oo"),
+            ("pdf(beta_dist(1, 3), 0)", "3"),
+            ("pdf(beta_dist(2, 1), 1)", "2"),
+            ("pdf(beta_dist(1/2, 2), 1)", "0"),
+            ("pdf(beta_dist(1/2, 2), -1)", "0"),
+            ("pdf(pareto(2, 3), 1)", "0"),
+            ("pdf(pareto(2, 3), 2)", "3/2"),
+        ] {
+            assert_eq!(run(src), expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn distribution_boundaries_ignore_number_representation() {
+        for src in ["pdf(uniform(0, 1), 1.0)", "pdf(uniform(0.0, 1.0), 0)"] {
+            close(value(src, &[]), 1.0, src);
+        }
+        close(
+            value("pdf(binomial_dist(5, 1/2), 5.0)", &[]),
+            1.0 / 32.0,
+            "upper endpoint",
+        );
+        for src in [
+            "pdf(binomial_dist(5, 1/2), 3/2)",
+            "pdf(binomial_dist(n, p), -1)",
+            "pdf(bernoulli(1/2), 2)",
+            "pdf(geometric(1/2), 0)",
+            "pdf(negative_binomial(3, 1/2), 0.5)",
+            "pdf(poisson(2), -2)",
+        ] {
+            assert_eq!(run(src), "0", "{src}");
+        }
+        assert_eq!(run("quantile_of(exponential(2), 1.0)"), "oo");
+        assert_eq!(run("quantile_of(normal(0, 1), 0.0)"), "-oo");
+        assert_eq!(run("quantile_of(bernoulli(0), 1)"), "0");
+        assert_eq!(run("quantile_of(binomial_dist(4, 1), 0)"), "4");
+        assert_eq!(run("quantile_of(negative_binomial(3, 1), 1)"), "0");
+        assert_eq!(run("quantile_of(geometric(1), 1)"), "1");
+        assert_eq!(run("median_of(geometric(1))"), "1");
+    }
+
+    #[test]
+    fn distribution_aliases_and_exact_cdfs_reduce_without_numeric_eval() {
+        for (src, expected) in [
+            ("median_of(poisson_dist(3))", 3.0),
+            ("median_of(chi2_dist(3))", 2.365_973_884_375_337_7),
+            ("gamma_lr(2, 5)", 0.959_572_318_005_487_3),
+            ("beta_reg(2, 3, 1/2)", 0.6875),
+            ("cdf(f_dist(3, 7), 2)", 0.797_306_357_513_348),
+        ] {
+            let text = run(src);
+            let result = text
+                .parse::<f64>()
+                .unwrap_or_else(|_| panic!("{src}: {text}"));
+            close(result, expected, src);
+        }
     }
 
     #[test]

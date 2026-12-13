@@ -683,6 +683,19 @@ fn christoffel_first(
     if g.len() != n {
         return None;
     }
+    // Levi-Civita formulas require a symmetric metric. Check before
+    // differentiating or inverting a potentially large symbolic matrix.
+    for (i, row) in g.iter().enumerate() {
+        for (j, &entry) in row.iter().take(i).enumerate() {
+            let transpose = *g.get(j)?.get(i)?;
+            if !cx.graph.same(entry, transpose) {
+                let difference = sub(cx.graph, entry, transpose);
+                if !cx.is_zero(difference) {
+                    return None;
+                }
+            }
+        }
+    }
     // dg[a][b][c] = ∂_c g_ab
     let mut dg = vec![vec![vec![NodeId::NONE; n]; n]; n];
     for a in 0..n {
@@ -836,8 +849,16 @@ fn ricci_scalar(
     g: &[Vec<NodeId>],
     vars: &[NodeId],
 ) -> Option<NodeId> {
-    let n = vars.len();
     let ric = ricci(cx, g, vars)?;
+    contract_ricci(cx, g, &ric)
+}
+
+fn contract_ricci(
+    cx: &mut Cx<'_>,
+    g: &[Vec<NodeId>],
+    ric: &[Vec<NodeId>],
+) -> Option<NodeId> {
+    let n = g.len();
     let inverse = invert(cx, g)?;
     let mut terms = Vec::new();
     for s in 0..n {
@@ -1437,7 +1458,7 @@ impl Geometry {
                 let g = square(cx.graph, arg(0)?)?;
                 let vars = vector(cx.graph, arg(1)?)?;
                 let ric = ricci(cx, &g, &vars)?;
-                let scalar = ricci_scalar(cx, &g, &vars)?;
+                let scalar = contract_ricci(cx, &g, &ric)?;
                 let h = half(cx.graph);
                 let mut out = ric.clone();
                 for (a, row) in out.iter_mut().enumerate() {
@@ -2127,6 +2148,28 @@ mod tests {
     }
 
     #[test]
+    fn curvature_requires_symmetric_metric_entries() {
+        let metric = "list(list(a^2, 2), list(1, a^2*sin(theta)^2))";
+        for op in [
+            "christoffel",
+            "riemann",
+            "ricci",
+            "ricci_scalar",
+            "einstein",
+        ] {
+            let request = format!("{op}({metric}, list(theta, phi))");
+            let (result, reduced) =
+                crate::rules::testing::reduce_with(&[geometry()], &request, &[]);
+            assert!(!reduced, "asymmetric metric reduced to {result}");
+            assert_eq!(result, request);
+        }
+        assert_eq!(
+            run("ricci_scalar(list(list(2, 1), list(1, 2)), list(x, y))"),
+            "0"
+        );
+    }
+
+    #[test]
     fn curvature_of_the_sphere() {
         let g = "list(list(a^2, 0), list(0, a^2*sin(theta)^2))";
         let vars = "list(theta, phi)";
@@ -2415,7 +2458,7 @@ mod tests {
 // | `metric_geodesic_acceleration(g, vars, v)` | `a^k = -Γ^k_ij v^i v^j`: the coordinate acceleration of a geodesic with velocity `v` |
 // | `kretschmann(g, vars)` | the curvature invariant `R_abcd R^abcd` |
 // | `gaussian_curvature(g, vars)` | `R / 2` of a two-dimensional metric |
-// | `volume_element(g, vars)` | `sqrt(det g)` |
+// | `volume_element(g, vars)` | `sqrt(abs(det g))` |
 // | `laplace_beltrami(f, g, vars)` | `(1/√g) ∂_i (√g g^ij ∂_j f)` |
 // | `covariant_divergence(V, g, vars)` | `(1/√g) ∂_i (√g V^i)` |
 // | `killing_tensor(xi, g, vars)` | the Lie derivative `L_ξ g_ab = ξ^c ∂_c g_ab + g_cb ∂_a ξ^c + g_ac ∂_b ξ^c` (a matrix) |
@@ -2883,5 +2926,30 @@ mod ext_tests {
             run("volume_element(list(list(-1, 0), list(0, 1)), list(t, x))"),
             "1"
         );
+        // #227: for the Schwarzschild metric the density is r² |sin θ|.
+        // Check both signs numerically so an implicit positive-angle
+        // assumption or a missing absolute value cannot pass.
+        let session = crate::api::Session::new();
+        let request = session
+            .parse(concat!(
+                "volume_element(list(list(-(1-2*M/r),0,0,0), list(0,1/(1-2*M/r),0,0),",
+                "list(0,0,r^2,0), list(0,0,0,r^2*sin(th)^2)), list(t,r,th,ph))"
+            ))
+            .unwrap();
+        let density = session
+            .compute(request, &crate::api::Config::new())
+            .unwrap();
+        assert!(density.reduced, "{}", density.term);
+        for theta in [0.7_f64, -0.7] {
+            let value = density
+                .term
+                .eval(&[("M", 1.0), ("r", 3.0), ("th", theta)])
+                .unwrap();
+            assert!(
+                (value - 9.0 * theta.sin().abs()).abs() < 1e-10,
+                "{}",
+                density.term
+            );
+        }
     }
 }

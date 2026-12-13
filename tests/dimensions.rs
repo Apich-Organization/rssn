@@ -134,6 +134,44 @@ fn user_defined_base_dimension_through_config() {
 }
 
 #[test]
+fn absence_is_non_metric_and_cannot_supply_a_numeric_argument() {
+    let session = session();
+    let config = Config::new().dimensions(rssn::graph::DimensionMode::Strict);
+    for source in ["primitive_root(8)", "mode(list(1,2,2,1))"] {
+        let term = session.parse(source).expect("valid symbolic request");
+        let answer = session
+            .compute(term, &config)
+            .expect("valid symbolic request");
+        assert!(
+            answer
+                .dimension
+                .as_ref()
+                .expect("strict dimension")
+                .non_metric,
+            "{source}"
+        );
+        let nested = session
+            .parse(&format!("exp({source})"))
+            .expect("valid symbolic request");
+        assert!(session.compute(nested, &config).is_err(), "{source}");
+    }
+    let valid = session
+        .parse("primitive_root(7)")
+        .expect("valid symbolic request");
+    let answer = session
+        .compute(valid, &config)
+        .expect("valid symbolic request");
+    assert_eq!(
+        answer
+            .dimension
+            .as_ref()
+            .expect("strict dimension")
+            .to_string(),
+        "1"
+    );
+}
+
+#[test]
 fn boolean_answers_are_non_metric() {
     let session = session();
     for source in [

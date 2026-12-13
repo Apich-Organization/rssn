@@ -2,14 +2,15 @@
 //!
 //! | operator | value |
 //! |---|---|
-//! | `find_extrema(f, list(x, y, ...))` | `list(list(point, kind, value), ...)`: every real critical point (where the gradient vanishes, solved exactly), its kind — `local_min`, `local_max`, `saddle` or `degenerate` — and `f` there |
+//! | `find_extrema(f, list(x, y, ...))` | `list(list(point, kind, value), ...)`: representatives of real stationary points, their kinds — `local_min`, `local_max`, `saddle` or `degenerate` — and `f` there |
 //! | `find_constrained_extrema(f, list(g1, ...), list(x, ...))` | `list(list(point, multipliers, kind, value), ...)` for the extrema of `f` subject to `g_i = 0`, by Lagrange multipliers |
 //!
 //! A point is `list(x0, y0, ...)` in the order of the variables. With one
 //! variable the kind comes from the first non-vanishing higher
-//! derivative; with several from Sylvester's criterion on the Hessian, and
-//! for constrained problems from the bordered Hessian (two variables, one
-//! constraint) when it is not degenerate, otherwise from the Hessian of the
+//! derivative. With several variables the Hessian eigenvalues give the
+//! classification. At a degenerate origin a polynomial sign test may
+//! decide it. Constrained problems use the bordered Hessian (two variables, one
+//! constraint) when it is nondegenerate. Otherwise they use the Hessian of the
 //! Lagrangian projected onto the tangent space of the constraints (any
 //! number of variables and constraints; `isolated` when the constraints
 //! determine the point, `critical` when the projection is degenerate).
@@ -102,7 +103,7 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     let op = i.op(heavy(
         "find_extrema",
         2,
-        "`find_extrema(f, vars)`: finds unconstrained critical points of `f` with respect to `vars` and classifies them via the Hessian.",
+        "`find_extrema(f, vars)`: returns concrete stationary representatives as `list(point, kind, value)` rows. Continuous families are sampled at free coordinates ±1. For a periodic derivative, consecutive integer parameters give representatives. Use `solve` on the gradient or `solve_general` on a periodic derivative for parameterised solutions.",
     ))?;
     i.kernel(
         "optimize/find_extrema",
@@ -142,11 +143,11 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
             ("kkt_minimum", DimRule::Same(0)),
             // Tables of points, multipliers and values, or labels, are
             // structured results rather than scalar quantities.
-            ("linprog", DimRule::NonMetric),
-            ("linprog_max", DimRule::NonMetric),
-            ("linprog_eq", DimRule::NonMetric),
-            ("kkt_points", DimRule::NonMetric),
-            ("qp_eq", DimRule::NonMetric),
+            ("linprog", DimRule::Container),
+            ("linprog_max", DimRule::Container),
+            ("linprog_eq", DimRule::Container),
+            ("kkt_points", DimRule::Container),
+            ("qp_eq", DimRule::Container),
             // Predicates and classification labels. A predicate that
             // reduces to `true`/`false` is `NonMetric`; a *label* symbol
             // (`positive_definite`, ...) carries no dimension at all, and
@@ -275,7 +276,7 @@ fn split_equation_factors(
         for &v in unknowns {
             let at_zero = cx.graph.substitute(eq, v, zero);
             let at_zero = cx.simplify(at_zero);
-            if cx.graph.number_of(at_zero).is_some_and(|n| n.is_zero()) {
+            if cx.graph.number_of(at_zero).is_some_and(Number::is_zero) {
                 let inv_v = cx.graph.node(core::POW, &[v, minus_one]);
                 let quot = cx.graph.node(core::MUL, &[eq, inv_v]);
                 let quot = cx.simplify(quot);
@@ -620,6 +621,57 @@ fn contains_trig(
     false
 }
 
+/// At a stationary origin the Hessian may vanish on intersecting critical
+/// manifolds. Even monomials with a common coefficient sign give a global
+/// bound. An odd lowest homogeneous part changes sign along some line
+/// through the origin. Mixed even terms need a stronger certificate.
+#[allow(
+    clippy::single_call_fn,
+    reason = "separate the exact polynomial sign test from numeric Hessian classification"
+)]
+fn polynomial_origin_kind(
+    graph: &mut Graph,
+    f: NodeId,
+    vars: &[NodeId],
+    point: &[NodeId],
+) -> Option<&'static str> {
+    use crate::rules::poly::repr::Gens;
+    use crate::rules::poly::repr::Limits;
+    use crate::rules::poly::repr::from_term;
+    if !point
+        .iter()
+        .all(|&x| graph.number_of(x).is_some_and(Number::is_zero))
+    {
+        return None;
+    }
+    let mut gens = Gens::default();
+    let poly = from_term(graph, &mut gens, f, Limits::default())?;
+    if poly
+        .support()
+        .iter()
+        .any(|&i| gens.node(i).is_none_or(|v| !vars.contains(&v)))
+    {
+        return None;
+    }
+    let mut minimum_degree = u64::MAX;
+    let mut nonnegative = true;
+    let mut nonpositive = true;
+    for (mono, coefficient) in poly.terms().filter(|(m, _)| !m.is_empty()) {
+        let coeff = coefficient.to_rational()?;
+        let degree = mono.iter().map(|&(_, n)| u64::from(n)).sum::<u64>();
+        minimum_degree = minimum_degree.min(degree);
+        let even = mono.iter().all(|&(_, n)| n.is_multiple_of(2));
+        nonnegative &= even && coeff.is_positive();
+        nonpositive &= even && coeff.is_negative();
+    }
+    match (nonnegative, nonpositive) {
+        | (true, false) => Some("local_min"),
+        | (false, true) => Some("local_max"),
+        | (false, false) if minimum_degree % 2 == 1 => Some("saddle"),
+        | _ => None,
+    }
+}
+
 fn unconstrained(
     cx: &mut Cx<'_>,
     args: &[NodeId],
@@ -638,30 +690,36 @@ fn unconstrained(
         gradient.push(cx.simplify(d));
     }
     let mut points = solve_system(cx, &gradient, &vars)?;
-    // For 1D periodic (trig) functions where `solve` returns a single
-    // representative, also include shifted critical points (e.g. `p + pi`).
-    if vars.len() == 1 && contains_trig(cx.graph, f) && !points.is_empty() {
-        let pi = match cx.graph.ops().lookup("pi") {
-            | Some(op) => cx.graph.node(op, &[]),
-            | None => cx.graph.sym("pi"),
-        };
-        let minus_one = cx.graph.int(-1);
-        let neg_pi = cx.graph.node(core::MUL, &[minus_one, pi]);
-        let two = cx.graph.int(2);
-        let two_pi = cx.graph.node(core::MUL, &[two, pi]);
-        let mut extra = Vec::new();
-        for pt in &points {
-            let p = pt[0];
-            for shift in [pi, neg_pi, two_pi] {
-                let cand = cx.graph.node(core::ADD, &[p, shift]);
-                let cand = cx.simplify(cand);
-                let g_at = cx.graph.substitute(gradient[0], vars[0], cand);
-                if number(cx, g_at).is_some_and(|v| v.abs() < 1e-9) {
-                    extra.push(vec![cand]);
+    // A fixed shift by pi misses every minimum of sin(2*x), for
+    // example. Obtain the actual period of the derivative's solution
+    // families, preserving the public contract of numeric point tuples.
+    if let ([x], [d]) = (vars.as_slice(), gradient.as_slice())
+        && contains_trig(cx.graph, f)
+        && let Some(families) = super::solve::solve_general_for(cx.graph, *d, *x)
+    {
+        let inputs = cx.graph.free_symbols(cx.graph.find(f)).to_vec();
+        for family in families {
+            let parameters: Vec<_> = cx
+                .graph
+                .free_symbols(cx.graph.find(family))
+                .iter()
+                .copied()
+                .filter(|s| !inputs.contains(s))
+                .collect();
+            let [symbol] = parameters.as_slice() else {
+                continue;
+            };
+            let parameter = cx.graph.symbol_node(*symbol);
+            for k in [0, 1] {
+                let index = cx.graph.int(k);
+                let candidate = cx.graph.substitute(family, parameter, index);
+                let candidate = cx.simplify(candidate);
+                let residual = cx.graph.substitute(*d, *x, candidate);
+                if number(cx, residual).is_some_and(|v| v.abs() < 1e-9) {
+                    points.push(vec![candidate]);
                 }
             }
         }
-        points.extend(extra);
         points = dedup_solutions(cx, points);
     }
     // Instantiate any free optimization variables in critical manifolds
@@ -724,7 +782,9 @@ fn unconstrained(
                 }
                 h.push(values);
             }
-            classify_symmetric_matrix(&h, is_manifold).unwrap_or("degenerate")
+            classify_symmetric_matrix(&h, is_manifold)
+                .or_else(|| polynomial_origin_kind(cx.graph, f, &vars, &point))
+                .unwrap_or("degenerate")
         };
         let tuple = cx.graph.node(core::LIST, &point);
         let value = substitute_point(cx.graph, f, &vars, &point);
@@ -923,11 +983,33 @@ mod tests {
     }
 
     #[test]
+    fn optimization_tuples_unify_with_their_literal_results() {
+        let session = crate::api::Session::new();
+        let config = crate::api::Config::new().dimensions(crate::graph::DimensionMode::Strict);
+        for src in [
+            "qp_eq(list(list(0,0),list(0,0)),list(1,1),list(list(1,1)),list(1))",
+            "linprog_max(list(3, 2), list(list(1, 1), list(1, 3)), list(4, 6))",
+            "linprog(list(-1, -1), list(list(1, 1), list(1, 3)), list(4, 6))",
+            "linprog_eq(list(1, 2), list(list(1, 1)), list(3))",
+            "kkt_points(x^2 + y^2, list(ge(2, x + y)), list(x, y))",
+        ] {
+            let ans = session
+                .compute(session.parse(src).unwrap(), &config)
+                .unwrap();
+            assert!(ans.reduced && ans.diagnostics.is_empty(), "{src}: {ans:?}");
+        }
+    }
+
+    #[test]
     fn extrema_manifolds_trig_branches_and_symmetry() {
         // #226: critical manifolds instantiate concrete points & classify non-isolated minima.
         let m1 = run("find_extrema(x^2*y^2, list(x, y))");
         assert!(!m1.contains('y'), "{m1}");
-        assert!(m1.contains("local_min, 0"), "{m1}");
+        assert!(m1.contains("list(0, 0), local_min, 0"), "{m1}");
+        assert!(!m1.contains("degenerate"), "{m1}");
+
+        let negative = run("find_extrema(-x^2*y^2, list(x, y))");
+        assert!(negative.contains("list(0, 0), local_max, 0"), "{negative}");
 
         let m2 = run("find_extrema(x^2 + y^2 + 2*x*y, list(x, y))");
         assert!(!m2.contains('y'), "{m2}");
@@ -935,7 +1017,8 @@ mod tests {
 
         let m3 = run("find_extrema(x*y*z, list(x, y, z))");
         assert!(!m3.contains('z'), "{m3}");
-        assert!(m3.contains("saddle, 0"), "{m3}");
+        assert!(m3.contains("list(0, 0, 0), saddle, 0"), "{m3}");
+        assert!(!m3.contains("degenerate"), "{m3}");
 
         // #231: x^2*exp(y) strips positive exp(y) factor; sin(x)/cos(x) include min & max.
         let exp_res = run("find_extrema(x^2*exp(y), list(x, y))");
@@ -954,15 +1037,20 @@ mod tests {
 
         // #230: all stationary branches for symmetric & quartic constrained problems.
         let c1 = run("find_constrained_extrema(x^4 + y^4, list(x^2 + y^2 - 1), list(x, y))");
-        assert!(
-            c1.contains("local_max, 1") && c1.contains("local_min, 1/2"),
-            "{c1}"
-        );
+        assert_eq!(c1.matches("local_max, 1)").count(), 4, "{c1}");
+        assert_eq!(c1.matches("local_min, 1/2)").count(), 4, "{c1}");
         let c2 = run("find_constrained_extrema(x^2*y, list(x^2 + y^2 - 1), list(x, y))");
-        assert!(c2.contains("local_max") && c2.contains("local_min"), "{c2}");
+        assert_eq!(c2.matches("local_max").count(), 3, "{c2}");
+        assert_eq!(c2.matches("local_min").count(), 3, "{c2}");
         let c3 =
             run("find_constrained_extrema(2*y^2 - 2*x + 2*y, list(x^2 + y^2 - 1), list(x, y))");
-        assert!(c3.starts_with("list(list("), "{c3}");
+        assert_eq!(c3.matches("local_max").count(), 1, "{c3}");
+        assert_eq!(c3.matches("local_min").count(), 1, "{c3}");
+
+        // #225: both factors of x*(y+2*x²) must contribute critical points.
+        let factored = run("find_extrema(y+2*x^2*y+2*x^4-y^3, list(x, y))");
+        assert_eq!(factored.matches("saddle").count(), 2, "{factored}");
+        assert_eq!(factored.matches("local_min").count(), 2, "{factored}");
 
         // #290: permutation-invariant classification of (1,0,0), (0,1,0), (0,0,1) as saddle.
         let sym = run("find_constrained_extrema(x*y*z, list(x + y + z - 1), list(x, y, z))");
@@ -2543,21 +2631,22 @@ impl Minimize {
         {
             return Err("gradient is not finite at start point".to_owned());
         }
-        let result = if let Some(b) = box_bounds.as_ref() {
-            let (lower, upper): (Vec<f64>, Vec<f64>) = b.iter().copied().unzip();
-            optim::lbfgs_b(
-                objective,
-                Some(&gradient),
-                &x0,
-                &lower,
-                &upper,
-                10,
-                TOLERANCE,
-                MAX_ITERATIONS,
-            )
-        } else {
-            optim::bfgs(objective, Some(&gradient), &x0, TOLERANCE, MAX_ITERATIONS)
-        };
+        let result = box_bounds.as_ref().map_or_else(
+            || optim::bfgs(objective, Some(&gradient), &x0, TOLERANCE, MAX_ITERATIONS),
+            |b| {
+                let (lower, upper): (Vec<f64>, Vec<f64>) = b.iter().copied().unzip();
+                optim::lbfgs_b(
+                    objective,
+                    Some(&gradient),
+                    &x0,
+                    &lower,
+                    &upper,
+                    10,
+                    TOLERANCE,
+                    MAX_ITERATIONS,
+                )
+            },
+        );
         let fx = sign * result.fx;
         if !fx.is_finite() || result.x.iter().any(|v| !v.is_finite()) {
             return Err("optimization did not converge to a finite point and value".to_owned());

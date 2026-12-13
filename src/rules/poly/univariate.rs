@@ -3326,9 +3326,7 @@ pub fn rational_roots(p: &[BigRational]) -> Vec<BigRational> {
 
 /// Rational roots for a proof that must account for every possible root.
 pub(crate) fn rational_roots_checked(p: &[BigRational]) -> Option<Vec<BigRational>> {
-    if degree(p).is_none() {
-        return None;
-    }
+    degree(p)?;
     Some(roots_from_factors(factor_checked(p)?.1))
 }
 

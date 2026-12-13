@@ -173,9 +173,11 @@ fn audit_with(
                 }
                 last = Some(report);
             }
-            return last.unwrap_or(Report {
-                status: "shape".into(),
-                text,
+            return last.unwrap_or_else(|| {
+                Report {
+                    status: "shape".into(),
+                    text,
+                }
             });
         }
         return audit_parametric(&mut g, &problem, answer, order, constants, text);

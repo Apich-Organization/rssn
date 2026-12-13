@@ -210,7 +210,7 @@ fn vanishes(
         let mut env = Env::numeric(0.0);
         for &s in &symbols {
             let k = f64::from(s.raw() % 13);
-            let sign = if (sample + (s.raw() % 7)) % 2 == 0 {
+            let sign = if (sample + (s.raw() % 7)).is_multiple_of(2) {
                 1.0
             } else {
                 -1.0

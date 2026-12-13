@@ -40,7 +40,7 @@ pub(crate) type Mono = Vec<(u32, u32)>;
 fn mono_mul(
     a: &Mono,
     b: &Mono,
-) -> Mono {
+) -> Option<Mono> {
     let mut out = Vec::with_capacity(a.len().saturating_add(b.len()));
     let (mut i, mut j) = (0, 0);
     loop {
@@ -48,7 +48,7 @@ fn mono_mul(
             | (Some(&(ga, ea)), Some(&(gb, eb))) => {
                 match ga.cmp(&gb) {
                     | std::cmp::Ordering::Equal => {
-                        out.push((ga, ea.saturating_add(eb)));
+                        out.push((ga, ea.checked_add(eb)?));
                         i = i.saturating_add(1);
                         j = j.saturating_add(1);
                     },
@@ -70,7 +70,7 @@ fn mono_mul(
                 out.push(y);
                 j = j.saturating_add(1);
             },
-            | (None, None) => return out,
+            | (None, None) => return Some(out),
         }
     }
 }
@@ -186,7 +186,7 @@ impl MPoly {
         }
     }
 
-    fn add_term(
+    pub(crate) fn add_term(
         &mut self,
         mono: Mono,
         coeff: &BigRational,
@@ -256,7 +256,7 @@ impl MPoly {
         }
     }
 
-    /// Product. `None` when the result would exceed `cap` terms.
+    /// Product. Returns `None` on exponent overflow or exceeding `cap` terms.
     #[must_use]
     pub(crate) fn mul(
         &self,
@@ -266,7 +266,7 @@ impl MPoly {
         let mut out = Self::zero();
         for (ma, ca) in &self.terms {
             for (mb, cb) in &other.terms {
-                out.add_term(mono_mul(ma, mb), &(ca * cb));
+                out.add_term(mono_mul(ma, mb)?, &(ca * cb));
             }
             if out.terms.len() > cap {
                 return None;

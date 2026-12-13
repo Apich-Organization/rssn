@@ -186,7 +186,11 @@ fn controls(
     ctx: &CallCtx<'_>,
 ) -> Result<AdaptiveGeomOptions, OpError> {
     check_dimension(ctx, &args[4], &DimExpr::Dimless, 4)?;
-    check_dimension(ctx, &args[3], state, 3)?;
+    // A bare zero requests purely relative control even for a measured
+    // state. Explicitly dimensioned tolerances must still use state units.
+    if !matches!(args[3], Value::Float(0.0)) {
+        check_dimension(ctx, &args[3], state, 3)?;
+    }
     for i in [0, 1, 5, 6, 7] {
         check_dimension(ctx, &args[i], time, i)?;
     }
@@ -200,6 +204,10 @@ fn controls(
         max_evaluations: positive_budget(&args[9], 9, "ODE callback limit")?,
     })
 }
+// Host callbacks have rank-one results with a width determined by the
+// input data. Keep symbolic N and M on the inputs. As in evolution::Method,
+// preflight concrete return extents via vector_dimension and check every
+// returned vector against the actual state or constraint width via vector.
 struct Geometric(GeometricMethod);
 impl EvalDyn for Geometric {
     fn signature(&self) -> Signature {
@@ -221,7 +229,7 @@ impl EvalDyn for Geometric {
                     TypeExpr::Int,
                     TypeExpr::Function(
                         vec![dimensional_type(d.clone()), state_type(e.clone())],
-                        Box::new(state_type(r.clone())),
+                        Box::new(tensor_type(1, r.clone())),
                     ),
                 ],
                 solution_type(d, e, r),
@@ -309,7 +317,7 @@ impl EvalDyn for ImplicitDae {
                             state_type(e.clone()),
                             state_type(rate.clone()),
                         ],
-                        Box::new(state_type(residual)),
+                        Box::new(tensor_type(1, residual)),
                     ),
                 ],
                 solution_type(d, e, rate),
@@ -418,11 +426,11 @@ impl EvalDyn for ConstantDde {
                     TypeExpr::Int,
                     TypeExpr::Function(
                         vec![dimensional_type(d.clone()), state_type(e.clone()), history],
-                        Box::new(state_type(rate.clone())),
+                        Box::new(tensor_type(1, rate.clone())),
                     ),
                     TypeExpr::Function(
                         vec![dimensional_type(d.clone())],
-                        Box::new(state_type(e.clone())),
+                        Box::new(tensor_type(1, e.clone())),
                     ),
                 ],
                 solution_type(d, e, rate),
@@ -642,9 +650,9 @@ impl EvalDyn for SemiDae {
                     state_type(e.clone()),
                     algebraic_type(z.clone()),
                 ],
-                Box::new(state_type(rate.clone())),
+                Box::new(tensor_type(1, rate.clone())),
             ),
-            TypeExpr::Function(constraint_args, Box::new(algebraic_type(r))),
+            TypeExpr::Function(constraint_args, Box::new(tensor_type(1, r))),
         ]);
         let result = TypeExpr::Record(vec![
             ("times".into(), tensor_type(1, d)),

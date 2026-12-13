@@ -222,3 +222,28 @@ fn multiplicities_match_roots() {
         }
     }
 }
+
+#[test]
+fn structured_complex_roots_preserve_symbolic_lists_and_reject_unresolved_calls() {
+    let session = Session::new();
+    let x = session.parse("x").unwrap();
+    for (source, count) in [("x^2+1", 2), ("x^3-1", 3), ("x^2+x+1", 2)] {
+        let equation = session.parse(source).unwrap();
+        let complex = session.solve_complex_structured(equation, x).unwrap();
+        assert_eq!(complex.roots.len(), count, "{source}");
+        assert_eq!(complex.multiplicities, vec![1; count]);
+        assert!(complex.complete);
+        let real = session.solve_structured(equation, x).unwrap();
+        assert_eq!(real.roots.len(), usize::from(count == 3));
+    }
+    for source in ["sin(x)-x", "x^2+sin(x)", "x^2+I*x^32", "x^2+a"] {
+        let equation = session.parse(source).unwrap();
+        assert!(
+            session.solve_complex_structured(equation, x).is_err(),
+            "{source}"
+        );
+    }
+    let equation = session.parse("x^2-I").unwrap();
+    let roots = session.solve_complex_structured(equation, x).unwrap();
+    assert_eq!(roots.roots.len(), 2);
+}

@@ -495,24 +495,6 @@ impl Poly {
         exponent: u32,
         cap: usize,
     ) -> Option<Self> {
-        let items: Vec<(&Mono, &Number)> = self.terms.iter().collect();
-        let k = items.len();
-        // Estimate binomial(exponent + k - 1, k - 1) to avoid fruitless work if > cap * 2.
-        let mut est: u128 = 1;
-        let n_u128 = u128::from(exponent);
-        let k_minus_1 = (k - 1) as u128;
-        let limit = (cap as u128).saturating_mul(2);
-        for i in 1..=k_minus_1 {
-            est = est.saturating_mul(n_u128 + i) / i;
-            if est > limit {
-                return None;
-            }
-        }
-
-        let mut map: HashMap<Mono, Number> = HashMap::with_capacity((est as usize).min(cap));
-        let mut scratch = Vec::new();
-        let mut tmp_mono = Vec::new();
-
         #[allow(
             clippy::too_many_arguments,
             reason = "recursive multinomial expansion threads accumulator state without extra allocation"
@@ -534,7 +516,7 @@ impl Poly {
                 // Raise m^rem and c^rem
                 tmp_mono.clear();
                 if rem > 0 {
-                    for &(g, e) in m.iter() {
+                    for &(g, e) in m {
                         tmp_mono.push((g, e.checked_mul(rem)?));
                     }
                 }
@@ -602,6 +584,24 @@ impl Poly {
             }
             Some(())
         }
+
+        let items: Vec<(&Mono, &Number)> = self.terms.iter().collect();
+        let k = items.len();
+        // Estimate binomial(exponent + k - 1, k - 1) to avoid fruitless work if > cap * 2.
+        let mut est: u128 = 1;
+        let n_u128 = u128::from(exponent);
+        let k_minus_1 = (k - 1) as u128;
+        let limit = (cap as u128).saturating_mul(2);
+        for i in 1..=k_minus_1 {
+            est = est.saturating_mul(n_u128 + i) / i;
+            if est > limit {
+                return None;
+            }
+        }
+
+        let mut map: HashMap<Mono, Number> = HashMap::with_capacity((est as usize).min(cap));
+        let mut scratch = Vec::new();
+        let mut tmp_mono = Vec::new();
 
         let one = num_bigint::BigInt::from(1);
         let empty = Vec::new();
@@ -732,6 +732,38 @@ impl Poly {
         gens.sort_unstable();
         gens.dedup();
         gens
+    }
+
+    /// Coefficient of a single power after mapping the weighted generators
+    /// to powers of the same variable. Unweighted factors stay symbolic.
+    pub(super) fn weighted_coefficient(
+        &self,
+        weights: &[Option<u64>],
+        power: u64,
+    ) -> Self {
+        let mut out = Self::zero();
+        'terms: for (mono, coefficient) in &self.terms {
+            let mut remaining = power;
+            let mut rest = Vec::new();
+            for &(generator, exponent) in mono {
+                if let Some(&Some(weight)) = weights.get(generator as usize) {
+                    // Products beyond u64 exceed every queryable power.
+                    let Some(next) = weight
+                        .checked_mul(u64::from(exponent))
+                        .and_then(|degree| remaining.checked_sub(degree))
+                    else {
+                        continue 'terms;
+                    };
+                    remaining = next;
+                } else {
+                    rest.push((generator, exponent));
+                }
+            }
+            if remaining == 0 {
+                out.add_term(rest, Cow::Borrowed(coefficient));
+            }
+        }
+        out
     }
 
     /// Views the polynomial as univariate in `gen`: entry `k` is the

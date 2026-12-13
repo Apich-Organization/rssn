@@ -1602,19 +1602,24 @@ fn molecule_group(
     )?)))
 }
 
+/// Only an omitted tolerance selects the default. A symbolic, invalid or
+/// extra argument must leave the classification request unresolved.
 fn tolerance(
     g: &Graph,
     a: &[NodeId],
-    pos: usize,
-) -> f64 {
-    a.get(pos).and_then(|&t| super::float(g, t)).unwrap_or(1e-3)
+) -> Option<f64> {
+    match a {
+        | [_] => Some(1e-3),
+        | [_, t] => super::float(g, *t).filter(|tol| tol.is_finite() && *tol > 0.0),
+        | _ => None,
+    }
 }
 
 fn molecule_of(
     cx: &Cx<'_>,
     a: &[NodeId],
 ) -> Option<(Atoms, PointGroup, f64)> {
-    let tol = tolerance(cx.graph, a, 1);
+    let tol = tolerance(cx.graph, a)?;
     let atoms = read_atoms(cx.graph, *a.first()?)?;
     match molecule_group(&atoms, tol)? {
         | MoleculeGroup::Group(pg) => Some((atoms, *pg, tol)),
@@ -1727,7 +1732,7 @@ fn molecule_symmetry_operations(
     cx: &mut Cx<'_>,
     a: &[NodeId],
 ) -> Option<V> {
-    let tol = tolerance(cx.graph, a, 1);
+    let tol = tolerance(cx.graph, a)?;
     let atoms = read_atoms(cx.graph, *a.first()?)?;
     let ops = atoms.operations(tol)?;
     let pg = PointGroup::from_matrices("", ops).map(|p| p.mats)?;
@@ -1742,7 +1747,7 @@ fn molecule_point_group(
     cx: &mut Cx<'_>,
     a: &[NodeId],
 ) -> Option<V> {
-    let tol = tolerance(cx.graph, a, 1);
+    let tol = tolerance(cx.graph, a)?;
     let atoms = read_atoms(cx.graph, *a.first()?)?;
     let name = match molecule_group(&atoms, tol)? {
         | MoleculeGroup::Linear(true) => "Dinfh".to_string(),
@@ -2138,6 +2143,9 @@ fn crystallographic_restriction(
     cx: &mut Cx<'_>,
     a: &[NodeId],
 ) -> Option<V> {
+    if a.len() > 2 {
+        return None;
+    }
     let n = super::big(cx.graph, *a.first()?)?;
     let n = u64::try_from(n).ok().filter(|&n| n >= 1)?;
     let dim = match a.get(1) {
@@ -2163,7 +2171,8 @@ fn def_molecule(
     run: super::Run,
     doc: &str,
 ) -> Result<(), RuleError> {
-    def_doc(i, name, Arity::Variadic, run, doc)?;
+    let doc = format!("{doc} The optional tolerance must be positive and finite (default 1e-3).");
+    def_doc(i, name, Arity::Variadic, run, &doc)?;
     Ok(())
 }
 
@@ -2333,7 +2342,7 @@ pub(crate) fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
         i,
         "molecule_symmetry_operations",
         molecule_symmetry_operations,
-        "Finds the 3x3 symmetry operation matrices of molecule `atoms` (optional trailing tolerance, default `1e-3`).",
+        "Finds the 3x3 symmetry operation matrices of molecule `atoms`.",
     )?;
     def_molecule(
         i,
@@ -2744,6 +2753,27 @@ mod tests {
                 "{system}"
             );
         }
+    }
+
+    #[test]
+    fn optional_arguments_do_not_silently_select_defaults() {
+        for name in [
+            "molecule_point_group",
+            "molecule_symmetry_operations",
+            "molecule_decomposition",
+            "molecule_vibrations",
+            "molecule_vibrations_table",
+            "molecule_spectroscopy",
+        ] {
+            for tail in ["epsilon", "0", "-1", "0.001, 2"] {
+                let request = format!("{name}({}, {tail})", water());
+                let result = s(&request);
+                assert!(result.starts_with(name), "{request} gave {result}");
+            }
+        }
+        assert!(
+            s("crystallographic_restriction(3, 2, 1)").starts_with("crystallographic_restriction(")
+        );
     }
 
     #[test]

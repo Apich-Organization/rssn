@@ -307,10 +307,12 @@ fn scheme_name(
 /// integrals.
 fn scheme_fields(name: &str) -> Option<[f64; 5]> {
     let fields = match name {
-        | "euler_maruyama" | "em" => [0.5, 1.0, 0.0, 0.0, 0.0],
-        | "drift_implicit_euler" | "implicit_euler" | "theta_maruyama" | "theta" => {
-            [0.5, 1.0, 0.0, 0.0, 0.0]
-        },
+        | "euler_maruyama"
+        | "em"
+        | "drift_implicit_euler"
+        | "implicit_euler"
+        | "theta_maruyama"
+        | "theta" => [0.5, 1.0, 0.0, 0.0, 0.0],
         | "milstein" | "srk_platen" | "srk" | "drift_implicit_milstein" | "implicit_milstein" => {
             [1.0, 1.0, 1.0, 0.0, 0.0]
         },

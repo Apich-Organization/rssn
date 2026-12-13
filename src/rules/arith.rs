@@ -48,7 +48,10 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.kernel("arith/radical", Tier::Normalize, Radical);
     i.kernel("arith/infinity", Tier::Normalize, InfinityArith);
     let sugar = install_sugar(i)?;
-    i.kernel("arith/sugar", Tier::Normalize, sugar);
+    // Reduce skips classes that already contain a non-heavy node. The
+    // named forms must be heavy until their canonical arithmetic nodes
+    // are available to the first normalization window.
+    i.kernel("arith/sugar", Tier::Reduce, sugar);
     let simplify_op = i.op(OpDescriptor::new("simplify", Arity::Fixed(1))
         .flags(OpFlags::HEAVY)
         .cost(100)
@@ -122,7 +125,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
         }
     };
     let sub = i.op(OpDescriptor::new("sub", Arity::Fixed(2))
-        .flags(OpFlags::TRANSPARENT)
+        .flags(OpFlags::HEAVY.with(OpFlags::TRANSPARENT))
         .cost(100)
         .eval(subtract)
         .doc(
@@ -138,7 +141,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     i.graph().ops_mut().set_attr(sub, Infix::Sub);
 
     let neg = i.op(OpDescriptor::new("neg", Arity::Fixed(1))
-        .flags(OpFlags::TRANSPARENT)
+        .flags(OpFlags::HEAVY.with(OpFlags::TRANSPARENT))
         .cost(100)
         .eval(negate)
         .doc("`neg(a)`: the negation `-a`.\n\nRewritten to `mul(-1, a)` and printed as `-a`.")
@@ -150,7 +153,7 @@ fn install_sugar(i: &mut Installer<'_>) -> Result<Sugar, RuleError> {
     i.graph().ops_mut().set_attr(neg, Infix::Neg);
 
     let divide = i.op(OpDescriptor::new("divide", Arity::Fixed(2))
-        .flags(OpFlags::TRANSPARENT)
+        .flags(OpFlags::HEAVY.with(OpFlags::TRANSPARENT))
         .cost(100)
         .eval(quotient)
         .doc(
@@ -216,19 +219,13 @@ impl Kernel for Sugar {
             },
             | _ => return Outcome::Pass,
         };
-        // Reduce the canonical form here rather than leaving it to the next
-        // pass: the window pass reads the *request* tree, and the canonical
-        // node is a sibling in the class, not a child of the request. A
-        // `divide` request would otherwise come back as `divide(a, b)` with
-        // its contents un-cancelled.
-        let reduced = cx.simplify(canonical);
-        Outcome::Equal(reduced)
-    }
-
-    fn revisit(&self) -> bool {
-        true
+        // A structural lowering depends only on the request. Running a nested
+        // engine here can revisit this same sugar node after the union and
+        // repeatedly expand powers before the outer budget is checked.
+        Outcome::Equal(canonical)
     }
 }
+
 /// Converts a finite complex number to a canonical `Graph` node (`re + im*I`).
 fn complex_to_node(
     graph: &mut Graph,
@@ -330,7 +327,7 @@ impl Kernel for Fold {
                         num_complex::Complex64::new(bf, 0.0).powf(ef)
                     };
                     if let Some(node) = complex_to_node(cx.graph, z) {
-                        return Outcome::Equal(node);
+                        return Outcome::Pinned(node);
                     }
                 }
             }
@@ -405,13 +402,17 @@ impl Kernel for FloatContagion {
                 | ("acos", &[x]) => num_complex::Complex64::new(x, 0.0).acos(),
                 | ("atanh", &[x]) => num_complex::Complex64::new(x, 0.0).atanh(),
                 | ("acosh", &[x]) => num_complex::Complex64::new(x, 0.0).acosh(),
-                | ("log", &[b, x]) if b > 0.0 && (b - 1.0).abs() > 0.0 => {
-                    num_complex::Complex64::new(x, 0.0).ln() / b.ln()
+                | ("log", &[b, x]) if b != 0.0 && (b - 1.0).abs() > 0.0 && x != 0.0 => {
+                    num_complex::Complex64::new(x, 0.0).ln()
+                        / num_complex::Complex64::new(b, 0.0).ln()
                 },
                 | _ => return Outcome::Pass,
             };
             if let Some(node) = complex_to_node(graph, z) {
-                return Outcome::Equal(node);
+                // A finite complex approximation may cost more than the
+                // original call. Preserve it just as a real float literal
+                // would be preserved by minimum-cost extraction.
+                return Outcome::Pinned(node);
             }
         }
         Outcome::Pass
@@ -1291,6 +1292,23 @@ mod radical_tests {
         assert_eq!(run("8^(2/3)"), "4");
         assert_eq!(run("2*2^(-1/2)"), "2^(1/2)");
         assert_eq!(run("x*18^(1/2)/3"), "2^(1/2)*x");
+    }
+
+    #[test]
+    fn named_arithmetic_participates_in_parent_cancellation() {
+        // The printer can render an unreduced call as infix arithmetic.
+        // Require cancellations across the call boundary to prove that the
+        // parent sees the canonical children before collection.
+        let sets = [super::arith()];
+        for (src, expected) in [
+            ("x + sub(y, x)", "y"),
+            ("x + neg(x)", "0"),
+            ("divide(x, y)*y", "x"),
+            ("divide(x, y)*divide(y, z)*z", "x"),
+            ("divide(sub(x, x), sub(y, y))", "NaN"),
+        ] {
+            assert_eq!(simplify(&sets, src), expected, "{src}");
+        }
     }
 
     #[test]
