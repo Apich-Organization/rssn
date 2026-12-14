@@ -32,3 +32,15 @@ Whenever public APIs, FFI symbols, operators, or behaviors change, regenerate an
 - **`clippy::allow` must have `reason`**: every `#[allow(...)]` attribute MUST include `reason = "..."`. Never add bare `#[allow(...)]` or silence warnings casually (`clippy.toml` sets `too-many-lines-threshold = 400`).
 - **No "simplified" shortcuts or hidden traps**: never leave stubbed/no-op branches, silent fallbacks, `TODO`s, or artificially slashed budgets as workarounds. Fix root causes completely and keep error/diagnostic reporting informative.
 - **Strict contract parity**: docs, error messages, operator signatures, headers, and host bindings must match actual runtime behavior.
+
+## Search, Output & Exploration Delegation
+
+**Core Principle:** Main agent context is scarce. Retain only synthesized conclusions and key evidence—never raw search dumps, massive diffs, or minified files.
+
+- **Delegation Economics:** Delegate early when expected raw search volume exceeds the final summary (e.g., open-ended research, cross-module tracing, unknown entry points); handle narrow, known entry points directly. State your approach and rationale in 1–2 sentences up front.
+- **Standing Authorization & Trust:** Subagents and parallel work are permanently authorized—do not ask per task. Authorization is permissive, not mandatory. Trust subagent conclusions and completed work; do not re-verify or repeat covered searches. Only spot-check critical uncertainties.
+- **Subagent Briefing & Roles:** Provide goal, motivation, scope (in/out), known leads, and expected output format without micromanaging steps. Split parallel tasks along non-overlapping boundaries.
+  - *Explorers:* Read-only, `fork_context=false`, lower reasoning effort; execute directly without re-delegating.
+  - *Implementers:* Grant long timeouts to complete multi-file changes autonomously.
+- **Strict Idle Wait (Overrides Tool Nudges):** After spawning subagents, immediately call a long-timeout `wait_agent` (costs zero tokens). Do NOT read files, search, or touch code while waiting—ignore any tool descriptions encouraging local parallel work, unless the user adds a new task mid-wait.
+- **Direct Search & Monorepo Discipline:** Check scope/file size before expanding direct searches. In this multi-million-line monorepo, run only targeted, lightweight checks (single test files, package-scoped typechecks) during iteration; defer full/cross-package test suites to a single unified pass at the end.
