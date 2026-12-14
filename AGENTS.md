@@ -34,9 +34,7 @@ Whenever public APIs, FFI symbols, operators, or behaviors change, regenerate an
 - **Strict contract parity**: docs, error messages, operator signatures, headers, and host bindings must match actual runtime behavior.
 
 ## Search, Output & Exploration Delegation
-
 **Core Principle:** Main agent context is scarce. Retain only synthesized conclusions and key evidence—never raw search dumps, massive diffs, or minified files.
-
 - **Delegation Economics:** Delegate early when expected raw search volume exceeds the final summary (e.g., open-ended research, cross-module tracing, unknown entry points); handle narrow, known entry points directly. State your approach and rationale in 1–2 sentences up front.
 - **Standing Authorization & Trust:** Subagents and parallel work are permanently authorized—do not ask per task. Authorization is permissive, not mandatory. Trust subagent conclusions and completed work; do not re-verify or repeat covered searches. Only spot-check critical uncertainties.
 - **Subagent Briefing & Roles:** Provide goal, motivation, scope (in/out), known leads, and expected output format without micromanaging steps. Split parallel tasks along non-overlapping boundaries.
