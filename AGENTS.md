@@ -2,6 +2,10 @@
 
 Rust 2024 scientific computing library (CAS, numerical kernels, simulations) with C/C++/Python/Julia/R FFI bindings.
 
+## Internal Toolchain (`cargo-jit`)
+- For daily development and testing, prefer the internal `cargo-jit` toolchain (resident `rustc` + Cranelift JIT + in-memory `.rmeta` + incremental `DepGraph` test filtering) for fast iteration (`cargo jit check|build|run|test`).
+- Download prebuilt archives (`cargo-jit-v*`) from https://github.com/Apich-Organization/rust/releases, run `./install.sh` (Linux) or `.\install.ps1` (Windows) to link `cargo-jit` in `rustup`, and run via `rustup run cargo-jit cargo jit <cmd>` (or `cargo +cargo-jit jit <cmd>`).
+
 ## Bazel Configuration
 - Uses Bzlmod (`--enable_bzlmod --noenable_workspace`, `--lockfile_mode=off`); optional overrides go in `.bazelrc.local`.
 - Build configs in `.bazelrc`: `--config=release` (`opt` + distribution CPU baseline), `--config=release-max` (fat LTO, `codegen-units=1`), `--config=release-local` (`opt`, LTO off).
