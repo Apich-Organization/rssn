@@ -479,6 +479,16 @@ fn symj_integral_gaps() {
 }
 
 #[test]
+fn trigsimp_cancels_a_sine_double_angle() {
+    let s = Session::new();
+    assert_eq!(
+        compute_text(&s, "trigsimp(sin(2*x) - 2*sin(x)*cos(x))"),
+        "0"
+    );
+    assert_eq!(compute_text(&s, "trigsimp(sin(2*x))"), "sin(2*x)");
+}
+
+#[test]
 fn casbench_capabilities_and_performance() {
     let s = Session::new();
 

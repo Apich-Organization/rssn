@@ -24,6 +24,8 @@ pub mod rur;
 pub mod transitive;
 pub mod univariate;
 
+use std::collections::HashSet;
+
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_rational::BigRational;
@@ -2246,10 +2248,11 @@ fn trigsimp(
     graph: &mut Graph,
     e: NodeId,
 ) -> Option<NodeId> {
-    fn expand_trig_ratios(
+    fn expand_trig(
         graph: &mut Graph,
         node: NodeId,
         operators: &[Option<OpId>; 6],
+        common_angles: &HashSet<NodeId>,
     ) -> NodeId {
         let [sin_op, cos_op, tan_op, cot_op, sec_op, csc_op] = *operators;
         let op = graph.op(node);
@@ -2261,11 +2264,27 @@ fn trigsimp(
         // backing storage. Reuse this owned copy as the output vector.
         let mut children = raw_children.to_vec();
         for child in &mut children {
-            *child = expand_trig_ratios(graph, *child, operators);
+            *child = expand_trig(graph, *child, operators, common_angles);
         }
         if let &[u] = children.as_slice()
             && let (Some(s), Some(c)) = (sin_op, cos_op)
         {
+            if op == s
+                && graph.op(u) == core::MUL
+                && let &[a, b] = graph.children(u)
+                && let Some(angle) = [(a, b), (b, a)].into_iter().find_map(|(factor, angle)| {
+                    (common_angles.contains(&angle)
+                        && graph
+                            .number_of(factor)
+                            .is_some_and(|n| *n == Number::from(2)))
+                    .then_some(angle)
+                })
+            {
+                let two = graph.int(2);
+                let sine = graph.node(s, &[angle]);
+                let cosine = graph.node(c, &[angle]);
+                return graph.node(core::MUL, &[two, sine, cosine]);
+            }
             let minus_one = graph.int(-1);
             if Some(op) == tan_op {
                 let su = graph.node(s, &[u]);
@@ -2299,10 +2318,32 @@ fn trigsimp(
     let sec_op = graph.ops().lookup("sec");
     let csc_op = graph.ops().lookup("csc");
 
-    let expanded = expand_trig_ratios(
+    // Rewrite sin(2u) only when the corresponding sin(u) and cos(u)
+    // already occur. A lone double angle is already the shorter form.
+    let mut sines = HashSet::new();
+    let mut cosines = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut pending = vec![term];
+    while let Some(node) = pending.pop() {
+        if seen.insert(node) {
+            let children = graph.children(node);
+            if let &[angle] = children {
+                let op = Some(graph.op(node));
+                if op == sin_op {
+                    sines.insert(angle);
+                } else if op == cos_op {
+                    cosines.insert(angle);
+                }
+            }
+            pending.extend(children.iter().copied());
+        }
+    }
+    sines.retain(|angle| cosines.contains(angle));
+    let expanded = expand_trig(
         graph,
         term,
         &[sin_op, cos_op, tan_op, cot_op, sec_op, csc_op],
+        &sines,
     );
     let mut gens = Gens::default();
     let mut r = ratio(graph, &mut gens, expanded, Limits::default())?;
