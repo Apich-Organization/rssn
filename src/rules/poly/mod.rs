@@ -2276,7 +2276,7 @@ fn trigsimp(
                     (common_angles.contains(&angle)
                         && graph
                             .number_of(factor)
-                            .is_some_and(|n| n == Number::from(2)))
+                            .is_some_and(|n| *n == Number::from(2)))
                     .then_some(angle)
                 })
             {
