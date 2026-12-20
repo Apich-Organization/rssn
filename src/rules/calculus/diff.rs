@@ -95,6 +95,7 @@ impl Differentiate {
         let one = graph.int(1);
         let poly_eval = graph.ops().lookup(super::poly_eval::NAME);
         let root_of = graph.ops().lookup("root_of");
+        let hyperpfq = crate::rules::elementary::builtin(graph, "hyperpfq");
         let mut done = FastMap::default();
         // Pat::instantiate needs a mutable graph. Copy the pattern definitions
         // once per operator so identical subcalls can share them.
@@ -122,6 +123,7 @@ impl Differentiate {
                 || matches!(op, core::ADD | core::MUL)
                 || Some(op) == poly_eval
                 || Some(op) == root_of
+                || Some(op) == hyperpfq
             {
                 None
             } else {
@@ -176,6 +178,14 @@ impl Differentiate {
                     product_tree(graph, &children, &derivs, zero, one).1
                 },
                 | core::MUL => expanded_product_rule(graph, &children, &derivs, zero, one),
+                | op if Some(op) == hyperpfq => {
+                    derivs
+                        .last()
+                        .and_then(|&dz| {
+                            super::risch::holonomic::pfq_derivative(graph, node, var, dz)
+                        })
+                        .unwrap_or_else(|| graph.node(self.diff, &[node, var]))
+                },
                 | op if Some(op) == root_of => {
                     algebraic_root_derivative(graph, node, &children, &derivs, zero)
                         .unwrap_or_else(|| graph.node(self.diff, &[node, var]))

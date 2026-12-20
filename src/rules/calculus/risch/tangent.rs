@@ -115,7 +115,7 @@ fn decide(
             .ok()?
             .and_then(|(r, i)| Some((tower_rde::from_fraction(r)?, tower_rde::from_fraction(i)?)))
         } else {
-            solve_coupled_tower(&phase_elem, re_elem, &im_elem, level - 1, tower)
+            tower_rde::solve_phase(&phase_elem, re_elem, &im_elem, level - 1, tower)
         };
         let Some((re, im)) = solved else {
             // At a finite special place a logarithmic derivative is
@@ -168,37 +168,6 @@ fn decide(
     }
     Some(Ok(Integral { rational, logs }))
 }
-
-/// Coupled Real RDE `(D(u) - phase*v, D(v) + phase*u) = (re, im)` over a
-/// general tower level when `Q(x)` `rational_rde` does not directly apply.
-fn solve_coupled_tower(
-    phase: &Elem,
-    re: &Elem,
-    im: &Elem,
-    base_level: usize,
-    tower: &Tower,
-) -> Option<(Elem, Elem)> {
-    if phase.is_zero() {
-        let u = tower_rde::solve(&Elem::zero(), re, base_level, tower)?;
-        let v = tower_rde::solve(&Elem::zero(), im, base_level, tower)?;
-        return Some((u, v));
-    }
-    // Check constant-ratio / constant-solution ansatz u = c1, v = c2 when re, im are proportional to phase.
-    if let (Some(c_u), Some(c_v)) = (
-        im.mul(&phase.inv()?).as_q(),
-        re.neg().mul(&phase.inv()?).as_q(),
-    ) {
-        let u = Elem::from_q(&c_u).embed(base_level);
-        let v = Elem::from_q(&c_v).embed(base_level);
-        if u.deriv(tower).sub(&phase.mul(&v)).sub(re).is_zero()
-            && v.deriv(tower).add(&phase.mul(&u)).sub(im).is_zero()
-        {
-            return Some((u, v));
-        }
-    }
-    None
-}
-
 
 #[cfg(test)]
 mod tests {

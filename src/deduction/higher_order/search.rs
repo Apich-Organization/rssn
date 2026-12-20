@@ -353,6 +353,11 @@ impl Search<'_> {
         {
             return Ok(Some(proof));
         }
+        if matches!(goal, Term::Equal(..) | Term::Less(..) | Term::LessEqual(..))
+            && let Some(proof) = self.branch(|search| search.exchange_real(goal, &facts, depth))?
+        {
+            return Ok(Some(proof));
+        }
         if !matches!(goal, Term::Equal(..))
             && let Some(proof) =
                 self.substitute_goal(goal, &facts, &applications.equalities, depth)?

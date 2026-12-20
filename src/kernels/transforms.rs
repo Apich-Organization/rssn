@@ -151,27 +151,63 @@ pub fn rfft(x: &[f64]) -> Vec<Complex64> {
                 .iter()
                 .map(|pair| Complex64::new(pair[0], pair[1])),
         );
+        let restore = normalize_tiny_lane(&mut packed);
         transform_in_place(&mut packed, false, Norm::Backward);
 
         let twiddles = real_twiddles(m);
-        let mut spectrum = Vec::with_capacity(m + 1);
-        let dc = packed[0];
-        spectrum.push(Complex64::new(dc.re + dc.im, 0.0));
-        for (k, twiddle) in (1..m).zip(twiddles.iter()) {
-            let a = packed[k] * 0.5;
-            let b = packed[m - k].conj() * 0.5;
-            let even = a + b;
-            let odd = Complex64::new(0.0, -1.0) * (a - b);
-            spectrum.push(even + twiddle * odd);
+        let mut spectrum = vec![Complex64::ZERO; m + 1];
+        unpack_even(&packed, &twiddles, &mut spectrum);
+        if let Some(scale) = restore {
+            crate::kernels::simd::complex_scale_in_place(scale, &mut spectrum);
         }
-        spectrum.push(Complex64::new(dc.re - dc.im, 0.0));
         spectrum
     } else {
         let mut full: Vec<_> = x.iter().map(|&value| Complex64::new(value, 0.0)).collect();
+        let restore = normalize_tiny_lane(&mut full);
         transform_in_place(&mut full, false, Norm::Backward);
         full.truncate(n / 2 + 1);
+        if let Some(scale) = restore {
+            crate::kernels::simd::complex_scale_in_place(scale, &mut full);
+        }
         full
     }
+}
+
+/// Lift tiny lanes by an exact power of two before any butterflies,
+/// half-sums or projections. Otherwise even the exact DFT of a minimum
+/// subnormal impulse loses its interior bins. Restore only after unpacking.
+pub(super) fn normalize_tiny_lane(lane: &mut [Complex64]) -> Option<f64> {
+    const LIFT: f64 = f64::from_bits((1023 + 256) << 52);
+    let threshold = 4.0 * lane.len() as f64 * f64::MIN_POSITIVE;
+    if lane
+        .iter()
+        .all(|z| z.re.abs() < threshold && z.im.abs() < threshold)
+        && lane.iter().any(|z| z.re != 0.0 || z.im != 0.0)
+    {
+        crate::kernels::simd::complex_scale_in_place(LIFT, lane);
+        Some(LIFT.recip())
+    } else {
+        None
+    }
+}
+
+/// Recover the even and odd subsequence spectra from a single complex FFT.
+pub(super) fn unpack_even(
+    packed: &[Complex64],
+    twiddles: &[Complex64],
+    spectrum: &mut [Complex64],
+) {
+    let m = packed.len();
+    let dc = packed[0];
+    spectrum[0] = Complex64::new(dc.re + dc.im, 0.0);
+    for (k, twiddle) in (1..m).zip(twiddles.iter()) {
+        let a = packed[k] * 0.5;
+        let b = packed[m - k].conj() * 0.5;
+        let even = a + b;
+        let odd = Complex64::new(0.0, -1.0) * (a - b);
+        spectrum[k] = even + twiddle * odd;
+    }
+    spectrum[m] = Complex64::new(dc.re - dc.im, 0.0);
 }
 
 /// Inverts [`rfft`]: reconstructs the real signal of length `n` from its
@@ -296,22 +332,47 @@ impl IrfftPlan {
         spectrum: &[Complex64],
         output: &mut [f64],
     ) {
+        if let Some(scale) = self.prepare(spectrum, output) {
+            let mut work = fft_scratch_for(self.fft_len());
+            self.pack(spectrum, &mut work, scale);
+            transform_in_place(&mut work, true, Norm::Backward);
+            self.scatter(&work, output, scale.recip());
+        }
+    }
+
+    pub(super) const fn fft_len(&self) -> usize {
+        if self.n.is_multiple_of(2) {
+            self.n / 2
+        } else {
+            self.n
+        }
+    }
+
+    /// Choose a power-of-two input scale before acquiring FFT storage.
+    /// Short transforms and extreme constant spectra write the samples
+    /// directly and return None. Both callers supply validated lane lengths.
+    pub(super) fn prepare(
+        &self,
+        spectrum: &[Complex64],
+        output: &mut [f64],
+    ) -> Option<f64> {
         let n = self.n;
         match n {
-            | 0 => return,
+            | 0 => return None,
             | 1 => {
                 output[0] = spectrum[0].re;
-                return;
+                return None;
             },
             | 2 => {
                 let (dc, nyquist) = (spectrum[0].re, spectrum[1].re);
                 output[0] = f64::midpoint(dc, nyquist);
                 output[1] = f64::midpoint(dc, -nyquist);
-                return;
+                return None;
             },
             | _ => {},
         }
-        if let Some(input_scale) = inverse_real_scale(spectrum, n) {
+        let scale = inverse_real_scale(spectrum, n);
+        if scale.is_some() {
             let (dc, nyquist, interior) = split_real_spectrum(spectrum, n);
             // A constant real spectrum is an exact impulse. Avoid rounding
             // its leading sample past f64::MAX when restoring the scale.
@@ -322,56 +383,56 @@ impl IrfftPlan {
             {
                 output.fill(0.0);
                 output[0] = dc;
-                return;
+                return None;
             }
-            self.write_transform::<true>(spectrum, output, input_scale);
-        } else {
-            self.write_transform::<false>(spectrum, output, 1.0);
         }
+        Some(scale.unwrap_or(1.0))
     }
 
-    fn write_transform<const RESCALE: bool>(
+    pub(super) fn pack(
         &self,
         spectrum: &[Complex64],
-        output: &mut [f64],
+        work: &mut Vec<Complex64>,
         input_scale: f64,
     ) {
         let n = self.n;
-        let (input_scale, output_scale) = if RESCALE {
-            (input_scale, input_scale.recip())
-        } else {
-            (1.0, 1.0)
-        };
+        work.clear();
         if let Some(twiddles) = &self.twiddles {
             let m = n / 2;
-            let mut packed = fft_scratch_for(m);
             let half_scale = 0.5 * input_scale;
             let dc = spectrum[0].re * half_scale;
             let nyquist = spectrum[m].re * half_scale;
-            packed.push(Complex64::new(dc + nyquist, dc - nyquist));
+            work.push(Complex64::new(dc + nyquist, dc - nyquist));
             for (k, twiddle) in (1..m).zip(twiddles.iter()) {
                 let a = spectrum[k] * half_scale;
                 let b = spectrum[m - k].conj() * half_scale;
                 let even = a + b;
                 let odd = (a - b) * twiddle.conj();
-                packed.push(even + Complex64::new(0.0, 1.0) * odd);
+                work.push(even + Complex64::new(0.0, 1.0) * odd);
             }
-            transform_in_place(&mut packed, true, Norm::Backward);
-            for (pair, value) in output.as_chunks_mut::<2>().0.iter_mut().zip(packed.iter()) {
+        } else {
+            work.resize(n, Complex64::ZERO);
+            work[0] = Complex64::new(spectrum[0].re * input_scale, 0.0);
+            for k in 1..=n / 2 {
+                let value = spectrum[k] * input_scale;
+                work[k] = value;
+                work[n - k] = value.conj();
+            }
+        }
+    }
+
+    pub(super) fn scatter(
+        &self,
+        work: &[Complex64],
+        output: &mut [f64],
+        output_scale: f64,
+    ) {
+        if self.twiddles.is_some() {
+            for (pair, value) in output.as_chunks_mut::<2>().0.iter_mut().zip(work) {
                 *pair = [value.re * output_scale, value.im * output_scale];
             }
         } else {
-            let half = n / 2;
-            let mut full = fft_scratch_for(n);
-            full.resize(n, Complex64::ZERO);
-            full[0] = Complex64::new(spectrum[0].re * input_scale, 0.0);
-            for k in 1..=half {
-                let value = spectrum[k] * input_scale;
-                full[k] = value;
-                full[n - k] = value.conj();
-            }
-            transform_in_place(&mut full, true, Norm::Backward);
-            for (sample, value) in output.iter_mut().zip(full.iter()) {
+            for (sample, value) in output.iter_mut().zip(work) {
                 *sample = value.re * output_scale;
             }
         }

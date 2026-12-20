@@ -70,9 +70,11 @@
 //!   than an enclosure. A nonlinear phase must go through [`oscillatory2d`],
 //!   which integrates the oscillating integrand with adaptive Genz-Malik
 //!   cubature: it is reliable while the partition resolves the oscillation but
-//!   its cost grows with the frequency, and there is no frequency-independent
-//!   2-D Levin collocation. No tanh-sinh rule exists for fractional endpoint
-//!   singularities.
+//!   its cost grows with the frequency. For differentiable phases see
+//!   [`crate::kernels::oscillatory::levin_2d`].
+//! * [`tanh_sinh`] estimates unresolved algebraic and power-logarithmic
+//!   endpoint tails from geometric probes. A change of asymptote below the
+//!   probe scale cannot be detected from those samples.
 //! * The Monte Carlo rules are deterministic for a fixed seed, but their
 //!   error is statistical and not controlled by a tolerance; the reported
 //!   error is a sample standard error, not an enclosure. Variance reduction
@@ -113,6 +115,7 @@ pub struct Integral {
     pub converged: bool,
 }
 
+mod endpoint;
 #[path = "quadrature/gk.rs"]
 mod gk;
 mod hp;
@@ -410,7 +413,10 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
     tmax: f64,
     tol: f64,
     max_level: u32,
+    tails: Option<Integral>,
 ) -> Integral {
+    let offset = tails.map_or(0.0, |t| t.value);
+    let uncertainty = tails.map_or(0.0, |t| t.error);
     let term = |(x, w): (f64, f64)| {
         if !w.is_finite() || w == 0.0 {
             return 0.0;
@@ -424,12 +430,12 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
     // t = 0 is one node. Keep the callback order and the pairwise sum
     // used for all later nodes, including when a weight skips evaluation.
     let mut sum = term(map(0.0)[0]);
-    let mut evals = 1;
+    let mut evals = 1_usize.saturating_add(tails.map_or(0, |t| t.evaluations));
     let mut h = 1.0;
     let mut k = 1.0;
     while k <= tmax {
         sum += pair(k);
-        evals += 2;
+        evals = evals.saturating_add(2);
         k += 1.0;
     }
     if !sum.is_finite() {
@@ -440,7 +446,7 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
             converged: false,
         };
     }
-    let mut prev = sum * h;
+    let mut prev = sum * h + offset;
     let mut result = Integral {
         value: prev,
         error: f64::INFINITY,
@@ -452,7 +458,7 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
         let mut k = h;
         while k <= tmax {
             sum += pair(k);
-            evals += 2;
+            evals = evals.saturating_add(2);
             k += 2.0 * h;
         }
         if !sum.is_finite() {
@@ -463,15 +469,20 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
                 converged: false,
             };
         }
-        let cur = sum * h;
-        let err = (cur - prev).abs();
+        let cur = sum * h + offset;
+        let delta = (cur - prev).abs();
+        let err = delta + uncertainty;
         result = Integral {
             value: cur,
             error: err,
             evaluations: evals,
-            converged: err <= tol * cur.abs() || err <= 1e-15,
+            converged: err.is_finite()
+                && cur.is_finite()
+                && (err <= tol * cur.abs() || err <= 1e-15),
         };
-        if result.converged {
+        // Finer DE steps cannot reduce the fitted tail uncertainty.
+        let target = (tol * cur.abs()).max(1e-15);
+        if result.converged || (uncertainty >= target && delta <= target) {
             break;
         }
         prev = cur;
@@ -484,6 +495,9 @@ fn de_driver<F: Fn(f64) -> f64, M: Fn(f64) -> [(f64, f64); 2]>(
 /// Handles integrable endpoint singularities (`1/sqrt(x)`, `log x`, ...)
 /// because the nodes cluster double-exponentially at the end points and the
 /// integrand is never evaluated at them. `tol` is the relative tolerance.
+/// A geometric stencil detects algebraic and power-logarithmic tails and
+/// estimates their integrals analytically. The error includes a holdout
+/// discrepancy for the fit and is a heuristic, not a rigorous bound.
 pub fn tanh_sinh<F: Fn(f64) -> f64>(
     f: F,
     a: f64,
@@ -496,7 +510,9 @@ pub fn tanh_sinh<F: Fn(f64) -> f64>(
 /// Tanh-sinh quadrature with an explicit refinement budget.
 ///
 /// A zero budget returns an unconverged estimate. Refinement is capped at 20
-/// levels to keep its exponentially growing node count bounded.
+/// levels to keep its exponentially growing node count bounded. Evaluation
+/// counts include endpoint probes and the nominal DE nodes, including nodes
+/// skipped when they round to an endpoint.
 pub fn tanh_sinh_with_levels<F: Fn(f64) -> f64>(
     f: F,
     a: f64,
@@ -528,21 +544,71 @@ pub fn tanh_sinh_with_levels<F: Fn(f64) -> f64>(
             converged: true,
         };
     }
-    let half = 0.5 * (b - a);
+    let span = b - a;
+    let half = if span.is_finite() {
+        0.5 * span
+    } else {
+        0.5 * b - 0.5 * a
+    };
+    if a.next_up() >= b {
+        return Integral {
+            value: f64::NAN,
+            error: f64::INFINITY,
+            evaluations: 0,
+            converged: false,
+        };
+    }
+    let mut probes = 0;
+    let (left, right) = if max_levels > 0 {
+        (
+            endpoint::Tail::estimate(&f, a, b, half, &mut probes),
+            endpoint::Tail::estimate(&f, b, a, half, &mut probes),
+        )
+    } else {
+        (endpoint::Tail::default(), endpoint::Tail::default())
+    };
+    let tails = left.combine(&right, probes);
+    if !tails.value.is_finite() {
+        return tails;
+    }
+    let half = half - left.width.midpoint(right.width);
+    // For opposite extreme bounds the central Jacobian π half / 2
+    // overflows even if the weighted integrand is small.
+    let scale = if half > f64::MAX / PI {
+        half
+    } else {
+        1.0
+    };
+    let scaled = |x| f(x) * scale;
     let map = |t: f64| {
         let u = 0.5 * PI * t.sinh();
         let ch = u.cosh();
-        let w = 0.5 * PI * t.cosh() / (ch * ch) * half;
-        // distance of the node from its end point, in units of `half`
+        let w = (0.5 * PI * t.cosh() / (ch * ch)) * (half / scale);
         let d = 2.0 / ((2.0 * u.abs()).exp() + 1.0);
-        if d <= 0.0 || !w.is_finite() {
+        if d <= 0.0 || w == 0.0 {
             return [(a, 0.0); 2];
         }
         let distance = half * d;
-        let node = |x| (x, if x <= a || x >= b { 0.0 } else { w });
-        [node(b - distance), node(a + distance)]
+        let node = |end: f64, sign: f64, tail: &endpoint::Tail| {
+            let ideal = distance + tail.width;
+            let x = end + sign * ideal;
+            let weight = if x <= a || x >= b {
+                0.0
+            } else {
+                w * tail.transport(ideal, (x - end).abs())
+            };
+            (x, weight)
+        };
+        [node(b, -1.0, &right), node(a, 1.0, &left)]
     };
-    de_driver(&f, &map, 6.5, tol, max_levels.min(20) as u32)
+    de_driver(
+        &scaled,
+        &map,
+        6.5,
+        tol,
+        max_levels.min(20) as u32,
+        Some(tails),
+    )
 }
 
 /// Exp-sinh quadrature on `[a, inf)`; suitable for algebraic or
@@ -562,7 +628,7 @@ pub fn exp_sinh<F: Fn(f64) -> f64>(
         };
         [node(u), node(-u)]
     };
-    de_driver(&f, &map, 6.5, tol, 10)
+    de_driver(&f, &map, 6.5, tol, 10, None)
 }
 
 /// Sinh-sinh quadrature on `(-inf, inf)` for rapidly decaying integrands.
@@ -576,7 +642,7 @@ pub fn sinh_sinh<F: Fn(f64) -> f64>(
         let w = 0.5 * PI * t.cosh() * u.cosh();
         [(x, w), (-x, w)]
     };
-    de_driver(&f, &map, 6.5, tol, 10)
+    de_driver(&f, &map, 6.5, tol, 10, None)
 }
 
 /// Node evaluations below which the parallel rules stay sequential.

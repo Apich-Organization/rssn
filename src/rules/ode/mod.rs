@@ -335,30 +335,49 @@ fn install(i: &mut Installer<'_>) -> Result<(), RuleError> {
     i.op(OpDescriptor::new("big_o", Arity::Fixed(1))
         .eval(|_| 0.0)
         .doc("`big_o(term)`: Landau big-O remainder term representing omitted higher-order terms of order `term`."))?;
-    let hyper1f1 = i.op(OpDescriptor::new("hyper1f1", Arity::Fixed(3))
-        .eval(frobenius::hyper1f1)
-        .doc("`hyper1f1(a, b, z)`: Kummer confluent hypergeometric function `_1F_1(a; b; z)`."))?;
-    let hyper2f1 = i.op(OpDescriptor::new("hyper2f1", Arity::Fixed(4))
-        .eval(frobenius::hyper2f1)
-        .doc("`hyper2f1(a, b, c, z)`: Gauss hypergeometric function `_2F_1(a, b; c; z)`."))?;
-    let hyperpfq = i.op(OpDescriptor::new("hyperpfq", Arity::Variadic)
+    let hyper1f1 = super::elementary::register_builtin(
+        i,
+        OpDescriptor::new("hyper1f1", Arity::Fixed(3))
+            .eval(frobenius::hyper1f1)
+            .doc("`hyper1f1(a, b, z)`: Kummer confluent hypergeometric function `_1F_1(a; b; z)`."),
+    )?;
+    let hyper2f1 = super::elementary::register_builtin(
+        i,
+        OpDescriptor::new("hyper2f1", Arity::Fixed(4))
+            .eval(frobenius::hyper2f1)
+            .doc("`hyper2f1(a, b, c, z)`: Gauss hypergeometric function `_2F_1(a, b; c; z)`."),
+    )?;
+    let hyperpfq = super::elementary::register_builtin(i, OpDescriptor::new("hyperpfq", Arity::Variadic)
         .eval(linear::hyper_pfq)
         .doc("`hyperpfq(a_list, b_list, z)` or `hyperpfq(p, a_1, ..., a_p, b_1, ..., b_q, z)` evaluates the generalized hypergeometric function. The integer p counts the numerator parameters."))?;
     // Hypergeometric functions are dimensionless, like `besselj` in the core
     // table: their parameters and argument are pure numbers.
-    i.dim(hyper1f1, DimRule::Dimensionless);
-    i.dim(hyper2f1, DimRule::Dimensionless);
-    i.graph().ops_mut().set_attr(
-        hyperpfq,
-        crate::graph::ComplexEval(linear::hyper_pfq_complex),
-    );
-    i.kernel(
-        "ode/hyperpfq_lists",
-        Tier::Normalize,
-        HypergeometricLists(hyperpfq),
-    );
-    i.dim(hyperpfq, DimRule::Dimensionless);
-    super::calculus::partials(i, "hyper1f1", &["", "", "?a/?b * hyper1f1(?a+1, ?b+1, ?c)"])?;
+    // A caller can register a different function under one of these names.
+    // Preserve its evaluation, shape and derivative semantics.
+    if super::elementary::builtin(i.graph(), "hyperpfq") == Some(hyperpfq) {
+        i.graph().ops_mut().set_attr(
+            hyperpfq,
+            crate::graph::ComplexEval(linear::hyper_pfq_complex),
+        );
+        i.kernel(
+            "ode/hyperpfq_lists",
+            Tier::Normalize,
+            HypergeometricLists(hyperpfq),
+        );
+        i.dim(hyperpfq, DimRule::Dimensionless);
+    }
+    if super::elementary::builtin(i.graph(), "hyper1f1") == Some(hyper1f1) {
+        i.dim(hyper1f1, DimRule::Dimensionless);
+        super::calculus::partials(i, "hyper1f1", &["", "", "?a/?b * hyper1f1(?a+1, ?b+1, ?c)"])?;
+    }
+    if super::elementary::builtin(i.graph(), "hyper2f1") == Some(hyper2f1) {
+        i.dim(hyper2f1, DimRule::Dimensionless);
+        super::calculus::partials(
+            i,
+            "hyper2f1",
+            &["", "", "", "?a*?b/?c * hyper2f1(?a+1, ?b+1, ?c+1, ?d)"],
+        )?;
+    }
     // Darboux polynomials and the Jacobi last multiplier of a planar
     // autonomous polynomial system (additive API: two report operators).
     let darboux = i.op(OpDescriptor::new("ode_darboux", Arity::Variadic)

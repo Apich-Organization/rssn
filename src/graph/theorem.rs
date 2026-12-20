@@ -430,19 +430,26 @@ enum Proof {
     },
 }
 
-fn try_beta(
-    graph: &mut Graph,
+// Keep the typed and scoped kernels on exactly the same private
+// interpretation. Neither a name nor a binder mask grants beta reduction.
+pub(super) fn point_parts(
+    graph: &Graph,
     root: NodeId,
-) -> Option<NodeId> {
+) -> Option<[NodeId; 3]> {
     let op = graph.op(root);
     graph.ops().attr::<PointSubstitution>(op)?;
     let binder = graph.ops().get(op).binder?;
     if binder.var != 1 || binder.scope != 1 {
         return None;
     }
-    let &[body, variable, point] = graph.children(root) else {
-        return None;
-    };
+    graph.children(root).try_into().ok()
+}
+
+fn try_beta(
+    graph: &mut Graph,
+    root: NodeId,
+) -> Option<NodeId> {
+    let [body, variable, point] = point_parts(graph, root)?;
     graph.substitute_at(body, variable, point)
 }
 

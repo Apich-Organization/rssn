@@ -15,7 +15,7 @@ use super::terms::Work;
 use super::terms::normalize;
 
 const MAX_PREMISES: usize = 24;
-const MAX_BITS: u64 = 512;
+pub(super) const MAX_BITS: u64 = 512;
 const ARITHMETIC_WORK: usize = 512;
 
 pub(super) fn project(
@@ -33,23 +33,24 @@ pub(super) fn project(
         .checked_sub(ARITHMETIC_WORK)
         .ok_or(CheckError::Budget)?;
     let mut context = Context::default();
-    let mut pending = Vec::new();
-    for (index, premise) in premises.iter().enumerate().take(MAX_PREMISES) {
-        pending.push((
-            u64::try_from(index).map_err(|_| CheckError::Budget)?,
-            normalize(premise, work, depth)?,
-        ));
-    }
-    let mut inspected = 0;
-    while let Some((index, premise)) = pending.pop() {
-        if inspected >= MAX_PREMISES {
-            break;
-        }
-        inspected += 1;
-        if let Term::And(a, b) = premise {
-            pending.extend([(index, a.as_ref().clone()), (index, b.as_ref().clone())]);
-        } else if let Some(premise) = comparison(&premise, types, work, depth)? {
-            context = context.assuming_from(premise, PremiseOrigin::Lexical(index));
+    // A cut added by equality exchange is a local hypothesis at the end
+    // of the sequent. Visit these first, keeping the original lexical IDs.
+    // Charge traversal to Work, but reserve the arithmetic limit for facts
+    // that actually project (not conjunction nodes or opaque applications).
+    let mut projected = 0;
+    for (index, premise) in premises.iter().enumerate().rev() {
+        let index = u64::try_from(index).map_err(|_| CheckError::Budget)?;
+        let mut pending = vec![normalize(premise, work, depth)?];
+        while let Some(premise) = pending.pop() {
+            if let Term::And(a, b) = premise {
+                pending.extend([a.as_ref().clone(), b.as_ref().clone()]);
+            } else if let Some(premise) = comparison(&premise, types, work, depth)? {
+                context = context.assuming_from(premise, PremiseOrigin::Lexical(index));
+                projected += 1;
+                if projected == MAX_PREMISES {
+                    return Ok(Some((context, conclusion)));
+                }
+            }
         }
     }
     Ok(Some((context, conclusion)))
@@ -67,13 +68,31 @@ fn comparison(
         | Term::LessEqual(a, b) => (a, b, Relation::Le),
         | _ => return Ok(None),
     };
-    let Some((a, _)) = form(a, types, work, depth)? else {
+    if let Some((left, _)) = form(a, types, work, depth)?
+        && let Some((right, _)) = form(b, types, work, depth)?
+    {
+        return Ok(Some(Comparison::new(left, relation, &right)));
+    }
+    if ![a, b]
+        .iter()
+        .any(|side| matches!(side.as_ref(), Term::AddReal(..) | Term::MultiplyReal(..)))
+        || types.of(a, work, depth)? != Sort::Real
+        || types.of(b, work, depth)? != Sort::Real
+    {
         return Ok(None);
-    };
-    let Some((b, _)) = form(b, types, work, depth)? else {
-        return Ok(None);
-    };
-    Ok(Some(Comparison::new(a, relation, &b)))
+    }
+    super::quadratic_comparison(a, relation, b, &mut work.steps, depth, |term| {
+        Ok(atom_name(term).map(Into::into))
+    })
+}
+
+fn atom_name(term: &Term) -> Option<String> {
+    match term {
+        | Term::Parameter(index) => Some(format!("parameter:{index}")),
+        | Term::Eigen(index) => Some(format!("eigen:{index}")),
+        | Term::Constant(name) => Some(format!("constant:{name}")),
+        | _ => None,
+    }
 }
 
 fn form(
@@ -83,13 +102,7 @@ fn form(
     depth: usize,
 ) -> Check<Option<(RealForm, u64)>> {
     let depth = work.spend(depth)?;
-    let atom = match term {
-        | Term::Parameter(index) => Some(format!("parameter:{index}")),
-        | Term::Eigen(index) => Some(format!("eigen:{index}")),
-        | Term::Constant(name) => Some(format!("constant:{name}")),
-        | _ => None,
-    };
-    if let Some(atom) = atom {
+    if let Some(atom) = atom_name(term) {
         return Ok(if types.of(term, work, depth)? == Sort::Real {
             Some((RealForm::symbol(atom), 1))
         } else {

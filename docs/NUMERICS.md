@@ -39,11 +39,11 @@ contract.
 | Area | Input and result policy |
 |---|---|
 | Dense linear algebra | Checked kernels distinguish nonfinite data, shape violations and singular factorizations. `Lu::solve_into` reuses a caller-provided output of the exact dimension and requires a finite right-hand side. Use `pinv`, `lstsq_svd`, `null_space` or `orth` with an appropriate singular-value threshold for rank-deficient problems. |
-| Matrix functions | Symmetric `sqrtm`, `logm` and `powm_psd` use spectral methods and evaluate diagonal matrices entrywise. Positive semidefinite matrices may be singular for square roots and positive powers. Logarithms and negative powers of symmetric matrices require positive eigenvalues. The general real methods use Denman–Beavers or inverse scaling and squaring. |
+| Matrix functions | Symmetric `sqrtm`, `logm` and `powm_psd` use spectral methods and evaluate diagonal matrices entrywise. Positive semidefinite matrices may be singular for square roots and positive powers. Logarithms and negative powers of symmetric matrices require positive eigenvalues. The general real methods use Denman–Beavers or inverse scaling and squaring. For a large 1-norm and an acyclic off-diagonal graph, `expm` bounds series truncation separately for each path using the longest path and diagonal spread. Cancellation between paths can still magnify relative error. |
 | Statistics | Sample summaries and tests follow their per-operator missing and empty data policies. Use `percentile` with `p` in `[0,100]`. Survival-function paths retain small tail probabilities without subtracting a CDF rounded to one. Weighted empirical summaries require finite nonnegative weights and positive total weight; zero-weight samples contribute no mass. |
 | Real and complex special functions | Use documented values at poles and on branch cuts. Invalid numeric arguments can yield NaN. Complex `ln_gamma` is an analytic branch. `LambertW` takes a branch index. Complex Bessel J and I accept real order. Fresnel and the complex error-function family preserve scaled tails near floating-point limits. `bessel_i0e` removes the dominant exponential from real modified Bessel I₀ for large arguments; the Kaiser window uses this form to keep its normalization finite. |
 | Exact integer algorithms | The 64-bit modular routines use exact wider intermediates. `is_prime` is deterministic for `u64`, and factorization uses Pollard–Brent. `checked_lcm` reports overflow. The discrete logarithm reduces common factors before the coprime baby-step giant-step search, whose table can require space proportional to the square root of the reduced modulus. The symbolic rule set supplies arbitrary-precision algorithms. |
-| Quadrature | Tanh–sinh handles integrable endpoint singularities. Adaptive Gauss–Kronrod supplies an error estimate, and `integrate_gk_breakpoints` splits at known interior discontinuities or singularities. `levin_adaptive` targets oscillatory integrals with a supplied phase derivative. Simpson and Romberg enforce work bounds. |
+| Quadrature | Tanh–sinh handles integrable endpoint singularities. Adaptive Gauss–Kronrod supplies an error estimate, and `integrate_gk_breakpoints` splits at known interior discontinuities or singularities. `levin_adaptive` targets oscillatory integrals with a supplied phase derivative. Simpson and Romberg enforce work bounds. Geometric samples estimate power and power-log tails lost when nodes round to the endpoints. The estimate cannot rule out changes in behavior beyond the closest sample. |
 | ODE, SDE and roots | Solvers expose method-specific evaluation or step bounds and typed failures. Stiff deterministic problems have implicit methods. SDE methods include drift-implicit options, with different admissible noise structures and a choice of Itô or Stratonovich calculus. Brent requires a sign bracket or an endpoint root. Read the exact solver signature for tolerances and returned diagnostics. |
 
 ## Callback-driven solvers
@@ -920,6 +920,8 @@ Multidimensional real FFTs shrink the Hermitian axis before processing the other
 axes, and large independent FFT batches and STFT frames can run in parallel with
 deterministic ordering.
 
+The [real-axis transform](../src/kernels/fft/real.rs) packs even and odd samples of each length-$2m$ lane into one length-$m$ complex FFT and writes $m+1$ bins directly. Odd lengths use a full transform per lane. Workers split outer blocks or disjoint columns of a strided axis, avoiding a full complex copy of the real tensor. The inverse scales each lane independently before restoring its magnitude after normalization. For very small inputs, the forward transform scales each lane by a power of two and restores the scale after unpacking the bins.
+
 `welch_psd` averages complete, optionally overlapping windowed frames into a
 one-sided power spectral density. `welch_cross_spectrum` also returns
 cross-spectral density using `conj(X) * Y` and magnitude-squared coherence;
@@ -950,6 +952,8 @@ equal-width leaf bands, with the low branch preceding the high branch, and
 `inverse_wavelet_packet` reconstructs a signal from that leaf matrix. `FrftPlan`
 reuses the eigenbasis of the discrete fractional Fourier transform for multiple
 orders on signals of the same length.
+
+[Plan construction](../src/kernels/wavelets/fractional.rs) splits the periodic Harper operator into even and odd reflection blocks. Sturm bisection and two-sided elimination solve each tridiagonal mode independently. A Fourier sample checks its phase. At fixed binary64 precision, planning and applying a plan each take $O(n^2)$ work. The folded eigenvectors store about half the entries of a full basis. Materializing the full transform matrix still takes $O(n^3)$ work. Scaling very small inputs before projection delays subnormal rounding until synthesis.
 
 One-dimensional real FFTs share their even-length packing and twiddles. Wide
 strided axes can run in parallel through contiguous batches. The power-of-two

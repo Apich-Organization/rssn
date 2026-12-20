@@ -246,3 +246,129 @@ fn graph_integer_powers_are_replayed_without_using_class_membership_as_evidence(
         Ok(TypedGraphResult::Unknown(_))
     ));
 }
+
+#[test]
+fn arithmetic_and_congruence_exchange_without_assuming_injectivity() {
+    // x ≤ y ≤ x, 0 < f(x) entail 0 < f(x)+f(y). The inequality
+    // mentioning g is unrelated and must not survive support contraction.
+    let [x, y, f, g] = [0, 1, 2, 3].map(Term::Parameter);
+    let fx = f.clone().apply(x.clone());
+    let fy = f.apply(y.clone());
+    let unary = Sort::arrow(Sort::Real, Sort::Real);
+    let mut goal = Goal {
+        parameters: vec![Sort::Real, Sort::Real, unary.clone(), unary],
+        premises: vec![
+            x.clone().less_equal(y.clone()),
+            y.clone().less_equal(x.clone()),
+            number(0).less(fx.clone()),
+            number(0).less(g.apply(x.clone())),
+        ],
+        conclusion: number(0).less(fx.clone().add_real(fy.clone())),
+    };
+    let theory = Theory::default();
+    let certificate = proof(&goal);
+    let support = check_with_support(&theory, &goal, &certificate, Limits::default()).unwrap();
+    assert_eq!(
+        support.premises().iter().copied().collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+
+    // Replaying the same proof with a weaker assumption must fail.
+    goal.premises[1] = Term::Truth;
+    assert!(check(&theory, &goal, &certificate, Limits::default()).is_err());
+    goal.premises = vec![fx.equal(fy)];
+    goal.conclusion = x.equal(y);
+    assert!(matches!(
+        prove(&theory, &goal, Limits::default()),
+        Ok(SearchResult::Unknown(_))
+    ));
+}
+
+#[test]
+fn order_equality_unlocks_a_second_application_class_in_a_later_round() {
+    // The pair of inequalities forces f(x)+1 = z, but only after the
+    // first exchange has identified f(x) and f(y).
+    let [x, y, z, f, h] = [0, 1, 2, 3, 4].map(Term::Parameter);
+    let a = f.clone().apply(x.clone()).add_real(number(1));
+    let b = f.apply(y.clone()).add_real(number(1));
+    let unary = Sort::arrow(Sort::Real, Sort::Real);
+    let goal = Goal {
+        parameters: vec![Sort::Real, Sort::Real, Sort::Real, unary.clone(), unary],
+        premises: vec![
+            x.clone().less_equal(y.clone()),
+            y.less_equal(x),
+            a.clone().less_equal(z.clone()),
+            z.clone().less_equal(b),
+            number(2).less(h.clone().apply(z)),
+        ],
+        conclusion: number(1).less(h.apply(a)),
+    };
+    let certificate = proof(&goal);
+    let support =
+        check_with_support(&Theory::default(), &goal, &certificate, Limits::default()).unwrap();
+    assert_eq!(support.premises().len(), 5);
+}
+
+#[test]
+fn a_rigid_application_under_a_binder_can_be_purified_and_reinstantiated() {
+    let f = Term::Parameter(0);
+    let application = f.apply(Term::Bound(0));
+    let goal = Goal {
+        parameters: vec![Sort::arrow(Sort::Real, Sort::Real)],
+        premises: vec![],
+        conclusion: Term::forall(Sort::Real, number(0).less_equal(square(&application))),
+    };
+    let certificate = proof(&goal);
+    let support =
+        check_with_support(&Theory::default(), &goal, &certificate, Limits::default()).unwrap();
+    assert!(support.premises().is_empty());
+}
+
+#[test]
+fn irrelevant_propositions_do_not_hide_local_arithmetic_cuts() {
+    let [x, y, f] = [0, 1, 2].map(Term::Parameter);
+    let fx = f.clone().apply(x.clone());
+    let fy = f.apply(y.clone());
+    let mut premises = vec![x.clone().less_equal(y.clone()), y.less_equal(x)];
+    premises.extend(vec![Term::Truth; 24]);
+    premises.push(number(0).less(fx.clone()));
+    let mut goal = Goal {
+        parameters: vec![Sort::Real, Sort::Real, Sort::arrow(Sort::Real, Sort::Real)],
+        premises,
+        conclusion: number(0).less(fx.add_real(fy)),
+    };
+    let certificate = proof(&goal);
+    let theory = Theory::default();
+    let support = check_with_support(&theory, &goal, &certificate, Limits::default()).unwrap();
+    assert_eq!(
+        support.premises().iter().copied().collect::<Vec<_>>(),
+        [0, 1, 26]
+    );
+    goal.premises[26] = Term::Truth;
+    assert!(check(&theory, &goal, &certificate, Limits::default()).is_err());
+}
+
+#[test]
+fn mixed_quadratic_projection_keeps_the_constant_and_the_null_direction() {
+    // x² + 2xy + y² - 2x - 2y + 1 = (x+y-1)², vanishing on a line.
+    let [x, y] = [0, 1].map(Term::Parameter);
+    let sum = x.clone().add_real(y.clone());
+    let quadratic = square(&x)
+        .add_real(number(2).multiply_real(x).multiply_real(y.clone()))
+        .add_real(square(&y))
+        .add_real(number(-2).multiply_real(sum))
+        .add_real(number(1));
+    let mut goal = Goal {
+        parameters: vec![Sort::Real; 2],
+        premises: vec![],
+        conclusion: number(0).less_equal(quadratic.clone()),
+    };
+    let certificate = proof(&goal);
+    goal.conclusion = number(0).less(quadratic);
+    let theory = Theory::default();
+    assert!(check(&theory, &goal, &certificate, Limits::default()).is_err());
+    assert!(matches!(
+        prove(&theory, &goal, Limits::default()),
+        Ok(SearchResult::Unknown(_))
+    ));
+}

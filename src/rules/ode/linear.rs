@@ -269,7 +269,7 @@ fn hypergeometric_node(
     x: NodeId,
     series: &Pfq,
 ) -> Option<NodeId> {
-    let op = cx.graph.ops().lookup("hyperpfq")?;
+    let op = crate::rules::elementary::builtin(cx.graph, "hyperpfq")?;
     let node_of = |cx: &mut Cx<'_>, v: &Q| cx.graph.num(Number::rat(v.clone()));
     let mut arguments = vec![cx.graph.int(i64::try_from(series.a.len()).ok()?)];
     for v in series.a.iter().chain(&series.b) {

@@ -6,6 +6,12 @@
 //! the tight subgraph preserve a full matching. Universally compatible rows
 //! need no matching of their own: m <= n guarantees room for them afterwards.
 //! Bindings and nested terms are still checked by the ordinary solver.
+//!
+//! The filtering pass walks only set domain bits. An iterative Tarjan stack
+//! doubles as a certificate of reachability to a spare column. Tight SCCs
+//! close in sink order, so the existing universal domain is also a mask of
+//! columns still available outside completed components. No displacement
+//! matrix, transposed arcs or per-component bitmaps are materialized.
 #![allow(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
@@ -23,6 +29,7 @@ use crate::graph::id::FastMap;
 use join::Route;
 
 const NONE: usize = usize::MAX;
+const TIGHT: usize = usize::MAX - 1;
 
 /// Multi-operand captures, including the one being formed by this
 /// assignment, must never be treated as plain class-valued variables.
@@ -85,7 +92,6 @@ pub(super) struct Plan {
     queue: Vec<usize>,
     parent: Vec<usize>,
     visited: Vec<usize>,
-    component: Vec<usize>,
     stack: Vec<(usize, usize)>,
     links: Vec<usize>,
     paths: Vec<join::Step>,
@@ -362,101 +368,101 @@ impl Plan {
                 return false;
             }
         }
-        // Component zero contains rows which can release their column.
-        // Discover the reverse basin of spare columns without materialising
-        // the dense displacement graph.
-        self.component.clear();
-        self.component.resize(m, NONE);
+        // Reuse the alternating-forest storage. A row is unseen (NONE),
+        // releasable (0), on the active stack (one-based slot), or in a
+        // closed tight component (TIGHT). A slot can be reused after a
+        // pop: a finished vertex is never consulted for its old rank.
+        self.visited.fill(NONE);
         self.queue.clear();
-        for &row in &self.constrained {
-            let mut cursor = 0;
-            while let Some(c) = self.next_in_domain(row, cursor) {
-                if self.columns[c].owner == NONE {
-                    self.component[row] = 0;
-                    self.queue.push(row);
-                    break;
-                }
-                cursor = c + 1;
-            }
-        }
-        let mut head = 0;
-        while head < self.queue.len() && self.queue.len() < self.constrained.len() {
-            let column = self.matched[self.queue[head]];
-            head += 1;
-            for &row in &self.constrained {
-                if self.component[row] == NONE && self.accepts(row, column) {
-                    self.component[row] = 0;
-                    self.queue.push(row);
-                }
-            }
-        }
-        if self.queue.len() == self.constrained.len() {
-            return true;
-        }
-        let count = self.constrained.len();
-        if !spend(fuel, count.saturating_mul(count).div_ceil(64)) {
-            return false;
-        }
-        self.tight_components();
-        for &row in &self.constrained {
-            let component = self.component[row];
-            if component == 0 {
+        self.stack.clear();
+        let mut charged = false;
+        for i in 0..self.constrained.len() {
+            let root = self.constrained[i];
+            if self.visited[root] != NONE {
                 continue;
             }
-            let col = self.matched[row];
-            let keep = !(1_u64 << (col % 64));
-            self.domains[col / 64] &= keep;
-            for &other in &self.constrained {
-                if self.component[other] != component {
-                    self.domains[self.rows[other].offset + col / 64] &= keep;
+            self.stack.push((root, 0));
+            while let Some((row, cursor)) = self.stack.pop() {
+                if cursor == 0 {
+                    self.queue.push(row);
+                    self.visited[row] = self.queue.len();
+                    self.parent[row] = self.queue.len(); // Tarjan low link
+                }
+                if let Some(col) = self.next_in_domain(row, cursor) {
+                    let owner = self.columns[col].owner;
+                    if owner == NONE || self.visited[owner] == 0 {
+                        // Every active vertex reaches this path: a returned
+                        // subtree still on the stack has a low link to an
+                        // earlier active vertex, ultimately a DFS ancestor.
+                        // The whole stack therefore reaches a spare. Its
+                        // unexamined outgoing edges cannot change that fact.
+                        for active in self.queue.drain(..) {
+                            self.visited[active] = 0;
+                        }
+                        self.stack.clear();
+                    } else {
+                        self.stack.push((row, col + 1));
+                        if self.visited[owner] == NONE {
+                            self.stack.push((owner, 0));
+                        } else if self.visited[owner] != TIGHT {
+                            self.parent[row] = self.parent[row].min(self.visited[owner]);
+                        }
+                    }
+                    continue;
+                }
+
+                if self.parent[row] < self.visited[row] {
+                    if let Some(&(caller, _)) = self.stack.last() {
+                        self.parent[caller] = self.parent[caller].min(self.parent[row]);
+                    }
+                    continue;
+                }
+                // The first closed SCC proves that not every constrained
+                // row reaches a spare. Charge exactly the previous tight
+                // pass tariff once, before changing any domain.
+                if !charged {
+                    let count = self.constrained.len();
+                    if !spend(fuel, count.saturating_mul(count).div_ceil(64)) {
+                        return false;
+                    }
+                    charged = true;
+                }
+                // Every outgoing arc of this SCC stays inside it or leads
+                // to an already closed SCC. Intersect *all* member rows
+                // before reserving any of their own matched columns.
+                let start = self.visited[row] - 1;
+                for slot in start..self.queue.len() {
+                    self.keep_unreserved(self.queue[slot]);
+                }
+                for member in self.queue.drain(start..) {
+                    self.visited[member] = TIGHT;
+                    let col = self.matched[member];
+                    self.domains[col / 64] &= !(1_u64 << (col % 64));
+                }
+            }
+        }
+        // Releasable rows can precede tight components in DFS order.
+        // Apply their common exclusion mask only when it is complete.
+        if charged {
+            for i in 0..self.constrained.len() {
+                let row = self.constrained[i];
+                if self.visited[row] == 0 {
+                    self.keep_unreserved(row);
                 }
             }
         }
         true
     }
 
-    /// Iterative Kosaraju on the residual tight rows. Both graph directions
-    /// are constant-time bit tests against a matched column.
-    fn tight_components(&mut self) {
-        self.visited.fill(0);
-        self.queue.clear();
-        self.stack.clear();
-        for &root in &self.constrained {
-            if self.component[root] == 0 || self.visited[root] != 0 {
-                continue;
-            }
-            self.stack.push((root, 0));
-            self.visited[root] = 1;
-            while let Some((row, index)) = self.stack.pop() {
-                if let Some(&to) = self.constrained.get(index) {
-                    self.stack.push((row, index + 1));
-                    if self.component[to] != 0
-                        && self.visited[to] == 0
-                        && self.accepts(row, self.matched[to])
-                    {
-                        self.visited[to] = 1;
-                        self.stack.push((to, 0));
-                    }
-                } else {
-                    self.queue.push(row);
-                }
-            }
-        }
-        while let Some(root) = self.queue.pop() {
-            if self.component[root] != NONE {
-                continue;
-            }
-            let label = root + 1;
-            self.component[root] = label;
-            self.stack.push((root, 0));
-            while let Some((row, _)) = self.stack.pop() {
-                for &from in &self.constrained {
-                    if self.component[from] == NONE && self.accepts(from, self.matched[row]) {
-                        self.component[from] = label;
-                        self.stack.push((from, 0));
-                    }
-                }
-            }
+    fn keep_unreserved(
+        &mut self,
+        row: usize,
+    ) {
+        let start = self.rows[row].offset;
+        let stride = self.columns.len().div_ceil(64);
+        let (mask, tail) = self.domains.split_at_mut(start);
+        for (word, &allowed) in tail[..stride].iter_mut().zip(&mask[..stride]) {
+            *word &= allowed;
         }
     }
 
@@ -603,6 +609,79 @@ mod tests {
                     assert_eq!(plan.domains[plan.rows[row].offset], mask, "{masks:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn released_stack_and_tight_masks_share_word_boundaries_and_budget() {
+        // Rows 0 and 1 return along a back arc before 2..62 find spare
+        // column 128. Rows 63,64 form a tight cycle across a word boundary,
+        // followed by a chain of tight singletons. Row 128 is universal.
+        let make = || {
+            let mut plan = Plan::default();
+            for col in 0..130 {
+                plan.columns.push(Column {
+                    class: ClassId::from_raw(col),
+                    previous: NONE,
+                    next: NONE,
+                    owner: NONE,
+                });
+            }
+            plan.domains.extend([u64::MAX, u64::MAX, 3]);
+            for row in 0..=128 {
+                let offset = if row == 128 {
+                    0
+                } else {
+                    plan.constrained.push(row);
+                    let start = plan.domains.len();
+                    plan.domains.extend([0; 3]);
+                    let mut mark = |col: usize| {
+                        plan.domains[start + col / 64] |= 1_u64 << (col % 64);
+                    };
+                    mark(row);
+                    match row {
+                        | 0 => {
+                            mark(1);
+                            mark(2);
+                        },
+                        | 1 | 64..=127 => mark(row - 1),
+                        | 62 => {
+                            mark(63);
+                            mark(128);
+                        },
+                        | _ => mark(row + 1),
+                    }
+                    start
+                };
+                plan.rows.push(Row {
+                    offset,
+                    echo: NONE,
+                    choice: NONE,
+                    cursor: 0,
+                    route: Route::Independent,
+                });
+            }
+            plan
+        };
+        let debit = 128 * 3 + 128 * 128 / 64;
+        let mut exhausted = make();
+        let initial = exhausted.domains.clone();
+        let mut fuel = debit;
+        assert!(!exhausted.filter(&mut fuel));
+        assert_eq!(fuel, 0);
+        assert_eq!(exhausted.domains, initial);
+        let mut plan = make();
+        let mut fuel = debit + 1;
+        assert!(plan.filter(&mut fuel));
+        assert_eq!(fuel, 1);
+        assert!(plan.accepts(1, 0) && plan.accepts(0, 1));
+        assert!(plan.accepts(62, 128) && !plan.accepts(62, 63));
+        assert!(plan.accepts(63, 64) && plan.accepts(64, 63));
+        for row in 65..128 {
+            assert!(plan.accepts(row, row) && !plan.accepts(row, row - 1));
+        }
+        for col in 0..130 {
+            assert_eq!(plan.accepts(128, col), !(63..128).contains(&col));
         }
     }
 

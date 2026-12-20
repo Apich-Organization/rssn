@@ -36,6 +36,17 @@ fn tangent_extension_handles_normal_and_special_places_directly() {
     check_tower("(1 - 2*tan(ln(x)))/(1 + tan(ln(x))^2)");
 }
 
+#[test]
+fn tangent_special_places_descend_through_logarithms_and_exponentials() {
+    // D(ln(x)^2 / (1 + tan(ln(x))^2)) needs a primitive recurrence.
+    check_tower("(2*ln(x) - 2*ln(x)^2*tan(ln(x)))/(x*(1 + tan(ln(x))^2))");
+    // D(exp(-x) / (1 + tan(exp(x))^2)) has a negative Laurent mode.
+    check_tower("(-1/exp(x) - 2*tan(exp(x)))/(1 + tan(exp(x))^2)");
+    // The phase has positive log degree and the coefficient has a
+    // repeated normal pole at ln(x) = -1.
+    check_tower("(-2 - 4*ln(x)*(1 + ln(x))*tan(ln(x)^2))/(x*(1 + ln(x))^3*(1 + tan(ln(x)^2)^2))");
+}
+
 /// As [`check_tower`], sampling at caller-chosen points (a deep logarithm
 /// tower is only real above `e^e`, `e^(e^e)`, ...).
 fn check_tower_at(

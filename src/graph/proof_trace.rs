@@ -7,6 +7,7 @@
 //! For theorem applications, only independently certified edges and
 //! their structural, non-binding congruence may prove a child equality.
 
+mod multiset;
 mod projection;
 
 use std::cmp::Reverse;
@@ -124,6 +125,9 @@ enum Justification {
     Checked(Proposed),
     Congruence {
         operands: Vec<(NodeId, NodeId)>,
+        // Only a genuinely commutative, non-binding operator can
+        // discharge its obligations by balancing multiplicities.
+        permutable: bool,
         level: Level,
     },
 }
@@ -135,13 +139,15 @@ struct Edge {
     reason: JustificationId,
 }
 
+type CongruenceKey = (u8, bool, Vec<(NodeId, NodeId)>);
+
 /// A persistent, deduplicated justification DAG on e-graph merges, owned by a
 /// single request's premise scope.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ProofTrace {
     projection: projection::Projection,
     justifications: Vec<Justification>,
-    congruence_dedup: FastMap<(u8, Vec<(NodeId, NodeId)>), JustificationId>,
+    congruence_dedup: FastMap<CongruenceKey, JustificationId>,
     judgment_dedup: FastMap<(u8, JudgmentId), JustificationId>,
     edge_dedup: FastMap<(NodeId, NodeId, JustificationId), usize>,
     edges: Vec<Edge>,
@@ -175,12 +181,16 @@ impl ProofTrace {
                 self.justifications.push(reason);
                 id
             },
-            | Justification::Congruence { operands, level } => {
+            | Justification::Congruence {
+                operands,
+                permutable,
+                level,
+            } => {
                 let lvl = match level {
                     | Level::RuleApplication => 0,
                     | Level::Certified => 1,
                 };
-                let key = (lvl, operands.clone());
+                let key = (lvl, *permutable, operands.clone());
                 if let Some(&existing) = self.congruence_dedup.get(&key) {
                     return existing;
                 }
@@ -380,7 +390,14 @@ impl Replay<'_> {
             {
                 Some(vec![Arc::new(step.support.clone())])
             },
-            | Justification::Congruence { operands, level } if *level >= self.minimum => {
+            | Justification::Congruence {
+                operands,
+                permutable,
+                level,
+            } if *level >= self.minimum => {
+                if *permutable {
+                    return self.multiset(operands, edge, depth);
+                }
                 let mut product = vec![Arc::new(EqualitySupport::default())];
                 for &(left, right) in operands {
                     let choices = self.paths(left, right, edge, depth, false)?;
@@ -567,6 +584,11 @@ impl Graph {
         let mut right_children = self.children(right).to_vec();
         let descriptor = self.ops().get(self.op(left));
         let flags = descriptor.flags;
+        if flags.has(OpFlags::DEFER_BRANCHES) && left_children.first() != right_children.first() {
+            // Frozen selectors must agree as concrete syntax, including
+            // when the remaining children can be permuted.
+            return;
+        }
         // Open bodies and varied coordinates need theorem-specific
         // replay, including the scope of any supporting premises.
         let level = if descriptor.binder.is_none()
@@ -592,13 +614,24 @@ impl Graph {
             .into_iter()
             .zip(right_children)
             .filter(|(a, b)| a != b)
-            .collect();
+            .collect::<Vec<_>>();
+        // Distinct ordinary classes force the pairing. Sorting above makes
+        // repeated classes consecutive. The coarse partition only selects
+        // an algorithm and is never evidence for a particular edge.
+        let permutable = level == Level::Certified
+            && flags.has(OpFlags::COMMUTATIVE)
+            && children.len() > 1
+            && (children
+                .windows(2)
+                .any(|pair| self.find(pair[0].0) == self.find(pair[1].0))
+                || children.iter().any(|&(a, b)| self.find(a) != self.find(b)));
         if let Some(trace) = &mut self.proof_trace {
             trace.add(
                 left,
                 right,
                 Justification::Congruence {
                     operands: children,
+                    permutable,
                     level,
                 },
             );
@@ -805,6 +838,44 @@ mod tests {
         assert_eq!(
             graph.certified_proof_support(a, c),
             Some(needs(&["y", "z"]))
+        );
+    }
+
+    #[test]
+    fn only_a_commutative_parent_can_exchange_operands_under_a_guard() {
+        let mut graph = Graph::new();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|n| graph.sym(n));
+        let sum = graph.node(crate::graph::op::core::ADD, &[a, b]);
+        let other = graph.node(crate::graph::op::core::ADD, &[c, d]);
+        let pair = graph
+            .ops_mut()
+            .register(OpDescriptor::new("ordered_pair", Arity::Fixed(2)))
+            .unwrap();
+        let ordered = graph.node(pair, &[a, b]);
+        let opposite = graph.node(pair, &[c, d]);
+        graph.begin_proof_trace();
+        graph.union_certified(a, c, needs(&["axis"]));
+        graph.union_certified(b, d, needs(&["axis"]));
+        graph.union_certified(a, d, needs(&["free"]));
+        graph.union_certified(b, c, needs(&["free"]));
+        graph.record_congruence(sum, other);
+        graph.record_congruence(ordered, opposite);
+        let uniform = |s: &EqualitySupport| !s.real_inputs.contains("axis");
+        assert_eq!(
+            graph.certified_support_where(sum, other, &uniform),
+            Some(needs(&["free"]))
+        );
+        assert_eq!(
+            graph.certified_support_where(ordered, opposite, &uniform),
+            None
+        );
+        // A later pair of unconditional proofs cannot retroactively
+        // strengthen this particular congruence.
+        graph.union_certified(a, d, EqualitySupport::default());
+        graph.union_certified(b, c, EqualitySupport::default());
+        assert_eq!(
+            graph.certified_support_where(sum, other, &uniform),
+            Some(needs(&["free"]))
         );
     }
 

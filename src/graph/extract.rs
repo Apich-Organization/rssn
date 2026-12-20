@@ -630,6 +630,14 @@ impl Candidate {
                     .flatten()
                     .map(|(cost, _)| sum.saturating_add(cost))
             })?;
+        self.improve_with_sum(best, below)
+    }
+
+    fn improve_with_sum(
+        &self,
+        best: &mut [Option<(u64, NodeId)>],
+        below: u64,
+    ) -> Option<bool> {
         let total = self.own.saturating_add(below.saturating_mul(self.scale));
         let slot = best.get_mut(self.class as usize)?;
         let better_cost = slot.is_none_or(|(cost, _)| total < cost);
@@ -639,6 +647,101 @@ impl Candidate {
         } else {
             None
         }
+    }
+}
+
+/// Contiguous reverse incidence lists. The count pass produces *end*
+/// offsets. Reverse insertion turns those into start offsets in place,
+/// retaining occurrence order (including duplicates) without a cursor copy.
+struct ReverseUses<T> {
+    offsets: Vec<usize>,
+    entries: Vec<T>,
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "The internal iterators enumerate the same in-range arcs in both passes. Each occurrence consumes one counted slot."
+)]
+impl<T: Copy + Default> ReverseUses<T> {
+    fn new(
+        vertices: usize,
+        arcs: impl DoubleEndedIterator<Item = (usize, T)> + Clone,
+    ) -> Self {
+        let mut offsets = vec![0_usize; vertices + 1];
+        for (kid, _) in arcs.clone() {
+            offsets[kid] += 1;
+        }
+        let mut total = 0;
+        for end in &mut offsets {
+            total += *end;
+            *end = total;
+        }
+        let mut entries = vec![T::default(); total];
+        for (kid, parent) in arcs.rev() {
+            offsets[kid] -= 1;
+            entries[offsets[kid]] = parent;
+        }
+        Self { offsets, entries }
+    }
+
+    fn of(
+        &self,
+        kid: usize,
+    ) -> &[T] {
+        &self.entries[self.offsets[kid]..self.offsets[kid + 1]]
+    }
+}
+
+// One cache line of child IDs. Keep the direct scan for small arities;
+// the sparse accumulator is allocated only for wide hyperedges.
+const WIDE: usize = 64 / std::mem::size_of::<u32>();
+
+/// A saturated u64 subtotal cannot be decremented correctly: the excess
+/// above MAX would be lost. There are at most `usize::MAX` child occurrences,
+/// so a u128 holds the exact sum on all supported targets. Clamp only when
+/// pricing the candidate, including for a zero multiplier.
+#[derive(Default)]
+struct ChildSum {
+    exact: u128,
+    missing: usize,
+}
+
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "The exact subtotal is bounded by the slice length times u64::MAX. Each old or missing term is removed exactly once per incidence."
+)]
+impl ChildSum {
+    #[allow(
+        clippy::single_call_fn,
+        reason = "Keep the accumulator initialization and incremental update invariants together."
+    )]
+    fn gather(
+        children: &[u32],
+        best: &[Option<(u64, NodeId)>],
+    ) -> Self {
+        let mut state = Self::default();
+        for &kid in children {
+            if let Some(Some((cost, _))) = best.get(kid as usize) {
+                state.exact += u128::from(*cost);
+            } else {
+                state.missing += 1;
+            }
+        }
+        state
+    }
+
+    fn decrease(
+        &mut self,
+        old: Option<u64>,
+        new: u64,
+    ) {
+        if let Some(previous) = old {
+            self.exact -= u128::from(previous);
+        } else {
+            self.missing -= 1;
+        }
+        self.exact += u128::from(new);
     }
 }
 
@@ -653,34 +756,24 @@ fn relax_pending(
     use std::collections::VecDeque;
 
     let n_classes = best.len();
-    let mut offsets = vec![0_usize; n_classes.saturating_add(1)];
-    for item in items {
-        if let Some(kids) = children.get(item.kids.clone()) {
-            for &child in kids {
-                if let Some(slot) = offsets.get_mut((child as usize).saturating_add(1)) {
-                    *slot = slot.saturating_add(1);
-                }
-            }
-        }
-    }
-    let mut total = 0_usize;
-    for slot in &mut offsets {
-        total = total.saturating_add(*slot);
-        *slot = total;
-    }
-    let mut write_pos = offsets.clone();
-    let mut flat_deps = vec![0_usize; total];
+    let uses = ReverseUses::new(
+        n_classes,
+        items.iter().enumerate().flat_map(|(index, item)| {
+            children
+                .get(item.kids.clone())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(move |&kid| {
+                    ((kid as usize) < n_classes).then_some((kid as usize, index))
+                })
+        }),
+    );
+    let mut wide = super::id::FastMap::default();
     for (index, item) in items.iter().enumerate() {
-        if let Some(kids) = children.get(item.kids.clone()) {
-            for &child in kids {
-                if let Some(pos_slot) = write_pos.get_mut(child as usize) {
-                    let pos = *pos_slot;
-                    *pos_slot = pos.saturating_add(1);
-                    if let Some(dst) = flat_deps.get_mut(pos) {
-                        *dst = index;
-                    }
-                }
-            }
+        if item.kids.len() >= WIDE
+            && let Some(kids) = children.get(item.kids.clone())
+        {
+            wide.insert(index, ChildSum::gather(kids, best));
         }
     }
     let mut pending: VecDeque<_> = (0..items.len()).collect();
@@ -692,22 +785,39 @@ fn relax_pending(
         let Some(item) = items.get(index) else {
             continue;
         };
-        if item.improve(best, children) == Some(true) {
-            let class_idx = item.class as usize;
-            let start = offsets.get(class_idx).copied().unwrap_or(0);
-            let end = offsets
-                .get(class_idx.saturating_add(1))
-                .copied()
-                .unwrap_or(start);
-            if let Some(deps) = flat_deps.get(start..end) {
-                for &dependent in deps {
-                    if let Some(q) = queued.get_mut(dependent)
-                        && !*q
-                    {
-                        *q = true;
-                        pending.push_back(dependent);
-                    }
+        let class = item.class as usize;
+        let old = best.get(class).copied().flatten().map(|(cost, _)| cost);
+        let improvement = if item.kids.len() >= WIDE {
+            wide.get(&index).and_then(|state| {
+                if state.missing == 0 {
+                    item.improve_with_sum(best, u64::try_from(state.exact).unwrap_or(u64::MAX))
+                } else {
+                    None
                 }
+            })
+        } else {
+            item.improve(best, children)
+        };
+        if improvement != Some(true) {
+            continue;
+        }
+        let Some(&Some((new, _))) = best.get(class) else {
+            continue;
+        };
+        for &dependent in uses.of(class) {
+            // Update every occurrence, even if a sibling already queued the
+            // candidate. The accumulator is current at every FIFO boundary.
+            if !wide.is_empty()
+                && items.get(dependent).is_some_and(|c| c.kids.len() >= WIDE)
+                && let Some(state) = wide.get_mut(&dependent)
+            {
+                state.decrease(old, new);
+            }
+            if let Some(q) = queued.get_mut(dependent)
+                && !*q
+            {
+                *q = true;
+                pending.push_back(dependent);
             }
         }
     }
@@ -1100,6 +1210,52 @@ mod tests {
                 Some((1, NodeId::from_raw(106))),
             ]
         );
+    }
+
+    #[test]
+    fn wide_prices_recover_from_saturation_and_keep_duplicate_arguments() {
+        let mut children = vec![1; WIDE];
+        children.extend([2, 2, NOT_REACHED]);
+        let make = |class, id, own, scale, kids| {
+            Candidate {
+                class,
+                enode: NodeId::from_raw(id),
+                own,
+                scale,
+                kids,
+            }
+        };
+        let items = [
+            make(0, 100, 1, 2, 0..WIDE.saturating_add(2)),
+            make(3, 101, 0, 0, 0..children.len()),
+            make(1, 102, u64::MAX, 1, 0..0),
+            make(1, 103, 1, 1, WIDE..WIDE.saturating_add(1)),
+            make(2, 104, 2, 1, 0..0),
+            make(2, 105, 2, 1, 0..0),
+        ];
+        // First the wide candidate sees missing arguments. Then its
+        // subtotal overflows u64. Finally all WIDE copies of class 1
+        // drop to 3, making the scaled price finite again.
+        let mut best = [None; 4];
+        relax_pending(&items, &children, &mut best);
+        let expected = 9_u64.saturating_add((WIDE as u64).saturating_mul(6));
+        assert_eq!(
+            best,
+            [
+                Some((expected, NodeId::from_raw(100))),
+                Some((3, NodeId::from_raw(103))),
+                Some((2, NodeId::from_raw(105))),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn reverse_uses_keep_stable_order_and_empty_rows() {
+        let uses = ReverseUses::new(4, [(1, 2), (0, 6), (1, 1), (1, 1)].into_iter());
+        assert_eq!(uses.of(0), &[6]);
+        assert_eq!(uses.of(1), &[2, 1, 1]);
+        assert!(uses.of(2).is_empty() && uses.of(3).is_empty());
     }
 
     #[test]

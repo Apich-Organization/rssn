@@ -40,6 +40,7 @@ def generate(root):
         "pub mod quadrature { use std::f64::consts::PI;",
         "#[derive(Debug, Clone, Copy, PartialEq)]",
         item(q, "pub struct Integral"),
+        "mod endpoint {", (root / "src/kernels/quadrature/endpoint.rs").read_text(), "}",
         *[item(q, x) for x in ("fn de_driver", "pub fn tanh_sinh",
                                "pub fn tanh_sinh_with_levels", "pub fn exp_sinh")],
         "}",

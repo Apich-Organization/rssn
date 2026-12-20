@@ -57,6 +57,24 @@ The search allows 4096 Boolean variables, 256 distinct arithmetic rows
 and 256 other atoms. Separate budgets bound formula traversal, search
 steps and rational elimination. A failed search is inconclusive.
 
+## Sparse all-different filtering
+
+The [AC matcher](../src/graph/pattern/injection.rs) assigns constrained rows to distinct operand occurrences. After finding a matching, an unmatched edge has support if it can enter an alternating cycle or lead to a spare column. An iterative Tarjan traversal reads candidate bits directly, propagates reachability to spare columns and closes tight components in sink order. The universal domain doubles as the mask of columns outside completed tight components. This eliminates the auxiliary displacement matrix and preserves the order of the surviving candidates. Repeated bindings and nested patterns still require the full matcher.
+
+## Free variables during graph rebuilds
+
+For the symbols $S$ still tracked by a class and the free symbols $F_i$ of each child after scope filtering, the rebuild computes $S\cap\bigcup_i F_i=\bigcup_i(S\cap F_i)$. A bit set tracks coverage and permits early termination when every tracked symbol is present. Batched changes carry symbol identities so an earlier update to the same class cannot shift the meaning of later bits.
+
+## Numeric witness propagation
+
+The [scheduler](../src/graph/schedule/witness.rs) visits reachable classes in reverse discovery order. Each blocked expression watches its first missing operand. When that class receives a value, the search resumes at the following operand. Two priority queues preserve the order of the current and next sweeps, including which equivalent spelling supplies the first finite value. A cycle without a known input or an evaluable alternative stays unresolved.
+
+For $B$ blocked spellings the worklist takes $O(B)$ space. Each argument is checked a bounded number of times, and each blocked spelling enters a priority queue at most once. Already ordered inputs need no watch entries.
+
+## Incremental extraction costs
+
+Initial tree pricing and DAG grounding use contiguous reverse occurrence lists. Repeated children have separate occurrences. In the queue phase of tree pricing, a wide candidate tracks the count of unpriced children and the exact sum of known prices in a 128-bit accumulator. Each improvement updates one entry per affected occurrence. Saturation happens only when reading a candidate price, so later reductions can bring a saturated sum back into range. This avoids scanning all children on each update and preserves the existing queue order.
+
 ## Incidence optimization for cse and cse_cost
 
 A row denotes a live addition or multiplication. Each column represents

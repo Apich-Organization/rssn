@@ -42,6 +42,131 @@ const TILE: usize = 8192;
 const PROBE_GRAIN: usize = 1024;
 const ANALYSIS_GRAIN: usize = 512;
 
+/// Number of entries strictly below `key`. Galloping over a gap of length
+/// g costs O(log(1+g)) comparisons, including in highly skewed intersections.
+fn below(
+    sorted: &[SymbolId],
+    key: SymbolId,
+) -> usize {
+    if sorted.first().is_none_or(|&s| s >= key) {
+        return 0;
+    }
+    let mut end = 1_usize;
+    while sorted.get(end).is_some_and(|&s| s < key) {
+        end = end.saturating_mul(2);
+    }
+    sorted
+        .split_at(end.min(sorted.len()))
+        .0
+        .partition_point(|&s| s < key)
+}
+
+/// Ordered intersection (keep) or difference (drop). The cursor only
+/// advances, so dense runs cost linear time.
+pub(super) fn filter_free(
+    free: &mut Vec<SymbolId>,
+    mut names: &[SymbolId],
+    keep: bool,
+) {
+    if names.is_empty() {
+        if keep {
+            free.clear();
+        }
+        return;
+    }
+    free.retain(|&s| {
+        names = names.split_at(below(names, s)).1;
+        (names.first() == Some(&s)) == keep
+    });
+}
+
+/// Projection of the child union onto a frozen class set S:
+/// `S ∩ (⋃ F_i) = ⋃ (S ∩ F_i)`. Only these bits can survive a meet.
+/// Most classes need no heap storage, even with very wide children.
+struct Coverage<'a> {
+    watched: &'a [SymbolId],
+    first: u64,
+    extra: Vec<u64>,
+    missing: usize,
+}
+
+/// Keep whichever side is smaller. Deltas name symbols instead of positions:
+/// an earlier update in this tile may already have removed some slots.
+struct FreeDelta {
+    keep: bool,
+    names: Vec<SymbolId>,
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::single_call_fn,
+    reason = "A watched slot is matched at most once per source and marked once overall. The bit vector spans exactly the watched indices."
+)]
+impl<'a> Coverage<'a> {
+    fn new(watched: &'a [SymbolId]) -> Self {
+        Self {
+            watched,
+            first: 0,
+            extra: vec![0; watched.len().div_ceil(64).saturating_sub(1)],
+            missing: watched.len(),
+        }
+    }
+
+    fn observe(
+        &mut self,
+        mut source: &[SymbolId],
+    ) -> bool {
+        let mut wanted = self.watched;
+        while let (Some(&s), Some(&t)) = (wanted.first(), source.first()) {
+            match s.cmp(&t) {
+                | std::cmp::Ordering::Less => wanted = &wanted[below(wanted, t)..],
+                | std::cmp::Ordering::Greater => source = &source[below(source, s)..],
+                | std::cmp::Ordering::Equal => {
+                    let i = self.watched.len() - wanted.len();
+                    let word = if i < 64 {
+                        &mut self.first
+                    } else {
+                        &mut self.extra[i / 64 - 1]
+                    };
+                    let bit = 1_u64 << (i % 64);
+                    if *word & bit == 0 {
+                        *word |= bit;
+                        self.missing -= 1;
+                        if self.missing == 0 {
+                            return true;
+                        }
+                    }
+                    wanted = &wanted[1..];
+                    source = &source[1..];
+                },
+            }
+        }
+        self.missing == 0
+    }
+
+    fn delta(&self) -> Option<FreeDelta> {
+        if self.missing == 0 {
+            return None;
+        }
+        let covered = self.watched.len() - self.missing;
+        let keep = covered <= self.missing;
+        let mut names = Vec::with_capacity(covered.min(self.missing));
+        for (block, &word) in std::iter::once(&self.first).chain(&self.extra).enumerate() {
+            let mut selected = if keep { word } else { !word };
+            while selected != 0 {
+                let i = block * 64 + selected.trailing_zeros() as usize;
+                let Some(&symbol) = self.watched.get(i) else {
+                    break;
+                };
+                names.push(symbol);
+                selected &= selected - 1;
+            }
+        }
+        Some(FreeDelta { keep, names })
+    }
+}
+
 impl Graph {
     /// Restores congruence closure and re-propagates analysis data after a
     /// batch of unions. Returns the number of additional unions implied by
@@ -68,12 +193,12 @@ impl Graph {
                     if free.is_empty() {
                         return None;
                     }
-                    let fresh = self.make(user).free;
-                    (!free.iter().all(|s| fresh.binary_search(s).is_ok()))
-                        .then_some((target, fresh))
+                    let mut coverage = Coverage::new(free);
+                    self.visit_free_inputs(user, |run| coverage.observe(run));
+                    coverage.delta().map(|delta| (target, delta))
                 });
-                for (target, fresh) in updates.into_iter().flatten() {
-                    self.restrict_free(target, &fresh);
+                for (target, delta) in updates.into_iter().flatten() {
+                    self.restrict_free(target, &delta);
                 }
             }
             std::mem::swap(&mut self.analysis_pending, &mut analysis);
@@ -192,11 +317,11 @@ impl Graph {
     fn restrict_free(
         &mut self,
         target: ClassId,
-        fresh: &[SymbolId],
+        delta: &FreeDelta,
     ) {
         let data = self.c_mut(target);
         let before = data.free.len();
-        data.free.retain(|s| fresh.binary_search(s).is_ok());
+        filter_free(&mut data.free, &delta.names, delta.keep);
         if data.free.len() != before {
             let span = UseSpan::of(data);
             self.revision = self.revision.wrapping_add(1);
@@ -210,6 +335,85 @@ impl Graph {
 mod tests {
     use super::*;
     use crate::graph::op::core;
+
+    #[test]
+    fn projections_apply_by_name_after_earlier_tile_updates() {
+        let names = (0..131).map(SymbolId::from_raw).collect::<Vec<_>>();
+        let mut first = Coverage::new(&names);
+        let mut second = Coverage::new(&names);
+        let remaining = names
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s.raw(), 0 | 64 | 130))
+            .collect::<Vec<_>>();
+        let sparse = [0, 5, 64, 127, 129, 130].map(SymbolId::from_raw);
+        assert!(!first.observe(&remaining));
+        assert!(!first.observe(&remaining));
+        assert!(!second.observe(&sparse));
+        let (Some(drop), Some(keep)) = (first.delta(), second.delta()) else {
+            panic!("both inputs remove symbols");
+        };
+        assert!(!drop.keep && drop.names.len() == 3);
+        assert!(keep.keep && keep.names == sparse);
+        let mut current = names;
+        filter_free(&mut current, &drop.names, drop.keep);
+        filter_free(&mut current, &keep.names, keep.keep);
+        assert_eq!(current, [5, 127, 129].map(SymbolId::from_raw));
+    }
+
+    #[test]
+    fn projected_children_match_the_full_union_on_skewed_runs() {
+        let all = (0..8192).map(SymbolId::from_raw).collect::<Vec<_>>();
+        for stride in [1, 2, 17, 63, 128, 4096] {
+            let watched = all.iter().step_by(stride).copied().collect::<Vec<_>>();
+            let mut coverage = Coverage::new(&watched);
+            let mut union = Vec::new();
+            for step in [127, 17, 3, 1] {
+                let run = all.iter().step_by(step).copied().collect::<Vec<_>>();
+                union.extend_from_slice(&run);
+                union.sort_unstable();
+                union.dedup();
+                let complete = coverage.observe(&run);
+                let mut expected = watched.clone();
+                expected.retain(|s| union.binary_search(s).is_ok());
+                let mut actual = watched.clone();
+                if let Some(delta) = coverage.delta() {
+                    filter_free(&mut actual, &delta.names, delta.keep);
+                }
+                assert_eq!(expected, actual);
+                assert_eq!(complete, watched == actual);
+                if complete {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scope_projection_removes_bound_names_only_in_the_body() {
+        use crate::graph::op::Arity;
+        use crate::graph::op::OpDescriptor;
+
+        let mut g = Graph::new();
+        let op = g
+            .ops_mut()
+            .register(OpDescriptor::new("scope_projection", Arity::Fixed(3)).binder(1, 0b1))
+            .unwrap_or(crate::graph::OpId::NONE);
+        let [a, x, b] = ["a", "x", "b"].map(|s| g.sym(s));
+        let body = g.node(core::ADD, &[a, x, b]);
+        let zero = g.int(0);
+        let scoped = g.node(op, &[body, x, zero]);
+        let outside = g.node(op, &[body, x, x]);
+        let reduced = g.node(core::MUL, &[x, b]);
+        g.union(body, reduced);
+        g.rebuild();
+        assert_eq!(g.free_symbols(g.find(scoped)), g.free_symbols(g.find(b)));
+        assert_eq!(
+            g.free_symbols(g.find(outside)),
+            g.free_symbols(g.find(reduced))
+        );
+        assert_eq!(g.validate(), Ok(()));
+    }
 
     #[test]
     fn frozen_selectors_keep_their_raw_input_even_after_a_merge() {

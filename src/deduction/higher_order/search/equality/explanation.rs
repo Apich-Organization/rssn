@@ -33,7 +33,7 @@ struct Explanation<'a, 'terms> {
 }
 
 impl Search<'_> {
-    pub(super) fn explain(
+    pub(in super::super) fn explain(
         &mut self,
         graph: &Closure<'_>,
         edges: &[Edge],

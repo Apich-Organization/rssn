@@ -327,6 +327,7 @@ pub fn f4_basis_with_stats(
 }
 
 /// Runs [`f4_basis_in`] with diagnostics for the supplied field and order.
+///
 /// Unlike [`f4_via_in`], this performs no modular reconstruction or order
 /// conversion. A stopped run returns `None` with its counters, never a partial basis.
 #[must_use]

@@ -30,6 +30,7 @@ use super::Extractor;
 use super::Graph;
 use super::NodeId;
 use super::OpFlags;
+use super::ReverseUses;
 
 use crate::graph::id::FastMap;
 use crate::graph::id::FastSet;
@@ -197,21 +198,29 @@ fn catalog(
 // An edge becomes eligible only after *all* its arguments have settled.
 // This gives a strict topological rank even when a price tie would cycle.
 fn ground(edges: &mut Catalog) -> Vec<Option<usize>> {
-    let mut uses = vec![Vec::new(); edges.len()];
+    // Flat occurrence lists and per-edge counters avoid two heap
+    // allocations per vertex. Repeated children still discharge one
+    // counter per argument and contribute their full tree price.
+    let uses = ReverseUses::new(
+        edges.len(),
+        edges.iter().enumerate().flat_map(|(v, choices)| {
+            choices
+                .iter()
+                .enumerate()
+                .flat_map(move |(i, edge)| edge.kids.iter().map(move |&kid| (kid, (v, i))))
+        }),
+    );
     let mut ready = BinaryHeap::new();
-    let mut pending = Vec::with_capacity(edges.len());
+    let mut starts = Vec::with_capacity(edges.len());
+    let mut pending = Vec::with_capacity(edges.iter().map(Vec::len).sum());
     for (v, choices) in edges.iter().enumerate() {
-        let mut counts = Vec::with_capacity(choices.len());
+        starts.push(pending.len());
         for (i, edge) in choices.iter().enumerate() {
             if edge.kids.is_empty() {
                 ready.push((Reverse(edge.own), edge.node, v, i));
             }
-            for &kid in &edge.kids {
-                uses[kid].push((v, i));
-            }
-            counts.push((edge.kids.len(), 0_u64));
+            pending.push((edge.kids.len(), 0_u64));
         }
-        pending.push(counts);
     }
     let mut chosen = vec![None; edges.len()];
     while let Some((Reverse(cost), _, v, i)) = ready.pop() {
@@ -219,8 +228,8 @@ fn ground(edges: &mut Catalog) -> Vec<Option<usize>> {
             continue;
         }
         chosen[v] = Some(i);
-        for &(parent, k) in &uses[v] {
-            let (remaining, sum) = &mut pending[parent][k];
+        for &(parent, k) in uses.of(v) {
+            let (remaining, sum) = &mut pending[starts[parent] + k];
             *remaining -= 1;
             *sum = sum.saturating_add(cost);
             if *remaining == 0 {
@@ -317,21 +326,21 @@ fn regions(
         }
     }
     let order = postorder(edges, roots.iter().copied(), None);
-    let mut reverse = vec![Vec::new(); edges.len()];
-    for &v in &order {
-        for edge in &edges[v] {
-            for &kid in &edge.kids {
-                reverse[kid].push(v);
-            }
-        }
-    }
+    let reverse = ReverseUses::new(
+        edges.len(),
+        order.iter().flat_map(|&v| {
+            edges[v]
+                .iter()
+                .flat_map(move |edge| edge.kids.iter().map(move |&kid| (kid, v)))
+        }),
+    );
     let mut scc = vec![usize::MAX; edges.len()];
     for &start in order.iter().rev() {
         pending.push(start);
         while let Some(v) = pending.pop() {
             if scc[v] == usize::MAX {
                 scc[v] = start;
-                pending.extend_from_slice(&reverse[v]);
+                pending.extend_from_slice(reverse.of(v));
             }
         }
     }
@@ -351,7 +360,7 @@ fn regions(
             }
             local[v] = global.len();
             global.push(v);
-            pending.extend(reverse[v].iter().copied().filter(|&p| linked(p, v)));
+            pending.extend(reverse.of(v).iter().copied().filter(|&p| linked(p, v)));
             for edge in &edges[v] {
                 pending.extend(edge.kids.iter().copied().filter(|&kid| linked(v, kid)));
             }

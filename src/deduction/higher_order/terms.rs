@@ -80,6 +80,44 @@ pub(super) struct Types<'a> {
     pub(super) eigen: Vec<(u32, Sort)>,
 }
 
+// The graph bridge must infer the domain of a substitution from its
+// argument *before* opening the body. Use the same type environment and
+// work accounting as replay, including enclosing de Bruijn slots.
+pub fn scoped_sort(
+    theory: &Theory,
+    parameters: &[Sort],
+    mut binders: Vec<Sort>,
+    term: &Term,
+    steps: &mut usize,
+    depth: usize,
+) -> Check<Sort> {
+    let types = Types {
+        theory,
+        parameters,
+        eigen: Vec::new(),
+    };
+    let mut work = Work::new(Limits { steps: *steps, depth });
+    let result = types.sort_at(term, &mut binders, &mut work, depth);
+    *steps = work.steps;
+    result
+}
+
+// Convert a closed (up to parameters) premise for the real checker. Its
+// unconverted form remains in the goal for independent typed replay.
+pub fn checked_normal_form(
+    theory: &Theory,
+    parameters: &[Sort],
+    term: &Term,
+    steps: &mut usize,
+    depth: usize,
+) -> Check<Term> {
+    scoped_sort(theory, parameters, Vec::new(), term, steps, depth)?;
+    let mut work = Work::new(Limits { steps: *steps, depth });
+    let result = normalize(term, &mut work, depth);
+    *steps = work.steps;
+    result
+}
+
 impl Types<'_> {
     pub(super) fn of(
         &self,

@@ -1,5 +1,6 @@
 //! Structural equality candidates and independently replayable congruence.
 
+mod exchange;
 mod explanation;
 
 use crate::graph::higher_order::Closure;

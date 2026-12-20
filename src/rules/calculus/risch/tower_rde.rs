@@ -5,7 +5,16 @@
 //! a sufficiently high polynomial part of a fixes successive leading
 //! coefficients directly. Constant-in-the-generator exponential modes
 //! descend independently to the coefficient field. Primitive modes are
-//! coupled by the derivative of their generator.
+//! coupled by the derivative of their generator. A differential congruence
+//! lift and rational reconstruction also handle mixed special poles without
+//! needing the complete resonance lattice of the lower field.
+
+mod exponential;
+mod lift;
+
+mod phase;
+
+pub(super) use phase::solve_phase;
 
 use std::collections::BTreeMap;
 
@@ -38,8 +47,10 @@ pub(super) fn solve(
         answer
     } else if let Some(decision) = super::certified::solve_rational_slope(a, b, level, tower) {
         decision.ok()?
+    } else if let Some(decision) = super::monomial_rde::solve(a, b, level, tower) {
+        decision?
     } else {
-        super::monomial_rde::solve(a, b, level, tower)??
+        lift::solve(a, b, level, tower, &mut budget)?
     };
     let derivative = answer.deriv(tower).add(&a.mul(&answer));
     derivative.sub(b).is_zero().then_some(answer)
@@ -71,6 +82,15 @@ fn solve_level(
     let b = b.embed(level);
     if tower.kind(level) == Kind::Exp
         && let Some(answer) = exponential_laurent(&a, &b, level, tower, budget)
+    {
+        return Some(answer);
+    }
+    // A special pole in b cannot be removed by ordinary normal-place
+    // reduction. Non-polynomial slopes may couple both Laurent edges
+    // through the normal factors even when b is a polynomial.
+    if tower.kind(level) == Kind::Exp
+        && (!a.is_polynomial() || (a.polynomial_parts()?.len() > 1 && !b.is_polynomial()))
+        && let Some(answer) = exponential::rational(&a, &b, level, tower, budget)
     {
         return Some(answer);
     }
@@ -147,8 +167,8 @@ fn solve_level(
 
 /// A Laurent multiplier can force the lowest mode, the highest mode, or
 /// both. On an unforced side, modes outside the RHS's support can occur
-/// only at a homogeneous resonance. The exact rational-base check locates
-/// this extra mode, including negative powers introduced by a resonance.
+/// only at a homogeneous resonance. Logarithmic derivative constraints
+/// bound this extra mode in the lower tower, including negative powers.
 fn exponential_laurent(
     a: &Elem,
     b: &Elem,
@@ -167,12 +187,8 @@ fn exponential_laurent(
     }
     let (rate, _) = tower.monomial(level);
     let resonance = if a_lo >= 0 || a_hi <= 0 {
-        if level != 2 {
-            return None;
-        }
         let a_0 = a.get(&0).cloned().unwrap_or_else(Elem::zero);
-        rational_rde::logarithmic_resonance(&as_fraction(&a_0)?, &as_fraction(&rate)?, MAX_DEGREE)
-            .ok()?
+        exponential::resonance(&a_0, &rate, level, tower, budget)?
     } else {
         None
     };
