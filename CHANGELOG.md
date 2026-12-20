@@ -6,6 +6,23 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+- Real FFTs and fractional Fourier transforms preserve tiny inputs by scaling before projection. Conic integration avoids cancellation on the negative tail, and ODE solvers respect user-defined operators with hypergeometric names.
+- Typed proofs favor direct equality evidence and retain local arithmetic hypotheses even in the presence of unrelated propositions.
+- Exponential-tower integration solves rational differential equations from both Laurent edges and recovers short resonant blocks by polynomial inversion.
+- Typed arithmetic and the graph bridge share exact quadratic projections. Scoped commutative matching tracks repeated captures with reversible multiplicities.
+- Fractional Fourier plans use independent reflection modes, reducing fixed-precision planning work from cubic to quadratic.
+- Symbolic integration solves coupled tangent coefficients over logarithmic and exponential towers. Typed graph proofs now replay built-in point substitutions with lexical scoping.
+- Numeric witnesses wake blocked expressions in sweep order. Multidimensional real FFTs process strided lanes in parallel and use half-length complex transforms on even real axes.
+- Integration now reduces conic differentials with linear and quadratic residual poles and reconstructs rational solutions of mixed tower equations by differential congruences.
+- Typed theorem application joins guard witnesses modulo scoped equality and replays substitutions. Commutative matching filters sparse assignment domains without a displacement matrix.
+- Integration can certify nonconstant relative residues on ramified algebraic covers. Weighted indicial pencils give coordinate-wise pole and growth bounds for coupled rational differential systems.
+- Certified commutative congruence now considers alternative operand pairings by balancing multiplicities under each candidate proof support. Graph rebuilds project free-variable analysis onto the surviving symbol set.
+- Algebraic integration uses power traces to find rational logarithmic weights at ramified places, irreducible finite fibers and infinity. Rational linear systems split the pivot minor into independent blocks, and modular nullspace candidates require exact verification.
+- Typed proof search exchanges proved equalities between ordered arithmetic and function congruence. Expression extraction updates wide sums per changed child occurrence and stores reverse dependencies contiguously.
+- Symbolic integration now shares a differential basis across contiguous generalized hypergeometric functions with rational parameters and rational pullbacks.
+- Typed equality search reclaims obsolete signatures and uses redundant input equalities to shorten independently replayed explanations.
+- Tanh–sinh quadrature estimates missing power and power-log endpoint tails. For large permuted triangular matrices, `expm` chooses the expansion from the longest path and diagonal spread.
+
 ## [0.3.1] - 2026-12-13
 
 ### Proofs and symbolic computation

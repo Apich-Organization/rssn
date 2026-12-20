@@ -13,6 +13,8 @@
 //! are local on common regular branches of the input and the primitive.
 
 mod chains;
+mod hypergeometric;
+pub(in crate::rules::calculus) use hypergeometric::pfq_derivative;
 mod orbit;
 #[cfg(test)]
 mod tests;
@@ -69,6 +71,7 @@ pub(in crate::rules::calculus) fn family(
     .map(|name| graph.ops().lookup(name));
     let airy = AIRY.map(|name| builtin(graph, name));
     let chains = chains::NAMES.map(|name| builtin(graph, name));
+    let hyper = hypergeometric::NAMES.map(|name| builtin(graph, name));
     let mut stack = vec![term];
     let mut seen = HashSet::new();
     let mut found = None;
@@ -80,7 +83,7 @@ pub(in crate::rules::calculus) fn family(
         if cylindrical.contains(&op) && graph.depends_on(graph.find(node), symbol) {
             return Some(Family::Cylindrical);
         }
-        if (airy.contains(&op) || chains.contains(&op))
+        if (airy.contains(&op) || chains.contains(&op) || hyper.contains(&op))
             && graph.depends_on(graph.find(node), symbol)
         {
             found = Some(Family::Differential);
@@ -197,6 +200,16 @@ pub(in crate::rules::calculus) fn regular_on_interval(
             {
                 return false;
             }
+        } else if hypergeometric::recognizes(graph, node) {
+            if !hypergeometric::regular(graph, node, x, interval.as_ref()) {
+                return false;
+            }
+            if let Some((a, b, z)) = hypergeometric::lists(graph, node) {
+                stack.extend_from_slice(a);
+                stack.extend_from_slice(b);
+                stack.push(z);
+                continue;
+            }
         } else if builtin(graph, "polylog") == Some(op)
             && let &[_, argument] = children.as_slice()
         {
@@ -285,8 +298,8 @@ fn constant(
     }
 }
 
-/// Linear substitutions are required only for Bessel orders outside a
-/// chosen adjacent pair. The action maps each atom to its derivative;
+/// Linear substitutions express contiguous orders in their companion bases.
+/// The action maps each atom to its derivative;
 /// a missing target denotes the constant monomial. Optional higher-order
 /// atoms extend the trial basis only if the original orbit is insufficient.
 #[derive(Default)]
@@ -294,6 +307,7 @@ struct Module {
     action: BTreeMap<NodeId, Vec<(Option<NodeId>, Frac)>>,
     higher: BTreeMap<NodeId, NodeId>,
     expansion: BTreeMap<NodeId, Linear>,
+    rational_atoms: BTreeMap<NodeId, Frac>,
 }
 
 impl Module {
@@ -452,10 +466,15 @@ impl Module {
     ) -> Option<Self> {
         let mut module = Self::default();
         let mut families = BTreeMap::<_, BTreeMap<Q, NodeId>>::new();
+        let mut hyper = hypergeometric::Families::default();
         for index in numerator.support() {
             crate::cancellation::checkpoint().ok()?;
             let node = gens.node(index)?;
             if node == x {
+                continue;
+            }
+            if hypergeometric::recognizes(graph, node) {
+                hyper.collect(graph, node, x, &mut module)?;
                 continue;
             }
             match *graph.children(node) {
@@ -490,6 +509,7 @@ impl Module {
                 | _ => return None,
             }
         }
+        hyper.install(graph, x, &mut module)?;
         for ((kind, z, _), orders) in families {
             module.cylindrical(graph, x, z, kind, &orders)?;
         }
@@ -520,6 +540,11 @@ impl Module {
                     polynomial.push(Q::one());
                     for value in terms.values_mut() {
                         *value = value.scale_poly(&polynomial)?;
+                    }
+                } else if let Some(factor) = self.rational_atoms.get(&node) {
+                    let scaled = hypergeometric::rational_power(factor, power)?;
+                    for value in terms.values_mut() {
+                        *value = value.mul(&scaled)?;
                     }
                 } else if let Some(expansion) = self.expansion.get(&node) {
                     if power as usize >= linear_rde::MAX_ORBIT_DIMENSION {
@@ -616,12 +641,21 @@ pub(in crate::rules::calculus) fn integrate(
         if budget.is_multiple_of(256) {
             crate::cancellation::checkpoint().ok()?;
         }
-        let children = cx.graph.children(node);
-        if children.len() > budget.saturating_sub(pending.len()) {
-            return None;
-        }
         let next = depth.checked_add(1)?;
-        pending.extend(children.iter().map(|&child| (child, next)));
+        let mut push = |children: &[NodeId]| {
+            if children.len() > budget.saturating_sub(pending.len()) {
+                return None;
+            }
+            pending.extend(children.iter().map(|&child| (child, next)));
+            Some(())
+        };
+        if let Some((a, b, z)) = hypergeometric::lists(cx.graph, node) {
+            push(a)?;
+            push(b)?;
+            push(&[z])?;
+        } else {
+            push(cx.graph.children(node))?;
+        }
     }
     let mut gens = Gens::default();
     let variable = gens.index(cx.graph, x);

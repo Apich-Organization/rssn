@@ -225,7 +225,7 @@ fn hypergeometric_with(
         let s = q(2) * rational_sqrt(&-big_a)?;
         let kappa = &big_b / &s;
         let mu = rational_sqrt(&(Q::new(BigInt::one(), BigInt::from(4)) - big_c))?;
-        let f = cx.graph.ops().lookup("hyper1f1")?;
+        let f = crate::rules::elementary::builtin(cx.graph, "hyper1f1")?;
         let exp = cx.graph.ops().lookup("exp")?;
         let sn = node_of(cx.graph, &s);
         let z = mul(cx.graph, &[sn, x]);
@@ -274,7 +274,7 @@ fn hypergeometric_with(
             let s = -&gamma / &alpha - q(1);
             let disc = rational_sqrt(&(&s * &s + q(4) * &delta / &alpha))?;
             let (pa, pb) = ((&s + &disc) / q(2), (&s - &disc) / q(2));
-            let f = cx.graph.ops().lookup("hyper2f1")?;
+            let f = crate::rules::elementary::builtin(cx.graph, "hyper2f1")?;
             let regular = |cx: &mut Cx<'_>| {
                 let (na, nb, nc) = (
                     node_of(cx.graph, &pa),
@@ -315,7 +315,7 @@ fn hypergeometric_with(
                 return None;
             }
             let pa = &delta / &gamma;
-            let f = cx.graph.ops().lookup("hyper1f1")?;
+            let f = crate::rules::elementary::builtin(cx.graph, "hyper1f1")?;
             let sn = node_of(cx.graph, &s);
             let z = mul(cx.graph, &[sn, x]);
             let regular = |cx: &mut Cx<'_>| {

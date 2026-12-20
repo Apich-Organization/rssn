@@ -23,6 +23,42 @@ The result is equivalent to $(x-1)e^{\arctan x}/(2\sqrt{1+x^2})$ for real $x$. T
 
 Admitted layers share arithmetic, differentiation, branch checks, and exact change of basis. The implementation covers primitive, exponential, tangent and algebraic layers, verified finite algebraic constant embeddings, and several classes of Trager divisor and residue reductions. Registered special-function rules can construct a checked primitive for a supported residual. General singular relative curves, relative models with multiple unconstrained special places, and differential equations without verified complete bounds can remain open. [Mathematical models and certificate boundaries](RECURSIVE_INTEGRATION.md)
 
+### Tangent extensions over logarithms and exponentials
+
+For $t=\tan(\log x)$, a primitive of $(2\log x-2t\log^2 x)/(x(1+t^2))$ is $\log^2 x/(1+t^2)$ wherever the expressions are defined. The special factor $1+t^2$ couples two coefficient equations. The [tower solver](../src/rules/calculus/risch/tower_rde/phase.rs) treats them as one equation $(D+a)z=b$ over $K(i)$. It reduces repeated normal poles together, then solves for the outermost Laurent coefficients. Across lower tower levels the logarithmic derivative of $z_k\overline{z_k}$ can reveal a resonant index beyond the support of the right-hand side. Every candidate must satisfy the exact differential equation. Failure of this construction leaves the question open.
+
+### Rational reconstruction in mixed towers
+
+For $Dy+ay=b$ in $K(t)$, set $P=qy$ with $q=\mathrm{den}(b)$. Clear denominators to get $A DP+B P=C$. The [lifting solver](../src/rules/calculus/risch/tower_rde/lift.rs) selects $V\mid A$ coprime to $B$. For $P$ regular at $V$, its residue is $U=C/B\bmod V$. Writing $P=U+VZ$ gives
+
+$$A DZ+(B+(A/V)DV)Z=(C-A DU-BU)/V.$$
+
+Repeated gcds remove resonant factors while retaining the residues already determined. Rational reconstruction can recover extra denominator factors, including $t$ in exponential extensions. The reconstruction budget counts coefficients inside nested rational functions, including intermediate Euclidean remainders. Success requires exact substitution into the original equation. Failure leaves existence open.
+
+### Real primitives on conics
+
+For $y^2=D(x)$ with square-free quadratic $D$, [Hermite reduction and local coordinates](../src/rules/calculus/algebraic_quadratic/conic.rs) split the residual differential into $R(x)\,dx+S(x)\,dx/y$. Both partial fractions are checked by recombination. Linear and quadratic factors admit reciprocal coordinates at real poles and paired real formulas for conjugate poles. No rational base point on the conic is required. For example, on the principal sheet of $y^2=x^2+1$, the solver can use $\operatorname{asinh}(x)$ for a primitive of $1/y$. This avoids cancellation in $\log(x+y)$ for large negative $x$.
+
+Rationalization can expose a pole on the opposite sheet. For example, $(y-1)/x^2=1/(y+1)$ extends through zero for $y=\sqrt{1+x^2}$. The solver compares denominator multiplicities with those of the norm of the numerator and declines this path if a regular sheet could be lost. Higher residual factors also return control to the other integration methods.
+
+### Logarithmic differentials on algebraic curves
+
+For $f\,dx=c\,d\log v$ with rational $c$, a place of ramification index $e$ over a finite prime $p$ contributes the value $c\,\mathrm{ord}(v)/e$ to the spectrum of $(p/p')f$. At infinity use $-xf$. Opposite residues can cancel in the first trace, but their squares add in the second. The solver locates finite candidates through double poles of $\mathrm{Tr}(f^2)$ and uses Newton identities on the specialized power traces. A proposed weight still requires an invertible element and an exact logarithmic derivative check. An unsplit spectrum or exhausted search leaves this method inconclusive.
+
+For sparse rational solves, the directed dependencies of the pivot minor define strongly connected blocks. Independent blocks at the same reverse height can run together. The solver verifies the assembled answer over $\mathbb Q$. In particular, a row that vanishes modulo a chosen prime may still impose a rational constraint. The exact nullspace fallback back-substitutes for a single free coordinate.
+
+### Relative residue obstructions and irregular systems
+
+Over an admitted differential tower, let $p$ be a square-free normal block and $h=p f/Dp$ in a separable extension of rank $n$. The [projected residue check](../src/rules/calculus/risch/recursive_field/relative_residue/projected.rs) first verifies that every power trace $\mathrm{Tr}(h^j)$, $1\le j\le n$, is regular at $p$. Newton identities then certify integrality even if the chosen power basis degenerates. The induced derivation on the residue algebra uses $\delta t=-D_K(p)/\partial_t p$. A nonconstant specialized trace supplies an obstruction under the tower's Liouville hypotheses. Replay checks all orders again. A pole in a higher trace invalidates this argument even when the first trace is nonconstant.
+
+For $E y=B y+f$ with $E=t\,d/dt$, the [weighted indicial pencil](../src/rules/calculus/risch/linear_rde/local/shear.rs) uses a maximum-weight assignment on signed pole orders $h_{ij}$, including the derivative diagonal. Its dual gives integer shifts satisfying $h_{ij}+s_j\le r_i+s_i$. With $z_i=t^{s_i}y_i$, multiplication by $t^{r_i}$ regularizes each row. Beyond the scaled forcing order, the leading vector at pole order $m$ must lie in the kernel of the indicial matrix. Its positive integral determinant roots bound $m$, giving $m+s_i$ for the original coordinate. An identically singular pencil leaves the scalar annihilator route available.
+
+### Resonance in an exponential extension
+
+For $Dt=rt$ and $Dy+ay=b$, the [exponential solver](../src/rules/calculus/risch/tower_rde/exponential.rs) constrains possible resonances at zero and infinity. A resonant mode requires a logarithmic derivative in the lower field. For a common denominator $H$, its cleared numerator must vanish modulo $\gcd(H,DH)$. Bounds at infinity supply additional linear conditions. The solver eliminates unknown lower exponential degrees before choosing the Laurent bounds.
+
+After writing $y=P/q$, the solver clears denominators to get $hDP+gP=F$ and determines coefficients from both ends. If the remaining part is $t^k U$ with $\deg U<\deg h$, divide the residual by $t^k$ and multiply by $g^{-1}$ modulo $h$. Both derivative terms vanish in this quotient, so the residue determines the entire block. The original equation still has to hold exactly. Inconclusive bounds or a wider block leave other methods available.
+
 ## Integrate cyclotomic factors
 
 For `integral(1/(1+x^10),x)`, rational partial fractions expose cyclotomic factors $F$, identified by comparing coefficients exactly. Hermite reduction first removes repeated powers. Evaluating $N(F')^{-1} \bmod F$ at each primitive root gives the simple residues. Pairing conjugates yields real logarithms and arctangents. For $1/(1+x^n)$ the residue at each root $z$ simplifies to $-z/n$. This recognition step applies specifically to cyclotomic factors, subject to the factorization and order search budgets. [Integral and pole regressions](../tests/calculus_algebra_release.rs)
@@ -52,6 +88,8 @@ Both `integral` and `Session::analyze_integral` can construct rational combinati
 
 The input may contain products with rational weights and rational arguments in $x$. Supported generators include Ai, Bi and their first derivatives, Bessel J, Y, I and K of rational order, `ei`, `si`, `ci`, `shi`, `chi`, `erf`, `erfc`, `erfi`, upper `gamma_inc` of rational shape and `polylog` of positive integer order. Exponential, trigonometric, hyperbolic, logarithmic and rational-power factors can accompany them. Bessel orders separated by integers share a recurrence. For a degree-$d$ product in a single pair the basis has at most $d+1$ monomials.
 
+For rational parameters and a rational argument $z(x)$, simultaneous integer shifts of the numerator and denominator parameters of a generalized hypergeometric function can share a basis of rank $q+1$. The solver expands the Euler operator in falling factorials to obtain derivatives without division by $z'(x)$. Terminating series reduce to polynomials. For nonterminating series the solver requires $p \le q+1$. One extra primitive is available from $z\,{}_{p+1}F_{q+1}(a,1;b,2;z)$, since the extra parameters divide coefficient $k$ by $k+1$.
+
 For the basis column $B$ with $B'=M B$, the target $b^T B$ has a primitive $c^T B$ if $c'+M^T c=b$. The solver forms a directed edge for each nonzero Leibniz coefficient. Weakly connected components give separate rational systems. A component wider than 12 coordinates can still fit when each strongly connected component has at most 12 coordinates and the joint finite section fits the existing 262,144-cell budget. Along the resulting acyclic graph the solver propagates pole and growth bounds, preserving all integration constants for the joint solve. For a coupled block $y'=A y+f$, the identity $D^k y_i=v_k y+w_k$ evolves by
 $$
 v_{k+1}=v_k'+v_k A,\qquad w_{k+1}=w_k'+v_k f,\qquad (v_0,w_0)=(e_i^T,0).
@@ -66,11 +104,23 @@ Use `deduction::Context` and `Config::with_deduction` to supply exact-real, scal
 
 The standalone `deduction::higher_order` API separates `prove` from `check`. A `Goal` is checked against a `Theory` and explicit `Limits`. Its terms support typed lambda abstraction, application, universal and existential quantification, exact-real atoms and logical connectives. The e-graph proposes equalities and instances for replay, including under capture-checked binders. Scoped rewrite schemas use `Installer::scoped_theorem`. Unproved or exhausted search leaves the goal open. [Public proof examples](../tests/higher_order.rs) · [Scoped rewrite tests](../tests/scoped_theorems.rs)
 
+### Commutative equality under scoped premises
+
+For a commutative parent, [trace replay](../src/graph/proof_trace/multiset.rs) gives each child the signed difference of its left and right occurrence counts. For a candidate set of assumptions $S$, connect only endpoints with an admissible proof supported by $S$ that predates the parent edge. A pairing exists exactly when every connected component has zero sum. If a component has nonzero sum, every feasible extension must open an edge crossing that cut. Search keeps incomparable minimal extensions. This handles repeated children and sharing of premises across siblings without enumerating permutations. Frozen selectors remain concrete. As with other trace queries, exhaustion of the replay budget yields no support.
+
 ## Typed equality explanations and polynomial identities
+
+When direct conversion of an ordered comparison fails, the graph bridge and typed checker share an [exact quadratic projection](../src/deduction/higher_order/quadratic.rs). They expand the difference and complete squares over the rationals. A zero diagonal with a cross term uses $4xB=(x+B)^2-(x-B)^2$, preserving both signs. The checker validates the real declarations of all original atoms, even those that cancel. A signed decomposition alone provides no inequality.
 
 `graph::prove_typed_graph_candidate` reads concrete nodes and nominal bindings. It accepts positive literal integer powers and imports equality and order premises only after checking them in the supplied exact-real context. An exponent equated to an integer by a rewrite cannot stand in for the literal. The graph remains unchanged.
 
+The [typed bridge](../src/graph/typed_bridge.rs) translates the built-in `evaluate_at(body, x, point)` as a lambda applied to the point. It checks the point in the outer scope and binds `x` only inside the body. Scoped node caching keeps shared syntax distinct under shadowing. The typed kernel checks the application before beta reduction. A premise must account for its original free real inputs even when reduction discards the point.
+
 The typed search keeps a proof forest separate from the path-compressed union-find. Merging a smaller class into a larger one moves each child occurrence at most $\lfloor\log_2 N\rfloor$ times for $N$ interned nodes. Only parents of the retired representative need new signatures. Each forest link names a source equality or a congruence whose child paths predate that link. A path of $k$ links contributes $\lceil\log_2 k\rceil$ levels of transitivity. Reconstruction opens binders with fresh rigid variables. Replay caches conclusions only within the same assumption and variable scope at the same remaining depth.
+
+The signature table retires obsolete keys and holds at most one entry per syntax node. Contracting input components leaves a forest of congruence links. When input cycles exist and the search budget permits, each intervening input path minimizes the number of edges, then the number of symmetry steps. Congruence links remain fixed, so the proof still depends only on earlier links. This local criterion gives no global bound on the size of the expanded proofs behind individual input edges. A [direct input link](../src/graph/higher_order/routes.rs) takes precedence over a longer path. When both orientations are present, the requested orientation needs no symmetry step.
+
+When a real comparison involves applications, [equality exchange](../src/deduction/higher_order/search/equality/exchange.rs) assigns a fresh real variable to each distinct application. It derives a universally quantified implication, instantiates the variables with the original terms and supplies proofs of the required hypotheses. Arithmetic can request a congruence path between two results. Conversely it can prove arguments equal for calls whose heads already agree. Each productive round strictly reduces the number of classes over a fixed set of terms. For example, $x\le y$, $y\le x$ and $0<f(x)$ imply $0<f(x)+f(y)$ without assuming monotonicity. The search makes no injectivity assumption. Argument selection, arithmetic projection and replay remain bounded. The projection visits the newest hypotheses first. Only comparisons it can translate count toward the 24-premise arithmetic limit. The checker retains their original lexical indices.
 
 For a proposed real equality with difference $p$, `Certificate::Polynomial` carries a `PolynomialIdentity` of the form
 
@@ -79,6 +129,12 @@ $$p^k \prod_j g_j^{e_j} + \sum_l w_l h_l^2 = \sum_i q_i f_i.$$
 The checker replays the original equations $f_i=0$ and strict comparisons $g_j<0$, requires positive exponents and weights, and expands the identity over the rationals. A nonempty square sum requires all exponents to be even. Whenever all exponents are even, the checker also accepts a premise $f_i\le 0$ with a nonnegative constant multiplier. Thus $xy=xz$ and $0<x$ imply $y=z$ via $(-x)(y-z)=-(xy-xz)$. Replacing the strict guard with $0\le x$ invalidates this certificate.
 
 Search generates only Macaulay rows connected to the target through shared monomials. It propagates cofactor weights backwards through the pivot operations after a successful reduction. For radical membership it also searches for a representation of 1 after adjoining $1-u_0p$ and $1-u_jg_j$. Clearing denominators removes the auxiliary inverses before replay. A rational Gram decomposition can supply new equations from a nonpositive sum of squares. Each vanishing component needs its own checked identity. Normalized real applications act as indeterminates. Exhausting the search budget leaves the request open. [Replay and scope cases](../tests/typed_algebra.rs)
+
+## Joint witnesses for typed theorem application
+
+When the conclusion leaves parameters open, the [guard search](../src/deduction/higher_order/search/application/join.rs) treats each conjunct as a relation of typed substitutions from local facts. Each row retains the source proof. A bit mask indexes rows by the scoped equality class of a parameter. Semijoins remove values unsupported by an incident relation. Cyclic constraints can survive this step without a global solution, so search branches on the smallest remaining domain.
+
+Class equality guides search only. Each change of representative requires an equality explanation and a capture-safe substitution proof. The verifier checks the assembled derivation. The bit mask admits at most 64 rows per relation and ordinary application search remains available when this path cannot supply a proof.
 
 ## Creative telescoping over rational shift ratios
 
@@ -124,6 +180,8 @@ Boolean arguments to constructors express host attestations. The receiving conte
 ## Scoped matching and concrete claims
 
 `ScopedPattern::match_term` reads only the given concrete term. An interchange claim must obtain its bound variable, integrand and endpoints from the same term. `ScopedPattern::search` backtracks across nested e-classes and commutative operands to propose candidates. A match alone cannot justify equality under a binder. If a later constraint fails, matching rolls back captures and tries other representatives within the same budget.
+
+[Commutative matching](../src/graph/scoped_pattern/bag.rs) records reversible occurrence counts in linear space per operand list. When every hole has the same ordered dependencies and the spellings are fixed, a hole occurring $m$ times reserves $m$ copies of one alpha-equivalence key. For example, two pairs cannot consume multiplicities three and one. A nontrivial operand class in speculative search disables this filter so alternative spellings remain available.
 
 `Graph::substitute_many` inserts each replacement verbatim. A binder blocks only keys that depend freely on its variable, only in the declared slots. For example, simultaneously substituting x ↦ a and y ↦ x in λx.(x,y) gives λu.(u,x) for fresh u. A matched compound key shields its descendants from further replacement.
 

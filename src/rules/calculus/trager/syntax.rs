@@ -183,6 +183,26 @@ fn analyze_on_branch(
         reciprocal_radical: false,
     };
     let integrand = lower.read(f, 0)?;
+    let inverse_bases = lower.inverse_bases;
+    let reciprocal_radical = lower.reciprocal_radical;
+    // With a polynomial quadratic radicand the integral generator is
+    // already the source branch. A direct conic chart handles independent
+    // quadratic residue fields without constructing a compositum.
+    if root.order == 2 && rhs.len() == 3 && base.den.len() == 1 {
+        let coefficients = integrand.coefficients();
+        let conic_input = rational::Element {
+            a: coefficients.first().cloned().unwrap_or_else(Frac::zero),
+            b: coefficients.get(1).cloned().unwrap_or_else(Frac::zero),
+        };
+        if let Some(primitive) =
+            super::super::algebraic_quadratic::conic::integrate(cx.graph, x, &rhs, &conic_input)
+        {
+            return Some(TragerDecision::Solved {
+                primitive,
+                elementary: true,
+            });
+        }
+    }
     let decision = integrate_in_extension(&extension, rhs.clone(), &integrand);
     let decision = match decision {
         | Some(AlgebraicDecision::Solved(_) | AlgebraicDecision::Obstruction(_)) => decision,
@@ -196,8 +216,7 @@ fn analyze_on_branch(
             }
         },
     }?;
-    let inverse_bases = lower.inverse_bases;
-    let allowed = if lower.reciprocal_radical {
+    let allowed = if reciprocal_radical {
         poly::mul(&base.den, &base.num)
     } else {
         base.den.clone()

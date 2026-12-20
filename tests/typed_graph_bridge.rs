@@ -6,6 +6,7 @@ use std::sync::Arc;
 use rssn::deduction::Comparison;
 use rssn::deduction::Context;
 use rssn::deduction::PremiseOrigin;
+use rssn::deduction::Rational;
 use rssn::deduction::RealForm;
 use rssn::deduction::Relation;
 use rssn::deduction::higher_order::Certificate;
@@ -18,6 +19,7 @@ use rssn::deduction::higher_order::Term;
 use rssn::deduction::higher_order::Theory;
 use rssn::deduction::higher_order::UnknownReason;
 use rssn::deduction::higher_order::check;
+use rssn::deduction::higher_order::check_with_support;
 use rssn::deduction::higher_order::prove;
 use rssn::graph::Arity;
 use rssn::graph::Budget;
@@ -383,4 +385,124 @@ fn an_ordinary_binder_cannot_be_lowered_or_mapped_as_a_free_parameter() {
         prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
         Err(CheckError::Type)
     ));
+}
+
+#[test]
+fn a_mixed_quadratic_guard_retains_the_original_real_domain_after_cancellation() {
+    let mut graph = Graph::new();
+    let x = graph.sym("x");
+    let y = graph.sym("y");
+    let z = graph.sym("z");
+    let two = graph.int(2);
+    let xx = graph.node(core::POW, &[x, two]);
+    let yy = graph.node(core::POW, &[y, two]);
+    let xy = graph.node(core::MUL, &[two, x, y]);
+    let left = graph.node(core::ADD, &[xx, yy, z]);
+    let right = graph.node(core::ADD, &[xy, z]);
+    let guard = graph.node(core::EQ, &[left, right]);
+    graph.union(left, right);
+    graph.rebuild();
+    let query = TypedGraphQuery {
+        left,
+        right,
+        bindings: &[(x, Sort::Real), (y, Sort::Real), (z, Sort::Real)],
+        premises: &[guard],
+    };
+    let theory = Theory::default();
+    let replay = |context: &Context| {
+        prove_typed_graph_candidate(&graph, context, &theory, &query, Limits::default()).unwrap()
+    };
+    let distance = RealForm::symbol("x")
+        .add(&RealForm::symbol("y").scale(&Rational::from_integer((-1).into())))
+        .square();
+    let hypothesis = Comparison::new(distance, Relation::Eq, &RealForm::default());
+    let partial = Context::default().assuming_from(hypothesis.clone(), PremiseOrigin::Lexical(8));
+    assert!(matches!(replay(&partial), TypedGraphResult::Unknown(_)));
+    let active = partial.with_real("z");
+    let TypedGraphResult::Proven(proof) = replay(&active) else {
+        panic!("expected the checked distance hypothesis");
+    };
+    let [source] = proof.premises.as_slice() else {
+        panic!("the graph equality must use the quadratic guard");
+    };
+    assert_eq!(source.comparison, hypothesis);
+    assert_eq!(source.node, guard);
+    assert!(source.support.real_inputs.contains("z"));
+    assert!(
+        source
+            .support
+            .premises
+            .uses()
+            .iter()
+            .any(|entry| entry.origin() == PremiseOrigin::Lexical(8))
+    );
+    assert!(active.check(&source.comparison, &source.certificate));
+    check(&theory, &proof.goal, &proof.certificate, Limits::default()).unwrap();
+    let sibling = Context::default()
+        .with_real("x")
+        .with_real("y")
+        .with_real("z");
+    assert!(matches!(replay(&sibling), TypedGraphResult::Unknown(_)));
+}
+
+fn integer(value: i32) -> Term {
+    Term::Real(Rational::from_integer(value.into()))
+}
+
+#[test]
+fn typed_order_replays_a_singular_affine_quadratic_and_rejects_a_stronger_bound() {
+    // (2x + y - 1)^2 + (y - z)^2 + 1 in expanded form.
+    let [x, y, z] = [0, 1, 2].map(Term::Parameter);
+    let product = |a: &Term, b: &Term| a.clone().multiply_real(b.clone());
+    let poly = integer(4)
+        .multiply_real(product(&x, &x))
+        .add_real(integer(2).multiply_real(product(&y, &y)))
+        .add_real(product(&z, &z))
+        .add_real(integer(4).multiply_real(product(&x, &y)))
+        .add_real(integer(-2).multiply_real(product(&y, &z)))
+        .add_real(integer(-4).multiply_real(x))
+        .add_real(integer(-2).multiply_real(y))
+        .add_real(integer(2));
+    let theory = Theory::default();
+    let mut goal = Goal {
+        parameters: vec![Sort::Real; 3],
+        premises: vec![],
+        conclusion: integer(0).less(poly.clone()),
+    };
+    let SearchResult::Proven(proof) = prove(&theory, &goal, Limits::default()).unwrap() else {
+        panic!("expected a positive lower bound");
+    };
+    check(&theory, &goal, &proof, Limits::default()).unwrap();
+    let Certificate::OrderedReal { evidence, .. } = proof.as_ref() else {
+        panic!("expected exact real arithmetic");
+    };
+    goal.conclusion = integer(1).less(poly);
+    let forged = Certificate::OrderedReal {
+        conclusion: goal.conclusion.clone(),
+        evidence: evidence.clone(),
+    };
+    assert!(check(&theory, &goal, &forged, Limits::default()).is_err());
+}
+
+#[test]
+fn a_zero_diagonal_pivot_keeps_both_signs_of_the_cross_term() {
+    let [x, y] = [0, 1].map(Term::Parameter);
+    let sum = x.clone().add_real(y.clone());
+    let difference = x.clone().add_real(integer(-1).multiply_real(y.clone()));
+    let mut goal = Goal {
+        parameters: vec![Sort::Real; 2],
+        premises: vec![x.multiply_real(y).less_equal(integer(0))],
+        conclusion: sum
+            .clone()
+            .multiply_real(sum)
+            .less_equal(difference.clone().multiply_real(difference)),
+    };
+    let theory = Theory::default();
+    let SearchResult::Proven(proof) = prove(&theory, &goal, Limits::default()).unwrap() else {
+        panic!("expected to use the signed cross term");
+    };
+    let support = check_with_support(&theory, &goal, &proof, Limits::default()).unwrap();
+    assert_eq!(support.premises().iter().copied().collect::<Vec<_>>(), [0]);
+    goal.premises.clear();
+    assert!(check(&theory, &goal, &proof, Limits::default()).is_err());
 }

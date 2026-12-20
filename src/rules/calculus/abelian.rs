@@ -137,7 +137,9 @@ struct Curve<'q> {
 
 impl<'q> Curve<'q> {
     fn new(q: &'q [BigRational]) -> Result<Self, Failure> {
-        if q.len() < 4 || q.last().is_none_or(Zero::is_zero) {
+        // The scalar Hermite operator also applies to a smooth conic.
+        // The public autonomous-curve analysis retains its genus guard.
+        if q.len() < 3 || q.last().is_none_or(Zero::is_zero) {
             return Err(Failure::InvalidCurve);
         }
         if !bounded(q) {
@@ -468,6 +470,9 @@ pub fn reduce_term(
     } else {
         field::scale(&num, &denominator.recip())
     };
+    if q.len() < 4 {
+        return Err(Failure::InvalidCurve);
+    }
     let curve = Curve::new(&q)?;
     let input = syntax::parse(graph, integrand, variables, &curve)?;
     let (primitive, remainder, status) = reduce_polynomial_in_z(&curve, &input)?;

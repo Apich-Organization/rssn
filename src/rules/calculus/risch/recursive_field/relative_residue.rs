@@ -1,8 +1,10 @@
 //! Relative residues on normal finite fibers of a separable cover.
-//! Computations take place in the complete unramified residue algebra;
-//! no choice of one geometric branch or one conjugate is needed.
+//! Étale and Kummer fibers use the unramified residue algebra. At a
+//! singular model the power traces of the projected logarithmic slope
+//! test all branches simultaneously, without choosing a normalization.
 
 pub(super) mod divisor;
+mod projected;
 
 use num_integer::Integer as _;
 
@@ -20,13 +22,20 @@ use super::normal;
 use super::poly;
 use crate::rules::calculus::risch::elem::Coeff;
 
+const MAX_FIBER_DIMENSION: usize = 48;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Witness {
     exact: Value,
     remainder: Value,
     factor: Polynomial,
-    coefficient_index: usize,
-    coefficient: Value,
+    test: ResidueTest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ResidueTest {
+    Characteristic { index: usize, coefficient: Value },
+    Projected(projected::Proof),
 }
 
 impl Witness {
@@ -41,10 +50,20 @@ impl Witness {
         let Some(curve) = Cover::new(&remainder) else {
             return Ok(None);
         };
-        let support = curve.support()?;
+        let support = curve.support_with_model_poles(true)?;
         for factor in support {
             checkpoint()?;
             let Some(algebra) = curve.residue(&factor)? else {
+                if curve.radicand.is_none()
+                    && let Some(proof) = projected::Proof::derive(&curve, &remainder, &factor)?
+                {
+                    return Ok(Some(Self {
+                        exact,
+                        remainder,
+                        factor,
+                        test: ResidueTest::Projected(proof),
+                    }));
+                }
                 continue;
             };
             let mut selected = None;
@@ -60,8 +79,10 @@ impl Witness {
                     exact,
                     remainder,
                     factor,
-                    coefficient_index,
-                    coefficient,
+                    test: ResidueTest::Characteristic {
+                        index: coefficient_index,
+                        coefficient,
+                    },
                 }));
             }
         }
@@ -78,17 +99,22 @@ impl Witness {
         let Some(curve) = Cover::new(&self.remainder) else {
             return Ok(false);
         };
+        let (order, expected) = match &self.test {
+            | ResidueTest::Projected(proof) => {
+                return proof.check(&curve, &self.remainder, &self.factor);
+            },
+            | ResidueTest::Characteristic { index, coefficient } => (*index, coefficient),
+        };
         let Some(algebra) = curve.residue(&self.factor)? else {
             return Ok(false);
         };
-        if self.coefficient_index == 0 || self.coefficient_index > algebra.dimension() {
+        if order == 0 || order > algebra.dimension() {
             return Ok(false);
         }
         let mut matched = false;
-        algebra.characteristic_prefix(self.coefficient_index, |index, coefficient| {
-            if index == self.coefficient_index {
-                matched =
-                    *coefficient == self.coefficient && !coefficient.differential()?.is_zero();
+        algebra.characteristic_prefix(order, |index, coefficient| {
+            if index == order {
+                matched = coefficient == expected && !coefficient.differential()?.is_zero();
             }
             Ok(true)
         })?;
@@ -124,11 +150,25 @@ impl<'a> Cover<'a> {
     }
 
     fn support(&self) -> Exact<Vec<Polynomial>> {
+        self.support_with_model_poles(false)
+    }
+
+    fn support_with_model_poles(
+        &self,
+        include_model: bool,
+    ) -> Exact<Vec<Polynomial>> {
         let mut support = Vec::new();
         let values = self
             .coefficients
             .iter()
             .chain(self.radicand.iter())
+            // A nonintegral generator can itself have poles, even if
+            // all coefficients of the differential are polynomial.
+            .chain(
+                self.defining
+                    .iter()
+                    .filter(|_| include_model && self.radicand.is_none()),
+            )
             .filter(|value| !value.is_zero());
         let fractions = values
             .map(|value| fraction_coordinates(value, self.base))
@@ -202,7 +242,7 @@ impl<'a> Cover<'a> {
         let unramified = rank.gcd(&valuation);
         let ramification = rank / unramified;
         let unramified = usize::try_from(unramified).map_err(|_| FieldError::Arithmetic)?;
-        if unramified.saturating_mul(factor.len() - 1) > 48 {
+        if unramified.saturating_mul(factor.len() - 1) > MAX_FIBER_DIMENSION {
             return Ok(None);
         }
         let mut residue = vec![Vec::new(); unramified];
@@ -257,7 +297,7 @@ impl<'a> Cover<'a> {
         inv_dp: &[Value],
     ) -> Exact<Option<ResidueAlgebra>> {
         let rank = self.defining.len() - 1;
-        if rank.saturating_mul(factor.len() - 1) > 48 {
+        if rank.saturating_mul(factor.len() - 1) > MAX_FIBER_DIMENSION {
             return Ok(None);
         }
         let Some(defining) = self.etale_fiber(factor)? else {

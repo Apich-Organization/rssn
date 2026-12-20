@@ -2,7 +2,8 @@
 //!
 //! Exponentials, square roots, logarithms, powers, and exponential integrators.
 //!
-//! * [`expm`]: matrix exponential by scaling and squaring with diagonal
+//! * [`expm`]: matrix exponential by a path expansion for permuted triangular
+//!   matrices with large entries, otherwise scaling and squaring with diagonal
 //!   Pade approximants of degree 3, 5, 7, 9 or 13 chosen from the 1-norm
 //!   (Higham 2005 / Al-Mohy and Higham 2009 thresholds);
 //! * [`sqrtm`]: principal square root by the Denman-Beavers iteration with
@@ -35,6 +36,7 @@ use crate::kernels::dense::{
 use crate::kernels::krylov::Csr;
 
 mod action;
+mod dag_exp;
 pub mod stieltjes;
 pub use action::PhiAction;
 pub use action::phi_krylov;
@@ -137,8 +139,10 @@ const THETA: [f64; 5] = [
 /// Matrix exponential `exp(A)` of a square matrix.
 ///
 /// # Errors
-/// [`DenseError::Shape`] for non-square input, [`DenseError::Singular`] if a
-/// Pade denominator is singular (not expected for finite input).
+/// [`DenseError::Shape`] for non-square input or malformed storage,
+/// [`DenseError::NonFinite`] for non-finite entries, [`DenseError::Singular`]
+/// for a singular Pade denominator, [`DenseError::NoConvergence`] for overflow
+/// and [`DenseError::Cancelled`] when interrupted.
 pub fn expm(a: &Mat) -> Result<Mat, DenseError> {
     let r = expm_inner(a)?;
     if r.is_finite() {
@@ -150,14 +154,26 @@ pub fn expm(a: &Mat) -> Result<Mat, DenseError> {
 }
 
 fn expm_inner(a: &Mat) -> Result<Mat, DenseError> {
-    if a.rows != a.cols {
+    if a.rows != a.cols || a.rows.checked_mul(a.cols) != Some(a.data.len()) {
         return Err(DenseError::Shape);
     }
+    if !a.is_finite() {
+        return Err(DenseError::NonFinite);
+    }
+    crate::cancellation::checkpoint()?;
     let n = a.rows;
     if n == 0 {
         return Ok(Mat::zeros(0, 0));
     }
     let nrm = norm1(a);
+    // Eight or more doublings can amplify even one ulp in the seed
+    // diagonal by hundreds. Detect DAGs before rejecting an overflowing
+    // column sum, which need not imply overflow of any exponential entry.
+    if nrm > THETA[4] * 128.0
+        && let Some(result) = dag_exp::evaluate(a)?
+    {
+        return Ok(result);
+    }
     if !nrm.is_finite() {
         return Err(DenseError::NoConvergence);
     }

@@ -3,6 +3,8 @@
 //! residues give the spacing of possible scales when the trace is
 //! nonzero. A scale is accepted only with an exact logarithmic witness.
 
+mod spectrum;
+
 use num_bigint::BigInt;
 use num_integer::Integer;
 
@@ -93,10 +95,34 @@ fn find_logarithm(
     let trace_reduced = tower_rde::as_fraction(&extension.trace(residual)?)?;
     let mut residues = trace_residues(&trace_reduced)?;
     residues.extend(fiber_residues(extension, residual).unwrap_or_default());
-    let unit = residue_unit(&residues)?;
+    // The rational fibers can give a coarser scale than the whole
+    // divisor, or none at all when the norm is constant. Keep their
+    // inexpensive witness search first and only refine a failed search.
+    let initial = residue_unit(&residues);
+    if let Some(unit) = &initial
+        && let Some(witness) = verify_scale(extension, f, exact, residual, unit)
+    {
+        return Some(witness);
+    }
+    crate::cancellation::checkpoint().ok()?;
+    residues.extend(spectrum::projected_residues(extension, residual)?);
+    let refined = residue_unit(&residues)?;
+    if initial.as_ref() == Some(&refined) {
+        return None;
+    }
+    verify_scale(extension, f, exact, residual, &refined)
+}
+
+fn verify_scale(
+    extension: &Extension<'_>,
+    f: &Element,
+    exact: &Element,
+    residual: &Element,
+    unit: &Q,
+) -> Option<(Q, Element)> {
     for multiple in 1..=MAX_MULTIPLE {
         crate::cancellation::checkpoint().ok()?;
-        let weight = &unit / Q::from_integer(multiple.into());
+        let weight = unit / Q::from_integer(multiple.into());
         let inverse = Elem::from_q(&weight.recip());
         let slope = Element(poly::scale(&residual.0, &inverse));
         if let Ok(Some(argument)) = extension.logarithm_argument(&slope) {
@@ -267,4 +293,85 @@ fn residue_unit(residues: &[Q]) -> Option<Q> {
     });
     let unit = Q::new(numerator, denominator);
     (!unit.is_zero()).then_some(unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Generate the input from an independent unit and check that the
+    /// projected spectrum recovers its valuation spacing with zero trace.
+    fn check_unit(
+        extension: &Extension<'_>,
+        v: &Element,
+        expected: Q,
+    ) -> Element {
+        let f = extension
+            .mul(
+                &extension.derivative(v).unwrap(),
+                &extension.inverse(v).unwrap(),
+            )
+            .unwrap();
+        assert!(extension.trace(&f).unwrap().is_zero());
+        assert!(fiber_residues(extension, &f).unwrap().is_empty());
+        let residues = spectrum::projected_residues(extension, &f).unwrap();
+        assert_eq!(residue_unit(&residues), Some(expected));
+        f
+    }
+
+    #[test]
+    fn constant_norm_units_at_infinity_and_a_quadratic_prime() {
+        let tower = Tower::with_variable();
+        let x = Elem::gen_at(1);
+        // Y²=x²−1, v=x+Y. Only the two points at infinity contribute.
+        let pell = Extension::new(
+            &tower,
+            vec![Elem::one().sub(&x.mul(&x)), Elem::zero(), Elem::one()],
+        )
+        .unwrap();
+        let unit = pell.add(&pell.scalar(x.clone()), &pell.generator());
+        let density = check_unit(&pell, &unit, Q::one());
+        let result = integrate(&pell, &density).unwrap();
+        assert!(result.logarithm.is_some());
+
+        // Y²=x, v=(x+1+Y)/(x+1−Y). Its divisor lies over x²+x+1.
+        let curve = Extension::new(&tower, vec![x.neg(), Elem::zero(), Elem::one()]).unwrap();
+        let a = curve.scalar(x.add(&Elem::one()));
+        let y = curve.generator();
+        let unit = curve
+            .mul(
+                &curve.add(&a, &y),
+                &curve.inverse(&curve.sub(&a, &y)).unwrap(),
+            )
+            .unwrap();
+        let density = check_unit(&curve, &unit, Q::one());
+        assert!(find_logarithm(&curve, &density, &Element::default(), &density).is_some());
+    }
+
+    #[test]
+    fn irrational_weights_do_not_supply_a_rational_scale() {
+        // Y²=x²+2, dx/(xY) has residues ±1/√2 above x=0.
+        let tower = Tower::with_variable();
+        let x = Elem::gen_at(1);
+        let constant = x.mul(&x).add(&Elem::one()).add(&Elem::one()).neg();
+        let curve = Extension::new(&tower, vec![constant, Elem::zero(), Elem::one()]).unwrap();
+        let xy = curve.mul(&curve.scalar(x), &curve.generator()).unwrap();
+        let f = curve.inverse(&xy).unwrap();
+        assert!(spectrum::projected_residues(&curve, &f).is_none());
+    }
+
+    #[test]
+    fn a_ramified_projected_residue_retains_its_index() {
+        // Y² + Y^(-2) = 2 + 1/x. Above zero, v=Y has orders ±1 and
+        // ramification indices 2. Thus the spectrum is ±1/2, each twice.
+        let tower = Tower::with_variable();
+        let x = Elem::gen_at(1);
+        let middle = Elem::one().add(&Elem::one()).add(&x.inv().unwrap()).neg();
+        let curve = Extension::new(
+            &tower,
+            vec![Elem::one(), Elem::zero(), middle, Elem::zero(), Elem::one()],
+        )
+        .unwrap();
+        check_unit(&curve, &curve.generator(), Q::new(1.into(), 2.into()));
+    }
 }

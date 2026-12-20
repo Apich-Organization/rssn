@@ -273,3 +273,110 @@ fn hyperexponential_modes_commit_in_canonical_order() {
     }
     assert_eq!(render_batch(1), render_batch(3));
 }
+
+#[test]
+fn hypergeometric_contiguous_jets_and_polynomial_termination() {
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &[crate::rules::ode::ode()]).unwrap();
+    let x = graph.parse("x").unwrap();
+    let symbol = graph.symbol_of(x).unwrap();
+    let op = graph.ops().lookup("integral").unwrap();
+    let f = *graph.ops().attr::<Functions>(op).unwrap();
+    let env = Env::symbolic();
+    let mut cx = Cx {
+        graph: &mut graph,
+        engine: &engine,
+        env: &env,
+    };
+    for src in [
+        // The last term requires the second shift of a rank-two module.
+        "hyper1f1(1,2,x)+x/2*hyper1f1(2,3,x)+2/3*hyper1f1(3,4,x)",
+        // Permuted numerator parameters and a stationary pullback at x=0.
+        "2*x*hyper2f1(1/2,1/3,2,x^2/4)+x^3/24*hyper2f1(4/3,3/2,3,x^2/4)",
+        "hyperpfq(0,2,3,x)+x/6*hyperpfq(0,3,4,x)",
+        // Integral of -log(1-x)/x requires one primitive beyond the jet.
+        "hyper2f1(1,1,2,x)",
+        "hyper1f1(-4,3,x)^2",
+        "hyperpfq(0,x^2)*2*x",
+        "hyper1f1(1,2,x)*hyper1f1(2,3,x)",
+    ] {
+        let input = cx.graph.parse(src).unwrap();
+        let answer = integrate(&mut cx, f, input, x)
+            .unwrap_or_else(|| panic!("no verified primitive for {src}"));
+        let derivative = Differentiate { diff: f.diff }.derive(cx.graph, answer, symbol, x);
+        for point in [0.2, 0.53, 0.87] {
+            let mut values = Env::numeric(0.0);
+            values.bind(symbol, point);
+            let want = cx.graph.eval(input, &values).unwrap();
+            let got = cx.graph.eval(derivative, &values).unwrap();
+            assert!(
+                (got - want).abs() <= 1e-8 * (1.0 + want.abs()),
+                "{src}: {got} vs {want}"
+            );
+        }
+    }
+
+    let zero = cx.graph.int(0);
+    let one = cx.graph.int(1);
+    let two = cx.graph.int(2);
+    for src in [
+        "hyper1f1(1,0,x)",
+        "hyper2f1(1,2,-1,x)",
+        "hyperpfq(2,1,1,x)",
+        "hyperpfq(1/2,2,x)",
+        "hyperpfq(4,2,x)",
+        "hyperpfq(0,x,x)",
+    ] {
+        let input = cx.graph.parse(src).unwrap();
+        assert!(integrate(&mut cx, f, input, x).is_none(), "{src}");
+        assert!(
+            !regular_on_interval(cx.graph, f, &[input], x, [zero, one]),
+            "{src}"
+        );
+    }
+    for src in ["hyper2f1(1,2,3,x^2/2)", "hyperpfq(1,1,x^2/2)"] {
+        let input = cx.graph.parse(src).unwrap();
+        assert!(regular_on_interval(cx.graph, f, &[input], x, [one, zero]));
+        assert!(!regular_on_interval(cx.graph, f, &[input], x, [zero, two]));
+    }
+}
+
+#[test]
+fn preinstalled_hypergeometric_names_keep_their_own_semantics() {
+    let mut graph = Graph::new();
+    let calls = [
+        ("hyperpfq", Arity::Variadic, "hyperpfq(0,x)"),
+        ("hyper1f1", Arity::Fixed(3), "hyper1f1(1,2,x)"),
+        ("hyper2f1", Arity::Fixed(4), "hyper2f1(1,2,3,x)"),
+    ];
+    for &(name, arity, _) in &calls {
+        graph
+            .ops_mut()
+            .register(OpDescriptor::new(name, arity).eval(|_| 73.0))
+            .unwrap();
+    }
+    let engine = Engine::install(&mut graph, &[crate::rules::ode::ode()]).unwrap();
+    let x = graph.sym("x");
+    let symbol = graph.as_symbol(x).unwrap();
+    let integral = graph.ops().lookup("integral").unwrap();
+    let f = *graph.ops().attr::<Functions>(integral).unwrap();
+    let mut cx = Cx {
+        graph: &mut graph,
+        engine: &engine,
+        env: &Env::symbolic(),
+    };
+    for (name, _, src) in calls {
+        let input = cx.graph.parse(src).unwrap();
+        let op = cx.graph.op(input);
+        assert!(builtin(cx.graph, name).is_none());
+        assert!(
+            cx.graph
+                .ops()
+                .attr::<crate::graph::ComplexEval>(op)
+                .is_none()
+        );
+        let derivative = Differentiate { diff: f.diff }.derive(cx.graph, input, symbol, x);
+        assert_eq!(cx.graph.op(derivative), f.diff);
+        assert!(integrate(&mut cx, f, input, x).is_none());
+    }
+}

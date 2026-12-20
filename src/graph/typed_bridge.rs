@@ -15,11 +15,15 @@ use crate::deduction::higher_order::CheckError;
 use crate::deduction::higher_order::Goal;
 use crate::deduction::higher_order::Limits;
 use crate::deduction::higher_order::Sort;
+use crate::deduction::higher_order::Structure;
 use crate::deduction::higher_order::Support;
 use crate::deduction::higher_order::Term;
 use crate::deduction::higher_order::Theory;
 use crate::deduction::higher_order::UnknownReason;
+use crate::deduction::higher_order::checked_normal_form;
 use crate::deduction::higher_order::prove_with_support;
+use crate::deduction::higher_order::quadratic_comparison;
+use crate::deduction::higher_order::scoped_sort;
 
 use super::EqualitySupport;
 use super::Graph;
@@ -28,6 +32,7 @@ use super::NodeId;
 use super::Payload;
 use super::SymbolId;
 use super::op::core;
+use super::theorem::point_parts;
 
 const MAX_PREMISES: usize = 64;
 
@@ -85,10 +90,13 @@ pub enum TypedGraphResult {
 /// Build and independently check a typed equality from an ordinary e-class.
 ///
 /// Symbols are mapped by concrete identity. The two sides support exact
-/// literals, sums, products, positive integer powers and application of mapped functions. Graph
-/// binders and operator-specific computation are outside this model. Only
-/// equality and order premises proved in `context` enter the typed goal. The graph
-/// supplies a candidate and remains unchanged.
+/// literals, sums, products, positive integer powers and function applications.
+/// The built-in `evaluate_at(body, x, point)` becomes a typed lambda applied
+/// to the point. Only free symbols require bindings. Other graph binders
+/// and operator-specific computation are outside this model. Only
+/// equality and order premises proved in `context` enter the typed goal.
+/// Mixed quadratic comparisons can be recast as exact signed squares
+/// before replay. The graph supplies a candidate and remains unchanged.
 ///
 /// # Errors
 /// Invalid graph handles, duplicate or missing bindings, unsupported syntax,
@@ -116,7 +124,7 @@ fn prove_candidate(
     if query.premises.len() > MAX_PREMISES {
         return Err(CheckError::Budget);
     }
-    let mut lower = Lowering::new(graph, query.bindings, limits.steps)?;
+    let mut lower = Lowering::new(graph, theory, query.bindings, limits.steps)?;
     let depth = limits.depth.min(128);
     let left = lower.term(query.left, depth)?;
     let right = lower.term(query.right, depth)?;
@@ -134,11 +142,7 @@ fn prove_candidate(
         }
     }
     let goal = Goal {
-        parameters: query
-            .bindings
-            .iter()
-            .map(|(_, sort)| sort.clone())
-            .collect(),
+        parameters: lower.sorts,
         premises,
         conclusion: left.equal(right),
     };
@@ -161,26 +165,39 @@ fn prove_candidate(
 
 struct Lowering<'a> {
     graph: &'a Graph,
+    theory: &'a Theory,
     bindings: &'a [(NodeId, Sort)],
     parameters: HashMap<SymbolId, u32>,
-    terms: HashMap<NodeId, Term>,
+    sorts: Vec<Sort>,
+    bound: Vec<(SymbolId, Sort)>,
+    // Each frame is interned under its parent. A shared node can be free,
+    // bound, or bound at different indices under two equally deep frames.
+    scope: usize,
+    frames: HashMap<(usize, SymbolId, NodeId), (usize, Sort)>,
+    terms: HashMap<(usize, NodeId), Term>,
     steps: usize,
 }
 
 impl<'a> Lowering<'a> {
     fn new(
         graph: &'a Graph,
+        theory: &'a Theory,
         bindings: &'a [(NodeId, Sort)],
         steps: usize,
     ) -> Check<Self> {
         let mut lower = Self {
             graph,
+            theory,
             bindings,
             parameters: HashMap::new(),
+            sorts: Vec::new(),
+            bound: Vec::new(),
+            scope: 0,
+            frames: HashMap::new(),
             terms: HashMap::new(),
             steps,
         };
-        for (index, &(node, _)) in bindings.iter().enumerate() {
+        for (index, &(node, ref sort)) in bindings.iter().enumerate() {
             lower.spend(1)?;
             if !graph.contains(node) {
                 return Err(CheckError::Unbound);
@@ -190,6 +207,7 @@ impl<'a> Lowering<'a> {
             if lower.parameters.insert(symbol, index).is_some() {
                 return Err(CheckError::Duplicate);
             }
+            lower.sorts.push(sort.clone());
         }
         Ok(lower)
     }
@@ -208,7 +226,7 @@ impl<'a> Lowering<'a> {
         depth: usize,
     ) -> Check<Term> {
         let depth = self.spend(depth)?;
-        if let Some(term) = self.terms.get(&node) {
+        if let Some(term) = self.terms.get(&(self.scope, node)) {
             return Ok(term.clone());
         }
         let graph = self.graph;
@@ -219,7 +237,11 @@ impl<'a> Lowering<'a> {
         let term = match (graph.op(node), children) {
             | (core::SYM, []) => {
                 let symbol = graph.as_symbol(node).ok_or(CheckError::Rule)?;
-                Term::Parameter(*self.parameters.get(&symbol).ok_or(CheckError::Unbound)?)
+                if let Some(index) = self.bound.iter().rev().position(|(id, _)| *id == symbol) {
+                    Term::Bound(u32::try_from(index).map_err(|_| CheckError::Budget)?)
+                } else {
+                    Term::Parameter(*self.parameters.get(&symbol).ok_or(CheckError::Unbound)?)
+                }
             },
             | (core::LIT, []) => {
                 match graph.payload(node) {
@@ -280,6 +302,10 @@ impl<'a> Lowering<'a> {
             | (core::EQ, [left, right]) => {
                 self.term(*left, depth)?.equal(self.term(*right, depth)?)
             },
+            | (_, [_, _, _]) => {
+                let [body, variable, point] = point_parts(graph, node).ok_or(CheckError::Rule)?;
+                self.at_point(body, variable, point, depth)?
+            },
             | (op, [a, b]) => {
                 let Some(LogicalForm::Comparison(relation)) = graph.ops().attr::<LogicalForm>(op)
                 else {
@@ -298,8 +324,47 @@ impl<'a> Lowering<'a> {
             },
             | _ => return Err(CheckError::Rule),
         };
-        self.terms.insert(node, term.clone());
+        self.terms.insert((self.scope, node), term.clone());
         Ok(term)
+    }
+
+    fn at_point(
+        &mut self,
+        body: NodeId,
+        variable: NodeId,
+        point: NodeId,
+        depth: usize,
+    ) -> Check<Term> {
+        if !self.graph.contains(variable) {
+            return Err(CheckError::Unbound);
+        }
+        let symbol = self.graph.as_symbol(variable).ok_or(CheckError::Type)?;
+        // The declaration scopes only over the body. In particular the
+        // point may refer to a shadowed declaration with a different sort.
+        let argument = self.term(point, depth)?;
+        let parent = self.scope;
+        let key = (parent, symbol, point);
+        let (scope, domain) = if let Some(frame) = self.frames.get(&key) {
+            frame.clone()
+        } else {
+            let domain = scoped_sort(
+                self.theory,
+                &self.sorts,
+                self.bound.iter().map(|(_, sort)| sort.clone()).collect(),
+                &argument,
+                &mut self.steps,
+                depth,
+            )?;
+            let scope = self.frames.len().checked_add(1).ok_or(CheckError::Budget)?;
+            self.frames.insert(key, (scope, domain.clone()));
+            (scope, domain)
+        };
+        self.scope = scope;
+        self.bound.push((symbol, domain.clone()));
+        let body = self.term(body, depth);
+        self.bound.pop();
+        self.scope = parent;
+        Ok(Term::lambda(domain, body?).apply(argument))
     }
 
     // A flat variadic operator must not turn into a linear-depth proof
@@ -349,20 +414,73 @@ impl<'a> Lowering<'a> {
         depth: usize,
     ) -> Check<Option<(Term, TypedGraphPremise)>> {
         let predicate = self.term(node, depth)?;
-        let (left, relation, right) = match &predicate {
+        let mut inputs = BTreeSet::new();
+        let normal;
+        let comparison_term = if self.frames.is_empty() {
+            &predicate
+        } else {
+            // Conversion can erase a point. Require all original free real
+            // inputs in this context, even when the body ignores its slot.
+            let mut pending = vec![(&predicate, depth)];
+            let mut beta = false;
+            while let Some((term, remaining)) = pending.pop() {
+                let remaining = self.spend(remaining)?;
+                match term.structure() {
+                    | Structure::Binary(_, a, b) => {
+                        pending.push((a, remaining));
+                        pending.push((b, remaining));
+                    },
+                    | Structure::Binder(_, _, body) => {
+                        beta = true;
+                        pending.push((body, remaining));
+                    },
+                    | Structure::Atom => {
+                        if let Term::Parameter(index) = term
+                            && self.real_input(context, *index, &mut inputs)?.is_none()
+                        {
+                            return Ok(None);
+                        }
+                    },
+                }
+            }
+            if beta {
+                normal = checked_normal_form(
+                    self.theory,
+                    &self.sorts,
+                    &predicate,
+                    &mut self.steps,
+                    depth,
+                )?;
+                &normal
+            } else {
+                &predicate
+            }
+        };
+        let (left, relation, right) = match comparison_term {
             | Term::Equal(left, right) => (left, Relation::Eq, right),
             | Term::Less(left, right) => (left, Relation::Lt, right),
             | Term::LessEqual(left, right) => (left, Relation::Le, right),
             | _ => return Ok(None),
         };
-        let mut inputs = BTreeSet::new();
-        let Some(left) = self.real_form(context, left, &mut inputs, depth)? else {
-            return Ok(None);
+        let comparison = if let Some(a) = self.real_form(context, left, &mut inputs, depth)?
+            && let Some(b) = self.real_form(context, right, &mut inputs, depth)?
+        {
+            Comparison::new(a, relation, &b)
+        } else {
+            let mut steps = self.steps;
+            let projected =
+                quadratic_comparison(left, relation, right, &mut steps, depth, |term| {
+                    let Term::Parameter(index) = term else {
+                        return Ok(None);
+                    };
+                    self.real_input(context, *index, &mut inputs)
+                });
+            self.steps = steps;
+            let Some(comparison) = projected? else {
+                return Ok(None);
+            };
+            comparison
         };
-        let Some(right) = self.real_form(context, right, &mut inputs, depth)? else {
-            return Ok(None);
-        };
-        let comparison = Comparison::new(left, relation, &right);
         let Some(certificate) = context.prove(&comparison) else {
             return Ok(None);
         };
@@ -387,6 +505,25 @@ impl<'a> Lowering<'a> {
             }))
     }
 
+    fn real_input(
+        &self,
+        context: &Context,
+        index: u32,
+        inputs: &mut BTreeSet<Arc<str>>,
+    ) -> Check<Option<Arc<str>>> {
+        let Some(&(node, Sort::Real)) = self.bindings.get(index as usize) else {
+            return Ok(None);
+        };
+        let symbol = self.graph.as_symbol(node).ok_or(CheckError::Unbound)?;
+        let name = self.graph.interner().symbol_name(symbol);
+        if !context.declares_real(name) {
+            return Ok(None);
+        }
+        let name: Arc<str> = Arc::from(name);
+        inputs.insert(Arc::clone(&name));
+        Ok(Some(name))
+    }
+
     fn real_form(
         &mut self,
         context: &Context,
@@ -397,16 +534,8 @@ impl<'a> Lowering<'a> {
         let depth = self.spend(depth)?;
         Ok(match term {
             | Term::Parameter(index) => {
-                let Some(&(node, Sort::Real)) = self.bindings.get(*index as usize) else {
-                    return Ok(None);
-                };
-                let symbol = self.graph.as_symbol(node).ok_or(CheckError::Unbound)?;
-                let name = self.graph.interner().symbol_name(symbol);
-                if !context.declares_real(name) {
-                    return Ok(None);
-                }
-                inputs.insert(Arc::from(name));
-                Some(RealForm::symbol(name))
+                self.real_input(context, *index, inputs)?
+                    .map(RealForm::symbol)
             },
             | Term::Real(value) => Some(RealForm::constant(value.clone())),
             | Term::AddReal(a, b) | Term::MultiplyReal(a, b) => {
@@ -424,5 +553,192 @@ impl<'a> Lowering<'a> {
             },
             | _ => None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deduction::PremiseOrigin;
+    use crate::deduction::higher_order::check;
+    use crate::graph::Arity;
+    use crate::graph::OpDescriptor;
+    use crate::graph::OpId;
+
+    fn point_operator(graph: &mut Graph) -> OpId {
+        graph
+            .ops_mut()
+            .register(OpDescriptor::new("evaluate_at", Arity::Fixed(3)).binder(1, 0b1))
+            .unwrap()
+    }
+
+    #[test]
+    fn point_shadowing_infers_a_function_then_a_real_from_the_outer_slot() {
+        let mut graph = Graph::new();
+        let point = point_operator(&mut graph);
+        graph.mark_point_substitution(point);
+        let x = graph.sym("x");
+        let a = graph.sym("a");
+        let f = graph.sym("f");
+        let xa = graph.node(core::APPLY, &[x, a]);
+        let inner = graph.node(point, &[x, x, xa]);
+        let left = graph.node(point, &[inner, x, f]);
+        let right = graph.node(core::APPLY, &[f, a]);
+        graph.union(left, right);
+        let unary = Sort::arrow(Sort::Real, Sort::Real);
+        let query = TypedGraphQuery {
+            left,
+            right,
+            bindings: &[(f, unary.clone()), (a, Sort::Real)],
+            premises: &[],
+        };
+        let theory = Theory::default();
+        let context = Context::default();
+        let TypedGraphResult::Proven(proof) =
+            prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default())
+                .unwrap()
+        else {
+            panic!("nested point substitution must replay")
+        };
+        let body = Term::lambda(Sort::Real, Term::Bound(0))
+            .apply(Term::Bound(0).apply(Term::Parameter(1)));
+        assert_eq!(
+            proof.goal.conclusion,
+            Term::lambda(unary, body)
+                .apply(Term::Parameter(0))
+                .equal(Term::Parameter(0).apply(Term::Parameter(1)))
+        );
+        check(&theory, &proof.goal, &proof.certificate, Limits::default()).unwrap();
+        assert!(matches!(
+            prove_typed_graph_candidate(
+                &graph,
+                &context,
+                &theory,
+                &query,
+                Limits { steps: 6, depth: 32 }
+            ),
+            Ok(TypedGraphResult::Unknown(UnknownReason::Budget))
+        ));
+    }
+
+    #[test]
+    fn point_replay_avoids_capture_and_never_reuses_a_sibling_slot() {
+        let mut graph = Graph::new();
+        let point = point_operator(&mut graph);
+        graph.mark_point_substitution(point);
+        let x = graph.sym("x");
+        let y = graph.sym("y");
+        let z = graph.sym("z");
+        let inner = graph.node(point, &[x, y, z]);
+        let nested = graph.node(point, &[inner, x, y]);
+        let sibling = graph.node(point, &[x, x, z]);
+        graph.union(nested, y);
+        graph.union(sibling, inner);
+        let context = Context::default();
+        let theory = Theory::default();
+        let query = TypedGraphQuery {
+            left: nested,
+            right: y,
+            bindings: &[(x, Sort::Real), (y, Sort::Real), (z, Sort::Real)],
+            premises: &[],
+        };
+        assert!(matches!(
+            prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+            Ok(TypedGraphResult::Proven(_))
+        ));
+        let wrong = TypedGraphQuery {
+            left: sibling,
+            right: inner,
+            ..query
+        };
+        assert!(matches!(
+            prove_typed_graph_candidate(&graph, &context, &theory, &wrong, Limits::default()),
+            Ok(TypedGraphResult::Unknown(UnknownReason::Unresolved))
+        ));
+    }
+
+    #[test]
+    fn point_guard_preserves_erased_real_inputs_and_lexical_evidence() {
+        let mut graph = Graph::new();
+        let point = point_operator(&mut graph);
+        graph.mark_point_substitution(point);
+        let a = graph.sym("a");
+        let b = graph.sym("b");
+        let x = graph.sym("x");
+        let z = graph.sym("z");
+        let guard = graph.node(core::EQ, &[a, b]);
+        let predicate = graph.node(point, &[guard, x, z]);
+        graph.union(a, b);
+        let query = TypedGraphQuery {
+            left: a,
+            right: b,
+            bindings: &[(a, Sort::Real), (b, Sort::Real), (z, Sort::Real)],
+            premises: &[predicate],
+        };
+        let context = Context::default().assuming_from(
+            Comparison::new(RealForm::symbol("a"), Relation::Eq, &RealForm::symbol("b")),
+            PremiseOrigin::Lexical(12),
+        );
+        let theory = Theory::default();
+        assert!(matches!(
+            prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+            Ok(TypedGraphResult::Unknown(UnknownReason::Unresolved))
+        ));
+        let context = context.with_real("z");
+        let TypedGraphResult::Proven(proof) =
+            prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default())
+                .unwrap()
+        else {
+            panic!("a checked beta-equivalent premise must be usable")
+        };
+        let [source] = proof.premises.as_slice() else {
+            panic!("missing guard source")
+        };
+        assert_eq!(source.node, predicate);
+        assert!(source.support.real_inputs.contains("z"));
+        assert!(
+            source
+                .support
+                .premises
+                .uses()
+                .iter()
+                .any(|entry| entry.origin() == PremiseOrigin::Lexical(12))
+        );
+        assert!(context.check(&source.comparison, &source.certificate));
+        check(&theory, &proof.goal, &proof.certificate, Limits::default()).unwrap();
+    }
+
+    #[test]
+    fn point_replay_requires_private_semantics_and_checks_the_unreduced_body() {
+        let mut graph = Graph::new();
+        let point = point_operator(&mut graph);
+        let x = graph.sym("x");
+        let f = graph.sym("f");
+        let bare = graph.node(point, &[x, x, f]);
+        graph.union(bare, f);
+        let context = Context::default();
+        let theory = Theory::default();
+        let query = TypedGraphQuery {
+            left: bare,
+            right: f,
+            bindings: &[(f, Sort::arrow(Sort::Real, Sort::Real))],
+            premises: &[],
+        };
+        assert!(matches!(
+            prove_typed_graph_candidate(&graph, &context, &theory, &query, Limits::default()),
+            Err(CheckError::Rule)
+        ));
+        graph.mark_point_substitution(point);
+        let invalid = graph.node(core::ADD, &[x, x]);
+        let malformed = graph.node(point, &[invalid, x, f]);
+        let wrong = TypedGraphQuery {
+            left: malformed,
+            right: malformed,
+            ..query
+        };
+        assert!(matches!(
+            prove_typed_graph_candidate(&graph, &context, &theory, &wrong, Limits::default()),
+            Err(CheckError::Type)
+        ));
     }
 }

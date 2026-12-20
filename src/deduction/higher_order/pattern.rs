@@ -15,7 +15,7 @@ pub(super) fn marker(index: usize) -> Check<Term> {
     Ok(Term::Parameter(u32::MAX.saturating_sub(index)))
 }
 
-fn metavariable(
+pub(super) fn metavariable(
     term: &Term,
     sorts: &[Sort],
 ) -> Option<usize> {

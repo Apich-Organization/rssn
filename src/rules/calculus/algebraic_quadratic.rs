@@ -14,10 +14,10 @@
 //! rational function of `sin` and `cos`), which the ordinary integrator
 //! handles; the result is mapped back and checked by the caller.
 //!
-//! Only the cases in which the parametrisation is rational are handled
-//! here.  A radicand such as `2 x^2 + 3` needs `sqrt(2)` in the
-//! parametrisation; the ordinary integrator's quadratic-radical rules take
-//! those, so this module returns `None` and lets them.
+//! The direct conic reduction in [`conic`] also handles curves without
+//! rational parametrizations. It has no need for a rational base point.
+
+pub(super) mod conic;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -281,6 +281,11 @@ pub(super) fn integrate_quadratic(
     let discriminant = b1 * b1 - &four * a2 * c0;
     if discriminant.is_zero() {
         return None;
+    }
+    if let Some(input) = field::Element::quotient(a, b, c)
+        && let Some(answer) = conic::integrate(cx.graph, x, d, &input)
+    {
+        return Some(answer);
     }
     if discriminant.is_positive() {
         // Rational roots: the parametrisation `t = y/(x - r1)` is

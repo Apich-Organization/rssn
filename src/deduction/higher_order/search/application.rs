@@ -1,5 +1,7 @@
 //! Search plans for the elimination rules of natural deduction.
 
+mod join;
+
 use super::super::pattern::marker;
 use super::super::pattern::match_goal;
 use super::super::pattern::might_match;
@@ -354,6 +356,22 @@ impl Search<'_> {
         else {
             return Ok(None);
         };
+        // A direct elimination with undetermined parameters can often be
+        // solved as one conjunctive query. Retain the general recursive
+        // search for guards requiring derivation rather than supplied facts.
+        if !instances.allow_guesses
+            && assignments.iter().any(Option::is_none)
+            && (plan.conditions.len() > 1 || matches!(plan.conditions.first(), Some(Term::And(..))))
+            && let Some(candidate) = self.branch(|search| {
+                Ok(
+                    attempt(search.joined_instance(plan, &assignments, instances.facts, depth))?
+                        .flatten(),
+                )
+            })?
+            && let Some(result) = continue_with(self, candidate, depth)?
+        {
+            return Ok(Some(result));
+        }
         self.complete_application(plan, &mut assignments, instances, depth, continue_with)
     }
 
@@ -396,7 +414,7 @@ impl Search<'_> {
                 .checked_sub(1)
                 .ok_or(CheckError::Budget)?;
             return self.branch(|search| {
-                match search.replay_application(plan, assignments, depth)? {
+                match search.replay_application(plan, assignments, None, depth)? {
                     | Some(fact) => continue_with(search, fact, depth),
                     | None => Ok(None),
                 }
@@ -512,8 +530,10 @@ impl Search<'_> {
         &mut self,
         plan: &Application,
         assignments: &[Option<Term>],
+        supplied: Option<&[Proof]>,
         depth: usize,
     ) -> Check<Option<Fact>> {
+        let mut guards = supplied.map(<[Proof]>::iter);
         let mut instance = plan.source.clone();
         let mut assignments = assignments.iter().flatten();
         for step in &plan.steps {
@@ -535,7 +555,11 @@ impl Search<'_> {
                     )
                 },
                 | (Step::Apply, Term::Implies(premise, conclusion)) => {
-                    let Some(evidence) = self.prove(&premise, depth)? else {
+                    let evidence = if let Some(guards) = &mut guards {
+                        Arc::clone(guards.next().ok_or(CheckError::Rule)?)
+                    } else if let Some(proof) = self.prove(&premise, depth)? {
+                        proof
+                    } else {
                         return Ok(None);
                     };
                     (

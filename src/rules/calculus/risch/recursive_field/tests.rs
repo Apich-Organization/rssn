@@ -630,3 +630,98 @@ fn coupled_real_rde_and_tangent_special_reduction() {
     assert!(red.remainder.is_zero());
     assert_eq!(red.exact.differential().unwrap(), target);
 }
+
+#[test]
+fn singular_cubic_detects_a_second_moment_even_on_a_nonintegral_model() {
+    // At t=1, Z³−3tZ+2t specializes to (Z−1)²(Z+2). Present the
+    // cover by Y=Z/(t−1); the source Y has no visible denominator.
+    // Tr((pY/Dp)^1)=0 while Tr((pY/Dp)^2) specializes to 6x².
+    let rational = Field::rationals().variable().unwrap();
+    let x = rational.generator().unwrap();
+    let dt = x.reciprocal().unwrap();
+    let middle = rational.primitive(dt.clone()).unwrap();
+    let t = middle.generator().unwrap();
+    let p = t.difference(&Value::one()).unwrap();
+    let constant = integer(2)
+        .product(&t)
+        .unwrap()
+        .quotient(&p.power(3).unwrap())
+        .unwrap();
+    let linear = integer(-3)
+        .product(&t)
+        .unwrap()
+        .quotient(&p.power(2).unwrap())
+        .unwrap();
+    let cover = middle
+        .algebraic(vec![constant, linear, Value::zero(), Value::one()])
+        .unwrap();
+    let y = cover.generator().unwrap();
+    let proof = obstruction::NormalObstruction::prove(&y).unwrap().unwrap();
+    assert!(proof.check(&y).unwrap());
+    let corrected = y.product(&dt).unwrap();
+    assert!(!proof.check(&corrected).unwrap());
+    assert!(
+        obstruction::NormalObstruction::prove(&corrected)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn singular_projection_checks_all_orders_before_declaring_an_obstruction() {
+    let rational = Field::rationals().variable().unwrap();
+    let x = rational.generator().unwrap();
+    let middle = rational.primitive(x.reciprocal().unwrap()).unwrap();
+    let t = middle.generator().unwrap();
+    let p = t.sum(&Value::one()).unwrap();
+    let cover = middle
+        .algebraic(vec![p.clone(), p.clone(), Value::zero(), Value::one()])
+        .unwrap();
+    let y = cover.generator().unwrap();
+    let slope = p.differential().unwrap().quotient(&p).unwrap();
+    let simple = x.sum(&y).unwrap().product(&slope).unwrap();
+    let proof = obstruction::NormalObstruction::prove(&simple)
+        .unwrap()
+        .unwrap();
+    assert!(proof.check(&simple).unwrap());
+    // The projected trace remains 3x, but the second projected trace
+    // now contains −2/p. The regularity hypothesis no longer holds.
+    let higher = x
+        .sum(&y.quotient(&p).unwrap())
+        .unwrap()
+        .product(&slope)
+        .unwrap();
+    assert!(
+        obstruction::NormalObstruction::prove(&higher)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn residue_derivation_follows_the_moving_algebraic_place() {
+    let rational = Field::rationals().variable().unwrap();
+    let x = rational.generator().unwrap();
+    let middle = rational.primitive(x.reciprocal().unwrap()).unwrap();
+    let t = middle.generator().unwrap();
+    let shifted = t.difference(&x).unwrap();
+    let p = shifted.power(2).unwrap().difference(&integer(2)).unwrap();
+    let cover = middle
+        .algebraic(vec![p.clone(), p.clone(), Value::zero(), Value::one()])
+        .unwrap();
+    let y = cover.generator().unwrap();
+    let slope = p.differential().unwrap().quotient(&p).unwrap();
+    let density = |v: &Value| v.sum(&y).unwrap().product(&slope).unwrap();
+    // In the fiber δt=1, not Dt=1/x. Thus t−x is constant on both
+    // geometric components, but t itself is not.
+    assert!(
+        obstruction::NormalObstruction::prove(&density(&shifted))
+            .unwrap()
+            .is_none()
+    );
+    let source = density(&t);
+    let proof = obstruction::NormalObstruction::prove(&source)
+        .unwrap()
+        .unwrap();
+    assert!(proof.check(&source).unwrap());
+}

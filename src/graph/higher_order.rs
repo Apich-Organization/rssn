@@ -3,7 +3,11 @@
 //! Uses a lightweight slotted congruence closure directly over typed binder
 //! frames without allocating a full throwaway [`super::Graph`].
 
+mod routes;
+
 use std::collections::HashMap;
+
+use routes::Routes;
 
 use crate::deduction::higher_order::Binary;
 use crate::deduction::higher_order::Binder;
@@ -105,7 +109,8 @@ struct Ancestor {
 pub struct Syntax<'a> {
     pub(crate) term: &'a Term,
     pub(crate) open: bool,
-    pub(crate) children: Vec<u32>,
+    // Arity belongs to the constructor. Unused slots contain zero.
+    pub(crate) children: [u32; 2],
 }
 
 /// Untrusted search output. A path has no standing until its proof is checked.
@@ -114,6 +119,7 @@ pub struct Closure<'a> {
     pub(crate) classes: Vec<u32>,
     pub(crate) syntax: Vec<Syntax<'a>>,
     ancestors: Vec<Ancestor>,
+    routes: Routes,
 }
 
 impl Closure<'_> {
@@ -141,6 +147,7 @@ impl Closure<'_> {
             }
         }
         left.extend(right.into_iter().rev());
+        self.routes.shorten(&mut left, steps);
         Ok(left)
     }
 }
@@ -151,7 +158,10 @@ struct SlottedEGraph<'a> {
     sizes: Vec<usize>,
     heads: Vec<Constructor>,
     syntax: Vec<Syntax<'a>>,
-    memo: HashMap<(Constructor, Vec<u32>), u32>,
+    // Only the owner of the previous signature can retire it. Distinct
+    // syntax nodes may share a key after a congruence collision.
+    signatures: Vec<[u32; 2]>,
+    memo: HashMap<(Constructor, [u32; 2]), u32>,
     uses: Vec<Vec<u32>>,
     queued: Vec<bool>,
     pending: Vec<u32>,
@@ -180,7 +190,9 @@ impl<'a> SlottedEGraph<'a> {
         term: &'a Term,
         open: bool,
     ) -> Check<u32> {
-        let key = (head, children.to_vec());
+        let mut slots = [0; 2];
+        slots[..children.len()].copy_from_slice(children);
+        let key = (head, slots);
         if let Some(&existing) = self.memo.get(&key) {
             return Ok(existing);
         }
@@ -194,10 +206,11 @@ impl<'a> SlottedEGraph<'a> {
             self.uses[c as usize].push(id);
         }
         self.heads.push(head);
+        self.signatures.push(slots);
         self.syntax.push(Syntax {
             term,
             open,
-            children: key.1.clone(),
+            children: slots,
         });
         self.memo.insert(key, id);
         Ok(id)
@@ -209,11 +222,11 @@ impl<'a> SlottedEGraph<'a> {
         b: u32,
         reason: Reason,
         steps: &mut usize,
-    ) -> Check<()> {
+    ) -> Check<bool> {
         let mut keep = self.find(a);
         let mut drop = self.find(b);
         if keep == drop {
-            return Ok(());
+            return Ok(false);
         }
         if self.sizes[keep as usize] < self.sizes[drop as usize] {
             std::mem::swap(&mut keep, &mut drop);
@@ -232,7 +245,7 @@ impl<'a> SlottedEGraph<'a> {
             }
         }
         self.uses[keep as usize].extend(moved);
-        Ok(())
+        Ok(true)
     }
 
     fn rebuild(
@@ -241,13 +254,29 @@ impl<'a> SlottedEGraph<'a> {
     ) -> Check<()> {
         while let Some(node) = self.pending.pop() {
             self.queued[node as usize] = false;
-            let mut children = self.syntax[node as usize].children.clone();
-            for child in &mut children {
+            let id = node as usize;
+            let head = self.heads[id];
+            let mut children = self.signatures[id];
+            let arity = match head {
+                | Constructor::Atom(_) => 0,
+                | Constructor::Binder(..) => 1,
+                | Constructor::Binary(_) => 2,
+            };
+            for child in &mut children[..arity] {
                 *child = self.find(*child);
             }
-            let key = (self.heads[node as usize], children);
-            // Old signatures contain at least one retired representative.
-            // None can equal a future canonical lookup key.
+            // A moved child makes the previous key unreachable forever.
+            // Erase it immediately so the table stays bounded by the
+            // original syntax size even after Θ(N log N) use-list moves.
+            let previous = std::mem::replace(&mut self.signatures[id], children);
+            if previous == children {
+                continue;
+            }
+            let old = (head, previous);
+            if self.memo.get(&old) == Some(&node) {
+                self.memo.remove(&old);
+            }
+            let key = (head, children);
             if let Some(&existing) = self.memo.get(&key) {
                 self.union(node, existing, Reason::Congruence, steps)?;
             } else {
@@ -430,6 +459,7 @@ pub fn explain_classes<'a>(
         .iter()
         .map(|term| encoding.encode(term, 0, depth))
         .collect::<Check<Vec<_>>>()?;
+    let mut redundant = false;
     for (index, &(a, b)) in edges.iter().enumerate() {
         encoding.spend(depth)?;
         let (Some(left), Some(right)) = (sorts.get(a), sorts.get(b)) else {
@@ -438,17 +468,25 @@ pub fn explain_classes<'a>(
         if left != right {
             return Err(CheckError::Type);
         }
-        encoding
-            .egraph
-            .union(nodes[a], nodes[b], Reason::Input(index), encoding.steps)?;
+        let joined =
+            encoding
+                .egraph
+                .union(nodes[a], nodes[b], Reason::Input(index), encoding.steps)?;
+        redundant |= !joined && nodes[a] != nodes[b];
     }
     let mut graph = encoding.egraph;
+    let routes = if redundant {
+        Routes::build(&nodes, edges)
+    } else {
+        Routes::default()
+    };
     graph.rebuild(encoding.steps)?;
     let classes = nodes.iter().map(|&id| graph.find(id)).collect();
     Ok(Closure {
         classes,
         roots: nodes,
         ancestors: graph.forest.orient(),
+        routes,
         syntax: graph.syntax,
     })
 }
@@ -504,6 +542,77 @@ mod tests {
         assert_eq!(classes[2], classes[3]);
         assert_eq!(classes[4], classes[6]);
         assert_ne!(classes[4], classes[5]);
+    }
+
+    #[test]
+    fn redundant_edges_shorten_both_sides_of_a_congruence_bridge() {
+        let mut terms: Vec<_> = (0..8).map(Term::Parameter).collect();
+        let f = Term::Parameter(8);
+        terms[3] = f.clone().apply(terms[6].clone());
+        terms[4] = f.apply(terms[7].clone());
+        let edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (0, 3),
+            (4, 6),
+        ];
+        let graph = explain_classes(
+            &terms,
+            &vec![Sort::Real; terms.len()],
+            &edges,
+            &mut 2048,
+            24,
+        )
+        .unwrap();
+        let path = |steps: &mut usize| graph.path(graph.roots[0], graph.roots[6], steps).unwrap();
+        let route = path(&mut 512);
+        assert_eq!(route.len(), 3);
+        assert!(matches!(route[0].reason, Reason::Input(6)));
+        assert!(matches!(route[1].reason, Reason::Congruence));
+        assert!(matches!(route[2].reason, Reason::Input(7)));
+        let mut tight = 6;
+        assert_eq!(path(&mut tight).len(), 6);
+        assert_eq!(tight, 0);
+    }
+
+    #[test]
+    fn direct_inputs_improve_single_links_and_fit_a_tight_budget() {
+        let terms: Vec<_> = (0..5).map(Term::Parameter).collect();
+        let edges = [(1, 0), (0, 1), (0, 1), (1, 2), (2, 0), (3, 4)];
+        let graph =
+            explain_classes(&terms, &vec![Sort::Real; terms.len()], &edges, &mut 512, 16).unwrap();
+        // Prefer the first forward evidence over the reversed forest link.
+        let path = graph.path(graph.roots[0], graph.roots[1], &mut 2).unwrap();
+        assert_eq!(path.len(), 1);
+        assert!(matches!(path[0].reason, Reason::Input(1)));
+        // A reversed shortcut still beats a two-step derivation. One extra
+        // step is enough even though scanning the whole graph would fail.
+        let mut budget = 3;
+        let path = graph
+            .path(graph.roots[0], graph.roots[2], &mut budget)
+            .unwrap();
+        assert_eq!(budget, 0);
+        assert_eq!(path.len(), 1);
+        assert!(matches!(path[0].reason, Reason::Input(4)));
+        assert_eq!((path[0].from, path[0].to), (graph.roots[0], graph.roots[2]));
+    }
+
+    #[test]
+    fn equal_length_explanations_prefer_fewer_symmetry_steps() {
+        let terms: Vec<_> = (0..4).map(Term::Parameter).collect();
+        let edges = [(1, 0), (3, 1), (0, 2), (2, 3)];
+        let graph =
+            explain_classes(&terms, &vec![Sort::Real; terms.len()], &edges, &mut 512, 16).unwrap();
+        let path = graph
+            .path(graph.roots[0], graph.roots[3], &mut 512)
+            .unwrap();
+        assert_eq!(path.len(), 2);
+        assert!(matches!(path[0].reason, Reason::Input(2)));
+        assert!(matches!(path[1].reason, Reason::Input(3)));
     }
 
     #[test]

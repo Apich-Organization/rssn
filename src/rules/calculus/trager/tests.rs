@@ -592,3 +592,79 @@ fn the_infinity_inertia_test_does_not_discard_an_invariant_residue() {
     let coefficient = Frac::new(&polynomial(&[1]), &polynomial(&[1, 0, 1])).unwrap();
     assert!(super::logarithms::residue_denominator(&basis, &coefficient, 1).is_none());
 }
+
+#[test]
+fn conic_charts_integrate_without_a_rational_base_point() {
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &crate::rules::standard()).unwrap();
+    let x = graph.sym("x");
+    let symbol = graph.as_symbol(x).unwrap();
+    let mut cx = Cx {
+        graph: &mut graph,
+        env: &Env::symbolic(),
+        engine: &engine,
+    };
+    for source in [
+        // The odd residual at infinity and a rational pole.
+        "(2*x+1)/((x-2)*sqrt(2*x^2+3))",
+        // Shifted conjugate poles, with nonzero real and imaginary parts.
+        "(3*x-2)/((x^2+2*x+3)*sqrt(2*x^2+3))",
+        // Both exceptional square-root orientations at conjugate poles.
+        "1/((x^2+1)*sqrt(2*x^2+3))",
+        "x/((x^2+4)*sqrt(2*x^2+3))",
+        // Opposite signs of D at the two real quadratic embeddings.
+        "(1+x)/((x^2-2)*sqrt(3+2*x-x^2))",
+        // Repeated and ramified poles are removed before the charts.
+        "(1+x)/((x^2+1)^2*sqrt(2*x^2+3)^3)",
+        "(x+sqrt(2*x^2+3))/(1+x^2)",
+    ] {
+        let input = cx.graph.parse(source).unwrap();
+        let Some(TragerDecision::Solved {
+            primitive,
+            elementary: true,
+        }) = analyze(&mut cx, input, x)
+        else {
+            panic!("expected an elementary primitive for {source}");
+        };
+        let derivative = super::super::derivative(cx.graph, primitive, x).unwrap();
+        for point in [-0.5, 0.3, 0.8] {
+            let mut env = Env::numeric(1e-12);
+            env.bind(symbol, point);
+            let want = cx.graph.eval(input, &env).unwrap();
+            let got = cx.graph.eval(derivative, &env).unwrap();
+            assert!(
+                (want - got).abs() < 1e-8 * (1.0 + want.abs()),
+                "{source}: {got} vs {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn positive_conic_primitive_stays_finite_on_both_tails() {
+    let mut graph = Graph::new();
+    let engine = Engine::install(&mut graph, &crate::rules::standard()).unwrap();
+    let x = graph.sym("x");
+    let symbol = graph.as_symbol(x).unwrap();
+    let mut cx = Cx {
+        graph: &mut graph,
+        env: &Env::symbolic(),
+        engine: &engine,
+    };
+    let input = cx.graph.parse("1/sqrt(x^2+2*x+4)").unwrap();
+    let Some(TragerDecision::Solved { primitive, .. }) = analyze(&mut cx, input, x) else {
+        panic!("expected an elementary primitive");
+    };
+    let mut env = Env::numeric(0.0);
+    env.bind(symbol, -1.0);
+    let at_center = cx.graph.eval(primitive, &env).unwrap();
+    for offset in [-1.0e12_f64, 1.0e12] {
+        env.bind(symbol, offset - 1.0);
+        let difference = cx.graph.eval(primitive, &env).unwrap() - at_center;
+        let expected = (offset / 3.0_f64.sqrt()).asinh();
+        assert!(
+            (difference - expected).abs() < 1e-12,
+            "{difference} vs {expected}"
+        );
+    }
+}

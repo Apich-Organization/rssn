@@ -63,11 +63,25 @@ impl ProofTrace {
                 | Some(Justification::Checked(step)) => step.level == Level::Certified,
                 | Some(Justification::Congruence {
                     operands,
+                    permutable,
                     level: Level::Certified,
                 }) => {
-                    operands
+                    if operands
                         .iter()
                         .all(|&(a, b)| self.projection.root(a) == self.projection.root(b))
+                    {
+                        true
+                    } else if *permutable {
+                        let (mut lhs, mut rhs): (Vec<_>, Vec<_>) = operands
+                            .iter()
+                            .map(|&(a, b)| (self.projection.root(a), self.projection.root(b)))
+                            .unzip();
+                        lhs.sort_unstable();
+                        rhs.sort_unstable();
+                        lhs == rhs
+                    } else {
+                        false
+                    }
                 },
                 | _ => false,
             };

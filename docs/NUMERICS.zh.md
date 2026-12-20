@@ -17,11 +17,11 @@
 | 领域 | 输入和结果约定 |
 |---|---|
 | 稠密线性代数 | 受检查的接口区分非有限数据、形状不匹配和奇异分解。`Lu::solve_into` 复用大小精确匹配的输出存储，要求右端项有限。秩亏问题可选 `pinv`、`lstsq_svd`、`null_space` 或 `orth`，并按问题设定奇异值阈值。 |
-| 矩阵函数 | 对称矩阵的 `sqrtm`、`logm` 与 `powm_psd` 使用谱分解，对角矩阵逐项计算。半正定矩阵即使奇异也可求平方根和正指数幂。对称矩阵的对数与负指数幂要求特征值均为正。一般实矩阵使用 Denman–Beavers 或逆缩放平方方法。 |
+| 矩阵函数 | 对称矩阵的 `sqrtm`、`logm` 与 `powm_psd` 使用谱分解，对角矩阵逐项计算。半正定矩阵即使奇异也可求平方根和正指数幂。对称矩阵的对数与负指数幂要求特征值均为正。一般实矩阵使用 Denman–Beavers 或逆缩放平方方法。 若 1-范数较大且非对角图无环，`expm` 用最长路径与对角极差逐路径控制级数截断误差。路径间相消仍可能放大相对误差。 |
 | 统计 | 各样本统计与检验遵循各自的缺失值和空样本约定。`percentile` 接收 `[0,100]` 内的百分位。生存函数路径保留极小尾概率，避免从一减去已被舍入到一的 CDF。加权经验统计要求有限的非负权重和正的总权重，零权重样本不计质量。 |
 | 实数与复数特殊函数 | 极点与分支切口采用对应函数规定的值，无效数值可能产生 NaN。复 `ln_gamma` 使用解析分支，`LambertW` 接收分支索引，复 Bessel J 与 I 接收实阶。菲涅耳与复误差函数族在浮点范围边缘保留缩放尾项。`bessel_i0e` 消去实数修正 Bessel I₀ 的主导指数因子，Kaiser 窗使用该形式保持归一化有限。 |
 | 精确整数算法 | 64 位模运算使用更宽的精确中间整数。`is_prime` 对 `u64` 是确定性的，因式分解采用 Pollard–Brent。`checked_lcm` 报告溢出。离散对数先去除公因子，再在互素情形采用大步小步法，其表空间可能与约化模数的平方根成正比。符号规则集提供任意精度算法。 |
-| 数值求积 | 可积端点奇点适合双曲正切–双曲正弦求积。自适应 Gauss–Kronrod 提供误差估计，`integrate_gk_breakpoints` 可在已知内部间断点或奇点分段。提供相位导数时，`levin_adaptive` 处理振荡积分。Simpson 与 Romberg 有工作量上限。 |
+| 数值求积 | 可积端点奇点适合双曲正切–双曲正弦求积。自适应 Gauss–Kronrod 提供误差估计，`integrate_gk_breakpoints` 可在已知内部间断点或奇点分段。提供相位导数时，`levin_adaptive` 处理振荡积分。Simpson 与 Romberg 有工作量上限。 按几何间隔采样，估算节点舍入到端点时遗漏的幂次与幂对数尾项。该估计无法排除比最近采样点更靠近端点的行为变化。 |
 | ODE、SDE 与求根 | 求解器有各自的求值或步数限制，并返回类型化错误。刚性常微分方程可用隐式方法。SDE 可用漂移隐式方法，并须选择匹配的噪声结构与 Itô 或 Stratonovich 约定。Brent 需要两端异号或某端点恰为根。容差与诊断见具体签名。 |
 
 ## 回调驱动求解器
@@ -383,6 +383,8 @@ Weierstrass 导数 `num_weierstrass_p_prime_complex(z, omega1, omega2)` 接收�
 
 `kernels::signal` 使用缓存的 FFT 计划实现正交 DCT-II 与 DST-II 及其逆变换。旧的 `signal::fft`、`signal::ifft` 入口与 FFT 卷积使用与 `kernels::fft` 相同的计划与暂存池。多维实 FFT 在处理其他轴之前收缩 Hermitian 轴，大型独立 FFT 批次与 STFT 帧可并行执行并保持确定性顺序。
 
+[实轴变换](../src/kernels/fft/real.rs)将长度为 $2m$ 的通道按偶数和奇数下标配对，执行一次长度为 $m$ 的复 FFT，直接写入 $m+1$ 个频点。奇数长度沿用逐通道全长变换。并行任务按外部块或跨步轴的互不相交列分工，无需为整个实张量另建复数副本。逆变换对各通道分别缩放，归一化后再恢复幅值。若输入幅值极小，正变换先将各通道按二的整数次幂缩放，解包频点后再恢复幅值。
+
 `welch_psd` 把完整且可重叠的加窗帧平均为单边功率谱密度。`welch_cross_spectrum` 还用 `conj(X) * Y` 返回互谱密度与幅度平方相干性；任一输入功率为零的频段相干性为零。`inverse_stft` 由完整 STFT 谱重建被覆盖区间，并拒绝任何窗口贡献为零的样本。`upfirdn` 应用显式 FIR 抽头而不物化上采样信号。类型化 `num_signal_welch_psd` 与 `num_signal_welch_cross_spectrum` 记录分别为频率、密度与相干性携带量纲：频段使用采样率单位，密度按单位频率计量，相干性无量纲。
 
 Welch 累积分块处理大型工作负载并按序合并谱。`num_signal_autocovariance` 中心化样本并在每个滞后除以完整样本数；`num_signal_autocorrelation` 用零滞后协方差归一化，`num_signal_partial_autocorrelation` 使用 Yule–Walker 方程。三者都返回 `0..=max_lag` 的滞后。协方差具有样本单位的平方，两种相关系数均无量纲。
@@ -390,6 +392,8 @@ Welch 累积分块处理大型工作负载并按序合并谱。`num_signal_autoc
 `analytic_signal`、`hilbert` 与 `analytic_envelope` 使用周期边界。`zoom_fft` 通过 chirp 卷积在每输入样本周期的均匀间隔频率上求值；输入长度、频段数与频率步长匹配的中等规模变换共享卷积计划，即使起始频率变化也是如此。类型化 `num_signal_zoom_fft` 算子接收并返回复样本向量。
 
 `kernels::wavelets::wavelet_packet` 把低频与高频分支都分解为等宽叶带，低频分支位于高频之前，`inverse_wavelet_packet` 由该叶矩阵重建信号。`FrftPlan` 为同长度信号的多个阶复用离散分数傅里叶变换的特征基。
+
+[构造计划](../src/kernels/wavelets/fractional.rs)时，按反射奇偶性将周期 Harper 算子拆成两个三对角块。每个模态独立使用 Sturm 二分和双端消元求解，并以一个傅里叶样本核查相位。固定 binary64 精度下，构造计划和执行一次变换的工作量均为 $O(n^2)$。折叠特征向量只需存储完整基约一半的元素。显式构造整个变换矩阵仍需 $O(n^3)$ 的工作量。投影前先缩放幅值极小的输入，可将次正规数舍入推迟到合成阶段。
 
 一维实 FFT 共享其偶长打包与旋转因子。宽的跨步轴可通过连续批次并行执行。`kernels::transforms` 中二的幂次复入口保持其历史标量基 2 舍入顺序。
 

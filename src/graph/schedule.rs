@@ -23,11 +23,14 @@
 //! numeric witnesses bottom-up through every operator that declares scalar
 //! semantics, so numeric kernels higher up find their inputs evaluated.
 
+mod witness;
+
 use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use self::witness::propagate_witnesses;
 use super::extract::BuildMemo;
 use super::extract::ClosedForm;
 use super::extract::CostModel;
@@ -2094,93 +2097,6 @@ fn propagate_props(
         changed = true;
     }
     changed
-}
-
-/// Computes numeric witnesses bottom-up for every reachable class whose
-/// e-nodes have scalar semantics and whose children are already evaluated.
-/// Returns whether any witness was added or tightened.
-fn propagate_witnesses(
-    graph: &mut Graph,
-    classes: &[ClassId],
-) -> bool {
-    let mut changed = false;
-    let mut args: Vec<f64> = Vec::new();
-    // Reverse discovery order approximates children-first; iterate until
-    // stable to cover the rest (cycles cannot produce new witnesses).
-    loop {
-        let mut round = false;
-        for &class in classes.iter().rev() {
-            if crate::cancellation::is_cancelled() {
-                return changed;
-            }
-            if graph.approx(class).is_some() {
-                continue;
-            }
-            let mut found = None;
-            for enode in graph.enodes(class) {
-                let op = graph.op(enode);
-                let Some(eval) = graph.ops().get(op).eval else {
-                    continue;
-                };
-                args.clear();
-                let mut rad = 0.0_f64;
-                // Outward-rounded ball arithmetic for the additive and
-                // multiplicative structure: the radius of a sum is the sum of
-                // the radii, the radius of a product carries the cross terms.
-                // Every other operator has no interval rule here and only
-                // inherits the largest child radius.
-                let mut sum = Ball::exact(0.0);
-                let mut product = Ball::exact(1.0);
-                let mut complete = true;
-                for &child in graph.children(enode) {
-                    let Some(ball) = graph.approx(graph.find(child)) else {
-                        complete = false;
-                        break;
-                    };
-                    args.push(ball.mid);
-                    rad = rad.max(ball.rad);
-                    match op {
-                        | core::ADD => sum = sum.add(ball),
-                        | core::MUL => product = product.mul(ball),
-                        | _ => {},
-                    }
-                }
-                if !complete {
-                    continue;
-                }
-                let value = eval(&args);
-                if value.is_finite() {
-                    // Exact (zero-radius) witnesses stay exact, as before.
-                    let amplified = if rad > 0.0 {
-                        match op {
-                            | core::ADD => sum.rad,
-                            | core::MUL => product.rad,
-                            | _ => rad,
-                        }
-                    } else {
-                        0.0
-                    };
-                    let radius = if amplified.is_finite() {
-                        rad.max(amplified)
-                    } else {
-                        rad
-                    };
-                    found = Some(Ball {
-                        mid: value,
-                        rad: radius,
-                    });
-                    break;
-                }
-            }
-            if let Some(ball) = found {
-                round |= graph.set_approx(class, ball);
-            }
-        }
-        changed |= round;
-        if !round {
-            return changed;
-        }
-    }
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 
 mod pattern;
 mod polynomial;
+mod quadratic;
 mod real;
 mod search;
 mod syntax;
@@ -9,6 +10,7 @@ mod terms;
 mod verifier;
 
 pub use polynomial::PolynomialIdentity;
+pub(crate) use quadratic::quadratic_comparison;
 pub use search::SearchResult;
 pub use search::UnknownReason;
 pub(crate) use syntax::Binary;
@@ -20,6 +22,8 @@ pub use syntax::Sort;
 pub(crate) use syntax::Structure;
 pub use syntax::Term;
 pub use syntax::Theory;
+pub(crate) use terms::checked_normal_form;
+pub(crate) use terms::scoped_sort;
 pub use verifier::Certificate;
 pub use verifier::Support;
 pub use verifier::check;

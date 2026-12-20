@@ -5,7 +5,11 @@
 //! dominates the matrix term. At a simple pole, the vector satisfies the
 //! indicial matrix equation unless the right-hand side already bounds m.
 //! At a multiple pole an invertible leading matrix dominates the derivative.
-//! A singular leading matrix there requires the slower scalar annihilator.
+//! For singular leading matrices, an assignment-based shear produces a
+//! generalized indicial pencil. A singular pencil leaves the scalar
+//! annihilator route available.
+
+mod shear;
 
 use super::Bound;
 use super::Checked;
@@ -29,38 +33,59 @@ pub(super) fn bounds(
     b: &[Frac],
     factors: &[QPoly],
 ) -> Checked<Option<Vec<Bound>>> {
-    let mut denominator = vec![Q::one()];
+    let mut denominators = vec![vec![Q::one()]; b.len()];
     for p in factors {
         checkpoint()?;
-        let Some(order) = finite(a, b, p)? else {
-            return Ok(None);
+        let orders = match finite(a, b, p)? {
+            | Some(order) => vec![order; b.len()],
+            | None => {
+                let Some(orders) = shear::orders(a, b, Some(p))? else {
+                    return Ok(None);
+                };
+                orders
+            },
         };
-        let degrees = p.len().saturating_sub(1).saturating_mul(order);
-        if denominator.len().saturating_sub(1).saturating_add(degrees) > MAX_DEGREE {
-            return Err(RdeError::Budget);
+        // Most coordinates share an order. Cache each exact power once.
+        let mut powers = std::collections::BTreeMap::new();
+        for (denominator, order) in denominators.iter_mut().zip(orders) {
+            if order == 0 {
+                continue;
+            }
+            let degrees = p.len().saturating_sub(1).saturating_mul(order);
+            if denominator.len().saturating_sub(1).saturating_add(degrees) > MAX_DEGREE {
+                return Err(RdeError::Budget);
+            }
+            let exponent = u32::try_from(order).map_err(|_| RdeError::Budget)?;
+            let power = powers
+                .entry(exponent)
+                .or_insert_with(|| x::pow(p, exponent));
+            *denominator = x::mul(denominator, power);
         }
-        denominator = x::mul(
-            &denominator,
-            &x::pow(p, u32::try_from(order).map_err(|_| RdeError::Budget)?),
-        );
     }
-    let Some(order) = infinity(a, b)? else {
-        return Ok(None);
+    let growth = match infinity(a, b)? {
+        | Some(order) => vec![order; b.len()],
+        | None => {
+            let Some(orders) = shear::orders(a, b, None)? else {
+                return Ok(None);
+            };
+            orders
+        },
     };
-    let numerator_degree = denominator.len().saturating_sub(1).saturating_add(order);
-    if numerator_degree > MAX_DEGREE {
-        return Err(RdeError::Budget);
-    }
-    Ok(Some(
-        (0..b.len())
-            .map(|_| {
-                Bound {
-                    denominator: denominator.clone(),
-                    numerator_degree,
-                }
+    denominators
+        .into_iter()
+        .zip(growth)
+        .map(|(denominator, order)| {
+            let numerator_degree = denominator.len().saturating_sub(1).saturating_add(order);
+            if numerator_degree > MAX_DEGREE {
+                return Err(RdeError::Budget);
+            }
+            Ok(Bound {
+                denominator,
+                numerator_degree,
             })
-            .collect(),
-    ))
+        })
+        .collect::<Checked<Vec<_>>>()
+        .map(Some)
 }
 
 fn finite(
@@ -171,7 +196,7 @@ fn pole_bound(
         let resonance = field.largest_resonance(&leading)?;
         return Ok(Some(forced.max(resonance)));
     }
-    Ok(field.invertible(&mut leading)?.then_some(forced))
+    Ok((!field.determinant(&mut leading)?.is_empty()).then_some(forced))
 }
 
 #[derive(Clone, Copy)]
@@ -189,19 +214,27 @@ impl ResidueField<'_> {
         check(x::rem(&x::mul(a, b), self.0))
     }
 
-    fn invertible(
+    fn determinant(
         &self,
         matrix: &mut [Vec<QPoly>],
-    ) -> Checked<bool> {
+    ) -> Checked<QPoly> {
+        let mut determinant = vec![Q::one()];
         for column in 0..matrix.len() {
             checkpoint()?;
             let Some(pivot) = (column..matrix.len()).find(|&row| !matrix[row][column].is_empty())
             else {
-                return Ok(false);
+                return Ok(Vec::new());
             };
-            matrix.swap(pivot, column);
+            if pivot != column {
+                determinant = x::neg(&determinant);
+                matrix.swap(pivot, column);
+            }
             let (done, rest) = matrix.split_at_mut(column + 1);
             let pivot = done.last().ok_or(RdeError::Arithmetic)?;
+            determinant = self.mul(&determinant, &pivot[column])?;
+            if rest.is_empty() {
+                break;
+            }
             let inverse = check(x::inverse_mod(&pivot[column], self.0))?;
             for row in rest {
                 let scale = self.mul(&row[column], &inverse)?;
@@ -210,7 +243,7 @@ impl ResidueField<'_> {
                 }
             }
         }
-        Ok(true)
+        Ok(determinant)
     }
 
     fn largest_resonance(
@@ -304,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn irregular_poles_need_an_invertible_leading_matrix() {
+    fn irregular_poles_with_invertible_and_sheared_leading_matrices() {
         let factor = p(&[-1, 1]);
         let square = x::pow(&factor, 2);
         let zero = Frac::zero();
@@ -323,8 +356,84 @@ mod tests {
         .unwrap();
         assert_eq!(bounds[0].denominator, factor);
         let singular = vec![vec![zero.clone(), pole], vec![zero.clone(), zero.clone()]];
+        let sheared = super::bounds(&singular, &[density, zero], std::slice::from_ref(&factor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(sheared[0].denominator, square);
+        assert_eq!(sheared[1].denominator, factor);
+    }
+
+    #[test]
+    fn coupled_shear_at_algebraic_place_and_infinity() {
+        // In the coordinate p, the modes are (p^-3,-3p^-2) and
+        // (p^2,2p^3). Both original leading matrices are singular.
+        let factor = p(&[1, 0, 1]);
+        let a = vec![
+            vec![
+                Frac::zero(),
+                Frac::new(&p(&[0, 2]), &x::pow(&factor, 2)).unwrap(),
+            ],
+            vec![Frac::polynomial(&p(&[0, 12])), Frac::zero()],
+        ];
+        let b = vec![Frac::zero(); 2];
+        let section = bounds(&a, &b, std::slice::from_ref(&factor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(section[0].denominator, x::pow(&factor, 3));
+        assert_eq!(section[1].denominator, x::pow(&factor, 2));
+        assert_eq!(section[0].numerator_degree, 10);
+        assert_eq!(section[1].numerator_degree, 10);
+        let solution = super::super::solve_homogeneous(&a).unwrap().unwrap();
+        assert!(solution.iter().any(|v| !v.is_zero()));
+        super::super::verify_solution(&a, &b, &[], &solution).unwrap();
+    }
+
+    #[test]
+    fn irregular_cycle_has_a_regular_constant_determinant() {
+        // The optimal matching is off-diagonal. One row still has
+        // positive excess after shifting, but det L(m) = -1.
+        let t = p(&[0, 1]);
+        let cube = x::pow(&t, 3);
+        let a = vec![
+            vec![Frac::zero(), Frac::new(&p(&[1]), &cube).unwrap()],
+            vec![Frac::constant(Q::one()), Frac::zero()],
+        ];
+        let b = vec![
+            Frac::new(&p(&[-2]), &cube).unwrap(),
+            Frac::new(&p(&[-1]), &x::pow(&t, 2)).unwrap(),
+        ];
+        let section = bounds(&a, &b, std::slice::from_ref(&t)).unwrap().unwrap();
+        assert_eq!(section[0].denominator, x::pow(&t, 2));
+        assert_eq!(section[1].denominator, t);
+        let solution = super::super::solve(&a, &b).unwrap().unwrap();
+        super::super::verify_solution(&a, &b, &[], &solution).unwrap();
+    }
+
+    #[test]
+    fn incompatible_resonant_forcing_replays_the_direct_certificate() {
+        let t = p(&[0, 1]);
+        let a = vec![
+            vec![Frac::zero(), Frac::new(&p(&[1]), &x::pow(&t, 2)).unwrap()],
+            vec![Frac::polynomial(&p(&[6])), Frac::zero()],
+        ];
+        // (x^-4,0) would require a vector mapping to (-1,0)
+        // under the singular [[3,1],[6,2]] indicial matrix.
+        let b = vec![Frac::new(&p(&[1]), &x::pow(&t, 4)).unwrap(), Frac::zero()];
+        let proof = super::super::SystemInconsistency::prove(&a, &b, &[])
+            .unwrap()
+            .unwrap();
+        assert!(matches!(proof.bounds, super::super::BoundMethod::Direct));
+        assert!(proof.check(&a, &b, &[]).unwrap());
+        assert!(!proof.check(&a, &[Frac::zero(), Frac::zero()], &[]).unwrap());
+    }
+
+    #[test]
+    fn identically_singular_pencil_is_inconclusive() {
+        let t = p(&[0, 1]);
+        let entry = Frac::new(&p(&[1]), &x::pow(&t, 2)).unwrap();
+        let a = vec![vec![entry; 2]; 2];
         assert!(
-            super::bounds(&singular, &[density, zero], &[factor])
+            bounds(&a, &[Frac::zero(), Frac::zero()], &[t])
                 .unwrap()
                 .is_none()
         );

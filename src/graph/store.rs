@@ -1910,6 +1910,58 @@ impl Graph {
         symbols
     }
 
+    /// Stream sorted runs whose union gives this spelling's free names.
+    /// Construction materializes the union. Rebuild only needs the part
+    /// intersecting the current class and can stop once it is covered.
+    fn visit_free_inputs(
+        &self,
+        id: NodeId,
+        mut complete: impl FnMut(&[SymbolId]) -> bool,
+    ) {
+        let op = self.n(id).op;
+        if op == core::SYM
+            && let Some(symbol) = self.as_symbol(id)
+            && complete(&[symbol])
+        {
+            return;
+        }
+        let children = self.children(id);
+        let binder = self.ops.get(op).binder.and_then(|b| {
+            let var = children
+                .get(usize::from(b.var))
+                .and_then(|&v| self.as_symbol(v))?;
+            Some((usize::from(b.var), b.scope, var))
+        });
+        let frozen = self.ops.get(op).flags.has(OpFlags::DEFER_BRANCHES);
+        for (i, &child) in children.iter().enumerate() {
+            if binder.is_some_and(|(declaration, _, _)| declaration == i) {
+                continue;
+            }
+            let mut concrete;
+            let free = if i == 0 && frozen {
+                // Raw selector DAG traversal has no symbol order.
+                concrete = self.selector_inputs(child);
+                concrete.sort_unstable();
+                concrete.dedup();
+                concrete.as_slice()
+            } else {
+                self.c(self.find(child)).free.as_slice()
+            };
+            if let Some((_, scope, var)) = binder
+                && i < 32
+                && scope & (1 << i) != 0
+                && let Ok(pos) = free.binary_search(&var)
+            {
+                let (before, rest) = free.split_at(pos);
+                if complete(before) || complete(rest.split_at(1).1) {
+                    break;
+                }
+            } else if complete(free) {
+                break;
+            }
+        }
+    }
+
     /// Computes the analysis data of a single node from its children.
     fn make(
         &self,
@@ -1933,35 +1985,15 @@ impl Graph {
             },
             touched: self.epoch,
         };
-        match self.interner.get(node.payload) {
-            | Some(Payload::Num(_)) if node.op == core::LIT => data.konst = node.payload,
-            | Some(Payload::Sym(s)) if node.op == core::SYM => data.free.push(*s),
-            | _ => {},
+        if node.op == core::LIT
+            && let Some(Payload::Num(_)) = self.interner.get(node.payload)
+        {
+            data.konst = node.payload;
         }
-        let children = self.children(id);
-        let binder = self.ops.get(node.op).binder.and_then(|b| {
-            let var = children
-                .get(usize::from(b.var))
-                .and_then(|&v| self.as_symbol(v))?;
-            Some((usize::from(b.var), b.scope, var))
+        self.visit_free_inputs(id, |free| {
+            data.free.extend_from_slice(free);
+            false
         });
-        let frozen = self.ops.get(node.op).flags.has(OpFlags::DEFER_BRANCHES);
-        for (i, &child) in children.iter().enumerate() {
-            let concrete;
-            let free = if i == 0 && frozen {
-                concrete = self.selector_inputs(child);
-                concrete.as_slice()
-            } else {
-                self.free_symbols(self.find(child))
-            };
-            match binder {
-                | Some((var_index, _, _)) if var_index == i => {},
-                | Some((_, scope, var)) if i < 32 && scope & (1 << i) != 0 => {
-                    data.free.extend(free.iter().copied().filter(|&s| s != var));
-                },
-                | _ => data.free.extend_from_slice(free),
-            }
-        }
         data.free.sort_unstable();
         data.free.dedup();
         data
@@ -2159,7 +2191,7 @@ impl Graph {
             };
         }
         let before = class.free.len();
-        class.free.retain(|s| lost.free.binary_search(s).is_ok());
+        rebuild::filter_free(&mut class.free, &lost.free, true);
         let winner_shrank = class.free.len() != before;
         let loser_shrank = class.free.len() != lost.free.len();
         class.approx = match (class.approx, lost.approx) {

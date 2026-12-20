@@ -85,16 +85,14 @@
 //! linear phase, and the long ones (`db8`..`db10`) are strongly asymmetric, so their support
 //! smears a jump over many samples; the symlets trade table accuracy for a flatter group delay. Because the extension modes
 //! return about `n/2 + (m_hi - m_lo)/2` coefficients, a multilevel decomposition stops shrinking
-//! once the length is comparable to the filter length. The fractional Fourier matrix costs an
-//! `O(N^3)` symmetric eigensolve (use it for lengths up to a few hundred; the continuous
-//! transform of a sampled chirp-like function needs the sampling rate chosen by the caller).
+//! once the length is comparable to the filter length. The fractional Fourier plan takes
+//! quadratic space and work at binary64 precision. Building the explicit transform matrix
+//! still costs cubic work. The sampling rate for continuous chirps is chosen by the caller.
 
 use std::fmt;
 
 use num_complex::Complex64;
 
-use crate::kernels::dense::Mat;
-use crate::kernels::dense::eigen_symmetric;
 use crate::kernels::par;
 use crate::kernels::reuse::f64_scratch;
 
@@ -1946,20 +1944,17 @@ pub fn waverec2_with(
     Ok(current)
 }
 
-/// Applies the unitary DFT to a real vector.
-fn dft_apply(vector: &[f64]) -> Vec<Complex64> {
-    let input: Vec<_> = vector.iter().map(|&x| Complex64::new(x, 0.0)).collect();
-    super::fft::fft_norm(&input, super::fft::Norm::Unitary)
-}
+mod fractional;
 
 /// A reusable eigenbasis for the discrete fractional Fourier transform.
 ///
-/// The basis is built once for a signal length and can apply many fractional
-/// orders in quadratic time per signal.
+/// The commuting operator splits into even and odd tridiagonal blocks under
+/// circular reflection. Planning and applying an order each take quadratic
+/// work. The basis stores only one sample from each reflected pair.
 #[derive(Clone, Debug)]
 pub struct FrftPlan {
     n: usize,
-    basis: Vec<(Vec<f64>, usize)>,
+    basis: fractional::Basis,
 }
 
 impl FrftPlan {
@@ -1977,7 +1972,7 @@ impl FrftPlan {
             .ok_or_else(|| "fractional Fourier matrix size overflows".to_string())?;
         Ok(Self {
             n,
-            basis: fractional_basis(n)?,
+            basis: fractional::Basis::new(n)?,
         })
     }
 
@@ -1995,19 +1990,7 @@ impl FrftPlan {
             return Err(format!("expected {} samples, got {}", self.n, x.len()));
         }
         let order = fractional_order(a)?;
-        let mut output = vec![Complex64::ZERO; self.n];
-        for (vector, index) in &self.basis {
-            let projection: Complex64 = x
-                .iter()
-                .zip(vector)
-                .map(|(sample, &weight)| sample * weight)
-                .sum();
-            let projection = projection * fractional_phase(order, *index);
-            for (value, &weight) in output.iter_mut().zip(vector) {
-                *value += projection * weight;
-            }
-        }
-        Ok(output)
+        Ok(self.basis.apply(x, order))
     }
 
     /// Forms the row-major matrix for the specified order.
@@ -2019,16 +2002,7 @@ impl FrftPlan {
         a: f64,
     ) -> Result<Vec<Complex64>, String> {
         let order = fractional_order(a)?;
-        let mut matrix = vec![Complex64::ZERO; self.n * self.n];
-        for (vector, index) in &self.basis {
-            let phase = fractional_phase(order, *index);
-            for (row, &u) in matrix.chunks_exact_mut(self.n).zip(vector) {
-                for (value, &v) in row.iter_mut().zip(vector) {
-                    *value += phase * (u * v);
-                }
-            }
-        }
-        Ok(matrix)
+        Ok(self.basis.matrix(self.n, order))
     }
 }
 
@@ -2045,101 +2019,6 @@ fn fractional_phase(
     index: usize,
 ) -> Complex64 {
     Complex64::from_polar(1.0, -std::f64::consts::FRAC_PI_2 * order * index as f64)
-}
-
-fn fractional_basis(n: usize) -> Result<Vec<(Vec<f64>, usize)>, String> {
-    // S commutes with the DFT; its eigenvectors approximate the Hermite-Gauss functions
-    let mut s = Mat::zeros(n, n);
-    for i in 0..n {
-        s.set(
-            i,
-            i,
-            2.0 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos() - 4.0,
-        );
-        let (p, q) = ((i + 1) % n, (i + n - 1) % n);
-        s.set(i, p, s.at(i, p) + 1.0);
-        s.set(i, q, s.at(i, q) + 1.0);
-    }
-    let (theta, vecs) = eigen_symmetric(&s).map_err(|e| e.to_string())?;
-    // Hermite order = descending eigenvalue of S
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&p, &q| theta[q].total_cmp(&theta[p]));
-    // Eigenvectors of S with (numerically) equal eigenvalues may mix DFT eigenspaces; each such
-    // cluster is rotated to pure DFT eigenvectors: the restriction of the DFT to the cluster is a
-    // unitary *symmetric* matrix M = A + iB with commuting real symmetric A, B, whose common
-    // real eigenvectors are the pure combinations.
-    let scale = theta.iter().fold(1.0_f64, |m, t| m.max(t.abs()));
-    let mut vectors: Vec<(Vec<f64>, usize, usize)> = Vec::with_capacity(n); // (vector, class, rank)
-    let mut start = 0;
-    while start < n {
-        let mut end = start + 1;
-        while end < n && (theta[order[end - 1]] - theta[order[end]]).abs() < 1e-8 * scale {
-            end += 1;
-        }
-        let cols: Vec<Vec<f64>> = order[start..end]
-            .iter()
-            .map(|&c| (0..n).map(|i| vecs.at(i, c)).collect())
-            .collect();
-        let m = cols.len();
-        let pure: Vec<Vec<f64>> = if m == 1 {
-            cols
-        } else {
-            let fcols: Vec<Vec<Complex64>> = cols.iter().map(|u| dft_apply(u)).collect();
-            let mut r = Mat::zeros(m, m);
-            for i in 0..m {
-                for j in 0..m {
-                    let mij: Complex64 = fcols[j].iter().zip(&cols[i]).map(|(f, x)| f * x).sum();
-                    r.set(i, j, mij.re + 0.618_033_988_75 * mij.im);
-                }
-            }
-            for i in 0..m {
-                for j in 0..i {
-                    let v = f64::midpoint(r.at(i, j), r.at(j, i));
-                    r.set(i, j, v);
-                    r.set(j, i, v);
-                }
-            }
-            let (_, w) = eigen_symmetric(&r).map_err(|e| e.to_string())?;
-            (0..m)
-                .map(|c| {
-                    (0..n)
-                        .map(|i| (0..m).map(|j| w.at(j, c) * cols[j][i]).sum::<f64>())
-                        .collect()
-                })
-                .collect()
-        };
-        for (offset, u) in pure.into_iter().enumerate() {
-            let fu = dft_apply(&u);
-            let lam: Complex64 = fu.iter().zip(&u).map(|(f, x)| f * x).sum();
-            let class = [
-                Complex64::new(1.0, 0.0),
-                Complex64::new(0.0, -1.0),
-                Complex64::new(-1.0, 0.0),
-                Complex64::new(0.0, 1.0),
-            ]
-            .iter()
-            .enumerate()
-            .max_by(|(_, p), (_, q)| (lam * p.conj()).re.total_cmp(&(lam * q.conj()).re))
-            .map_or(0, |(c, _)| c);
-            vectors.push((u, class, start + offset));
-        }
-        start = end;
-    }
-    // Hermite index of each vector: a free index with the right class modulo 4, nearest to its
-    // rank (the missing index of an even length is skipped this way)
-    let mut used = vec![false; n + 1];
-    vectors.sort_by_key(|v| v.2);
-    Ok(vectors
-        .into_iter()
-        .map(|(vector, class, rank)| {
-            let index = (0..=n)
-                .filter(|k| k % 4 == class && !used[*k])
-                .min_by_key(|k| k.abs_diff(rank))
-                .unwrap_or(rank);
-            used[index.min(n)] = true;
-            (vector, index)
-        })
-        .collect())
 }
 
 /// The row-major matrix of the discrete fractional Fourier transform of order `a`.

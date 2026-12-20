@@ -19,6 +19,8 @@ use super::par;
 use super::reuse::fft_plan;
 use super::reuse::fft_scratch_for;
 
+mod real;
+
 /// The normalisation convention of [`fft_norm`] (§8.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Norm {
@@ -371,19 +373,10 @@ pub fn rfft_axes(
         // its cached twiddles for a single lane.
         return Ok((rfft(input), out_shape));
     }
-    let mut complex: Vec<_> = input
-        .iter()
-        .map(|&value| Complex::new(value, 0.0))
-        .collect();
-    // Hermitian symmetry holds along this axis while all other axes still
-    // contain real-valued inputs. Transform the remaining axes on half as
-    // many lanes by truncating before processing them.
+    // Hermitian symmetry holds along this axis before the other axes
+    // are transformed. Write the nonredundant bins directly.
     let inner: usize = shape[last + 1..].iter().product();
-    transform_axis(&mut complex, shape[last], inner, false);
-    let mut out = Vec::with_capacity(out_shape.iter().product());
-    for block in complex.chunks_exact(shape[last] * inner) {
-        out.extend_from_slice(&block[..keep * inner]);
-    }
+    let out = real::forward(input, shape[last], inner)?;
     let out = transform_axes(
         out,
         &out_shape,
@@ -434,33 +427,29 @@ pub fn irfft_axes(
             .map_err(|_| "tensor shape disagrees with inverse FFT plan".to_string())?;
         return Ok((samples, full_shape));
     }
-    let mut full = Vec::new();
-    full.try_reserve_exact(total)
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(total)
         .map_err(|_| "tensor is too large".to_string())?;
-    // Undo the other axes before expanding the half spectrum. The inverse
-    // across those axes reduces the mirror relation to one dimension.
-    let half = transform_axes(
-        input.to_vec(),
-        shape,
-        &axes[..axes.len() - 1],
-        true,
-        Norm::Backward,
-    );
+    samples.resize(total, 0.0);
+    // Undo the other axes first, restoring one-dimensional Hermitian
+    // symmetry. Borrow the half spectrum when this axis stands alone.
+    let transformed;
+    let half = if axes.len() == 1 {
+        input
+    } else {
+        transformed = transform_axes(
+            input.to_vec(),
+            shape,
+            &axes[..axes.len() - 1],
+            true,
+            Norm::Backward,
+        );
+        &transformed
+    };
     let inner = shape[last + 1..].iter().product::<usize>();
-    let keep = shape[last];
-    for block in half.chunks_exact(keep * inner) {
-        full.extend_from_slice(block);
-        for bin in keep..n_last {
-            let mirrored = (n_last - bin) * inner;
-            full.extend(
-                block[mirrored..mirrored + inner]
-                    .iter()
-                    .map(Complex64::conj),
-            );
-        }
-    }
-    let real = transform_axes(full, &full_shape, &[last], true, Norm::Backward);
-    Ok((real.into_iter().map(|value| value.re).collect(), full_shape))
+    real::inverse(half, &mut samples, n_last, inner)?;
+    Ok((samples, full_shape))
 }
 
 /// Where each element goes under `fftshift` (`inverse = false`) or

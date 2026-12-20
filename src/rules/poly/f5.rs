@@ -1665,6 +1665,7 @@ pub fn f5_basis_with_stats(
 
 /// Computes the reduced basis over `domain` and reports whether the signature
 /// criteria or the fallback matrix engine completed the computation.
+///
 /// Like [`crate::rules::poly::f4::f4_basis_with_stats_in`], this measures a
 /// single domain. It skips the rational reconstruction shortcut of
 /// [`f5_basis_in`]. Counters cover the signature loop only, even when a
