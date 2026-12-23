@@ -106,7 +106,7 @@ inherits = "release"
 panic = "unwind"
 
 [dependencies]
-cranelift-codegen = { version = "0.138", optional = true }
+cranelift-codegen = { version = "0.139", optional = true }
 cranelift-frontend = { version = "0.138", optional = true }
 cranelift-jit = { version = "0.138", optional = true }
 cranelift-module = { version = "0.138", optional = true }
