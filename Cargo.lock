@@ -166,9 +166,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "basin"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b5cdb79a9e77ee8c3a9f228cf28c56a7411e0f59a65a0a2f6eec6aec06e0195"
+checksum = "834670f76ee55bebb52d9278a47ef9ceb6586449ec44c5e89a5e539545c39418"
 dependencies = [
  "libm",
  "num-complex",
