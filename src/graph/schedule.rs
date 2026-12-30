@@ -28,7 +28,7 @@ mod witness;
 use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
+use web_time::Instant;
 
 use self::witness::propagate_witnesses;
 use super::extract::BuildMemo;

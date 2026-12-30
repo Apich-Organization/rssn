@@ -10,6 +10,22 @@ Bazel 是参考构建系统：它产出 Rust 库、C 产物、生成的头文件
 
 头文件与绑定的重新生成及其检查使用 clang-format 23.1.5。若它不在 `PATH` 中，设置 `CLANG_FORMAT` 或传入 `--repo_env=CLANG_FORMAT=/path/to/clang-format`。RSSN 模块同时向 Aevia 导出源码、工作流规则和 LLVM pass。
 
+## 使用 Cargo 构建浏览器应用
+
+对于目标为 `wasm32-unknown-unknown` 的单线程浏览器应用，请在应用的清单中禁用默认功能并选择 JavaScript 随机数后端。此示例假定 RSSN 源码位于同级目录。
+
+```toml
+[dependencies]
+rssn = { path = "../rssn", default-features = false }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+```
+
+安装目标后，在应用目录运行 `cargo build --target wasm32-unknown-unknown`。Zstandard 依赖需要支持 Wasm 的 C 编译器和归档工具，例如 Clang 和 llvm-ar。使用 wasm-bindgen 生成浏览器所需的 JavaScript 绑定。
+
+RSSN 仅在非 Wasm 目标上启用 faer 的 Rayon 后端。Wasm 上的优化稠密矩阵乘法采用串行计算。Cargo 会合并功能，因此其他依赖如果启用了 `faer/rayon`，仍可能引入 `atomic-wait`。符号调度器和时间预算通过 `web-time` 使用浏览器的单调时钟。宿主环境必须提供 `performance.now()`。此配置不涵盖 JIT、GPU 或原生插件。
+
 ## 构建目标
 
 | 命令 | 产物或检查 |

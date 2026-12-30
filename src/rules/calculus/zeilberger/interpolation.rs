@@ -14,7 +14,7 @@
 //! are held out and the complete telescoping certificate is checked later.
 //! A scalar Cauchy reconstruction is also available for asymmetric degrees.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use num_bigint::BigInt;
 use num_integer::Integer;

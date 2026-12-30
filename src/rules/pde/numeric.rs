@@ -54,7 +54,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::time::Duration;
-use std::time::Instant;
+use web_time::Instant;
 
 const BISECTIONS: u32 = 80;
 const SCAN_LIMIT: u32 = 200_000;

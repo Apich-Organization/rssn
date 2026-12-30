@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
-use std::time::Instant;
+use web_time::Instant;
 
 /// Whether `RSSN_PROFILE_RULES` is set (read once).
 #[must_use]

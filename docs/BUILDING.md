@@ -20,6 +20,31 @@ Header and binding regeneration, and their checks, use clang-format 23.1.5. Set
 outside `PATH`. The RSSN module also exports its source, workflow rules and LLVM
 pass for Aevia.
 
+## Browser builds with Cargo
+
+For a single-threaded browser application targeting `wasm32-unknown-unknown`,
+disable the default features and select the JavaScript randomness backend in
+the application manifest. This example assumes a sibling RSSN checkout.
+
+```toml
+[dependencies]
+rssn = { path = "../rssn", default-features = false }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+```
+
+With the target installed, run `cargo build --target wasm32-unknown-unknown`
+from the application. The Zstandard dependency needs a Wasm-capable C compiler
+and archiver such as Clang and llvm-ar. Use wasm-bindgen for the browser glue.
+
+RSSN enables faer’s Rayon backend only on non-Wasm targets. On Wasm, the
+optimized dense matrix product runs sequentially. Cargo unifies features,
+so another dependency enabling `faer/rayon` can still pull in `atomic-wait`.
+The symbolic scheduler and time budgets use the browser's monotonic clock
+through `web-time`. The host must expose `performance.now()`. This configuration
+does not cover the JIT, GPU or native plugins.
+
 ## Targets
 
 | Command | Output or check |

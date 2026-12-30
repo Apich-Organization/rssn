@@ -1,0 +1,239 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -124,6 +124,8 @@
+ brotli = { version = "9", default-features = false, features = ["std"] }
+ once_cell = "1.21"
+ rayon = "1.12"
++# Re-exports std::time on native targets and uses the browser clock on Wasm.
++web-time = "1.1"
+ rand = { version = "0.10", features = ["std_rng"] }
+ num-complex = { version = "0.4", features = ["serde"] }
+ # `num-rational` 0.4 is the newest release and pins `num-bigint` 0.4, so the
+@@ -176,7 +178,13 @@
+ default-features = false
+ # No `rand`: nothing here draws a random `faer` matrix, and the feature pulls
+ # a second `rand` generation into the tree.
+-features = ["std", "sparse-linalg", "rayon"]
++features = ["std", "sparse-linalg"]
++
++# faer/rayon pulls in spindle and atomic-wait, which has no Wasm backend.
++[target.'cfg(not(target_family = "wasm"))'.dependencies.faer]
++version = "0.24"
++default-features = false
++features = ["rayon"]
+ 
+ [build-dependencies]
+ # Only the explicit header workflow compiles cbindgen and its dependency graph.
+diff --git a/src/kernels/dense/optimized.rs b/src/kernels/dense/optimized.rs
+--- a/src/kernels/dense/optimized.rs
++++ b/src/kernels/dense/optimized.rs
+@@ -225,6 +225,9 @@
+     if rows == 0 || inner == 0 || cols == 0 {
+         return Ok(out);
+     }
++    #[cfg(target_family = "wasm")]
++    let parallelism = Par::Seq;
++    #[cfg(not(target_family = "wasm"))]
+     let parallelism = if !cfg!(miri) && output_len.saturating_mul(inner) >= super::DENSE_PAR_FLOPS {
+         match crate::execution::effective_threads() {
+             | 1 => Par::Seq,
+diff --git a/src/rules/poly/univariate.rs b/src/rules/poly/univariate.rs
+--- a/src/rules/poly/univariate.rs
++++ b/src/rules/poly/univariate.rs
+@@ -2271,7 +2271,7 @@
+         let is_square = std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len();
+ 
+         // 2-prime NTT for p < 2^31 (max coeff < min_len * 2^62 < P1 * P2).
+-        if self.p < (1_u64 << 31) && min_len < (1_usize << 58) {
++        if self.p < (1_u64 << 31) && (min_len as u128) < (1_u128 << 58) {
+             let run_one = |prime: u64, prim_root: u64| -> Option<Vec<u64>> {
+                 let barrett = BarrettMod::new(prime)?;
+                 ntt_convolve_with(
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2263,6 +2263,7 @@
+  "serde",
+  "serde_json",
+  "statrs",
++ "web-time",
+  "wgpu",
+  "zstd",
+ ]
+diff --git a/src/graph/schedule.rs b/src/graph/schedule.rs
+--- a/src/graph/schedule.rs
++++ b/src/graph/schedule.rs
+@@ -28,7 +28,7 @@
+ use rayon::prelude::*;
+ use std::sync::Arc;
+ use std::time::Duration;
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ use self::witness::propagate_witnesses;
+ use super::extract::BuildMemo;
+diff --git a/src/graph/profile.rs b/src/graph/profile.rs
+--- a/src/graph/profile.rs
++++ b/src/graph/profile.rs
+@@ -16,7 +16,7 @@
+ use std::sync::Mutex;
+ use std::sync::OnceLock;
+ use std::time::Duration;
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ /// Whether `RSSN_PROFILE_RULES` is set (read once).
+ #[must_use]
+diff --git a/src/rules/pde/numeric.rs b/src/rules/pde/numeric.rs
+--- a/src/rules/pde/numeric.rs
++++ b/src/rules/pde/numeric.rs
+@@ -54,7 +54,7 @@
+ use std::sync::OnceLock;
+ use std::sync::PoisonError;
+ use std::time::Duration;
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ const BISECTIONS: u32 = 80;
+ const SCAN_LIMIT: u32 = 200_000;
+diff --git a/src/rules/calculus/zeilberger.rs b/src/rules/calculus/zeilberger.rs
+--- a/src/rules/calculus/zeilberger.rs
++++ b/src/rules/calculus/zeilberger.rs
+@@ -114,7 +114,7 @@
+ use reduction::exact_search;
+ use std::collections::BTreeMap;
+ use std::time::Duration;
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ use num_bigint::BigInt;
+ use num_rational::BigRational;
+@@ -3114,7 +3114,7 @@
+     use super::*;
+     use crate::graph::Engine;
+     use std::time::Duration;
+-    use std::time::Instant;
++    use web_time::Instant;
+ 
+     #[test]
+     fn echelon_system_back_substitutes_with_a_free_column() {
+diff --git a/src/rules/calculus/zeilberger/interpolation.rs b/src/rules/calculus/zeilberger/interpolation.rs
+--- a/src/rules/calculus/zeilberger/interpolation.rs
++++ b/src/rules/calculus/zeilberger/interpolation.rs
+@@ -14,7 +14,7 @@
+ //! are held out and the complete telescoping certificate is checked later.
+ //! A scalar Cauchy reconstruction is also available for asymmetric degrees.
+ 
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ use num_bigint::BigInt;
+ use num_integer::Integer;
+diff --git a/src/rules/calculus/zeilberger/reduction.rs b/src/rules/calculus/zeilberger/reduction.rs
+--- a/src/rules/calculus/zeilberger/reduction.rs
++++ b/src/rules/calculus/zeilberger/reduction.rs
+@@ -21,7 +21,7 @@
+ //! just because we substituted a positive integer for n.
+ 
+ use std::collections::BTreeMap;
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ use num_rational::BigRational;
+ use num_traits::One;
+diff --git a/src/rules/calculus/zeilberger/verification.rs b/src/rules/calculus/zeilberger/verification.rs
+--- a/src/rules/calculus/zeilberger/verification.rs
++++ b/src/rules/calculus/zeilberger/verification.rs
+@@ -10,7 +10,7 @@
+ //! The shift data must also describe a single summand: `R_0=1`,
+ //! R_{`j+1}(n,k)=R_j(n,k)R_1(n+j,k)`, and the elementary shifts commute.
+ 
+-use std::time::Instant;
++use web_time::Instant;
+ 
+ use num_rational::BigRational;
+ use num_traits::One;
+diff --git a/docs/BUILDING.md b/docs/BUILDING.md
+--- a/docs/BUILDING.md
++++ b/docs/BUILDING.md
+@@ -19,6 +19,31 @@
+ `CLANG_FORMAT` or pass `--repo_env=CLANG_FORMAT=/path/to/clang-format` when it is
+ outside `PATH`. The RSSN module also exports its source, workflow rules and LLVM
+ pass for Aevia.
++
++## Browser builds with Cargo
++
++For a single-threaded browser application targeting `wasm32-unknown-unknown`,
++disable the default features and select the JavaScript randomness backend in
++the application manifest. This example assumes a sibling RSSN checkout.
++
++```toml
++[dependencies]
++rssn = { path = "../rssn", default-features = false }
++
++[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
++getrandom = { version = "0.4", features = ["wasm_js"] }
++```
++
++With the target installed, run `cargo build --target wasm32-unknown-unknown`
++from the application. The Zstandard dependency needs a Wasm-capable C compiler
++and archiver such as Clang and llvm-ar. Use wasm-bindgen for the browser glue.
++
++RSSN enables faer’s Rayon backend only on non-Wasm targets. On Wasm, the
++optimized dense matrix product runs sequentially. Cargo unifies features,
++so another dependency enabling `faer/rayon` can still pull in `atomic-wait`.
++The symbolic scheduler and time budgets use the browser's monotonic clock
++through `web-time`. The host must expose `performance.now()`. This configuration
++does not cover the JIT, GPU or native plugins.
+ 
+ ## Targets
+ 
+diff --git a/docs/BUILDING.zh.md b/docs/BUILDING.zh.md
+--- a/docs/BUILDING.zh.md
++++ b/docs/BUILDING.zh.md
+@@ -9,6 +9,22 @@
+ 使用经 Bazelisk 安装的 Bazel 7.7.1、Python 3.11 或更高版本，以及 `Cargo.toml` 指定的 Rust 工具链。若 Bazelisk 以 `bazelisk` 名称安装且没有 `bazel` 别名，请将下文命令中的 `bazel` 换成 `bazelisk`。Windows 上应将 Bazel 输出根目录放在 NTFS 卷上，例如 `bazelisk --output_user_root=D:/bz build //:headers`。
+ 
+ 头文件与绑定的重新生成及其检查使用 clang-format 23.1.5。若它不在 `PATH` 中，设置 `CLANG_FORMAT` 或传入 `--repo_env=CLANG_FORMAT=/path/to/clang-format`。RSSN 模块同时向 Aevia 导出源码、工作流规则和 LLVM pass。
++
++## 使用 Cargo 构建浏览器应用
++
++对于目标为 `wasm32-unknown-unknown` 的单线程浏览器应用，请在应用的清单中禁用默认功能并选择 JavaScript 随机数后端。此示例假定 RSSN 源码位于同级目录。
++
++```toml
++[dependencies]
++rssn = { path = "../rssn", default-features = false }
++
++[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
++getrandom = { version = "0.4", features = ["wasm_js"] }
++```
++
++安装目标后，在应用目录运行 `cargo build --target wasm32-unknown-unknown`。Zstandard 依赖需要支持 Wasm 的 C 编译器和归档工具，例如 Clang 和 llvm-ar。使用 wasm-bindgen 生成浏览器所需的 JavaScript 绑定。
++
++RSSN 仅在非 Wasm 目标上启用 faer 的 Rayon 后端。Wasm 上的优化稠密矩阵乘法采用串行计算。Cargo 会合并功能，因此其他依赖如果启用了 `faer/rayon`，仍可能引入 `atomic-wait`。符号调度器和时间预算通过 `web-time` 使用浏览器的单调时钟。宿主环境必须提供 `performance.now()`。此配置不涵盖 JIT、GPU 或原生插件。
+ 
+ ## 构建目标
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ ## [Unreleased]
+ 
++- Use sequential faer matrix multiplication on Wasm to avoid the unsupported atomic-wait dependency. Compare the polynomial length bound in a fixed-width type on 32-bit targets. Use a browser-compatible monotonic clock for symbolic computation. See the [browser build notes](docs/BUILDING.md#browser-builds-with-cargo).
+ - Real FFTs and fractional Fourier transforms preserve tiny inputs by scaling before projection. Conic integration avoids cancellation on the negative tail, and ODE solvers respect user-defined operators with hypergeometric names.
+ - Typed proofs favor direct equality evidence and retain local arithmetic hypotheses even in the presence of unrelated propositions.
+ - Exponential-tower integration solves rational differential equations from both Laurent edges and recovers short resonant blocks by polynomial inversion.
+diff --git a/CHANGELOG.zh-CN.md b/CHANGELOG.zh-CN.md
+--- a/CHANGELOG.zh-CN.md
++++ b/CHANGELOG.zh-CN.md
+@@ -6,6 +6,7 @@
+ 
+ ## [未发布]
+ 
++- 在 Wasm 上使用 faer 串行矩阵乘法，避免引入不支持该平台的 atomic-wait 依赖。在 32 位目标上使用固定宽度类型比较多项式长度上限。符号计算使用兼容浏览器的单调时钟。参见[浏览器构建说明](docs/BUILDING.zh.md#使用-cargo-构建浏览器应用)。
+ - 实 FFT 和分数傅里叶变换在投影前缩放极小输入，减少下溢。二次曲线积分避免负半轴远端的相消，常微分方程求解器尊重与超几何函数同名的自定义算子。
+ - 类型化证明优先采用直接等式证据，且无关命题不再挤占局部算术前提的名额。
+ - 指数塔积分从 Laurent 展开两端递推求解有理微分方程，并以多项式模逆恢复短共振块。

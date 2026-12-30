@@ -21,7 +21,7 @@
 //! just because we substituted a positive integer for n.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use web_time::Instant;
 
 use num_rational::BigRational;
 use num_traits::One;
