@@ -745,7 +745,7 @@ dependencies = [
  "cranelift-codegen 0.138.2",
  "cranelift-control 0.138.2",
  "cranelift-entity 0.138.2",
- "cranelift-module",
+ "cranelift-module 0.138.2",
  "cranelift-native 0.138.2",
  "libc",
  "log",
@@ -765,6 +765,18 @@ dependencies = [
  "anyhow",
  "cranelift-codegen 0.138.2",
  "cranelift-control 0.138.2",
+ "hashbrown 0.17.2",
+]
+
+[[package]]
+name = "cranelift-module"
+version = "0.139.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1762e90612b4e984e50f5923da4caea01ae140c0b0c091ca565276da63d8b816"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen 0.139.1",
+ "cranelift-control 0.139.1",
  "hashbrown 0.17.2",
 ]
 
@@ -2366,7 +2378,7 @@ dependencies = [
  "cranelift-codegen 0.138.2",
  "cranelift-frontend",
  "cranelift-jit",
- "cranelift-module",
+ "cranelift-module 0.139.1",
  "cranelift-native 0.139.1",
  "criterion",
  "faer",
