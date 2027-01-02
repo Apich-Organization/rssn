@@ -2363,7 +2363,7 @@ dependencies = [
  "brotli",
  "bytemuck",
  "cbindgen",
- "cranelift-codegen 0.138.2",
+ "cranelift-codegen 0.139.1",
  "cranelift-frontend",
  "cranelift-jit",
  "cranelift-module",
