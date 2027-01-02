@@ -2271,7 +2271,7 @@ impl Fp {
         let is_square = std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len();
 
         // 2-prime NTT for p < 2^31 (max coeff < min_len * 2^62 < P1 * P2).
-        if self.p < (1_u64 << 31) && min_len < (1_usize << 58) {
+        if self.p < (1_u64 << 31) && (min_len as u128) < (1_u128 << 58) {
             let run_one = |prime: u64, prim_root: u64| -> Option<Vec<u64>> {
                 let barrett = BarrettMod::new(prime)?;
                 ntt_convolve_with(

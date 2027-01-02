@@ -10,7 +10,7 @@
 //! The shift data must also describe a single summand: `R_0=1`,
 //! R_{`j+1}(n,k)=R_j(n,k)R_1(n+j,k)`, and the elementary shifts commute.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use num_rational::BigRational;
 use num_traits::One;

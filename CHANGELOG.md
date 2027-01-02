@@ -6,6 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+- Use sequential faer matrix multiplication on Wasm to avoid the unsupported atomic-wait dependency. Compare the polynomial length bound in a fixed-width type on 32-bit targets. Use a browser-compatible monotonic clock for symbolic computation. See the [browser build notes](docs/BUILDING.md#browser-builds-with-cargo).
 - Real FFTs and fractional Fourier transforms preserve tiny inputs by scaling before projection. Conic integration avoids cancellation on the negative tail, and ODE solvers respect user-defined operators with hypergeometric names.
 - Typed proofs favor direct equality evidence and retain local arithmetic hypotheses even in the presence of unrelated propositions.
 - Exponential-tower integration solves rational differential equations from both Laurent edges and recovers short resonant blocks by polynomial inversion.

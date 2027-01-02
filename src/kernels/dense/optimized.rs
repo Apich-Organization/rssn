@@ -225,6 +225,9 @@ pub fn matmul(
     if rows == 0 || inner == 0 || cols == 0 {
         return Ok(out);
     }
+    #[cfg(target_family = "wasm")]
+    let parallelism = Par::Seq;
+    #[cfg(not(target_family = "wasm"))]
     let parallelism = if !cfg!(miri) && output_len.saturating_mul(inner) >= super::DENSE_PAR_FLOPS {
         match crate::execution::effective_threads() {
             | 1 => Par::Seq,

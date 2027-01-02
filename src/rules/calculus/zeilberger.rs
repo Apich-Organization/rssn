@@ -114,7 +114,7 @@ mod verification;
 use reduction::exact_search;
 use std::collections::BTreeMap;
 use std::time::Duration;
-use std::time::Instant;
+use web_time::Instant;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -3114,7 +3114,7 @@ mod tests {
     use super::*;
     use crate::graph::Engine;
     use std::time::Duration;
-    use std::time::Instant;
+    use web_time::Instant;
 
     #[test]
     fn echelon_system_back_substitutes_with_a_free_column() {
