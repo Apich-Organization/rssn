@@ -737,16 +737,16 @@ checksum = "ae7bd267b544e4b67c5450edf6d1b9546e5344b3c6bdad7aedab4195a7d54f5d"
 
 [[package]]
 name = "cranelift-jit"
-version = "0.138.2"
+version = "0.139.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30608637593b6257065d3ab82dab893873e58a60717261322c53c460e845f5f6"
+checksum = "c83a8aa88e5a7a455b03b1c4629475e5ba9a647df2b25876c75cedf8fd5194c8"
 dependencies = [
  "anyhow",
- "cranelift-codegen 0.138.2",
- "cranelift-control 0.138.2",
- "cranelift-entity 0.138.2",
- "cranelift-module",
- "cranelift-native 0.138.2",
+ "cranelift-codegen 0.139.1",
+ "cranelift-control 0.139.1",
+ "cranelift-entity 0.139.1",
+ "cranelift-module 0.139.1",
+ "cranelift-native",
  "libc",
  "log",
  "memmap2",
@@ -769,15 +769,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "cranelift-native"
-version = "0.138.2"
+name = "cranelift-module"
+version = "0.139.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4d64c2ab3f00f607aceb5d28b72638393c364fcf2b917e7b68edd24cbcc2122"
+checksum = "1762e90612b4e984e50f5923da4caea01ae140c0b0c091ca565276da63d8b816"
 dependencies = [
- "cranelift-codegen 0.138.2",
- "libc",
- "mach2 0.6.0",
- "target-lexicon",
+ "anyhow",
+ "cranelift-codegen 0.139.1",
+ "cranelift-control 0.139.1",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -2366,8 +2366,8 @@ dependencies = [
  "cranelift-codegen 0.138.2",
  "cranelift-frontend",
  "cranelift-jit",
- "cranelift-module",
- "cranelift-native 0.139.1",
+ "cranelift-module 0.138.2",
+ "cranelift-native",
  "criterion",
  "faer",
  "gif",
@@ -3034,12 +3034,12 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
-version = "51.0.2"
+version = "52.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7609c548a9c36113f7078b1f18854cb1ea36b013c7ac30db16f4c6d0b61c4150"
+checksum = "8a2a3699600ee45b1dc4dc65d8424dd5f1e4ff9fce848b7eab385d27b4ba50dd"
 dependencies = [
  "libc",
- "wasmtime-internal-core 51.0.2",
+ "wasmtime-internal-core 52.0.1",
  "windows-sys 0.61.2",
 ]
 
