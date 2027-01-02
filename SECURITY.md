@@ -23,6 +23,6 @@ Report suspected vulnerabilities privately to **security@apich.org**. Describe t
 
 These requirements apply to organization members; external contributors may use them as guidance for their own environments.
 
-- **Workstations**: Fedora KDE Plasma Desktop is recommended, with LUKS full-disk encryption enabled on managed workstations.
+- **Workstations**: Fedora KDE Plasma Desktop or Qubes OS is recommended, with LUKS full-disk encryption enabled on managed workstations.
 - **Endpoint security**: Managed hosts use Wazuh agents, enforcing SELinux, firewalld, Lynis, ClamAV, rkhunter, chkrootkit, AIDE, and unhide, alongside Wazuh, Greenbone, and authorized network inventory services.
 - **Identity**: Organization accounts and SSH access require YubiKey-backed authentication.
